@@ -36,7 +36,11 @@ PatchTSTModel wrapping HuggingFace transformers. Best on Ganymede (MAE=1.11) and
 
 See `.gsd/milestones/M001/slices/S06/S06-SUMMARY.md` for details.
 
+### S07: Zero-Shot Foundation Models ✅
+ChronosWrapper zero-shot FM. Ganymede MAE=0.91 (best, no training), CDF error=29.7. TimesFM/TiRex wrappers ready for GPU. 11 new tests (198 total).
+
+See `.gsd/milestones/M001/slices/S07/S07-SUMMARY.md` for details.
+
 ## Remaining
 
-- S07: Zero-Shot Foundation Models
 - S08: Comparative Analysis & Publication Output

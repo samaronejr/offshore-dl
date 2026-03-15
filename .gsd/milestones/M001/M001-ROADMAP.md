@@ -65,7 +65,7 @@ This milestone is complete only when all are true:
   > After this: DeepONet produces results on all 3 tracks — answers whether the neural operator paradigm is competitive for offshore monitoring
 - [x] **S06: PatchTST-FM (Fine-Tuned Foundation Model)** `risk:medium` `depends:[S03]`
   > After this: Fine-tuned PatchTST-FM produces results on all 3 tracks; fine-tuning vs from-scratch comparison available
-- [ ] **S07: Zero-Shot Foundation Models** `risk:medium` `depends:[S01,S02]`
+- [x] **S07: Zero-Shot Foundation Models** `risk:medium` `depends:[S01,S02]`
   > After this: TimesFM 2.5, Chronos-2, and TiRex produce forecasting and anomaly detection results without any training — zero-shot paradigm benchmarked
 - [ ] **S08: Comparative Analysis & Publication Output** `risk:low` `depends:[S04,S05,S06,S07]`
   > After this: Publication-quality dissertation chapter with comparative tables, statistical significance tests, multi-horizon analysis, and COPPE-formatted LaTeX figures; DVC pipeline defined end-to-end

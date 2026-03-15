@@ -1,0 +1,27 @@
+{
+  "fold_results": [
+    {
+      "fold_idx": 0,
+      "metrics": {
+        "error_mean": 29.68381575285839,
+        "error_std": 37.13278661025317,
+        "error_p50": 20.625623628873917,
+        "error_p95": 83.04601251395836,
+        "error_p99": 257.4058844143308
+      }
+    }
+  ],
+  "aggregate": {
+    "error_mean_mean": 29.68381575285839,
+    "error_mean_std": 0.0,
+    "error_std_mean": 37.13278661025317,
+    "error_std_std": 0.0,
+    "error_p50_mean": 20.625623628873917,
+    "error_p50_std": 0.0,
+    "error_p95_mean": 83.04601251395836,
+    "error_p95_std": 0.0,
+    "error_p99_mean": 257.4058844143308,
+    "error_p99_std": 0.0
+  },
+  "n_folds": 1
+}
