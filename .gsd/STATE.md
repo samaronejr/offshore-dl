@@ -8,7 +8,7 @@
 **Active Workspace:** /home/samarone/Documents/final_msc_prh
 **Next Action:** Milestone M001 complete. Review results, run full GPU experiments, prepare for dissertation defense.
 **Last Updated:** 2026-03-15
-**Requirements Status:** 18 active · 0 validated · 2 deferred · 2 out of scope
+**Requirements Status:** 14 validated (PASS) · 4 validated (PARTIAL) · 2 deferred · 2 out of scope
 
 ## Recent Decisions
 
