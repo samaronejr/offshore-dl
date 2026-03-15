@@ -1,0 +1,42 @@
+# ─── PatchTST Foundation Model Configuration ───
+# Fine-tuned foundation model for time series tasks
+
+model:
+  name: "patchtst"
+  architecture:
+    patch_len: 16                  # patch length (timesteps)
+    stride: 8                      # patch stride
+    d_model: 128                   # transformer hidden dimension
+    n_heads: 8                     # attention heads
+    n_layers: 3                    # transformer layers
+    d_ff: 256                      # feedforward dimension
+    dropout: 0.2
+    pretrained: true               # use pretrained weights from HuggingFace
+
+  training:
+    lr: 0.0001                     # lower LR for fine-tuning
+    weight_decay: 0.01
+    scheduler: "cosine"
+    warmup_epochs: 3
+    freeze_backbone_epochs: 2      # freeze backbone for first N epochs
+
+  optuna_search_space:
+    d_model:
+      type: "categorical"
+      choices: [64, 128, 256]
+    n_heads:
+      type: "categorical"
+      choices: [4, 8]
+    n_layers:
+      type: "int"
+      low: 2
+      high: 6
+    lr:
+      type: "float"
+      low: 0.000005
+      high: 0.001
+      log: true
+    dropout:
+      type: "float"
+      low: 0.0
+      high: 0.3

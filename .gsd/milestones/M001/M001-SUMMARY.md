@@ -16,8 +16,12 @@ Three CV strategies (StratifiedGroupKFold, ExpandingWindow, TemporalSplit), unif
 
 See `.gsd/milestones/M001/slices/S02/S02-SUMMARY.md` for details.
 
+### S03: Training Engine & Experiment Tracking ✅
+BaseModel ABC, Trainer (train/val loop, early stopping, checkpointing), ExperimentRunner (CV folds + MLflow + Optuna), CostTracker, and model config templates. DummyModel proves the full pipeline for all 3 task types. 28 new tests (143 total).
+
+See `.gsd/milestones/M001/slices/S03/S03-SUMMARY.md` for details.
+
 ## Remaining
 
-- S03: Training Engine & Experiment Tracking
 - S04-S07: Model implementations
 - S08: Comparative Analysis & Publication Output

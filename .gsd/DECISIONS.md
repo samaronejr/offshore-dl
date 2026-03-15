@@ -21,3 +21,6 @@
 | 13 | 2026-03-15 | M001/S02 | pattern | Metric registry dispatch | MetricRegistry.compute(task, preds, targets) → dict | Single entry point routes to classification/forecasting/anomaly metrics by task string | no |
 | 14 | 2026-03-15 | M001/S02 | data | MASE seasonal period | 7 days for Ganymede | Daily production data has weekly operational cycle | no |
 | 15 | 2026-03-15 | M001/S02 | pattern | Anomaly error metric | L2 reconstruction error (RMSE per sample) | Standard for autoencoder-based anomaly detection; distribution stats (mean, p95, p99) as metrics | no |
+| 16 | 2026-03-15 | M001/S03 | arch | Training loop ownership | Trainer owns the loop; models only implement forward/step methods | Prevents each model from reimplementing train loop with subtle differences | no |
+| 17 | 2026-03-15 | M001/S03 | pattern | ExperimentRunner entry point | ExperimentRunner.run(model_class, dataset, cv, cfg) → results | Single orchestration point downstream slices call; composes Trainer + CV + metrics + MLflow | no |
+| 18 | 2026-03-15 | M001/S03 | library | MLflow tracking backend | Filesystem (mlruns/) initially, SQLite migration later | Filesystem works for local dev; MLflow warns about deprecation but it's functional | yes — migrate to sqlite when MLflow forces it |
