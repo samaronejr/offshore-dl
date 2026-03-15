@@ -1,0 +1,17 @@
+# Decisions Register
+
+<!-- Append-only. Never edit or remove existing rows.
+     To reverse a decision, add a new row that supersedes it.
+     Read this file at the start of any planning or research phase. -->
+
+| # | When | Scope | Decision | Choice | Rationale | Revisable? |
+|---|------|-------|----------|--------|-----------|------------|
+| 1 | 2026-03-15 | M001 | 3W classification class count | 10 classes (normal + 9 faults) | Plan originally said 9-class softmax but class 0 (normal operation) must be included for a complete classifier | no |
+| 2 | 2026-03-15 | M001 | CDF anomaly detection approach | Unsupervised via prediction/reconstruction error | No labels available; models learn normal behavior and flag deviations; validated by domain expert review | no |
+| 3 | 2026-03-15 | M001 | 3W cross-validation folds | Use existing folds_clf_02.csv | Maintains comparability with published 3W benchmark results; covers real-well subset (166 instances, 7 classes, 5 folds + holdout) | yes |
+| 4 | 2026-03-15 | M001 | Ganymede forecasting comparison | Both per-well and multi-well approaches benchmarked | Adds scientific value — shows whether cross-well generalization helps or hurts | no |
+| 5 | 2026-03-15 | M001 | Forecast horizons | Multi-horizon: 7d, 14d, 30d, 90d | Shows accuracy degradation with horizon length — expected by dissertation committee | no |
+| 6 | 2026-03-15 | M001 | Compute target | Dual: Docker (cloud GPU) + Singularity (NACAD HPC/Slurm) | User needs both environments; stack must work on both | yes |
+| 7 | 2026-03-15 | M001 | Package scope | Reusable benchmarking framework | Not just dissertation scripts — others can plug in new models/datasets | no |
+| 8 | 2026-03-15 | M001 | Dissertation output format | COPPE/UFRJ LaTeX template | Figures and tables must match official thesis template styling | no |
+| 9 | 2026-03-15 | M001 | Statistical rigor requirements | Wilcoxon signed-rank + Friedman tests across folds | Required to make defensible claims about model comparisons in dissertation | no |
