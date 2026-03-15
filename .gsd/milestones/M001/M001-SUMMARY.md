@@ -26,9 +26,13 @@ LSTMModel with 3 task heads, run_experiment.py CLI with model/dataset registries
 
 See `.gsd/milestones/M001/slices/S04/S04-SUMMARY.md` for details.
 
+### S05: Time-Dependent DeepONet ✅
+DeepONetModel with branch/trunk neural operator architecture. Competitive results: 3W F1=0.23 (beats LSTM), CDF error=3328 (beats LSTM), Ganymede MAE=7.57. Convergence risk retired. 15 new tests (174 total).
+
+See `.gsd/milestones/M001/slices/S05/S05-SUMMARY.md` for details.
+
 ## Remaining
 
-- S05: Time-Dependent DeepONet
 - S06: PatchTST-FM (Fine-Tuned Foundation Model)
 - S07: Zero-Shot Foundation Models
 - S08: Comparative Analysis & Publication Output

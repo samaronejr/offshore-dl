@@ -1,0 +1,54 @@
+{
+  "fold_results": [
+    {
+      "fold_idx": 0,
+      "metrics": {
+        "error_mean": 3327.7390914689045,
+        "error_std": 19.894494922184858,
+        "error_p50": 3327.7000328980653,
+        "error_p95": 3355.5104857307265,
+        "error_p99": 3381.3275081436946
+      },
+      "history": {
+        "epochs_run": 5,
+        "best_epoch": 4,
+        "stopped_early": false,
+        "final_train_loss": 11063880.462962963,
+        "final_val_loss": 11074243.333333334
+      },
+      "cost": {
+        "wall_time_seconds": 1.21,
+        "gpu_memory_peak_mb": 0.0,
+        "param_count": 47056,
+        "trainable_params": 47056,
+        "model_size_mb": 0.1795
+      }
+    }
+  ],
+  "aggregate": {
+    "error_mean_mean": 3327.7390914689045,
+    "error_mean_std": 0.0,
+    "error_p50_mean": 3327.7000328980653,
+    "error_p50_std": 0.0,
+    "error_p95_mean": 3355.5104857307265,
+    "error_p95_std": 0.0,
+    "error_p99_mean": 3381.3275081436946,
+    "error_p99_std": 0.0,
+    "error_std_mean": 19.894494922184858,
+    "error_std_std": 0.0
+  },
+  "cost": {
+    "wall_time_seconds_total": 1.21,
+    "wall_time_seconds_mean": 1.21,
+    "gpu_memory_peak_mb_total": 0.0,
+    "gpu_memory_peak_mb_mean": 0.0,
+    "param_count_total": 47056,
+    "param_count_mean": 47056.0,
+    "trainable_params_total": 47056,
+    "trainable_params_mean": 47056.0,
+    "model_size_mb_total": 0.1795,
+    "model_size_mb_mean": 0.1795
+  },
+  "experiment_name": "offshore-dl/DeepONetModel/CDFDataset",
+  "n_folds": 1
+}

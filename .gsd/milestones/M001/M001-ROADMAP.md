@@ -61,7 +61,7 @@ This milestone is complete only when all are true:
   > After this: A dummy model trains through the full pipeline with MLflow logging, Optuna HPO, checkpointing, and computational cost tracking
 - [x] **S04: LSTM Baseline (End-to-End Proof)** `risk:high` `depends:[S03]`
   > After this: LSTM produces real fold-level results on 3W classification, Ganymede forecasting, and CDF anomaly detection — proving the entire pipeline works end-to-end
-- [ ] **S05: Time-Dependent DeepONet** `risk:high` `depends:[S03]`
+- [x] **S05: Time-Dependent DeepONet** `risk:high` `depends:[S03]`
   > After this: DeepONet produces results on all 3 tracks — answers whether the neural operator paradigm is competitive for offshore monitoring
 - [ ] **S06: PatchTST-FM (Fine-Tuned Foundation Model)** `risk:medium` `depends:[S03]`
   > After this: Fine-tuned PatchTST-FM produces results on all 3 tracks; fine-tuning vs from-scratch comparison available

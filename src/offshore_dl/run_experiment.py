@@ -24,6 +24,7 @@ from offshore_dl.evaluation.cv import (
     StratifiedGroupKFoldCV,
     TemporalSplitCV,
 )
+from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 MODEL_REGISTRY: dict[str, type] = {
     "lstm": LSTMModel,
+    "deeponet": DeepONetModel,
 }
 
 DATASET_REGISTRY: dict[str, dict] = {
