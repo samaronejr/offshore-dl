@@ -26,6 +26,7 @@ from offshore_dl.evaluation.cv import (
 )
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
+from offshore_dl.models.patchtst import PatchTSTModel
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
@@ -40,6 +41,7 @@ logger = logging.getLogger(__name__)
 MODEL_REGISTRY: dict[str, type] = {
     "lstm": LSTMModel,
     "deeponet": DeepONetModel,
+    "patchtst": PatchTSTModel,
 }
 
 DATASET_REGISTRY: dict[str, dict] = {

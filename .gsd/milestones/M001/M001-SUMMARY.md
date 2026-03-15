@@ -31,8 +31,12 @@ DeepONetModel with branch/trunk neural operator architecture. Competitive result
 
 See `.gsd/milestones/M001/slices/S05/S05-SUMMARY.md` for details.
 
+### S06: PatchTST-FM (Fine-Tuned Foundation Model) ✅
+PatchTSTModel wrapping HuggingFace transformers. Best on Ganymede (MAE=1.11) and CDF (error=14.0). 13 new tests (187 total).
+
+See `.gsd/milestones/M001/slices/S06/S06-SUMMARY.md` for details.
+
 ## Remaining
 
-- S06: PatchTST-FM (Fine-Tuned Foundation Model)
 - S07: Zero-Shot Foundation Models
 - S08: Comparative Analysis & Publication Output

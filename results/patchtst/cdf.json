@@ -1,0 +1,54 @@
+{
+  "fold_results": [
+    {
+      "fold_idx": 0,
+      "metrics": {
+        "error_mean": 14.0275006776246,
+        "error_std": 11.904817949197472,
+        "error_p50": 11.77282433553535,
+        "error_p95": 31.792629149914024,
+        "error_p99": 50.17743184087103
+      },
+      "history": {
+        "epochs_run": 5,
+        "best_epoch": 4,
+        "stopped_early": false,
+        "final_train_loss": 55866.49623560022,
+        "final_val_loss": 338.49546305338544
+      },
+      "cost": {
+        "wall_time_seconds": 2.26,
+        "gpu_memory_peak_mb": 0.0,
+        "param_count": 10832,
+        "trainable_params": 10672,
+        "model_size_mb": 0.0413
+      }
+    }
+  ],
+  "aggregate": {
+    "error_mean_mean": 14.0275006776246,
+    "error_mean_std": 0.0,
+    "error_p50_mean": 11.77282433553535,
+    "error_p50_std": 0.0,
+    "error_p95_mean": 31.792629149914024,
+    "error_p95_std": 0.0,
+    "error_p99_mean": 50.17743184087103,
+    "error_p99_std": 0.0,
+    "error_std_mean": 11.904817949197472,
+    "error_std_std": 0.0
+  },
+  "cost": {
+    "wall_time_seconds_total": 2.26,
+    "wall_time_seconds_mean": 2.26,
+    "gpu_memory_peak_mb_total": 0.0,
+    "gpu_memory_peak_mb_mean": 0.0,
+    "param_count_total": 10832,
+    "param_count_mean": 10832.0,
+    "trainable_params_total": 10672,
+    "trainable_params_mean": 10672.0,
+    "model_size_mb_total": 0.0413,
+    "model_size_mb_mean": 0.0413
+  },
+  "experiment_name": "offshore-dl/PatchTSTModel/CDFDataset",
+  "n_folds": 1
+}
