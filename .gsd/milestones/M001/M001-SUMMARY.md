@@ -21,7 +21,14 @@ BaseModel ABC, Trainer (train/val loop, early stopping, checkpointing), Experime
 
 See `.gsd/milestones/M001/slices/S03/S03-SUMMARY.md` for details.
 
+### S04: LSTM Baseline (End-to-End Proof) ✅
+LSTMModel with 3 task heads, run_experiment.py CLI with model/dataset registries, end-to-end pipeline proof on all 3 tracks. 3W F1=0.18 (beats majority 0.10), Ganymede MAE=2.57 (beats seasonal 43.0), CDF anomaly metrics produced. 16 new tests (159 total).
+
+See `.gsd/milestones/M001/slices/S04/S04-SUMMARY.md` for details.
+
 ## Remaining
 
-- S04-S07: Model implementations
+- S05: Time-Dependent DeepONet
+- S06: PatchTST-FM (Fine-Tuned Foundation Model)
+- S07: Zero-Shot Foundation Models
 - S08: Comparative Analysis & Publication Output

@@ -59,7 +59,7 @@ This milestone is complete only when all are true:
   > After this: CV folds produce correct temporal/stratified splits; all metrics compute correctly; naive baselines set the performance bar on all 3 tracks
 - [x] **S03: Training Engine & Experiment Tracking** `risk:medium` `depends:[S01,S02]`
   > After this: A dummy model trains through the full pipeline with MLflow logging, Optuna HPO, checkpointing, and computational cost tracking
-- [ ] **S04: LSTM Baseline (End-to-End Proof)** `risk:high` `depends:[S03]`
+- [x] **S04: LSTM Baseline (End-to-End Proof)** `risk:high` `depends:[S03]`
   > After this: LSTM produces real fold-level results on 3W classification, Ganymede forecasting, and CDF anomaly detection — proving the entire pipeline works end-to-end
 - [ ] **S05: Time-Dependent DeepONet** `risk:high` `depends:[S03]`
   > After this: DeepONet produces results on all 3 tracks — answers whether the neural operator paradigm is competitive for offshore monitoring

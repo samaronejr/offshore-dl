@@ -1,0 +1,97 @@
+{
+  "fold_results": [
+    {
+      "fold_idx": 0,
+      "metrics": {
+        "mae": 5.6463169476869,
+        "rmse": 15.163265280353956,
+        "r2": -0.033419487615691024,
+        "mase": 2.439725465708043
+      },
+      "history": {
+        "epochs_run": 3,
+        "best_epoch": 1,
+        "stopped_early": false,
+        "final_train_loss": 221.3383098853262,
+        "final_val_loss": 228.8005983063504
+      },
+      "cost": {
+        "wall_time_seconds": 12.12,
+        "gpu_memory_peak_mb": 0.0,
+        "param_count": 34974,
+        "trainable_params": 34974,
+        "model_size_mb": 0.1334
+      }
+    },
+    {
+      "fold_idx": 1,
+      "metrics": {
+        "mae": 0.8762105243015041,
+        "rmse": 1.8317028918544291,
+        "r2": 0.5167329662104543,
+        "mase": 2.249236236713475
+      },
+      "history": {
+        "epochs_run": 3,
+        "best_epoch": 2,
+        "stopped_early": false,
+        "final_train_loss": 228.49607260330865,
+        "final_val_loss": 3.3436066425244113
+      },
+      "cost": {
+        "wall_time_seconds": 11.04,
+        "gpu_memory_peak_mb": 0.0,
+        "param_count": 34974,
+        "trainable_params": 34974,
+        "model_size_mb": 0.1334
+      }
+    },
+    {
+      "fold_idx": 2,
+      "metrics": {
+        "mae": 1.1779920006848013,
+        "rmse": 2.0934809053529517,
+        "r2": 0.20778424958960762,
+        "mase": 2.1733798312921864
+      },
+      "history": {
+        "epochs_run": 3,
+        "best_epoch": 2,
+        "stopped_early": false,
+        "final_train_loss": 185.1500011290176,
+        "final_val_loss": 4.36062064198557
+      },
+      "cost": {
+        "wall_time_seconds": 9.8,
+        "gpu_memory_peak_mb": 0.0,
+        "param_count": 34974,
+        "trainable_params": 34974,
+        "model_size_mb": 0.1334
+      }
+    }
+  ],
+  "aggregate": {
+    "mae_mean": 2.566839824224402,
+    "mae_std": 2.1810016858191053,
+    "mase_mean": 2.2874471779045678,
+    "mase_std": 0.11204182630645328,
+    "r2_mean": 0.2303659093947903,
+    "r2_std": 0.22516568585880634,
+    "rmse_mean": 6.362816359187112,
+    "rmse_std": 6.223774730426212
+  },
+  "cost": {
+    "wall_time_seconds_total": 32.96,
+    "wall_time_seconds_mean": 10.986666666666665,
+    "gpu_memory_peak_mb_total": 0.0,
+    "gpu_memory_peak_mb_mean": 0.0,
+    "param_count_total": 104922,
+    "param_count_mean": 34974.0,
+    "trainable_params_total": 104922,
+    "trainable_params_mean": 34974.0,
+    "model_size_mb_total": 0.4002,
+    "model_size_mb_mean": 0.1334
+  },
+  "experiment_name": "offshore-dl/LSTMModel/GanymedeDataset",
+  "n_folds": 3
+}

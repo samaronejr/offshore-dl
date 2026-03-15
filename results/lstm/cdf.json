@@ -1,0 +1,54 @@
+{
+  "fold_results": [
+    {
+      "fold_idx": 0,
+      "metrics": {
+        "error_mean": 3698.999522775957,
+        "error_std": 21.910776300829916,
+        "error_p50": 3698.9423968839556,
+        "error_p95": 3729.626127636232,
+        "error_p99": 3759.2705570788376
+      },
+      "history": {
+        "epochs_run": 5,
+        "best_epoch": 4,
+        "stopped_early": false,
+        "final_train_loss": 13648539.092592593,
+        "final_val_loss": 13683078.444444444
+      },
+      "cost": {
+        "wall_time_seconds": 2.16,
+        "gpu_memory_peak_mb": 0.0,
+        "param_count": 20427,
+        "trainable_params": 20427,
+        "model_size_mb": 0.0779
+      }
+    }
+  ],
+  "aggregate": {
+    "error_mean_mean": 3698.999522775957,
+    "error_mean_std": 0.0,
+    "error_p50_mean": 3698.9423968839556,
+    "error_p50_std": 0.0,
+    "error_p95_mean": 3729.626127636232,
+    "error_p95_std": 0.0,
+    "error_p99_mean": 3759.2705570788376,
+    "error_p99_std": 0.0,
+    "error_std_mean": 21.910776300829916,
+    "error_std_std": 0.0
+  },
+  "cost": {
+    "wall_time_seconds_total": 2.16,
+    "wall_time_seconds_mean": 2.16,
+    "gpu_memory_peak_mb_total": 0.0,
+    "gpu_memory_peak_mb_mean": 0.0,
+    "param_count_total": 20427,
+    "param_count_mean": 20427.0,
+    "trainable_params_total": 20427,
+    "trainable_params_mean": 20427.0,
+    "model_size_mb_total": 0.0779,
+    "model_size_mb_mean": 0.0779
+  },
+  "experiment_name": "offshore-dl/LSTMModel/CDFDataset",
+  "n_folds": 1
+}
