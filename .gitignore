@@ -32,3 +32,13 @@ vendor/
 coverage/
 .cache/
 tmp/
+
+# ── Project-specific ──
+data/raw/
+data/processed/
+data/splits/
+mlruns/
+optuna.db
+*.egg-info/
+.pytest_cache/
+.bg-shell/

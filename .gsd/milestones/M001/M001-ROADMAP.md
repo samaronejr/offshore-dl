@@ -53,7 +53,7 @@ This milestone is complete only when all are true:
 
 ## Slices
 
-- [ ] **S01: Scaffold, Configs & Data Pipeline** `risk:high` `depends:[]`
+- [x] **S01: Scaffold, Configs & Data Pipeline** `risk:high` `depends:[]`
   > After this: All 3 datasets (3W, CDF, Ganymede) load into standardized PyTorch tensors via config-driven data loaders; Docker image builds and runs; package is installable via pip
 - [ ] **S02: Cross-Validation, Metrics & Naive Baselines** `risk:medium` `depends:[S01]`
   > After this: CV folds produce correct temporal/stratified splits; all metrics compute correctly; naive baselines set the performance bar on all 3 tracks

@@ -15,3 +15,6 @@
 | 7 | 2026-03-15 | M001 | Package scope | Reusable benchmarking framework | Not just dissertation scripts — others can plug in new models/datasets | no |
 | 8 | 2026-03-15 | M001 | Dissertation output format | COPPE/UFRJ LaTeX template | Figures and tables must match official thesis template styling | no |
 | 9 | 2026-03-15 | M001 | Statistical rigor requirements | Wilcoxon signed-rank + Friedman tests across folds | Required to make defensible claims about model comparisons in dissertation | no |
+| 10 | 2026-03-15 | M001/S01 | data | 3W label source | Folder class_id (0-9) | Per-timestep class column contains transient states (101+); folder is the ground truth event type | no |
+| 11 | 2026-03-15 | M001/S01 | data | Ganymede multi-well column alignment | Union of all wells' columns, fill missing with 0 | Wells have different sensor availability after preprocessing; alignment needed for DataLoader stacking | no |
+| 12 | 2026-03-15 | M001/S01 | pattern | Normalization timing | Deferred to training time (per-fold) | Preprocessing saves cleaned data; z-score applied per train partition to prevent leakage | no |
