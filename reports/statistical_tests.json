@@ -1,0 +1,68 @@
+{
+  "3w": {
+    "status": "insufficient_folds",
+    "n_models": 0
+  },
+  "ganymede": {
+    "n_models": 4,
+    "wilcoxon_pairwise": [
+      {
+        "model_a": "chronos",
+        "model_b": "deeponet",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": "False"
+      },
+      {
+        "model_a": "chronos",
+        "model_b": "lstm",
+        "statistic": 2.0,
+        "p_value": 0.75,
+        "significant": "False"
+      },
+      {
+        "model_a": "chronos",
+        "model_b": "patchtst",
+        "statistic": 2.0,
+        "p_value": 0.75,
+        "significant": "False"
+      },
+      {
+        "model_a": "deeponet",
+        "model_b": "lstm",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": "False"
+      },
+      {
+        "model_a": "deeponet",
+        "model_b": "patchtst",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": "False"
+      },
+      {
+        "model_a": "lstm",
+        "model_b": "patchtst",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": "False"
+      }
+    ],
+    "friedman": {
+      "statistic": 6.600000000000001,
+      "p_value": 0.08580108740012288,
+      "significant": "False",
+      "models": [
+        "chronos",
+        "deeponet",
+        "lstm",
+        "patchtst"
+      ]
+    }
+  },
+  "cdf": {
+    "status": "insufficient_folds",
+    "n_models": 0
+  }
+}

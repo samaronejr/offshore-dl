@@ -1,21 +1,21 @@
 # GSD State
 
-**Active Milestone:** M001: Experimental Pipeline
-**Active Slice:** S08: Comparative Analysis & Publication Output
-**Active Task:** none (S08 not yet planned)
-**Phase:** planning
-**Slice Branch:** main (S07 merged, S08 branch pending)
+**Active Milestone:** M001: Experimental Pipeline — COMPLETE
+**Active Slice:** none
+**Active Task:** none
+**Phase:** complete
+**Slice Branch:** main
 **Active Workspace:** /home/samarone/Documents/final_msc_prh
-**Next Action:** Plan S08 — comparative tables, statistical tests, LaTeX output
+**Next Action:** Milestone M001 complete. Review results, run full GPU experiments, prepare for dissertation defense.
 **Last Updated:** 2026-03-15
 **Requirements Status:** 18 active · 0 validated · 2 deferred · 2 out of scope
 
 ## Recent Decisions
 
-- Only Chronos runs locally; TimesFM/TiRex need Docker
-- Zero-shot wrapper: training_step=0, predict=FM inference, dummy optimizer
-- Chronos zero-shot MAE=0.91 best on Ganymede (no training)
+- Statistical tests need more folds for significance (CPU baselines limited)
+- LaTeX tables bold best values, COPPE format
+- DVC pipeline covers full preprocess→train→infer→compare flow
 
 ## Blockers
 
-- (none)
+- (none — milestone complete)

@@ -1,0 +1,15 @@
+\begin{table}[htbp]
+  \centering
+  \caption{CDF Anomaly Detection — Model Comparison}
+  \label{tab:cdf_comparison}
+  \begin{tabular}{lrrr}
+    \toprule
+    Model & Error Mean $\downarrow$ & Error P50 & Error P95 \\
+    \midrule
+    patchtst & — & \textbf{11.7728} & \textbf{31.7926} \\
+    chronos & — & 20.6256 & 83.0460 \\
+    deeponet & — & 3327.7000 & 3355.5105 \\
+    lstm & — & 3698.9424 & 3729.6261 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

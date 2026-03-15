@@ -41,6 +41,11 @@ ChronosWrapper zero-shot FM. Ganymede MAE=0.91 (best, no training), CDF error=29
 
 See `.gsd/milestones/M001/slices/S07/S07-SUMMARY.md` for details.
 
-## Remaining
+### S08: Comparative Analysis & Publication Output ✅
+Comparison module, ranked tables, Wilcoxon/Friedman tests, COPPE LaTeX tables, DVC pipeline. 16 new tests (214 total).
 
-- S08: Comparative Analysis & Publication Output
+See `.gsd/milestones/M001/slices/S08/S08-SUMMARY.md` for details.
+
+## Status: MILESTONE COMPLETE
+
+All 8 slices done. 214 tests passing. 4 trained models + 1 zero-shot FM benchmarked across 3 tracks.
