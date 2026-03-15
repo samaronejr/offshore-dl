@@ -1,21 +1,20 @@
 # GSD State
 
-**Active Milestone:** M001: Experimental Pipeline — COMPLETE
-**Active Slice:** none
-**Active Task:** none
-**Phase:** complete
-**Slice Branch:** main
+**Active Milestone:** M002: GPU Production Runs & Full Benchmark
+**Active Slice:** S01: Docker GPU Pipeline — Build, Run, Verify
+**Active Task:** none (S01 not yet planned)
+**Phase:** planning
+**Slice Branch:** main (S01 branch pending)
 **Active Workspace:** /home/samarone/Documents/final_msc_prh
-**Next Action:** Milestone M001 complete. Review results, run full GPU experiments, prepare for dissertation defense.
+**Next Action:** Plan S01 — Docker GPU pipeline task decomposition
 **Last Updated:** 2026-03-15
 **Requirements Status:** 14 validated (PASS) · 4 validated (PARTIAL) · 2 deferred · 2 out of scope
 
 ## Recent Decisions
 
-- Statistical tests need more folds for significance (CPU baselines limited)
-- LaTeX tables bold best values, COPPE format
-- DVC pipeline covers full preprocess→train→infer→compare flow
+- M002 scope: close 4 PARTIAL reqs + 2 deferred via Docker/GPU/Singularity
+- Docker uses Python 3.11 (TimesFM compatibility)
 
 ## Blockers
 
-- (none — milestone complete)
+- (none)

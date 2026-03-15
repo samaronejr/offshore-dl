@@ -33,3 +33,5 @@
 | 25 | 2026-03-15 | M001/S06 | pattern | HF model wrapper | PatchTSTConfig from our kwargs → HF class → bridge output in forward() | Clean pattern for wrapping any HF time series model | no |
 | 26 | 2026-03-15 | M001/S07 | scope | Zero-shot FM availability | Only Chronos runs locally (Py 3.13 CPU); TimesFM needs Py <3.12, TiRex needs GPU CUDA 8+ | Wrappers complete — run in Docker for full comparison | yes — run all 3 in Docker |
 | 27 | 2026-03-15 | M001/S07 | pattern | Zero-shot wrapper contract | training_step returns 0.0 loss with warning; predict runs FM inference; configure_optimizers returns dummy SGD | Consistent BaseModel interface even though no training happens | no |
+| 28 | 2026-03-15 | M002 | scope | M002 milestone scope | Close 4 PARTIAL reqs + 2 deferred via Docker GPU pipeline, full-scale runs, Singularity, and refreshed publication output | All code exists from M001 — M002 is containerization + execution + output refresh | no |
+| 29 | 2026-03-15 | M002 | arch | Docker Python version | Python 3.11 in Docker (satisfies TimesFM <3.12 requirement) | Project uses 3.13 locally but Docker needs 3.11 for FM compatibility | no |
