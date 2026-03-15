@@ -11,9 +11,13 @@ Key patterns: BaseDataset ABC returning `(Tensor, target, metadata)`, pure state
 
 See `.gsd/milestones/M001/slices/S01/S01-SUMMARY.md` for details.
 
+### S02: Cross-Validation, Metrics & Naive Baselines ✅
+Three CV strategies (StratifiedGroupKFold, ExpandingWindow, TemporalSplit), unified MetricRegistry, LeakageGuard, FoldNormalizer, and naive baselines for all 3 tracks. Baselines: 3W majority F1≈0.10, Ganymede seasonal naive MAE≈43, CDF mean reconstruction error≈41. 50 new tests (115 total).
+
+See `.gsd/milestones/M001/slices/S02/S02-SUMMARY.md` for details.
+
 ## Remaining
 
-- S02: Cross-Validation, Metrics & Naive Baselines
 - S03: Training Engine & Experiment Tracking
 - S04-S07: Model implementations
 - S08: Comparative Analysis & Publication Output

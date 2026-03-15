@@ -18,3 +18,6 @@
 | 10 | 2026-03-15 | M001/S01 | data | 3W label source | Folder class_id (0-9) | Per-timestep class column contains transient states (101+); folder is the ground truth event type | no |
 | 11 | 2026-03-15 | M001/S01 | data | Ganymede multi-well column alignment | Union of all wells' columns, fill missing with 0 | Wells have different sensor availability after preprocessing; alignment needed for DataLoader stacking | no |
 | 12 | 2026-03-15 | M001/S01 | pattern | Normalization timing | Deferred to training time (per-fold) | Preprocessing saves cleaned data; z-score applied per train partition to prevent leakage | no |
+| 13 | 2026-03-15 | M001/S02 | pattern | Metric registry dispatch | MetricRegistry.compute(task, preds, targets) → dict | Single entry point routes to classification/forecasting/anomaly metrics by task string | no |
+| 14 | 2026-03-15 | M001/S02 | data | MASE seasonal period | 7 days for Ganymede | Daily production data has weekly operational cycle | no |
+| 15 | 2026-03-15 | M001/S02 | pattern | Anomaly error metric | L2 reconstruction error (RMSE per sample) | Standard for autoencoder-based anomaly detection; distribution stats (mean, p95, p99) as metrics | no |
