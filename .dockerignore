@@ -1,0 +1,28 @@
+# Git
+.git/
+.gitignore
+
+# GSD artifacts
+.gsd/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.eggs/
+
+# ML artifacts (mounted at runtime, not baked in)
+mlruns/
+results/
+reports/
+data/
+
+# IDE
+.vscode/
+.idea/
+
+# Misc
+*.swp
+*.swo
+.DS_Store

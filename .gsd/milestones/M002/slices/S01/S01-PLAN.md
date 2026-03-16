@@ -38,14 +38,14 @@
 
 ## Tasks
 
-- [ ] **T01: Fix Dockerfile and add docker_run.sh convenience script** `est:45m`
+- [x] **T01: Fix Dockerfile and add docker_run.sh convenience script** `est:45m`
   - Why: The existing Dockerfile has gaps — no `--break-system-packages` for pip on Ubuntu 22.04, `[fm]` extra missing chronos/accelerate, no `.dockerignore`, build context is wrong (Dockerfile in `docker/` but needs project root). Fix these and add a convenience wrapper.
   - Files: `docker/Dockerfile`, `.dockerignore`, `scripts/docker_run.sh`, `pyproject.toml`
   - Do: Fix Dockerfile pip install (add `--break-system-packages` or use venv), update `[fm]` extras to include `chronos-forecasting`, `accelerate`, `einops`. Create `.dockerignore` excluding `.git`, `mlruns/`, `__pycache__`, `.gsd/`. Add `scripts/docker_run.sh` that wraps `docker run --gpus all -v data:/app/data -v results:/app/results`. Ensure build context is project root with `-f docker/Dockerfile .`.
   - Verify: `docker build -t offshore-dl:train -f docker/Dockerfile .` exits 0 (on any machine — CPU build is fine for now)
   - Done when: Image builds successfully; docker_run.sh exists and is executable
 
-- [ ] **T02: Verify GPU training inside container with real metrics** `est:30m`
+- [x] **T02: Verify GPU training inside container with real metrics** `est:30m`
   - Why: Building isn't enough — need to prove GPU passthrough works and training produces real GPU metrics. This is the risk-retiring step.
   - Files: `scripts/docker_run.sh` (used, not modified)
   - Do: Run `scripts/docker_run.sh pytest tests/ --tb=short` to verify all tests pass inside container. Run `scripts/docker_run.sh python -m offshore_dl.run_experiment --model lstm --dataset cdf --device cuda --max-epochs 3` to produce a GPU-trained result. Inspect result JSON for `gpu_memory_peak_mb > 0`. If GPU is not available locally, document the exact commands for the user to run on a GPU machine and verify the Dockerfile is correct by running tests in CPU mode inside the container.

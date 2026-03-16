@@ -57,7 +57,7 @@ This milestone is complete only when all are true:
 
 ## Slices
 
-- [ ] **S01: Docker GPU Pipeline — Build, Run, Verify** `risk:high` `depends:[]`
+- [x] **S01: Docker GPU Pipeline — Build, Run, Verify** `risk:high` `depends:[]`
   > After this: `docker build` succeeds and `docker run` trains LSTM on 3W with real GPU metrics logged; a GPU-trained result JSON exists locally
 
 - [ ] **S02: TimesFM & TiRex — Zero-Shot FMs in Docker** `risk:high` `depends:[S01]`

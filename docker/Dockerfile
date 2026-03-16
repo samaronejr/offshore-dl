@@ -5,13 +5,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 ENV PIP_NO_CACHE_DIR=1
 
-# System deps
+# System deps + Python 3.11
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3.11 python3.11-venv python3-pip git curl && \
-    ln -sf /usr/bin/python3.11 /usr/bin/python && \
+    python3.11 python3.11-venv python3.11-dev python3-pip git curl && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+# Create venv with Python 3.11 (avoids managed-pip issues)
+RUN python3.11 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 # Install core Python deps
 COPY pyproject.toml .
@@ -19,21 +22,20 @@ COPY src/ src/
 RUN pip install --upgrade pip && \
     pip install -e .
 
-# ─── Stage 2: Train (adds FM deps + configs) ───
+# ─── Stage 2: Train (adds FM deps + configs + tests) ───
 FROM base AS train
 
-# Install foundation model dependencies
-RUN pip install -e ".[fm]"
+# Install foundation model + dev dependencies
+RUN pip install -e ".[fm,dev]"
 
-# Copy configs and scripts
+# Copy configs, scripts, tests
 COPY configs/ configs/
 COPY scripts/ scripts/
 COPY tests/ tests/
+COPY dvc.yaml .
 
-# HuggingFace cache directory (mount or pre-populate)
+# HuggingFace cache directory (mount or pre-populate for offline)
 ENV HF_HOME=/app/.cache/huggingface
-ARG HF_TOKEN=""
-ENV HF_TOKEN=${HF_TOKEN}
 
-# Default entrypoint
+# Default: run data availability check
 CMD ["python", "-m", "offshore_dl.data.check"]
