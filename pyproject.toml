@@ -32,6 +32,9 @@ dependencies = [
 fm = [
     "transformers>=4.40",
     "huggingface-hub>=0.23",
+    "chronos-forecasting>=1.4",
+    "accelerate>=0.30",
+    "einops>=0.7",
 ]
 dev = [
     "pytest>=8.0",
