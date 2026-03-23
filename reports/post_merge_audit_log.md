@@ -77,16 +77,25 @@ Needs `sudo rm -rf .gsd/worktrees/M002` to fully clean.
 - 10 skipped: 8 FM dependency tests + 2 Ganymede (need preprocessing run)
 - All code-level tests pass including new audit-related assertions
 
-## 5. Production Re-Runs (in progress)
+## 5. Production Re-Runs
 
-All experiments re-running with corrected code via `scripts/run_all_production.sh`:
+### Local Docker (killed)
+Initial attempt ran locally but killed in favor of HPC parallelism.
 
-| Phase | Dataset | Models | Expected Impact |
-|-------|---------|--------|-----------------|
-| 1 | 3W (features) | LSTM, DeepONet, PatchTST, TiRex | C3: best-model restore may improve accuracy |
-| 2 | CDF (anomaly) | All 6 | C3: best-model restore; M9: real TiRex predictions |
-| 3 | Ganymede (forecast) | All 6 | C2: correct target column; C3: best-model restore |
-| 4 | Statistical tests | — | C1: correct fold data; M4: Holm correction; M6: Kendall's W |
+### LPS HPC Cluster (in progress)
+Deploying to LPS/UFRJ Slurm cluster for parallel execution on 3 separate GPU nodes:
+
+| Job | Script | Node | GPU | Est. Time |
+|-----|--------|------|-----|-----------|
+| 3W classification | `slurm_3w.sh` | any GPU | RTX 2080S/3090 | ~3 hrs |
+| CDF anomaly | `slurm_cdf.sh` | any GPU | RTX 2080S/3090 | ~1 hr |
+| Ganymede forecast | `slurm_ganymede.sh` | any GPU | RTX 2080S/3090 | ~6 hrs |
+
+All 3 run simultaneously on different nodes instead of 8+ hrs sequential on local GPU.
+
+Deploy script: `scripts/deploy_lps.sh`
+Monitor: `ssh LPS_loginServer 'squeue -u $USER'`
+Fetch results: `rsync -avz LPS_loginServer:~/offshore-dl/results/ results/`
 
 ### Why Re-Runs Are Necessary
 - **C2** (Ganymede target column): After `sorted()` alignment, column indices shift.
