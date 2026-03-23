@@ -145,7 +145,7 @@ offshore-dl/
 │   ├── docker-compose.yml     # train (GPU) + mlflow server
 │   └── .env.template
 │
-├── tests/                     # 276 tests (268 pass, 8 skip for FM deps)
+├── tests/                     # ~245 tests (8 skip for FM deps)
 │   ├── test_analysis.py       #   LaTeX generation, statistical tests, multi-horizon
 │   ├── test_cv.py             #   CV causality, leakage guard, fold integrity
 │   ├── test_metrics.py        #   Metric correctness on degenerate/edge cases
@@ -188,7 +188,7 @@ offshore-dl/
 │   ├── statistical_tests.json               # Friedman + Wilcoxon p-values
 │   └── comparison_summary.md                # Human-readable overview
 │
-├── dvc.yaml               # DVC pipeline (11 stages: preprocess → train → compare)
+├── dvc.yaml               # DVC pipeline (9 stages: preprocess → train → compare)
 ├── pyproject.toml          # Package metadata and dependencies
 └── mlruns/                 # MLflow tracking (local filesystem)
 ```

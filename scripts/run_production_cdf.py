@@ -82,7 +82,7 @@ TRAINED_MODELS: dict[str, dict] = {
             "d_model": 64,
             "d_ff": 128,
             "n_heads": 4,
-            "e_layers": 2,
+            "n_layers": 2,
             "lr": 5e-4,
         },
     },
@@ -170,6 +170,9 @@ def run_fm_cdf(model_name: str, dataset: CDFDataset, device: str) -> dict:
         elif model_name == "timesfm":
             from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
             model = TimesFMWrapper(task="anomaly", n_vars=11, window_size=48)
+        elif model_name == "tirex":
+            from offshore_dl.models.tirex_wrapper import TiRexWrapper
+            model = TiRexWrapper(task="anomaly", n_vars=11, window_size=48)
         else:
             raise ValueError(f"Unknown FM: {model_name}")
 
@@ -196,12 +199,7 @@ def run_fm_cdf(model_name: str, dataset: CDFDataset, device: str) -> dict:
         val_inputs = np.stack([dataset[i][0].numpy() for i in val_idx])
         val_targets = np.stack([dataset[i][1].numpy() for i in val_idx])
 
-        if model_name == "tirex":
-            train_targets = np.stack([dataset[i][1].numpy() for i in tr_idx])
-            train_mean = np.mean(train_targets, axis=0)
-            predictions = np.tile(train_mean, (len(val_targets), 1, 1))
-        else:
-            predictions = _predict_fm(model_name, val_inputs)
+        predictions = _predict_fm(model_name, val_inputs)
 
         metrics = MetricRegistry.compute("anomaly", predictions, val_targets)
         fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
@@ -224,12 +222,7 @@ def run_fm_cdf(model_name: str, dataset: CDFDataset, device: str) -> dict:
     test_inputs = np.stack([dataset[i][0].numpy() for i in test_indices])
     test_targets = np.stack([dataset[i][1].numpy() for i in test_indices])
 
-    if model_name == "tirex":
-        all_train_targets = np.stack([dataset[i][1].numpy() for i in train_pool])
-        train_mean = np.mean(all_train_targets, axis=0)
-        test_preds = np.tile(train_mean, (len(test_targets), 1, 1))
-    else:
-        test_preds = _predict_fm(model_name, test_inputs)
+    test_preds = _predict_fm(model_name, test_inputs)
 
     test_metrics = MetricRegistry.compute("anomaly", test_preds, test_targets)
 

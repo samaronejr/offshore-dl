@@ -39,7 +39,7 @@ Reproducible, statistically rigorous benchmark results comparing four DL paradig
 
 ## Architecture / Key Patterns
 
-- **Language:** Python 3.13, PyTorch
+- **Language:** Python >=3.11 (Docker uses 3.11), PyTorch
 - **Config:** OmegaConf/Hydra-style hierarchical YAML (`configs/`)
 - **Tracking:** MLflow (nested runs) + Optuna HPO
 - **Reproducibility:** DVC pipelines, deterministic seeds, config-driven everything

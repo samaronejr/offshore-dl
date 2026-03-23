@@ -104,6 +104,11 @@ class ChronosWrapper(BaseModel):
             return median
 
         elif self.task == "anomaly":
+            # NOTE: FMs forecast the NEXT window of values, not reconstruct the
+            # current window.  This means the "reconstruction error" is actually
+            # a one-step-ahead forecasting error per channel.  Cross-sensor
+            # correlations are not captured (channels processed independently).
+            # See audit finding H9/H11.
             # Per-channel prediction for reconstruction
             all_preds = []
             for ch in range(self.n_vars):

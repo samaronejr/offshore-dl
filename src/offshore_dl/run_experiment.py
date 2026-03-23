@@ -15,13 +15,14 @@ import logging
 import sys
 from pathlib import Path
 
+import numpy as np
 import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.data.datasets import CDFDataset, GanymedeDataset, ThreeWDataset
 from offshore_dl.evaluation.cv import (
     ExpandingWindowCV,
-    StratifiedGroupKFoldCV,
+    StratifiedGroupKFoldSKLearn,
     TemporalSplitCV,
 )
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
@@ -65,9 +66,11 @@ DATASET_REGISTRY: dict[str, dict] = {
         "class": ThreeWDataset,
         "config": "configs/data/3w.yaml",
         "task": "classification",
-        "cv_factory": lambda cfg, ds: StratifiedGroupKFoldCV(
-            folds_path=cfg.data.paths.folds,
-            dataset=ds,
+        "cv_factory": lambda cfg, ds: StratifiedGroupKFoldSKLearn(
+            n_folds=5,
+            labels=np.array([w["class_id"] for w in ds._windows]),
+            groups=np.array([w["instance_id"] for w in ds._windows]),
+            seed=42,
         ),
         "model_kwargs": lambda ds, cfg: {
             "task": "classification",
@@ -156,7 +159,7 @@ def build_experiment(
     extra_ds_kwargs = dataset_kwargs or {}
     dataset = ds_class(ds_entry["config"], **extra_ds_kwargs)
 
-    # Create CV strategy (some strategies need the dataset, e.g. StratifiedGroupKFoldCV)
+    # Create CV strategy (some strategies need the dataset, e.g. StratifiedGroupKFoldSKLearn)
     cv_strategy = ds_entry["cv_factory"](cfg, dataset)
 
     # Get model kwargs

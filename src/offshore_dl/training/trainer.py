@@ -6,6 +6,7 @@ training loop directly.
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 from pathlib import Path
@@ -163,6 +164,7 @@ class Trainer:
         model = model.to(self.device)
         optimizer = model.configure_optimizers(self.cfg)
         early_stopping = EarlyStopping(patience=patience)
+        best_state = None
 
         # ── LR scheduler ──
         scheduler_name = None
@@ -234,6 +236,7 @@ class Trainer:
 
                 # ── Checkpoint best ──
                 if avg_val_loss <= early_stopping.best_loss:
+                    best_state = copy.deepcopy(model.state_dict())
                     if checkpoint_dir:
                         self.save_checkpoint(model, optimizer, epoch, checkpoint_dir)
 
@@ -242,6 +245,11 @@ class Trainer:
                     logger.info("Early stopping at epoch %d (best: %d)", epoch + 1, early_stopping.best_epoch + 1)
                     history["stopped_early"] = True
                     break
+
+            # Restore best model weights
+            if best_state is not None:
+                model.load_state_dict(best_state)
+                logger.info("Restored best model from epoch %d", early_stopping.best_epoch + 1)
 
             history["epochs_run"] = epoch + 1
             history["best_epoch"] = early_stopping.best_epoch

@@ -491,24 +491,10 @@ class GanymedeDataset(BaseDataset):
 
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
-        self._target_col_indices: list[int] = []
 
         for well_idx, (name, df) in enumerate(self._well_data):
             n = len(df)
             total_needed = self.input_window + self.horizon
-
-            # Find target column index
-            if self.target_col in df.columns:
-                target_idx = list(df.columns).index(self.target_col)
-            else:
-                # Target might have been log-transformed or renamed
-                target_idx = 0  # fallback to first column
-                logger.warning(
-                    "Target column '%s' not found in well %s, using col 0",
-                    self.target_col, name,
-                )
-
-            self._target_col_indices.append(target_idx)
 
             for start in range(0, max(0, n - total_needed + 1)):
                 self._samples.append((well_idx, start))
@@ -519,6 +505,16 @@ class GanymedeDataset(BaseDataset):
             self._common_columns = sorted(set.union(*all_cols))
         else:
             self._common_columns = []
+
+        # Compute target column index in the ALIGNED column order
+        if self.target_col in self._common_columns:
+            self._target_col_idx = self._common_columns.index(self.target_col)
+        else:
+            self._target_col_idx = 0
+            logger.warning(
+                "Target column '%s' not found in aligned columns, using col 0",
+                self.target_col,
+            )
 
         # Precompute numpy arrays with aligned columns
         self._arrays: list[np.ndarray] = []
@@ -538,10 +534,9 @@ class GanymedeDataset(BaseDataset):
             filtered = []
             for well_idx, start in self._samples:
                 arr = self._arrays[well_idx]
-                target_col_idx = self._target_col_indices[well_idx]
                 input_end = start + self.input_window
                 target_end = input_end + self.horizon
-                target_vals = arr[input_end:target_end, target_col_idx]
+                target_vals = arr[input_end:target_end, self._target_col_idx]
                 if np.any(target_vals > 0.01):
                     filtered.append((well_idx, start))
             self._samples = filtered
@@ -562,8 +557,6 @@ class GanymedeDataset(BaseDataset):
         well_idx, start = self._samples[index]
         well_name, _ = self._well_data[well_idx]
         arr = self._arrays[well_idx]
-        target_col_idx = self._target_col_indices[well_idx]
-
         input_end = start + self.input_window
         target_end = input_end + self.horizon
 
@@ -572,7 +565,7 @@ class GanymedeDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only the gas production column over the horizon
-        target_data = arr[input_end:target_end, target_col_idx]
+        target_data = arr[input_end:target_end, self._target_col_idx]
         target_tensor = torch.from_numpy(target_data.copy())
 
         metadata = {

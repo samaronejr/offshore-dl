@@ -87,8 +87,13 @@ def get_metric_value(result: dict, metric: str) -> float | None:
     if metric in agg:
         return agg[metric]
 
-    # Try fold_results
-    fold_results = result.get("fold_results", [])
+    # Try test_metrics (holdout test results — preferred over CV aggregate)
+    test_metrics = result.get("test_metrics", {})
+    if metric in test_metrics:
+        return test_metrics[metric]
+
+    # Try fold_results (cv_fold_results is the canonical key)
+    fold_results = result.get("cv_fold_results", result.get("fold_results", []))
     if fold_results:
         values = []
         for fr in fold_results:
@@ -103,7 +108,7 @@ def get_metric_value(result: dict, metric: str) -> float | None:
 
 def get_fold_values(result: dict, metric: str) -> list[float]:
     """Extract per-fold metric values for statistical testing."""
-    fold_results = result.get("fold_results", [])
+    fold_results = result.get("cv_fold_results", result.get("fold_results", []))
     values = []
     for fr in fold_results:
         v = fr.get("metrics", {}).get(metric)
@@ -216,7 +221,41 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                         "significant": False, "note": "identical values",
                     })
 
+        # Apply Holm correction for multiple comparisons
+        if pairwise:
+            raw_pvals = [r["p_value"] for r in pairwise]
+            try:
+                from statsmodels.stats.multitest import multipletests
+                _, corrected_pvals, _, _ = multipletests(raw_pvals, method="holm")
+                for r, cp in zip(pairwise, corrected_pvals):
+                    r["p_value_uncorrected"] = r["p_value"]
+                    r["p_value"] = float(cp)
+                    r["significant"] = bool(cp < 0.05)
+                    r["correction"] = "holm"
+            except ImportError:
+                for r in pairwise:
+                    r["correction"] = "none"
+
         track_tests["wilcoxon_pairwise"] = pairwise
+
+        # ── Sample-size warnings ──
+        n_folds = min(len(v) for v in model_folds.values())
+        n_models = len(model_folds)
+
+        # Warn if n_folds < n_models (Friedman chi-sq approximation unreliable)
+        if n_folds < n_models:
+            track_tests["friedman_warning"] = (
+                f"n_folds={n_folds} < n_models={n_models}: "
+                "chi-squared approximation may be unreliable (Iman & Davenport 1980)"
+            )
+
+        # Warn if Wilcoxon cannot reach significance
+        min_wilcoxon_p = 2.0 / (2 ** n_folds) if n_folds > 0 else 1.0
+        if min_wilcoxon_p > 0.05:
+            track_tests["wilcoxon_warning"] = (
+                f"With n={n_folds} paired observations, minimum achievable "
+                f"Wilcoxon p-value is {min_wilcoxon_p:.4f} > 0.05"
+            )
 
         # ── Friedman test (multi-model) ──
         if len(model_folds) >= 3:
@@ -226,10 +265,13 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                 aligned = [v[:min_folds] for v in model_folds.values()]
                 try:
                     stat, p_value = stats.friedmanchisquare(*aligned)
+                    # Kendall's W (coefficient of concordance) = chi2 / (n * (k - 1))
+                    kendalls_w = stat / (min_folds * (n_models - 1)) if min_folds > 0 and n_models > 1 else 0.0
                     track_tests["friedman"] = {
                         "statistic": float(stat), "p_value": float(p_value),
                         "significant": bool(p_value < 0.05),
                         "models": model_names,
+                        "kendalls_w": float(kendalls_w),
                     }
                 except ValueError:
                     track_tests["friedman"] = {"status": "insufficient_data"}

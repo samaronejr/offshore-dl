@@ -66,6 +66,7 @@ class PatchTSTModel(BaseModel):
         self.window_size = window_size
         self.lr = lr
         self.weight_decay = weight_decay
+        self.target_channel = kwargs.get("target_channel", 0)
 
         # Build HF PatchTST config
         hf_config = PatchTSTConfig(
@@ -117,7 +118,7 @@ class PatchTSTModel(BaseModel):
             out = self.backbone(past_values=x)
             # prediction_outputs: (batch, horizon, n_vars)
             # Return first channel (target) as (batch, horizon)
-            return out.prediction_outputs[:, :, 0]
+            return out.prediction_outputs[:, :, self.target_channel]
 
         elif self.task == "anomaly":
             out = self.backbone(past_values=x)

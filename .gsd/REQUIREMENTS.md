@@ -12,8 +12,8 @@ This file is the explicit capability and coverage contract for the project.
 - Source: user
 - Primary owning slice: M001/S04
 - Supporting slices: M001/S05, M001/S06
-- Validation: PASS — LSTM F1=0.18, DeepONet F1=0.23, PatchTST F1=0.12; all beat naive majority (0.10); results in `results/{lstm,deeponet,patchtst}/3w.json`
-- Notes: CPU baselines use TemporalSplitCV with max_instances=3; full StratifiedGroupKFoldCV for GPU runs (D#21)
+- Validation: PASS — LSTM accuracy=96.70% F1=0.963, DeepONet accuracy=96.81% F1=0.963, PatchTST accuracy=96.70% F1=0.964, TiRex accuracy=91.09% F1=0.894; all beat naive majority (accuracy=42.5%, F1=0.10); results in `results/{lstm,deeponet,patchtst}/3w.json`, `results/tirex/3w.json`
+- Notes: Production uses StratifiedGroupKFoldSKLearn (5-fold, sklearn-based); CSV-based StratifiedGroupKFoldCV retired — folds_clf_02.csv is v1.x format incompatible with v2.0.0 parquets (D#41). DATASET_REGISTRY updated to match (D#51).
 
 ### R002 — CDF Unsupervised Anomaly Discovery
 - Class: core-capability
@@ -23,8 +23,8 @@ This file is the explicit capability and coverage contract for the project.
 - Source: user
 - Primary owning slice: M001/S04
 - Supporting slices: M001/S05, M001/S06, M001/S07
-- Validation: PASS — PatchTST error=14.0, Chronos error=29.7, DeepONet error=3328, LSTM error=3699, TimesFM error=27.7, TiRex error=32.1; all 6 architectures produce CDF anomaly results; results in `results/{lstm,deeponet,patchtst,chronos,timesfm,tirex}/cdf.json`
-- Notes: All 6 architectures now run in Docker (M002/S02); CDF std=0.0 due to single-fold TemporalSplitCV — improves with S03 multi-fold runs
+- Validation: PASS — LSTM error=0.004, PatchTST error=0.069, DeepONet error=0.217, Chronos error=24.8, TimesFM error=24.9, TiRex error=41.5; all 6 architectures produce CDF anomaly results; results in `results/{lstm,deeponet,patchtst,chronos,timesfm,tirex}/cdf.json`
+- Notes: All 6 architectures run in Docker (M002/S02). FM anomaly metrics are one-step-ahead forecasting error per channel (not true reconstruction — see audit H9/H11). TiRex CDF now uses actual TiRex model, not constant-mean baseline (audit fix M9). Trained vs FM error scales differ due to normalization pipeline (audit M2).
 
 ### R003 — Ganymede Gas Production Forecasting
 - Class: core-capability
@@ -166,7 +166,7 @@ This file is the explicit capability and coverage contract for the project.
 - Source: user
 - Primary owning slice: M001/S08
 - Supporting slices: M001/S01
-- Validation: PASS — `dvc.yaml` defines 7 stages: preprocess_3w, preprocess_cdf, train_lstm, train_deeponet, train_patchtst, infer_chronos, compare; deps/outs correctly wired; `persist: true` on outputs
+- Validation: PASS — `dvc.yaml` defines 9 stages: preprocess_cdf, train_lstm, train_deeponet, train_patchtst, infer_chronos, infer_timesfm, infer_tirex, train_ganymede_multihorizon, compare; deps/outs correctly wired; `persist: true` on outputs
 - Notes: `dvc repro` not yet exercised end-to-end from clean clone (needs GPU for training stages)
 
 ### R016 — Naive Baseline Comparison

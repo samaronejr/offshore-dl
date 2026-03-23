@@ -79,7 +79,7 @@ MODELS: dict[str, dict] = {
             "d_model": 128,
             "d_ff": 256,
             "n_heads": 4,
-            "e_layers": 2,
+            "n_layers": 2,
             "lr": 5e-4,
         },
     },
@@ -433,7 +433,11 @@ def main() -> None:
             test_auc_pr = float(np.mean(test_auc_pr_scores)) if test_auc_pr_scores else 0.0
 
             per_class_f1 = f1_score(y_test, y_pred_test, average=None, zero_division=0)
-            test_edr = float(np.mean(per_class_f1 > 0))
+            # NOTE: This EDR approximation (fraction of classes with F1>0) differs from
+            # MetricRegistry.compute_edr (fraction of event instances with ≥1 correct prediction).
+            # Both are reported for completeness.
+            edr_class_fraction = float(np.mean(per_class_f1 > 0))
+            test_edr = edr_class_fraction
 
             cm = sk_confusion_matrix(y_test, y_pred_test, labels=classes)
 

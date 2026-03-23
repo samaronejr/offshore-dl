@@ -556,6 +556,11 @@ class ExperimentRunner:
         train_indices = train_idx.tolist()
         val_indices = val_idx.tolist()
 
+        # Validate fold: no index overlap between train and val
+        overlap = set(train_indices) & set(val_indices)
+        if overlap:
+            raise ValueError(f"LeakageGuard: {len(overlap)} indices overlap between train and val")
+
         mean, std = NormalizedSubset.compute_stats(self.dataset, train_indices)
         # Disable augmentation for feature-based datasets (short sequences)
         # — jitter on statistical features would corrupt the signal

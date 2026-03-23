@@ -48,6 +48,8 @@ class MetricRegistry:
         class_labels: list[int] | None = None,
         seasonal_period: int = 7,
         instance_ids: np.ndarray | None = None,
+        y_train: np.ndarray | None = None,
+        prediction_scores: np.ndarray | None = None,
     ) -> dict[str, float]:
         """Compute all metrics for the given task.
 
@@ -58,6 +60,8 @@ class MetricRegistry:
             class_labels: Unique class labels (for classification AUC-PR).
             seasonal_period: Period for MASE naive denominator (forecasting).
             instance_ids: Per-sample instance IDs for EDR computation (classification).
+            y_train: Training targets for MASE denominator (forecasting).
+            prediction_scores: Probability scores for AUC-PR (classification).
 
         Returns:
             Dict mapping metric names to float values.
@@ -67,11 +71,13 @@ class MetricRegistry:
                 predictions, targets,
                 class_labels=class_labels,
                 instance_ids=instance_ids,
+                prediction_scores=prediction_scores,
             )
         elif task == "forecasting":
             return MetricRegistry._forecasting_metrics(
                 predictions, targets,
                 seasonal_period=seasonal_period,
+                y_train=y_train,
             )
         elif task == "anomaly":
             return MetricRegistry._anomaly_metrics(predictions, targets)
@@ -85,6 +91,7 @@ class MetricRegistry:
         targets: np.ndarray,
         class_labels: list[int] | None = None,
         instance_ids: np.ndarray | None = None,
+        prediction_scores: np.ndarray | None = None,
     ) -> dict[str, float]:
         """Compute classification metrics.
 
@@ -107,15 +114,29 @@ class MetricRegistry:
         if len(class_labels) > 2:
             try:
                 targets_bin = label_binarize(targets, classes=class_labels)
-                preds_bin = label_binarize(predictions, classes=class_labels)
+                if prediction_scores is not None:
+                    # Use probability scores (preferred — gives true AUC-PR curve)
+                    scores = np.asarray(prediction_scores)
+                    if scores.ndim == 1 or scores.shape[-1] != len(class_labels):
+                        # Fallback to binarized hard labels if scores shape doesn't match
+                        scores = label_binarize(predictions, classes=class_labels)
+                else:
+                    # Fallback: binarized hard predictions (degenerate single-point PR)
+                    scores = label_binarize(predictions, classes=class_labels)
                 auc_pr = float(average_precision_score(
-                    targets_bin, preds_bin, average="macro",
+                    targets_bin, scores, average="macro",
                 ))
             except (ValueError, IndexError):
                 auc_pr = 0.0
         else:
             try:
-                auc_pr = float(average_precision_score(targets, predictions))
+                if prediction_scores is not None:
+                    scores = np.asarray(prediction_scores)
+                    if scores.ndim > 1:
+                        scores = scores[:, 1]  # binary: use positive class score
+                else:
+                    scores = predictions
+                auc_pr = float(average_precision_score(targets, scores))
             except ValueError:
                 auc_pr = 0.0
         results["auc_pr"] = auc_pr
@@ -165,6 +186,7 @@ class MetricRegistry:
         predictions: np.ndarray,
         targets: np.ndarray,
         seasonal_period: int = 7,
+        y_train: np.ndarray | None = None,
     ) -> dict[str, float]:
         """Compute forecasting metrics.
 
@@ -194,10 +216,13 @@ class MetricRegistry:
             results["r2_prod"] = results["r2"]
 
         # MASE: Mean Absolute Scaled Error
-        # Denominator: MAE of the naive seasonal forecast on the target series
-        n = len(targets)
-        if n > seasonal_period:
-            naive_errors = np.abs(targets[seasonal_period:] - targets[:-seasonal_period])
+        # Denominator: MAE of naive seasonal forecast on TRAINING data
+        # (Hyndman & Koehler, 2006)
+        scale_data = y_train if y_train is not None else targets
+        scale_data = np.asarray(scale_data, dtype=np.float64).ravel()
+        n_scale = len(scale_data)
+        if n_scale > seasonal_period:
+            naive_errors = np.abs(scale_data[seasonal_period:] - scale_data[:-seasonal_period])
             naive_mae = np.mean(naive_errors)
             if naive_mae > 1e-12:
                 results["mase"] = results["mae"] / naive_mae
