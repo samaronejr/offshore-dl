@@ -1,0 +1,165 @@
+# Post-Merge Audit & Re-Run Log
+
+**Date:** 2026-03-22/23  
+**Branch:** `main`  
+**Previous HEAD:** `28aaab4` (M002 squash merge)  
+**Current HEAD:** `d0195f6` (audit fixes)
+
+---
+
+## 1. Context
+
+After completing the M002 milestone (6 models × 3 datasets benchmark), a comprehensive
+audit was performed identifying 30 issues: 4 critical, 14 high, 12 medium. All fixes
+were applied and verified. This document tracks the full post-merge workflow: audit
+integration, re-runs with corrected code, and final paper update.
+
+## 2. Audit Fixes Applied (commit `d0195f6`)
+
+### Critical Bugs Fixed
+| ID | Issue | Impact |
+|----|-------|--------|
+| C1 | `compare.py` read `fold_results` but JSON uses `cv_fold_results` | All auto-generated LaTeX tables and statistical test JSONs were stale/wrong |
+| C2 | `GanymedeDataset` computed target column index before `sorted()` alignment | Could forecast wrong sensor column after multi-well alignment |
+| C3 | No best-model restoration after early stopping in `Trainer.fit()` | Models evaluated with overfit last-epoch weights instead of best-epoch |
+| C4 | `statistical_tests.json` unreproducible | Consequence of C1 |
+
+### High-Priority Fixes
+| ID | Issue | Fix |
+|----|-------|-----|
+| H1 | LeakageGuard never called | Added set-intersection check in `_run_fold()` |
+| H2 | 3W used CSV-based CV (v1.x incompatible) | Replaced with `StratifiedGroupKFoldSKLearn` |
+| H3 | Friedman test with n=3 < k=6 | Added sample-size warning |
+| H4 | Wilcoxon min p > 0.05 with n=3 | Added structural warning |
+| H6 | MASE denominator from test, not train | Added `y_train` param (Hyndman & Koehler) |
+| H7 | AUC-PR from hard labels, not probabilities | Added `prediction_scores` param |
+| H12 | PatchTST `e_layers` silently ignored | Changed to `n_layers` |
+| H13 | PatchTST hardcoded channel 0 | Added `target_channel` kwarg |
+
+### Medium Fixes
+| ID | Issue | Fix |
+|----|-------|-----|
+| M4 | No multiple comparisons correction | Holm correction on pairwise Wilcoxon |
+| M6 | No effect sizes | Kendall's W for Friedman |
+| M9 | TiRex CDF was constant-mean baseline | Uses actual TiRex model now |
+
+### Code Quality
+- All new parameters default to `None` — backward compatible
+- 19 files changed, 608 insertions, 59 deletions
+- Full audit report: `reports/audit_fix_report.md`
+- Decisions D48–D61 recorded in `.gsd/DECISIONS.md`
+
+## 3. Infrastructure Fixes
+
+### Data Symlink
+The M002 squash merge created a circular symlink (`data → data`). Fixed by:
+1. Removing the circular symlink
+2. Creating `data/` directory with symlinks to actual data locations:
+   - `data/raw/3w/` → `/home/samarone/Documents/msc_dissertacao/data/raw/3w/`
+   - `data/raw/CogniteDataFusion/` → CDF sensor CSV
+   - `data/raw/NSTA_datasets/cleaned/` → Ganymede CSV
+3. Removed `data` from git tracking (was committed as symlink)
+4. Added `data/` to `.gitignore`
+
+### Docker Rebuild
+Full `--no-cache` rebuild of `offshore-dl:train` with all audit fixes.
+
+### Worktree Cleanup
+Worktree at `.gsd/worktrees/M002/` has root-owned files from Docker.
+Needs `sudo rm -rf .gsd/worktrees/M002` to fully clean.
+
+## 4. Test Results After Fixes
+
+```
+266 passed, 10 skipped, 1218 warnings in 26.14s
+```
+
+- 10 skipped: 8 FM dependency tests + 2 Ganymede (need preprocessing run)
+- All code-level tests pass including new audit-related assertions
+
+## 5. Production Re-Runs (in progress)
+
+All experiments re-running with corrected code via `scripts/run_all_production.sh`:
+
+| Phase | Dataset | Models | Expected Impact |
+|-------|---------|--------|-----------------|
+| 1 | 3W (features) | LSTM, DeepONet, PatchTST, TiRex | C3: best-model restore may improve accuracy |
+| 2 | CDF (anomaly) | All 6 | C3: best-model restore; M9: real TiRex predictions |
+| 3 | Ganymede (forecast) | All 6 | C2: correct target column; C3: best-model restore |
+| 4 | Statistical tests | — | C1: correct fold data; M4: Holm correction; M6: Kendall's W |
+
+### Why Re-Runs Are Necessary
+- **C2** (Ganymede target column): After `sorted()` alignment, column indices shift.
+  The old code might have forecasted a different sensor. All Ganymede results potentially affected.
+- **C3** (best-model restore): Without this, models were evaluated with weights from
+  `best_epoch + patience` epochs, not `best_epoch`. Affects all trained model results.
+- **H12** (PatchTST layers): Was always using 3 layers despite config saying 2.
+  PatchTST results may change.
+- **M9** (TiRex CDF): Was reporting train-mean baseline as "TiRex". Real TiRex
+  predictions will likely differ significantly.
+
+## 6. Optuna HPO Status
+
+### Completed
+- **LSTM 3W**: 15 trials, best hidden=128/layers=1/dropout=0.31/lr=7.9e-5
+  - Test: acc=96.62%, F1m=0.960 (baseline: 96.70%, 0.963)
+  - Finding: smaller model (4× fewer params) matches baseline
+
+### DeepONet 3W
+- 15 trials completed, best F1=0.954 in CV
+- Final eval collapsed (acc=15.8%) due to epoch mismatch (100 vs 50)
+- **Fixed**: `max_epochs` now 50 in final eval (matches trials)
+- Needs re-run after production baselines complete
+
+### PatchTST 3W
+- Killed mid-run for merge. Needs restart after baselines.
+
+### Ganymede HPO
+- Script ready but trained models far behind FMs — low priority.
+
+## 7. Paper Status
+
+### Current State (commit `2e641df`)
+- 6 pages IEEE format
+- All 3 datasets covered: 3W, Ganymede, CDF
+- CDF section added with table, discussion, significance
+- Abstract and contributions updated for 3-dataset scope
+- All table numbers verified against JSON results
+
+### Post-Re-Run Updates Needed
+- Update any tables where numbers change from audit fixes
+- Verify significance test results after re-generation
+- Add HPO results if materially different from baselines
+
+## 8. Remaining Work
+
+### Immediate (after re-runs complete)
+- [ ] Compare new vs old results, document changes
+- [ ] Update paper tables if numbers changed
+- [ ] Regenerate statistical tests report
+- [ ] Commit new results
+
+### Short-term
+- [ ] Re-run DeepONet HPO final eval (epoch fix)
+- [ ] Run PatchTST HPO (15 trials)
+- [ ] `sudo rm -rf .gsd/worktrees/M002` (cleanup)
+
+### Dissertation
+- [ ] Discuss Friedman power limitations (H3/H4)
+- [ ] Discuss FM anomaly semantics (H9/H11)
+- [ ] Discuss zero-shot vs trained fairness (H10)
+- [ ] Discuss gap=0 adjacent-sample overlap (M1)
+- [ ] Discuss normalization scale differences (M2/M3)
+
+---
+
+## Appendix: Key Commits
+
+| Hash | Description |
+|------|-------------|
+| `28aaab4` | Squash merge M002 → main (70 commits, 341 files) |
+| `d0195f6` | Audit fixes: 30 findings, 19 files, 608 insertions |
+| `2e641df` | Paper update: 3-dataset scope, CDF throughout |
+| `9fb64e9` | Project review: README, stale files, baseline archive |
+| `f9b0f6f` | CDF section + updated stats |
+| `157595f` | LSTM HPO complete |
