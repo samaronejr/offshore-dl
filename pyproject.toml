@@ -32,9 +32,11 @@ dependencies = [
 fm = [
     "transformers>=4.40",
     "huggingface-hub>=0.23",
-    "chronos-forecasting>=1.4",
+    "chronos-forecasting>=1.3",
     "accelerate>=0.30",
-    "einops>=0.7",
+    "einops>=0.8",
+    "timesfm>=1.3.0",
+    "tirex-ts @ git+https://github.com/NX-AI/tirex",
 ]
 dev = [
     "pytest>=8.0",

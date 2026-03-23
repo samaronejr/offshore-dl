@@ -1,6 +1,7 @@
 """PyTorch Dataset implementations for all three experimental tracks.
 
 - ``ThreeWDataset`` — 3W v2.0.0 anomaly classification (T02)
+- ``ThreeWFeatureDataset`` — 3W with statistical feature extraction (T02-v2)
 - ``CDFDataset`` — CDF unsupervised anomaly discovery (T03)
 - ``GanymedeDataset`` — NSTA Ganymede gas production forecasting (T04)
 """
@@ -76,6 +77,7 @@ class ThreeWDataset(BaseDataset):
         self._instances: list[dict] = []
         self._windows: list[dict] = []
         self._data_cache: dict[str, pd.DataFrame] = {}
+        self._feature_cache: dict[str, np.ndarray] = {}
 
         self._build_index()
 
@@ -155,15 +157,22 @@ class ThreeWDataset(BaseDataset):
     def _extract_features(self, df: pd.DataFrame) -> np.ndarray:
         """Extract sensor columns into a numpy array.
 
-        Missing columns are filled with zeros. Remaining NaNs filled with 0.
+        Missing columns are filled with zeros. Remaining NaNs/Infs filled with 0.
+        Nullable integer columns (e.g. pd.Int16) are handled via pd.to_numeric.
         """
         features = np.zeros((len(df), self.n_vars), dtype=np.float32)
         for i, col in enumerate(self.sensor_columns):
             if col in df.columns:
-                features[:, i] = df[col].values.astype(np.float32)
+                vals = df[col]
+                # Handle nullable integer types (Int8/16/32/64) which have pd.NA
+                if hasattr(vals.dtype, "numpy_dtype"):
+                    vals = vals.to_numpy(dtype="float64", na_value=np.nan)
+                else:
+                    vals = vals.values
+                features[:, i] = vals.astype(np.float32)
 
-        # Replace NaN with 0 (after frozen detection + ffill, remaining NaN = truly missing)
-        np.nan_to_num(features, copy=False, nan=0.0)
+        # Replace NaN/Inf with 0
+        np.nan_to_num(features, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         return features
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict]:
@@ -174,16 +183,20 @@ class ThreeWDataset(BaseDataset):
         """
         w = self._windows[index]
 
-        # Load data
+        # Load data — use feature cache to avoid re-extracting every call
         file_path = w["file"]
-        if file_path in self._data_cache:
-            df = self._data_cache[file_path]
+        if file_path in self._feature_cache:
+            features = self._feature_cache[file_path]
         else:
-            df = self._load_instance(Path(file_path))
+            if file_path in self._data_cache:
+                df = self._data_cache[file_path]
+            else:
+                df = self._load_instance(Path(file_path))
+                if self._cache_in_memory:
+                    self._data_cache[file_path] = df
+            features = self._extract_features(df)
             if self._cache_in_memory:
-                self._data_cache[file_path] = df
-
-        features = self._extract_features(df)
+                self._feature_cache[file_path] = features
         window_data = features[w["start"]:w["end"]]
 
         tensor = torch.from_numpy(window_data)  # [w, n_vars]
@@ -219,6 +232,83 @@ class ThreeWDataset(BaseDataset):
             "class_counts": class_counts,
             "sensor_columns": self.sensor_columns,
         }
+
+
+class ThreeWFeatureDataset(BaseDataset):
+    """3W dataset with statistical feature extraction.
+
+    Wraps ``ThreeWDataset`` and replaces each ``(720, 27)`` raw window
+    with a ``(14, 27)`` statistical feature matrix.  Each of the 14 rows
+    is a statistical descriptor (mean, std, slope, …) computed per-sensor,
+    compressing 720 timesteps into 14 features while keeping the
+    ``(seq, n_vars)`` layout that LSTM / DeepONet / PatchTST expect.
+
+    The feature extraction follows published 3W literature (Fernandes
+    Junior et al., 2024) which achieved F1 ≈ 0.95 with statistical
+    features + classical ML.
+
+    Args:
+        config: Forwarded to ``ThreeWDataset``.
+        base_config: Forwarded to ``ThreeWDataset``.
+        **kwargs: Extra keyword arguments forwarded to ``ThreeWDataset``.
+    """
+
+    def __init__(
+        self,
+        config: str | Path | DictConfig,
+        base_config: str | Path = "configs/base.yaml",
+        **kwargs,
+    ) -> None:
+        from offshore_dl.data.feature_extractor import N_FEATURES, extract_window_features
+
+        self._inner = ThreeWDataset(config, base_config=base_config, **kwargs)
+        self.n_features = N_FEATURES  # 14
+        self.n_vars = self._inner.n_vars
+        self.sensor_columns = self._inner.sensor_columns
+        self.cfg = self._inner.cfg
+
+        # Override window_size so models use n_features as sequence length
+        self.window_size = N_FEATURES
+
+        # Pre-compute ALL features at init — avoids per-getitem scipy calls
+        n = len(self._inner)
+        logger.info(
+            "ThreeWFeatureDataset: pre-computing features for %d windows "
+            "(720, %d) → (%d, %d) …",
+            n, self.n_vars, self.n_features, self.n_vars,
+        )
+        self._feature_cache: list[np.ndarray] = [None] * n
+        self._labels: list[int] = [0] * n
+        self._metadata: list[dict] = [{}] * n
+
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for i in range(n):
+                raw_tensor, label, meta = self._inner[i]
+                self._feature_cache[i] = extract_window_features(raw_tensor.numpy())
+                self._labels[i] = label
+                self._metadata[i] = meta
+                if (i + 1) % 50000 == 0:
+                    logger.info("  … extracted %d / %d (%.0f%%)", i + 1, n, 100 * (i + 1) / n)
+
+        logger.info(
+            "ThreeWFeatureDataset: %d windows pre-computed", n,
+        )
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict]:
+        features = self._feature_cache[index]  # (14, n_vars) pre-computed
+        return torch.from_numpy(features), self._labels[index], self._metadata[index]
+
+    def __len__(self) -> int:
+        return len(self._inner)
+
+    def get_metadata(self) -> dict:
+        meta = self._inner.get_metadata()
+        meta["class"] = "ThreeWFeatureDataset"
+        meta["n_features"] = self.n_features
+        meta["original_window_size"] = self._inner.window_size
+        return meta
 
 
 class CDFDataset(BaseDataset):
@@ -359,6 +449,7 @@ class GanymedeDataset(BaseDataset):
         well_name: str | None = None,
         horizon: int | None = None,
         input_window: int | None = None,
+        filter_shutdowns: bool = False,
     ) -> None:
         if isinstance(config, (str, Path)):
             self.cfg = load_merged_config(base_config, config)
@@ -370,6 +461,7 @@ class GanymedeDataset(BaseDataset):
         self.horizon = horizon or self.cfg.data.forecasting.default_horizon
         self.input_window = input_window or self.cfg.data.forecasting.input_window
         self.target_col = self.cfg.data.target_column
+        self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
 
@@ -437,6 +529,27 @@ class GanymedeDataset(BaseDataset):
             self._arrays.append(arr)
 
         self.n_vars = len(self._common_columns)
+
+        # ── Filter shutdown windows ──
+        # If requested, drop windows where the target is all-zero
+        # (well offline). These add no forecasting signal and poison R².
+        if self.filter_shutdowns and self._arrays:
+            original_n = len(self._samples)
+            filtered = []
+            for well_idx, start in self._samples:
+                arr = self._arrays[well_idx]
+                target_col_idx = self._target_col_indices[well_idx]
+                input_end = start + self.input_window
+                target_end = input_end + self.horizon
+                target_vals = arr[input_end:target_end, target_col_idx]
+                if np.any(target_vals > 0.01):
+                    filtered.append((well_idx, start))
+            self._samples = filtered
+            logger.info(
+                "  Filtered shutdowns: %d → %d samples (%.0f%% removed)",
+                original_n, len(filtered),
+                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+            )
 
         logger.info(
             "GanymedeDataset (%s): %d samples, %d wells, input=%d, horizon=%d, n_vars=%d",

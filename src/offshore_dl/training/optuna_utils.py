@@ -122,16 +122,26 @@ class OptunaObjective:
         self.primary_metric = primary_metric
         self.search_space = search_space or {}
 
+    # Training-level hyperparams that belong in cfg, not model kwargs
+    TRAINING_PARAMS = {"lr", "batch_size", "max_epochs", "scheduler"}
+
     def __call__(self, trial) -> float:
         """Run one trial of HPO."""
         # Sample hyperparameters
         kwargs = dict(self.model_kwargs)
+        cfg = OmegaConf.create(OmegaConf.to_container(self.base_cfg, resolve=True))
+
         for param_name, spec in self.search_space.items():
             value = self._suggest(trial, param_name, spec)
-            kwargs[param_name] = value
+            if param_name in self.TRAINING_PARAMS:
+                OmegaConf.update(cfg, f"training.{param_name}", value)
+            else:
+                kwargs[param_name] = value
 
-        # Create modified config
-        cfg = OmegaConf.create(OmegaConf.to_container(self.base_cfg, resolve=True))
+        # Translate branch_width → branch_hidden (list of 2)
+        if "branch_width" in kwargs:
+            w = kwargs.pop("branch_width")
+            kwargs["branch_hidden"] = [w, w]
 
         from offshore_dl.training.experiment import ExperimentRunner
 
@@ -189,6 +199,7 @@ def run_hpo(
     search_space: dict | None = None,
     n_trials: int | None = None,
     study_name: str | None = None,
+    direction: str = "minimize",
 ) -> dict:
     """Run hyperparameter optimization.
 
@@ -213,7 +224,7 @@ def run_hpo(
     patience = cfg.optuna.convergence_patience if hasattr(cfg, "optuna") else 20
     threshold = cfg.optuna.convergence_threshold if hasattr(cfg, "optuna") else 0.005
 
-    study = create_study(cfg, study_name)
+    study = create_study(cfg, study_name, direction=direction)
     objective = OptunaObjective(
         model_class=model_class,
         dataset=dataset,

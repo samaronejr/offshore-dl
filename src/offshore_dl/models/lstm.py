@@ -21,6 +21,9 @@ class LSTMModel(BaseModel):
     and CDF anomaly detection. The LSTM encoder is identical; only the
     output projection differs by task.
 
+    For classification, uses attention pooling over all timesteps
+    instead of just the final hidden state.
+
     Args:
         task: ``"classification"``, ``"forecasting"``, or ``"anomaly"``.
         n_vars: Number of input variables (sensor columns).
@@ -39,10 +42,10 @@ class LSTMModel(BaseModel):
         self,
         task: str,
         n_vars: int,
-        hidden_size: int = 128,
+        hidden_size: int = 256,
         num_layers: int = 2,
-        dropout: float = 0.2,
-        bidirectional: bool = False,
+        dropout: float = 0.3,
+        bidirectional: bool = True,
         n_classes: int = 10,
         horizon: int = 30,
         window_size: int = 48,
@@ -75,16 +78,26 @@ class LSTMModel(BaseModel):
             bidirectional=bidirectional,
         )
 
+        self.layer_norm = nn.LayerNorm(self.hidden_dim)
         self.dropout = nn.Dropout(dropout)
 
         # ── Task-specific output heads ──
         if task == "classification":
-            self.head = nn.Linear(self.hidden_dim, n_classes)
+            # Attention pooling over time: learn which timesteps matter
+            self.attn_w = nn.Linear(self.hidden_dim, 1)
+            self.head = nn.Sequential(
+                nn.Linear(self.hidden_dim, self.hidden_dim // 2),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(self.hidden_dim // 2, n_classes),
+            )
         elif task == "forecasting":
             self.head = nn.Linear(self.hidden_dim, horizon)
+            self.attn_w = None
         elif task == "anomaly":
             # Per-timestep reconstruction: sequence output → n_vars
             self.head = nn.Linear(self.hidden_dim, n_vars)
+            self.attn_w = None
         else:
             msg = f"Unknown task: {task!r}"
             raise ValueError(msg)
@@ -102,17 +115,16 @@ class LSTMModel(BaseModel):
         """
         # LSTM encoder: output (batch, seq_len, hidden_dim), (h_n, c_n)
         output, (h_n, _c_n) = self.lstm(x)
+        output = self.layer_norm(output)
 
         if self.task == "classification":
-            # Use final hidden state for classification
-            # h_n shape: (num_layers * num_directions, batch, hidden_size)
-            if self.bidirectional:
-                # Concatenate forward and backward final hidden states
-                h_forward = h_n[-2]  # last layer forward
-                h_backward = h_n[-1]  # last layer backward
-                hidden = torch.cat([h_forward, h_backward], dim=-1)
-            else:
-                hidden = h_n[-1]  # last layer hidden state
+            # Attention pooling: weighted sum over all timesteps
+            # output: (batch, seq_len, hidden_dim)
+            attn_scores = self.attn_w(output).squeeze(-1)  # (batch, seq_len)
+            attn_weights = torch.softmax(attn_scores, dim=-1)  # (batch, seq_len)
+            hidden = torch.bmm(
+                attn_weights.unsqueeze(1), output,
+            ).squeeze(1)  # (batch, hidden_dim)
             hidden = self.dropout(hidden)
             return self.head(hidden)  # (batch, n_classes)
 

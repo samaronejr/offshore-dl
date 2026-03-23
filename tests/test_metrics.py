@@ -159,3 +159,46 @@ class TestFormatMetrics:
     def test_unknown_task_raises(self) -> None:
         with pytest.raises(ValueError, match="Unknown task"):
             MetricRegistry.compute("unknown", np.array([1]), np.array([1]))
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Confusion Matrix Tests
+# ═══════════════════════════════════════════════════════════════════
+
+
+class TestConfusionMatrix:
+    """Tests for confusion matrix in classification metrics."""
+
+    def test_confusion_matrix_present(self) -> None:
+        preds = np.array([0, 1, 2, 0, 1, 2])
+        targets = np.array([0, 1, 2, 0, 1, 2])
+        results = MetricRegistry.compute("classification", preds, targets)
+        assert "confusion_matrix" in results
+        assert "class_labels" in results
+
+    def test_perfect_confusion_matrix(self) -> None:
+        preds = np.array([0, 0, 1, 1, 2, 2])
+        targets = np.array([0, 0, 1, 1, 2, 2])
+        results = MetricRegistry.compute("classification", preds, targets)
+        cm = np.array(results["confusion_matrix"])
+        # Perfect: diagonal only
+        assert np.trace(cm) == len(preds)
+        assert cm.sum() - np.trace(cm) == 0
+
+    def test_confusion_matrix_shape(self) -> None:
+        preds = np.array([0, 1, 2, 3, 4])
+        targets = np.array([0, 1, 2, 3, 4])
+        results = MetricRegistry.compute("classification", preds, targets)
+        cm = results["confusion_matrix"]
+        assert len(cm) == 5
+        assert len(cm[0]) == 5
+
+    def test_confusion_matrix_serializable(self) -> None:
+        """Confusion matrix should be JSON-serializable (list of lists)."""
+        import json
+        preds = np.array([0, 1, 0, 1])
+        targets = np.array([0, 0, 1, 1])
+        results = MetricRegistry.compute("classification", preds, targets)
+        # Should not raise
+        json.dumps(results["confusion_matrix"])
+        json.dumps(results["class_labels"])

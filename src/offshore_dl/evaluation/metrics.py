@@ -19,6 +19,7 @@ from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
     classification_report,
+    confusion_matrix,
     f1_score,
     mean_absolute_error,
     mean_squared_error,
@@ -131,6 +132,11 @@ class MetricRegistry:
             )
             results["edr"] = float(detected / max(len(unique_classes), 1))
 
+        # Confusion matrix (rows=true, cols=predicted)
+        cm = confusion_matrix(targets, predictions, labels=class_labels)
+        results["confusion_matrix"] = cm.tolist()
+        results["class_labels"] = [int(c) for c in class_labels]
+
         return results
 
     @staticmethod
@@ -177,6 +183,15 @@ class MetricRegistry:
             results["r2"] = float(r2_score(targets, predictions))
         else:
             results["r2"] = 0.0
+
+        # R² on productive periods only (excludes shutdown zeros)
+        productive = np.abs(targets) > 0.01
+        if productive.sum() > 10 and np.var(targets[productive]) > 1e-12:
+            results["r2_prod"] = float(
+                r2_score(targets[productive], predictions[productive])
+            )
+        else:
+            results["r2_prod"] = results["r2"]
 
         # MASE: Mean Absolute Scaled Error
         # Denominator: MAE of the naive seasonal forecast on the target series

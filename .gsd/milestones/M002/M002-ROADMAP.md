@@ -60,16 +60,16 @@ This milestone is complete only when all are true:
 - [x] **S01: Docker GPU Pipeline — Build, Run, Verify** `risk:high` `depends:[]`
   > After this: `docker build` succeeds and `docker run` trains LSTM on 3W with real GPU metrics logged; a GPU-trained result JSON exists locally
 
-- [ ] **S02: TimesFM & TiRex — Zero-Shot FMs in Docker** `risk:high` `depends:[S01]`
+- [x] **S02: TimesFM & TiRex — Zero-Shot FMs in Docker** `risk:high` `depends:[S01]`
   > After this: TimesFM and TiRex produce Ganymede forecasting and CDF anomaly results inside the Docker container; all 6 models have at least one result file
 
-- [ ] **S03: Full-Scale Production Runs** `risk:medium` `depends:[S01]`
+- [x] **S03: Full-Scale Production Runs** `risk:medium` `depends:[S01]`
   > After this: All trained models (LSTM, DeepONet, PatchTST) run with full epochs, proper CV, multi-horizon sweeps (7d/14d/30d/90d), and per-well vs multi-well on Ganymede; 3W uses StratifiedGroupKFoldCV with full dataset
 
-- [ ] **S04: Singularity & NACAD HPC Integration** `risk:medium` `depends:[S01]`
+- [x] **S04: Singularity & NACAD HPC Integration** `risk:medium` `depends:[S01]`
   > After this: The Docker image runs under Singularity via `singularity pull`; a Slurm job script exists and is tested on NACAD; at least one model trains successfully on HPC
 
-- [ ] **S05: Publication Output Refresh** `risk:low` `depends:[S02,S03]`
+- [x] **S05: Publication Output Refresh** `risk:low` `depends:[S02,S03]`
   > After this: `python -m offshore_dl.analysis.compare` regenerates LaTeX tables with all production results including 6-model comparison, multi-horizon analysis, and statistically significant p-values; updated `reports/` ready for dissertation chapter
 
 ## Boundary Map

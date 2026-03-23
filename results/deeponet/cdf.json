@@ -1,54 +1,106 @@
 {
-  "fold_results": [
+  "test_metrics": {
+    "error_mean": 0.21659984920883824,
+    "error_std": 0.12047808706911052,
+    "error_p50": 0.1847825574067573,
+    "error_p95": 0.4364208521515113,
+    "error_p99": 0.49923657899726737
+  },
+  "cv_aggregate": {
+    "error_mean_mean": 0.983598404314124,
+    "error_mean_std": 0.5721648757446474,
+    "error_p50_mean": 0.8433216777207866,
+    "error_p50_std": 0.5541875554343737,
+    "error_p95_mean": 2.1073353854037244,
+    "error_p95_std": 1.0489251901988155,
+    "error_p99_mean": 2.7762848739228896,
+    "error_p99_std": 1.4297446048486175,
+    "error_std_mean": 0.6089688143375038,
+    "error_std_std": 0.3318846451207218
+  },
+  "cv_fold_results": [
     {
       "fold_idx": 0,
       "metrics": {
-        "error_mean": 3327.7390914689045,
-        "error_std": 19.894494922184858,
-        "error_p50": 3327.7000328980653,
-        "error_p95": 3355.5104857307265,
-        "error_p99": 3381.3275081436946
+        "error_mean": 0.3379155491878463,
+        "error_std": 0.1593212906565296,
+        "error_p50": 0.3071726685350801,
+        "error_p95": 0.7184194460607541,
+        "error_p99": 0.9114006250359908
       },
       "history": {
-        "epochs_run": 5,
-        "best_epoch": 4,
-        "stopped_early": false,
-        "final_train_loss": 11063880.462962963,
-        "final_val_loss": 11074243.333333334
+        "epochs_run": 22,
+        "best_epoch": 1,
+        "stopped_early": true,
+        "final_train_loss": 0.4468370879951276,
+        "final_val_loss": 0.13323462506135306
       },
       "cost": {
-        "wall_time_seconds": 1.21,
-        "gpu_memory_peak_mb": 0.0,
-        "param_count": 47056,
-        "trainable_params": 47056,
-        "model_size_mb": 0.1795
+        "wall_time_seconds": 1.45,
+        "gpu_memory_peak_mb": 80.96,
+        "param_count": 171024,
+        "trainable_params": 171024,
+        "model_size_mb": 0.6524
+      }
+    },
+    {
+      "fold_idx": 1,
+      "metrics": {
+        "error_mean": 1.7287894565968964,
+        "error_std": 0.9503428006995978,
+        "error_p50": 1.6064658237373282,
+        "error_p95": 3.252959030885889,
+        "error_p99": 4.385417109370449
+      },
+      "history": {
+        "epochs_run": 119,
+        "best_epoch": 98,
+        "stopped_early": true,
+        "final_train_loss": 0.5838266422874049,
+        "final_val_loss": 4.164201892084545
+      },
+      "cost": {
+        "wall_time_seconds": 7.41,
+        "gpu_memory_peak_mb": 80.96,
+        "param_count": 171024,
+        "trainable_params": 171024,
+        "model_size_mb": 0.6524
+      }
+    },
+    {
+      "fold_idx": 2,
+      "metrics": {
+        "error_mean": 0.8840902071576292,
+        "error_std": 0.7172423516563842,
+        "error_p50": 0.6163265408899513,
+        "error_p95": 2.3506276792645306,
+        "error_p99": 3.0320368873622283
+      },
+      "history": {
+        "epochs_run": 70,
+        "best_epoch": 49,
+        "stopped_early": true,
+        "final_train_loss": 0.6415580291497079,
+        "final_val_loss": 1.4012517515156004
+      },
+      "cost": {
+        "wall_time_seconds": 4.26,
+        "gpu_memory_peak_mb": 80.96,
+        "param_count": 171024,
+        "trainable_params": 171024,
+        "model_size_mb": 0.6524
       }
     }
   ],
-  "aggregate": {
-    "error_mean_mean": 3327.7390914689045,
-    "error_mean_std": 0.0,
-    "error_p50_mean": 3327.7000328980653,
-    "error_p50_std": 0.0,
-    "error_p95_mean": 3355.5104857307265,
-    "error_p95_std": 0.0,
-    "error_p99_mean": 3381.3275081436946,
-    "error_p99_std": 0.0,
-    "error_std_mean": 19.894494922184858,
-    "error_std_std": 0.0
+  "retrain_history": {
+    "epochs_run": 113,
+    "best_epoch": 92,
+    "stopped_early": true,
+    "final_train_loss": 0.3636354227998742,
+    "final_val_loss": 0.06436137855052948
   },
-  "cost": {
-    "wall_time_seconds_total": 1.21,
-    "wall_time_seconds_mean": 1.21,
-    "gpu_memory_peak_mb_total": 0.0,
-    "gpu_memory_peak_mb_mean": 0.0,
-    "param_count_total": 47056,
-    "param_count_mean": 47056.0,
-    "trainable_params_total": 47056,
-    "trainable_params_mean": 47056.0,
-    "model_size_mb_total": 0.1795,
-    "model_size_mb_mean": 0.1795
-  },
-  "experiment_name": "offshore-dl/DeepONetModel/CDFDataset",
-  "n_folds": 1
+  "n_train": 3456,
+  "n_test": 864,
+  "n_cv_folds": 3,
+  "experiment_name": "unknown"
 }

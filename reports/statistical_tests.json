@@ -4,60 +4,125 @@
     "n_models": 0
   },
   "ganymede": {
-    "n_models": 4,
+    "n_models": 6,
     "wilcoxon_pairwise": [
       {
         "model_a": "chronos",
         "model_b": "deeponet",
         "statistic": 0.0,
         "p_value": 0.25,
-        "significant": "False"
+        "significant": false
       },
       {
         "model_a": "chronos",
         "model_b": "lstm",
-        "statistic": 2.0,
-        "p_value": 0.75,
-        "significant": "False"
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
       },
       {
         "model_a": "chronos",
         "model_b": "patchtst",
-        "statistic": 2.0,
-        "p_value": 0.75,
-        "significant": "False"
+        "statistic": 3.0,
+        "p_value": 1.0,
+        "significant": false
+      },
+      {
+        "model_a": "chronos",
+        "model_b": "timesfm",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
+      },
+      {
+        "model_a": "chronos",
+        "model_b": "tirex",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
       },
       {
         "model_a": "deeponet",
         "model_b": "lstm",
         "statistic": 0.0,
         "p_value": 0.25,
-        "significant": "False"
+        "significant": false
       },
       {
         "model_a": "deeponet",
         "model_b": "patchtst",
         "statistic": 0.0,
         "p_value": 0.25,
-        "significant": "False"
+        "significant": false
+      },
+      {
+        "model_a": "deeponet",
+        "model_b": "timesfm",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
+      },
+      {
+        "model_a": "deeponet",
+        "model_b": "tirex",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
       },
       {
         "model_a": "lstm",
         "model_b": "patchtst",
         "statistic": 0.0,
         "p_value": 0.25,
-        "significant": "False"
+        "significant": false
+      },
+      {
+        "model_a": "lstm",
+        "model_b": "timesfm",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
+      },
+      {
+        "model_a": "lstm",
+        "model_b": "tirex",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
+      },
+      {
+        "model_a": "patchtst",
+        "model_b": "timesfm",
+        "statistic": 3.0,
+        "p_value": 1.0,
+        "significant": false
+      },
+      {
+        "model_a": "patchtst",
+        "model_b": "tirex",
+        "statistic": 1.0,
+        "p_value": 0.5,
+        "significant": false
+      },
+      {
+        "model_a": "timesfm",
+        "model_b": "tirex",
+        "statistic": 0.0,
+        "p_value": 0.25,
+        "significant": false
       }
     ],
     "friedman": {
-      "statistic": 6.600000000000001,
-      "p_value": 0.08580108740012288,
-      "significant": "False",
+      "statistic": 12.714285714285708,
+      "p_value": 0.026208517678249093,
+      "significant": true,
       "models": [
         "chronos",
         "deeponet",
         "lstm",
-        "patchtst"
+        "patchtst",
+        "timesfm",
+        "tirex"
       ]
     }
   },

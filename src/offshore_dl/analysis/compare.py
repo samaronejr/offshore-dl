@@ -35,7 +35,7 @@ TRACK_DISPLAY_NAME = {
     "cdf": "CDF Anomaly Detection",
 }
 
-ALL_MODELS = ["lstm", "deeponet", "patchtst", "chronos"]
+ALL_MODELS = ["lstm", "deeponet", "patchtst", "chronos", "timesfm", "tirex"]
 ALL_TRACKS = ["3w", "ganymede", "cdf"]
 
 
@@ -139,7 +139,7 @@ def build_comparison_table(all_results: dict) -> dict[str, list[dict]]:
             agg = result.get("aggregate", {})
             for k, v in agg.items():
                 if k.endswith("_mean") and isinstance(v, (int, float)):
-                    clean_key = k.replace("_mean", "")
+                    clean_key = k[:-5]  # strip trailing "_mean" only
                     all_metrics[clean_key] = v
                 elif isinstance(v, (int, float)) and not k.endswith("_std"):
                     all_metrics[k] = v
@@ -206,7 +206,7 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                     pairwise.append({
                         "model_a": m1, "model_b": m2,
                         "statistic": float(stat), "p_value": float(p_value),
-                        "significant": p_value < 0.05,
+                        "significant": bool(p_value < 0.05),
                     })
                 except ValueError:
                     # All differences are zero
@@ -228,7 +228,7 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                     stat, p_value = stats.friedmanchisquare(*aligned)
                     track_tests["friedman"] = {
                         "statistic": float(stat), "p_value": float(p_value),
-                        "significant": p_value < 0.05,
+                        "significant": bool(p_value < 0.05),
                         "models": model_names,
                     }
                 except ValueError:
@@ -382,6 +382,265 @@ def generate_latex_table(track: str, entries: list[dict]) -> str:
     return "\n".join(lines)
 
 
+HORIZONS = [7, 14, 30, 90]
+
+
+def load_multihorizon_results(
+    results_dir: Path,
+) -> dict[str, dict[int, dict]]:
+    """Load multi-horizon result files for all models.
+
+    Returns:
+        ``{model: {horizon: result_dict}}`` — only populated for models
+        that have ``ganymede_h{h}_multi_well.json`` files.
+    """
+    mh: dict[str, dict[int, dict]] = {}
+    for model in ALL_MODELS:
+        model_horizons: dict[int, dict] = {}
+        for h in HORIZONS:
+            path = results_dir / model / f"ganymede_h{h}_multi_well.json"
+            if path.exists():
+                with open(path) as f:
+                    model_horizons[h] = json.load(f)
+            else:
+                logger.warning("Missing multi-horizon file: %s", path)
+        if model_horizons:
+            mh[model] = model_horizons
+    return mh
+
+
+def load_baseline_mae(results_dir: Path) -> float | None:
+    """Load seasonal naive baseline MAE for table footer."""
+    path = results_dir / "baselines" / "ganymede_seasonal_naive_baseline.json"
+    if not path.exists():
+        logger.warning("Missing baseline file: %s", path)
+        return None
+    with open(path) as f:
+        data = json.load(f)
+    agg = data.get("aggregate", {})
+    return agg.get("mae_mean") or agg.get("mae")
+
+
+def generate_multihorizon_table(
+    mh_results: dict[str, dict[int, dict]],
+    baseline_mae: float | None,
+) -> str:
+    """Generate a COPPE LaTeX table comparing MAE across forecast horizons.
+
+    Rows = models, columns = 7d / 14d / 30d / 90d.
+    """
+    # Extract MAE per (model, horizon)
+    cells: dict[str, dict[int, float | None]] = {}
+    for model in ALL_MODELS:
+        if model not in mh_results:
+            continue
+        row: dict[int, float | None] = {}
+        for h in HORIZONS:
+            r = mh_results[model].get(h)
+            row[h] = get_metric_value(r, "mae") if r else None
+        cells[model] = row
+
+    # Best (min) MAE per horizon column — only over real models, not baseline
+    best: dict[int, float] = {}
+    for h in HORIZONS:
+        vals = [cells[m][h] for m in cells if cells[m].get(h) is not None]
+        if vals:
+            best[h] = min(vals)
+
+    lines = [
+        r"\begin{table}[htbp]",
+        r"  \centering",
+        r"  \caption{Ganymede Forecasting --- MAE by Forecast Horizon}",
+        r"  \label{tab:ganymede_multihorizon}",
+        r"  \begin{tabular}{lrrrr}",
+        r"    \toprule",
+        r"    Model & 7d & 14d & 30d & 90d \\",
+        r"    \midrule",
+    ]
+
+    for model in ALL_MODELS:
+        if model not in cells:
+            continue
+        row_str = f"    {model}"
+        for h in HORIZONS:
+            v = cells[model].get(h)
+            if v is not None:
+                val_str = f"{v:.4f}"
+                if h in best and abs(v - best[h]) < 1e-6:
+                    val_str = r"\textbf{" + val_str + "}"
+                row_str += f" & {val_str}"
+            else:
+                row_str += r" & ---"
+        row_str += r" \\"
+        lines.append(row_str)
+
+    # Baseline row
+    if baseline_mae is not None:
+        lines.append(r"    \midrule")
+        bl_val = f"{baseline_mae:.4f}"
+        lines.append(
+            f"    Seasonal Naive & {bl_val} & {bl_val} & {bl_val} & {bl_val}" + r" \\"
+        )
+
+    lines.extend([
+        r"    \bottomrule",
+        r"  \end{tabular}",
+        r"\end{table}",
+    ])
+    return "\n".join(lines)
+
+
+def load_perwell_results(
+    results_dir: Path,
+) -> tuple[dict[str, dict[str, dict]], dict[str, dict]]:
+    """Load per-well and multi-well results for horizon 30.
+
+    Returns:
+        ``(perwell_results, multiwell_results)`` where
+        ``perwell_results = {model: {well_name: result_dict}}`` and
+        ``multiwell_results = {model: result_dict}``.
+    """
+    perwell: dict[str, dict[str, dict]] = {}
+    multiwell: dict[str, dict] = {}
+
+    for model in ALL_MODELS:
+        model_dir = results_dir / model
+
+        # Multi-well: prefer h30 file, fall back to flat ganymede.json
+        mw_path = model_dir / "ganymede_h30_multi_well.json"
+        if not mw_path.exists():
+            mw_path = model_dir / "ganymede.json"
+        if mw_path.exists():
+            with open(mw_path) as f:
+                multiwell[model] = json.load(f)
+
+        # Per-well: discover via glob
+        pw_files = sorted(model_dir.glob("ganymede_h30_per_well_*.json"))
+        if not pw_files:
+            logger.warning("No per-well files for model %s", model)
+            continue
+        wells: dict[str, dict] = {}
+        for pw_path in pw_files:
+            # Extract well name from filename
+            # ganymede_h30_per_well_49_22-Z01Z.json → 49_22-Z01Z
+            stem = pw_path.stem  # ganymede_h30_per_well_49_22-Z01Z
+            prefix = "ganymede_h30_per_well_"
+            well_name = stem[len(prefix):]
+            with open(pw_path) as f:
+                wells[well_name] = json.load(f)
+        perwell[model] = wells
+
+    return perwell, multiwell
+
+
+def generate_perwell_table(
+    perwell_results: dict[str, dict[str, dict]],
+    multiwell_results: dict[str, dict],
+) -> str:
+    """Generate a COPPE LaTeX table comparing per-well vs multi-well MAE.
+
+    Rows = wells (sorted), columns depend on how many models have per-well data.
+    """
+    models_with_pw = sorted(perwell_results.keys())
+    if not models_with_pw:
+        return "% No per-well results available.\n"
+
+    # Collect all well names across models
+    all_wells: set[str] = set()
+    for model in models_with_pw:
+        all_wells.update(perwell_results[model].keys())
+    wells_sorted = sorted(all_wells)
+
+    # Simplified layout when only one model has per-well data
+    single_model = len(models_with_pw) == 1
+
+    if single_model:
+        model = models_with_pw[0]
+        mw_result = multiwell_results.get(model)
+        mw_mae = get_metric_value(mw_result, "mae") if mw_result else None
+
+        lines = [
+            r"\begin{table}[htbp]",
+            r"  \centering",
+            f"  \\caption{{Per-Well vs Multi-Well MAE --- {model.upper()} (h=30d)}}",
+            r"  \label{tab:ganymede_perwell}",
+            r"  \begin{tabular}{lrr}",
+            r"    \toprule",
+            r"    Well & Multi-well MAE & Per-well MAE \\",
+            r"    \midrule",
+        ]
+
+        for well in wells_sorted:
+            pw_result = perwell_results[model].get(well)
+            pw_mae = get_metric_value(pw_result, "mae") if pw_result else None
+
+            mw_str = f"{mw_mae:.4f}" if mw_mae is not None else "---"
+            pw_str = f"{pw_mae:.4f}" if pw_mae is not None else "---"
+
+            # Bold the better value
+            if mw_mae is not None and pw_mae is not None:
+                if pw_mae < mw_mae:
+                    pw_str = r"\textbf{" + pw_str + "}"
+                elif mw_mae < pw_mae:
+                    mw_str = r"\textbf{" + mw_str + "}"
+                # equal → no bold
+
+            safe_well = well.replace("_", r"\_")
+            lines.append(f"    {safe_well} & {mw_str} & {pw_str}" + r" \\")
+
+    else:
+        # Multi-model layout
+        col_spec = "l" + "rr" * len(models_with_pw)
+        header_top = "    Well"
+        header_sub = "    "
+        for m in models_with_pw:
+            header_top += f" & \\multicolumn{{2}}{{c}}{{{m.upper()}}}"
+            header_sub += f" & MW & PW"
+        header_top += r" \\"
+        header_sub += r" \\"
+
+        lines = [
+            r"\begin{table}[htbp]",
+            r"  \centering",
+            r"  \caption{Per-Well vs Multi-Well MAE Comparison (h=30d)}",
+            r"  \label{tab:ganymede_perwell}",
+            f"  \\begin{{tabular}}{{{col_spec}}}",
+            r"    \toprule",
+            header_top,
+            header_sub,
+            r"    \midrule",
+        ]
+
+        for well in wells_sorted:
+            safe_well = well.replace("_", r"\_")
+            row = f"    {safe_well}"
+            for m in models_with_pw:
+                mw_result = multiwell_results.get(m)
+                mw_mae = get_metric_value(mw_result, "mae") if mw_result else None
+                pw_result = perwell_results[m].get(well)
+                pw_mae = get_metric_value(pw_result, "mae") if pw_result else None
+
+                mw_str = f"{mw_mae:.4f}" if mw_mae is not None else "---"
+                pw_str = f"{pw_mae:.4f}" if pw_mae is not None else "---"
+
+                if mw_mae is not None and pw_mae is not None:
+                    if pw_mae < mw_mae:
+                        pw_str = r"\textbf{" + pw_str + "}"
+                    elif mw_mae < pw_mae:
+                        mw_str = r"\textbf{" + mw_str + "}"
+
+                row += f" & {mw_str} & {pw_str}"
+            row += r" \\"
+            lines.append(row)
+
+    lines.extend([
+        r"    \bottomrule",
+        r"  \end{tabular}",
+        r"\end{table}",
+    ])
+    return "\n".join(lines)
+
+
 def main() -> None:
     """Run the full comparison pipeline."""
     parser = argparse.ArgumentParser(description="Compare model results")
@@ -420,6 +679,22 @@ def main() -> None:
         latex_path.write_text(latex)
         logger.info("LaTeX table saved: %s", latex_path)
 
+    # ── Multi-horizon comparison ──
+    results_path = Path(args.results_dir)
+    mh_results = load_multihorizon_results(results_path)
+    baseline_mae = load_baseline_mae(results_path)
+    mh_latex = generate_multihorizon_table(mh_results, baseline_mae)
+    mh_path = output_dir / "ganymede_multihorizon_comparison.tex"
+    mh_path.write_text(mh_latex)
+    logger.info("Multi-horizon table saved: %s", mh_path)
+
+    # ── Per-well comparison ──
+    pw_results, mw_results = load_perwell_results(results_path)
+    pw_latex = generate_perwell_table(pw_results, mw_results)
+    pw_path = output_dir / "ganymede_perwell_comparison.tex"
+    pw_path.write_text(pw_latex)
+    logger.info("Per-well table saved: %s", pw_path)
+
     # Save summary markdown
     summary_lines = ["# Model Comparison Summary\n"]
     for track, entries in tables.items():
@@ -428,13 +703,54 @@ def main() -> None:
     for track, result in test_results.items():
         summary_lines.append(format_test_results(track, result))
 
+    # Multi-horizon summary section
+    summary_lines.append("\n## Multi-Horizon Degradation (Ganymede)\n")
+    if mh_results:
+        summary_lines.append("| Model | 7d MAE | 14d MAE | 30d MAE | 90d MAE |")
+        summary_lines.append("|-------|--------|---------|---------|---------|")
+        for model in ALL_MODELS:
+            if model not in mh_results:
+                continue
+            row = f"| {model}"
+            for h in HORIZONS:
+                r = mh_results[model].get(h)
+                v = get_metric_value(r, "mae") if r else None
+                row += f" | {v:.4f}" if v is not None else " | —"
+            row += " |"
+            summary_lines.append(row)
+        if baseline_mae is not None:
+            summary_lines.append(
+                f"| Seasonal Naive | {baseline_mae:.4f} | {baseline_mae:.4f}"
+                f" | {baseline_mae:.4f} | {baseline_mae:.4f} |"
+            )
+    else:
+        summary_lines.append("No multi-horizon results available.\n")
+
+    # Per-well summary section
+    summary_lines.append("\n## Per-Well vs Multi-Well (h=30d)\n")
+    if pw_results:
+        for model in sorted(pw_results.keys()):
+            mw_result = mw_results.get(model)
+            mw_mae = get_metric_value(mw_result, "mae") if mw_result else None
+            summary_lines.append(f"### {model.upper()}")
+            summary_lines.append("| Well | Multi-well MAE | Per-well MAE |")
+            summary_lines.append("|------|---------------|-------------|")
+            for well in sorted(pw_results[model].keys()):
+                pw_r = pw_results[model][well]
+                pw_mae = get_metric_value(pw_r, "mae")
+                mw_str = f"{mw_mae:.4f}" if mw_mae is not None else "—"
+                pw_str = f"{pw_mae:.4f}" if pw_mae is not None else "—"
+                summary_lines.append(f"| {well} | {mw_str} | {pw_str} |")
+    else:
+        summary_lines.append("No per-well results available.\n")
+
     summary_path = output_dir / "comparison_summary.md"
     summary_path.write_text("\n".join(summary_lines))
     logger.info("Summary saved: %s", summary_path)
 
     # Save test results JSON
     json_path = output_dir / "statistical_tests.json"
-    json_path.write_text(json.dumps(test_results, indent=2, default=str))
+    json_path.write_text(json.dumps(test_results, indent=2))
     logger.info("Test results saved: %s", json_path)
 
 

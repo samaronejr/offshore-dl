@@ -357,6 +357,80 @@ class TestExperimentRunner:
         mlruns_dir = tmp_path / "mlruns"
         assert mlruns_dir.exists()
 
+    def test_nested_classification(self) -> None:
+        """run_nested: inner CV + retrain + held-out test for classification."""
+        import numpy as np
+
+        ds = _make_tiny_dataset("classification", n=80, n_classes=3)
+        cv = TemporalSplitCV(train_ratio=0.7)
+        cfg = OmegaConf.create({
+            "training": {"batch_size": 8, "max_epochs": 2,
+                         "early_stopping_patience": 5, "gradient_clip_val": 1.0},
+        })
+        runner = ExperimentRunner(
+            model_class=DummyModel,
+            dataset=ds,
+            cv_strategy=cv,
+            cfg=cfg,
+            model_kwargs={"task": "classification", "n_vars": 10, "n_classes": 3},
+        )
+
+        # Simulate 80/20 holdout
+        train_pool = np.arange(0, 64)
+        test_indices = np.arange(64, 80)
+
+        results = runner.run_nested(
+            train_pool=train_pool,
+            test_indices=test_indices,
+            use_mlflow=False,
+        )
+
+        # Structure checks
+        assert "test_metrics" in results
+        assert "cv_aggregate" in results
+        assert "cv_fold_results" in results
+        assert "retrain_history" in results
+        assert results["n_train"] == 64
+        assert results["n_test"] == 16
+
+        # Test metrics are scalar classification metrics
+        tm = results["test_metrics"]
+        assert "accuracy" in tm
+        assert "f1_macro" in tm
+        assert 0.0 <= tm["accuracy"] <= 1.0
+
+    def test_nested_forecasting(self) -> None:
+        """run_nested: inner CV + retrain + held-out test for forecasting."""
+        import numpy as np
+
+        ds = _make_tiny_dataset("forecasting", n=80, horizon=5)
+        cv = TemporalSplitCV(train_ratio=0.7)
+        cfg = OmegaConf.create({
+            "training": {"batch_size": 8, "max_epochs": 2,
+                         "early_stopping_patience": 5, "gradient_clip_val": 1.0},
+        })
+        runner = ExperimentRunner(
+            model_class=DummyModel,
+            dataset=ds,
+            cv_strategy=cv,
+            cfg=cfg,
+            model_kwargs={"task": "forecasting", "n_vars": 10, "horizon": 5},
+        )
+
+        train_pool = np.arange(0, 64)
+        test_indices = np.arange(64, 80)
+
+        results = runner.run_nested(
+            train_pool=train_pool,
+            test_indices=test_indices,
+            use_mlflow=False,
+        )
+
+        assert "test_metrics" in results
+        assert "mae" in results["test_metrics"]
+        assert results["n_train"] == 64
+        assert results["n_test"] == 16
+
 
 from omegaconf import OmegaConf
 

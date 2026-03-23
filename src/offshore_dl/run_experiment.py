@@ -28,6 +28,15 @@ from offshore_dl.models.chronos_wrapper import ChronosWrapper
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
 from offshore_dl.models.patchtst import PatchTSTModel
+
+try:
+    from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
+except ImportError:
+    TimesFMWrapper = None
+try:
+    from offshore_dl.models.tirex_wrapper import TiRexWrapper
+except ImportError:
+    TiRexWrapper = None
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
@@ -45,6 +54,11 @@ MODEL_REGISTRY: dict[str, type] = {
     "patchtst": PatchTSTModel,
     "chronos": ChronosWrapper,
 }
+
+if TimesFMWrapper is not None:
+    MODEL_REGISTRY["timesfm"] = TimesFMWrapper
+if TiRexWrapper is not None:
+    MODEL_REGISTRY["tirex"] = TiRexWrapper
 
 DATASET_REGISTRY: dict[str, dict] = {
     "3w": {
@@ -73,7 +87,8 @@ DATASET_REGISTRY: dict[str, dict] = {
         "model_kwargs": lambda ds, cfg: {
             "task": "forecasting",
             "n_vars": ds[0][0].shape[-1],  # infer from actual data
-            "horizon": cfg.data.forecasting.default_horizon,
+            "horizon": ds.horizon,
+            "window_size": ds[0][0].shape[0],  # actual input window length
         },
     },
     "cdf": {
@@ -200,6 +215,18 @@ def run_and_save(
 
     # Save results
     out_path = Path(output_dir) / model_name / f"{dataset_name}.json"
+
+    # Encode horizon/mode in filename for ganymede multi-horizon runs
+    if dataset_name == "ganymede" and dataset_kwargs:
+        horizon = dataset_kwargs.get("horizon", 30)
+        mode = dataset_kwargs.get("mode", "multi_well")
+        well_name = dataset_kwargs.get("well_name")
+        if well_name:
+            safe_name = well_name.replace("/", "_")
+            out_path = Path(output_dir) / model_name / f"ganymede_h{horizon}_{mode}_{safe_name}.json"
+        else:
+            out_path = Path(output_dir) / model_name / f"ganymede_h{horizon}_{mode}.json"
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Make results JSON-serializable
@@ -258,6 +285,8 @@ def main() -> None:
     parser.add_argument("--no-mlflow", action="store_true", help="Disable MLflow logging")
     parser.add_argument("--output-dir", type=str, default="results", help="Output directory for results")
     parser.add_argument("--max-instances", type=int, default=None, help="Max instances per class (3W only)")
+    parser.add_argument("--horizon", type=int, default=None, help="Forecast horizon in days (Ganymede only)")
+    parser.add_argument("--mode", type=str, default=None, choices=["multi_well", "per_well"], help="Ganymede well mode")
 
     args = parser.parse_args()
 
@@ -267,6 +296,11 @@ def main() -> None:
     ds_kwargs = {}
     if args.max_instances and args.dataset == "3w":
         ds_kwargs["max_instances_per_class"] = args.max_instances
+    if args.dataset == "ganymede":
+        if args.horizon is not None:
+            ds_kwargs["horizon"] = args.horizon
+        if args.mode is not None:
+            ds_kwargs["mode"] = args.mode
 
     run_and_save(
         model_name=args.model,

@@ -1,14 +1,15 @@
 # ─── Time-Dependent DeepONet Model Configuration ───
 # Neural operator approach for offshore monitoring tasks
+# Branch uses 1D-CNN (not flat MLP) to preserve temporal structure
 
 model:
   name: "deeponet"
   architecture:
-    branch_hidden: [128, 128]     # branch network layer sizes
+    branch_hidden: [128, 128]     # branch MLP fallback (unused with CNN branch)
     trunk_hidden: [128, 128]      # trunk network layer sizes
-    rank: 64                       # rank of the outer product
+    rank: 128                      # rank of the outer product
     activation: "gelu"
-    dropout: 0.1
+    dropout: 0.15
 
   training:
     lr: 0.0005
@@ -19,7 +20,7 @@ model:
   optuna_search_space:
     rank:
       type: "categorical"
-      choices: [32, 64, 128]
+      choices: [64, 128, 256]
     lr:
       type: "float"
       low: 0.00001
@@ -27,7 +28,7 @@ model:
       log: true
     dropout:
       type: "float"
-      low: 0.0
+      low: 0.05
       high: 0.3
     branch_width:
       type: "categorical"

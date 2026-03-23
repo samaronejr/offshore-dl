@@ -29,8 +29,10 @@ training:
   prefetch_factor: 2
   persistent_workers: true
   max_epochs: 100
-  early_stopping_patience: 10
+  early_stopping_patience: 20
   gradient_clip_val: 1.0
+  scheduler: "onecycle"
+  scheduler_pct_start: 0.3
 
 logging:
   level: "INFO"

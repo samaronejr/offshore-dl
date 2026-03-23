@@ -59,6 +59,106 @@ class TestChronosWrapper:
 
 
 # ═══════════════════════════════════════════════════════════════════
+# TimesFM
+# ═══════════════════════════════════════════════════════════════════
+
+from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
+from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
+
+
+class TestTimesFMWrapper:
+    """Tests for TimesFMWrapper zero-shot forecasting."""
+
+    def test_classification_raises(self) -> None:
+        with pytest.raises((ValueError, ImportError)):
+            TimesFMWrapper(task="classification", n_vars=10)
+
+    @pytest.mark.skipif(not timesfm_available(), reason="TimesFM not installed")
+    def test_forecasting_forward_shape(self) -> None:
+        model = TimesFMWrapper(
+            task="forecasting", n_vars=10, horizon=14, window_size=48,
+        )
+        x = torch.randn(2, 48, 10)
+        out = model(x)
+        assert out.shape == (2, 14)
+
+    @pytest.mark.skipif(not timesfm_available(), reason="TimesFM not installed")
+    def test_anomaly_forward_shape(self) -> None:
+        model = TimesFMWrapper(
+            task="anomaly", n_vars=3, window_size=20,
+        )
+        x = torch.randn(2, 20, 3)
+        out = model(x)
+        assert out.shape == (2, 20, 3)
+
+    def test_training_step_warns(self) -> None:
+        if not timesfm_available():
+            pytest.skip("TimesFM not installed")
+        model = TimesFMWrapper(task="forecasting", n_vars=5, horizon=10)
+        batch = (torch.randn(2, 48, 5), torch.randn(2, 10), [{}] * 2)
+        with pytest.warns(UserWarning, match="zero-shot"):
+            loss = model.training_step(batch)
+        assert loss.item() == 0.0
+
+    def test_configure_optimizers(self) -> None:
+        if not timesfm_available():
+            pytest.skip("TimesFM not installed")
+        model = TimesFMWrapper(task="forecasting", n_vars=5, horizon=10)
+        opt = model.configure_optimizers()
+        assert isinstance(opt, torch.optim.SGD)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# TiRex
+# ═══════════════════════════════════════════════════════════════════
+
+from offshore_dl.models.tirex_wrapper import TiRexWrapper
+from offshore_dl.models.tirex_wrapper import is_available as tirex_available
+
+
+class TestTiRexWrapper:
+    """Tests for TiRexWrapper zero-shot forecasting."""
+
+    def test_classification_raises(self) -> None:
+        with pytest.raises((ValueError, ImportError)):
+            TiRexWrapper(task="classification", n_vars=10)
+
+    @pytest.mark.skipif(not tirex_available(), reason="TiRex not installed")
+    def test_forecasting_forward_shape(self) -> None:
+        model = TiRexWrapper(
+            task="forecasting", n_vars=10, horizon=14, window_size=48,
+        )
+        x = torch.randn(2, 48, 10)
+        out = model(x)
+        assert out.shape == (2, 14)
+
+    @pytest.mark.skipif(not tirex_available(), reason="TiRex not installed")
+    def test_anomaly_forward_shape(self) -> None:
+        model = TiRexWrapper(
+            task="anomaly", n_vars=3, window_size=20,
+        )
+        x = torch.randn(2, 20, 3)
+        out = model(x)
+        assert out.shape == (2, 20, 3)
+
+    def test_training_step_warns(self) -> None:
+        if not tirex_available():
+            pytest.skip("TiRex not installed")
+        model = TiRexWrapper(task="forecasting", n_vars=5, horizon=10)
+        batch = (torch.randn(2, 48, 5), torch.randn(2, 10), [{}] * 2)
+        with pytest.warns(UserWarning, match="zero-shot"):
+            loss = model.training_step(batch)
+        assert loss.item() == 0.0
+
+    def test_configure_optimizers(self) -> None:
+        if not tirex_available():
+            pytest.skip("TiRex not installed")
+        model = TiRexWrapper(task="forecasting", n_vars=5, horizon=10)
+        opt = model.configure_optimizers()
+        assert isinstance(opt, torch.optim.SGD)
+
+
+# ═══════════════════════════════════════════════════════════════════
 # TimesFM / TiRex availability checks
 # ═══════════════════════════════════════════════════════════════════
 
@@ -66,38 +166,25 @@ class TestFMAvailability:
     """Test that unavailable FMs raise clear errors."""
 
     def test_timesfm_unavailable_raises(self) -> None:
-        from offshore_dl.models.timesfm_wrapper import is_available
-
-        if is_available():
+        if timesfm_available():
             pytest.skip("TimesFM is installed — can't test unavailability")
-
-        from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
 
         with pytest.raises(ImportError, match="TimesFM is not installed"):
             TimesFMWrapper(task="forecasting", n_vars=10)
 
     def test_tirex_unavailable_raises(self) -> None:
-        from offshore_dl.models.tirex_wrapper import is_available
-
-        if is_available():
+        if tirex_available():
             pytest.skip("TiRex is installed — can't test unavailability")
-
-        from offshore_dl.models.tirex_wrapper import TiRexWrapper
 
         with pytest.raises(ImportError, match="TiRex is not installed"):
             TiRexWrapper(task="forecasting", n_vars=10)
 
     def test_timesfm_classification_raises(self) -> None:
         """Even if TimesFM were available, classification should be rejected."""
-        from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
-
-        # This should raise ValueError for classification before checking availability
         with pytest.raises((ValueError, ImportError)):
             TimesFMWrapper(task="classification", n_vars=10)
 
     def test_tirex_classification_raises(self) -> None:
-        from offshore_dl.models.tirex_wrapper import TiRexWrapper
-
         with pytest.raises((ValueError, ImportError)):
             TiRexWrapper(task="classification", n_vars=10)
 

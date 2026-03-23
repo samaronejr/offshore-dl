@@ -1,0 +1,19 @@
+\begin{table}[htbp]
+  \centering
+  \caption{Ganymede Forecasting --- MAE by Forecast Horizon}
+  \label{tab:ganymede_multihorizon}
+  \begin{tabular}{lrrrr}
+    \toprule
+    Model & 7d & 14d & 30d & 90d \\
+    \midrule
+    lstm & 3.8381 & 4.0645 & 3.3150 & 3.6087 \\
+    deeponet & 8.6182 & 66.4154 & 14.5238 & 54.6520 \\
+    patchtst & 0.9710 & 1.0550 & 1.1446 & 1.2838 \\
+    chronos & 0.8983 & 1.0311 & 1.1950 & 1.8933 \\
+    timesfm & 0.9452 & 1.0909 & 1.2422 & 1.4793 \\
+    tirex & \textbf{0.8261} & \textbf{0.9432} & \textbf{1.0694} & \textbf{1.2733} \\
+    \midrule
+    Seasonal Naive & 43.0319 & 43.0319 & 43.0319 & 43.0319 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

@@ -67,6 +67,45 @@ stages:
       - results/chronos/:
           persist: true
 
+  infer_timesfm:
+    cmd: python scripts/run_timesfm_baseline.py
+    deps:
+      - src/offshore_dl/models/timesfm_wrapper.py
+    outs:
+      - results/timesfm/:
+          persist: true
+
+  infer_tirex:
+    cmd: python scripts/run_tirex_baseline.py
+    deps:
+      - src/offshore_dl/models/tirex_wrapper.py
+    outs:
+      - results/tirex/:
+          persist: true
+
+  # ─── Production Sweeps ───
+  train_ganymede_multihorizon:
+    cmd: python scripts/run_production_ganymede.py --device cuda
+    deps:
+      - scripts/run_production_ganymede.py
+      - src/offshore_dl/models/
+      - src/offshore_dl/training/
+      - src/offshore_dl/run_experiment.py
+      - configs/models/
+      - configs/data/ganymede.yaml
+      - configs/base.yaml
+
+  train_3w_full:
+    cmd: python scripts/run_production_3w.py --device cuda
+    deps:
+      - scripts/run_production_3w.py
+      - src/offshore_dl/models/
+      - src/offshore_dl/training/
+      - src/offshore_dl/run_experiment.py
+      - configs/models/
+      - configs/data/3w.yaml
+      - configs/base.yaml
+
   # ─── Comparative Analysis ───
   compare:
     cmd: python -m offshore_dl.analysis.compare --results-dir results --output-dir reports
@@ -76,6 +115,8 @@ stages:
       - results/deeponet/
       - results/patchtst/
       - results/chronos/
+      - results/timesfm/
+      - results/tirex/
       - results/baselines/
     outs:
       - reports/:

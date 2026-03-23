@@ -1,46 +1,56 @@
 #!/usr/bin/env bash
-# Convenience wrapper for running commands inside the offshore-dl Docker container.
+# docker_run.sh — Convenience wrapper for running offshore-dl in Docker
 #
 # Usage:
 #   scripts/docker_run.sh pytest tests/ --tb=short
 #   scripts/docker_run.sh python -m offshore_dl.run_experiment --model lstm --dataset cdf --device cuda
-#   scripts/docker_run.sh bash    # interactive shell
+#   scripts/docker_run.sh bash          # interactive shell
+#   scripts/docker_run.sh               # default CMD (data check)
 #
-# GPU is enabled by default (--gpus all). Set NO_GPU=1 to disable.
-# Data and results are volume-mounted from the host.
+# Volumes mounted:
+#   data/      → /app/data       (read-only input data)
+#   results/   → /app/results    (experiment outputs)
+#   mlruns/    → /app/mlruns     (MLflow tracking)
+#   reports/   → /app/reports    (generated reports)
+#   HF cache   → /app/.cache/huggingface (model downloads)
 
 set -euo pipefail
 
-IMAGE="${OFFSHORE_DL_IMAGE:-offshore-dl:train}"
+IMAGE="${DOCKER_IMAGE:-offshore-dl:train}"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-# GPU flag
-GPU_FLAG="--gpus all"
-if [ "${NO_GPU:-0}" = "1" ]; then
-    GPU_FLAG=""
-fi
-
-# Volume mounts: data (read-only), results + mlruns + reports (read-write)
-MOUNTS=(
+# Build volume mount flags
+VOLUMES=(
     -v "${PROJECT_ROOT}/data:/app/data:ro"
     -v "${PROJECT_ROOT}/results:/app/results"
     -v "${PROJECT_ROOT}/mlruns:/app/mlruns"
     -v "${PROJECT_ROOT}/reports:/app/reports"
+    -v "${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/app/.cache/huggingface"
 )
 
-# HuggingFace cache (persist across runs)
-HF_CACHE="${PROJECT_ROOT}/.cache/huggingface"
-mkdir -p "${HF_CACHE}"
-MOUNTS+=(-v "${HF_CACHE}:/app/.cache/huggingface")
+# GPU passthrough (requires nvidia-container-toolkit)
+GPU_FLAGS="--gpus all"
 
-# If no args, drop into bash
-if [ $# -eq 0 ]; then
-    set -- bash
+# Pass HuggingFace token if set in host environment
+ENV_FLAGS=()
+if [[ -n "${HF_TOKEN:-}" ]]; then
+    ENV_FLAGS+=(-e "HF_TOKEN=${HF_TOKEN}")
 fi
 
-exec docker run --rm -it \
-    ${GPU_FLAG} \
-    "${MOUNTS[@]}" \
-    -w /app \
+# Detect interactive mode
+TTY_FLAGS=""
+if [[ -t 0 ]]; then
+    TTY_FLAGS="-it"
+fi
+
+echo "▸ Running: docker run ${GPU_FLAGS} ${IMAGE} $*"
+echo "▸ Project root: ${PROJECT_ROOT}"
+
+exec docker run --rm \
+    ${TTY_FLAGS} \
+    ${GPU_FLAGS} \
+    --shm-size=16g \
+    "${VOLUMES[@]}" \
+    "${ENV_FLAGS[@]+"${ENV_FLAGS[@]}"}" \
     "${IMAGE}" \
     "$@"

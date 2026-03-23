@@ -12,6 +12,8 @@ from offshore_dl.evaluation.cv import (
     ExpandingWindowCV,
     FoldNormalizer,
     LeakageGuard,
+    SlidingWindowCV,
+    StratifiedGroupKFoldSKLearn,
     TemporalSplitCV,
 )
 
@@ -195,3 +197,163 @@ class TestFoldNormalizer:
         result = norm.fit_transform(df)
         # "c" should be unchanged
         assert result["c"].tolist() == [100.0, 200.0, 300.0]
+
+
+# ═══════════════════════════════════════════════════════════════════
+# StratifiedGroupKFoldSKLearn Tests
+# ═══════════════════════════════════════════════════════════════════
+
+
+class TestStratifiedGroupKFoldSKLearn:
+    """Tests for sklearn-based stratified group K-fold CV."""
+
+    def _make_data(self, n=200, n_classes=5, n_groups=20):
+        labels = np.array([i % n_classes for i in range(n)])
+        groups = np.array([f"group_{i % n_groups}" for i in range(n)])
+        return labels, groups
+
+    def test_correct_number_of_folds(self) -> None:
+        labels, groups = self._make_data()
+        cv = StratifiedGroupKFoldSKLearn(n_folds=5, labels=labels, groups=groups)
+        splits = cv.get_splits(len(labels))
+        assert len(splits) == 5
+
+    def test_no_group_leakage(self) -> None:
+        labels, groups = self._make_data()
+        cv = StratifiedGroupKFoldSKLearn(n_folds=5, labels=labels, groups=groups)
+        splits = cv.get_splits(len(labels))
+        for train_idx, val_idx in splits:
+            train_groups = set(groups[train_idx])
+            val_groups = set(groups[val_idx])
+            assert train_groups.isdisjoint(val_groups), "No group should appear in both"
+
+    def test_no_index_overlap(self) -> None:
+        labels, groups = self._make_data()
+        cv = StratifiedGroupKFoldSKLearn(n_folds=3, labels=labels, groups=groups)
+        splits = cv.get_splits(len(labels))
+        for train_idx, val_idx in splits:
+            assert set(train_idx).isdisjoint(set(val_idx))
+
+    def test_all_indices_covered(self) -> None:
+        labels, groups = self._make_data(n=100, n_groups=10)
+        cv = StratifiedGroupKFoldSKLearn(n_folds=5, labels=labels, groups=groups)
+        splits = cv.get_splits(100)
+        all_val = np.concatenate([val for _, val in splits])
+        assert set(all_val) == set(range(100))
+
+    def test_class_representation(self) -> None:
+        """Each training fold should contain most classes."""
+        labels, groups = self._make_data(n=500, n_classes=10, n_groups=50)
+        cv = StratifiedGroupKFoldSKLearn(n_folds=5, labels=labels, groups=groups)
+        splits = cv.get_splits(500)
+        for train_idx, _ in splits:
+            train_classes = set(labels[train_idx])
+            # With 10 classes and 5 folds, training should have most classes
+            assert len(train_classes) >= 8
+
+    def test_requires_labels_and_groups(self) -> None:
+        cv = StratifiedGroupKFoldSKLearn(n_folds=5)
+        with pytest.raises(ValueError, match="requires labels and groups"):
+            cv.get_splits(100)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# SlidingWindowCV Tests
+# ═══════════════════════════════════════════════════════════════════
+
+
+class TestSlidingWindowCV:
+    """Tests for sliding window cross-validation."""
+
+    def test_produces_multiple_folds(self) -> None:
+        cv = SlidingWindowCV(n_splits=5, train_ratio=0.7)
+        splits = cv.get_splits(1000)
+        assert len(splits) >= 3  # at least 3 valid folds
+
+    def test_train_before_val(self) -> None:
+        cv = SlidingWindowCV(n_splits=3, train_ratio=0.7)
+        splits = cv.get_splits(500)
+        for train_idx, val_idx in splits:
+            assert train_idx.max() < val_idx.min()
+
+    def test_no_overlap(self) -> None:
+        cv = SlidingWindowCV(n_splits=4, train_ratio=0.7)
+        splits = cv.get_splits(500)
+        for train_idx, val_idx in splits:
+            assert set(train_idx).isdisjoint(set(val_idx))
+
+    def test_gap_creates_separation(self) -> None:
+        cv = SlidingWindowCV(n_splits=3, train_ratio=0.7, gap=5)
+        splits = cv.get_splits(500)
+        for train_idx, val_idx in splits:
+            assert val_idx.min() - train_idx.max() > 1
+
+    def test_windows_slide_forward(self) -> None:
+        cv = SlidingWindowCV(n_splits=3, train_ratio=0.7)
+        splits = cv.get_splits(500)
+        starts = [train_idx[0] for train_idx, _ in splits]
+        for i in range(1, len(starts)):
+            assert starts[i] > starts[i - 1], "Windows should slide forward"
+
+    def test_small_dataset(self) -> None:
+        cv = SlidingWindowCV(n_splits=3, train_ratio=0.7)
+        splits = cv.get_splits(30)
+        assert len(splits) > 0
+
+
+# ═══════════════════════════════════════════════════════════════════
+# HoldoutSplitter Tests
+# ═══════════════════════════════════════════════════════════════════
+
+
+class TestHoldoutSplitter:
+    """Tests for outer train/test holdout splitting."""
+
+    def test_temporal_split_sizes(self) -> None:
+        from offshore_dl.evaluation.cv import HoldoutSplitter
+        hs = HoldoutSplitter(test_ratio=0.2, mode="temporal")
+        train, test = hs.split(1000)
+        assert len(train) == 800
+        assert len(test) == 200
+        assert len(set(train) & set(test)) == 0
+
+    def test_temporal_ordering_preserved(self) -> None:
+        from offshore_dl.evaluation.cv import HoldoutSplitter
+        hs = HoldoutSplitter(test_ratio=0.2, mode="temporal")
+        train, test = hs.split(100)
+        assert train[-1] < test[0], "Train must precede test temporally"
+
+    def test_stratified_group_no_overlap(self) -> None:
+        from offshore_dl.evaluation.cv import HoldoutSplitter
+        rng = np.random.RandomState(42)
+        n = 500
+        groups = np.array([f"g{i // 10}" for i in range(n)])
+        labels = rng.randint(0, 5, size=n)
+        hs = HoldoutSplitter(
+            test_ratio=0.2, mode="stratified_group",
+            labels=labels, groups=groups, seed=42,
+        )
+        train, test = hs.split(n)
+        train_groups = set(groups[train])
+        test_groups = set(groups[test])
+        assert len(train_groups & test_groups) == 0, "No group overlap"
+
+    def test_stratified_group_coverage(self) -> None:
+        from offshore_dl.evaluation.cv import HoldoutSplitter
+        rng = np.random.RandomState(42)
+        n = 500
+        groups = np.array([f"g{i // 10}" for i in range(n)])
+        labels = rng.randint(0, 5, size=n)
+        hs = HoldoutSplitter(
+            test_ratio=0.2, mode="stratified_group",
+            labels=labels, groups=groups, seed=42,
+        )
+        train, test = hs.split(n)
+        assert len(train) + len(test) == n
+        assert 0.15 < len(test) / n < 0.30  # ~20% with group rounding
+
+    def test_unknown_mode_raises(self) -> None:
+        from offshore_dl.evaluation.cv import HoldoutSplitter
+        hs = HoldoutSplitter(mode="bad_mode")
+        with pytest.raises(ValueError, match="Unknown holdout mode"):
+            hs.split(100)

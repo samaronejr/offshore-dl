@@ -4,29 +4,28 @@
 model:
   name: "lstm"
   architecture:
-    hidden_size: 128
+    hidden_size: 256
     num_layers: 2
-    dropout: 0.2
-    bidirectional: false
+    dropout: 0.3
+    bidirectional: true
 
   training:
     lr: 0.001
     weight_decay: 0.0001
-    scheduler: "reduce_on_plateau"
-    scheduler_patience: 5
-    scheduler_factor: 0.5
+    scheduler: "onecycle"
+    scheduler_pct_start: 0.3
 
   optuna_search_space:
     hidden_size:
       type: "categorical"
-      choices: [64, 128, 256]
+      choices: [128, 256, 512]
     num_layers:
       type: "int"
       low: 1
       high: 3
     dropout:
       type: "float"
-      low: 0.0
+      low: 0.1
       high: 0.5
     lr:
       type: "float"

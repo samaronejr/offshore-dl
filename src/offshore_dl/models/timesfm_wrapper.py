@@ -44,6 +44,7 @@ class TimesFMWrapper(BaseModel):
         context_length: Input context length for TimesFM.
         horizon: Forecast horizon.
         window_size: Input window size.
+        target_channel: Which channel to forecast (default: 0).
         lr: Unused (zero-shot).
     """
 
@@ -72,33 +73,77 @@ class TimesFMWrapper(BaseModel):
         self.context_length = context_length
         self.horizon = horizon
         self.window_size = window_size
+        self.target_channel = kwargs.get("target_channel", 0)
         self.lr = lr
 
         self._dummy = nn.Parameter(torch.zeros(1), requires_grad=False)
         self._model = None
 
     def _load_model(self):
-        """Lazy-load TimesFM model."""
+        """Lazy-load TimesFM model with PyTorch backend."""
         if self._model is None:
+            backend = "gpu" if torch.cuda.is_available() else "cpu"
+            # For anomaly task, horizon_len must match window_size
+            # so reconstruction covers the full window
+            horizon_len = (
+                self.window_size if self.task == "anomaly" else self.horizon
+            )
             self._model = _timesfm_lib.TimesFm(
                 hparams=_timesfm_lib.TimesFmHparams(
+                    backend=backend,
                     per_core_batch_size=32,
-                    horizon_len=self.horizon,
+                    horizon_len=horizon_len,
                     context_len=self.context_length,
                 ),
                 checkpoint=_timesfm_lib.TimesFmCheckpoint(
-                    huggingface_repo_id="google/timesfm-2.0-200m-pytorch",
+                    version="pytorch",
+                    huggingface_repo_id="google/timesfm-1.0-200m-pytorch",
                 ),
             )
-            logger.info("TimesFM model loaded")
+            logger.info(
+                "TimesFM model loaded (backend=%s, horizon_len=%d)",
+                backend,
+                horizon_len,
+            )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Zero-shot forecast via TimesFM."""
+        """Zero-shot forecast via TimesFM.
+
+        Args:
+            x: Input ``(batch, window, n_vars)``.
+
+        Returns:
+            - forecasting: ``(batch, horizon)`` mean predictions
+            - anomaly: ``(batch, window, n_vars)`` — predicts each channel
+        """
         self._load_model()
-        # TimesFM API: forecast(inputs) → predictions
-        # Implementation depends on actual TimesFM API
-        msg = "TimesFM forward not available in this environment"
-        raise NotImplementedError(msg)
+
+        if self.task == "forecasting":
+            # Extract target channel: (batch, window) → numpy
+            context = x[:, :, self.target_channel]
+            x_np = context.detach().cpu().numpy()
+            # TimesFM expects a list of 1-D arrays
+            inputs = [arr for arr in x_np]
+            # TimesFM forecast returns (mean_forecast, full_forecast)
+            mean_forecast, full_forecast = self._model.forecast(inputs)
+            return torch.tensor(mean_forecast, dtype=torch.float32)
+
+        elif self.task == "anomaly":
+            # Per-channel prediction for reconstruction
+            all_preds = []
+            for ch in range(self.n_vars):
+                context = x[:, :, ch]  # (batch, window)
+                x_np = context.detach().cpu().numpy()
+                inputs = [arr for arr in x_np]
+                mean_forecast, full_forecast = self._model.forecast(inputs)
+                pred = torch.tensor(mean_forecast, dtype=torch.float32)
+                all_preds.append(pred)
+
+            # Stack: (batch, window, n_vars)
+            return torch.stack(all_preds, dim=-1)
+
+        msg = f"Unsupported task: {self.task}"
+        raise ValueError(msg)
 
     def training_step(self, batch: tuple) -> torch.Tensor:
         warnings.warn("TimesFM is zero-shot — training_step is a no-op", stacklevel=2)

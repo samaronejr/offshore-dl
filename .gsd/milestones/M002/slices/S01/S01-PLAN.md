@@ -23,6 +23,7 @@
 - `docker run --rm offshore-dl:train python -c "import torch; print(torch.cuda.is_available())"` — prints True
 - `docker run --rm -v $(pwd)/data:/app/data -v $(pwd)/results:/app/results --gpus all offshore-dl:train pytest tests/ --tb=short` — 214+ passed
 - `cat results/lstm/cdf.json | python -c "import json,sys; r=json.load(sys.stdin); print(r.get('cost',{}).get('gpu_memory_peak_mb_mean',0))"` — value > 0
+- Failure-path diagnostic: `docker run --rm offshore-dl:train python -c "import torch; print('CUDA:', torch.cuda.is_available()); print('Torch:', torch.__version__); import offshore_dl; print('Package: OK')"` — prints dependency versions and package import status even when GPU is absent, surfacing missing-dep or import errors
 
 ## Observability / Diagnostics
 

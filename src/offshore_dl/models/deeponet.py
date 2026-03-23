@@ -46,6 +46,58 @@ def _build_mlp(
     return nn.Sequential(*layers)
 
 
+class CNNBranch(nn.Module):
+    """1D-CNN branch for processing time series in DeepONet.
+
+    Replaces the flat MLP branch to preserve temporal structure.
+    Processes ``(batch, window, n_vars)`` via Conv1d layers followed
+    by adaptive average pooling → projection to rank dim.
+    """
+
+    def __init__(
+        self,
+        n_vars: int,
+        channels: list[int] | None = None,
+        kernel_sizes: list[int] | None = None,
+        rank: int = 64,
+        dropout: float = 0.1,
+    ) -> None:
+        super().__init__()
+        channels = channels or [64, 128, 256]
+        kernel_sizes = kernel_sizes or [7, 5, 3]
+
+        layers: list[nn.Module] = []
+        in_ch = n_vars
+        for out_ch, ks in zip(channels, kernel_sizes):
+            layers.extend([
+                nn.Conv1d(in_ch, out_ch, kernel_size=ks, padding=ks // 2),
+                nn.BatchNorm1d(out_ch),
+                nn.GELU(),
+                nn.Dropout(dropout),
+            ])
+            in_ch = out_ch
+
+        self.conv = nn.Sequential(*layers)
+        self.pool = nn.AdaptiveAvgPool1d(1)
+        self.proj = nn.Linear(channels[-1], rank)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Process time series through CNN branch.
+
+        Args:
+            x: ``(batch, window, n_vars)``
+
+        Returns:
+            Branch embedding ``(batch, rank)``
+        """
+        # Conv1d expects (batch, channels, seq_len)
+        x = x.transpose(1, 2)  # → (batch, n_vars, window)
+        x = self.conv(x)       # → (batch, channels[-1], window)
+        x = self.pool(x)       # → (batch, channels[-1], 1)
+        x = x.squeeze(-1)      # → (batch, channels[-1])
+        return self.proj(x)     # → (batch, rank)
+
+
 class DeepONetModel(BaseModel):
     """Time-Dependent DeepONet for offshore monitoring tasks.
 
@@ -97,17 +149,40 @@ class DeepONetModel(BaseModel):
         trunk_hidden = trunk_hidden or [128, 128]
 
         # ── Branch network ──
-        # Input: flattened sensor window (window_size * n_vars)
-        branch_input_dim = window_size * n_vars
-        self.branch = _build_mlp(
-            branch_input_dim, branch_hidden, rank,
-            activation=activation, dropout=dropout,
-        )
+        # For short feature sequences (≤30), use flat MLP — conv kernels
+        # sliding across statistical features (mean, std, slope…) is
+        # semantically wrong.  For raw temporal windows (>30), use CNN.
+        if window_size <= 30:
+            flat_input = window_size * n_vars
+            self.branch = nn.Sequential(
+                nn.Flatten(),
+                _build_mlp(
+                    flat_input,
+                    [256, 256, 128],
+                    rank,
+                    activation=activation,
+                    dropout=dropout,
+                ),
+            )
+        else:
+            # CNN branch for temporal data — avoids flattening explosion
+            self.branch = CNNBranch(
+                n_vars=n_vars,
+                channels=[64, 128, 256],
+                kernel_sizes=[7, 5, 3],
+                rank=rank,
+                dropout=dropout,
+            )
 
         # ── Task-specific output ──
         if task == "classification":
-            # Direct linear head from branch embedding to class logits
-            self.head = nn.Linear(rank, n_classes)
+            # Deeper classification head with residual-style layers
+            self.head = nn.Sequential(
+                nn.Linear(rank, rank),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(rank, n_classes),
+            )
             # Trunk not used for classification
             self.trunk = None
             self._n_queries = n_classes
@@ -170,9 +245,8 @@ class DeepONetModel(BaseModel):
         """
         batch_size = x.shape[0]
 
-        # Flatten input for branch network
-        x_flat = x.reshape(batch_size, -1)  # (batch, window*n_vars)
-        branch_emb = self.branch(x_flat)  # (batch, rank)
+        # CNN branch processes (batch, window, n_vars) directly
+        branch_emb = self.branch(x)  # (batch, rank)
 
         if self.task == "classification":
             return self.head(branch_emb)  # (batch, n_classes)

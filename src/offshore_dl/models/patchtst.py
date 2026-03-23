@@ -58,6 +58,7 @@ class PatchTSTModel(BaseModel):
         window_size: int = 48,
         lr: float = 0.0001,
         weight_decay: float = 0.01,
+        **kwargs,
     ) -> None:
         super().__init__(task=task, n_vars=n_vars)
         self.n_classes = n_classes

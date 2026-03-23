@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -163,6 +164,16 @@ class Trainer:
         optimizer = model.configure_optimizers(self.cfg)
         early_stopping = EarlyStopping(patience=patience)
 
+        # ── LR scheduler ──
+        scheduler_name = None
+        if cfg_t and hasattr(cfg_t, "scheduler"):
+            scheduler_name = cfg_t.scheduler
+
+        scheduler = self._build_scheduler(
+            optimizer, scheduler_name, max_epochs, len(train_loader), cfg_t,
+        )
+        scheduler_per_batch = scheduler_name == "onecycle"
+
         history = {
             "train_loss": [],
             "val_loss": [],
@@ -186,6 +197,11 @@ class Trainer:
                         nn.utils.clip_grad_norm_(model.parameters(), gradient_clip_val)
 
                     optimizer.step()
+
+                    # Step per-batch schedulers (OneCycleLR)
+                    if scheduler and scheduler_per_batch:
+                        scheduler.step()
+
                     train_losses.append(loss.item())
 
                 avg_train_loss = float(np.mean(train_losses))
@@ -200,12 +216,20 @@ class Trainer:
 
                 avg_val_loss = float(np.mean(val_losses))
 
+                # Step per-epoch schedulers
+                if scheduler and not scheduler_per_batch:
+                    if scheduler_name == "reduce_on_plateau":
+                        scheduler.step(avg_val_loss)
+                    else:
+                        scheduler.step()
+
                 history["train_loss"].append(avg_train_loss)
                 history["val_loss"].append(avg_val_loss)
 
+                current_lr = optimizer.param_groups[0]["lr"]
                 logger.info(
-                    "Epoch %d/%d — train_loss=%.6f, val_loss=%.6f",
-                    epoch + 1, max_epochs, avg_train_loss, avg_val_loss,
+                    "Epoch %d/%d — train_loss=%.6f, val_loss=%.6f, lr=%.2e",
+                    epoch + 1, max_epochs, avg_train_loss, avg_val_loss, current_lr,
                 )
 
                 # ── Checkpoint best ──
@@ -240,6 +264,68 @@ class Trainer:
             targets = torch.tensor(targets, device=self.device)
 
         return features, targets, metadata
+
+    @staticmethod
+    def _build_scheduler(
+        optimizer: torch.optim.Optimizer,
+        name: str | None,
+        max_epochs: int,
+        steps_per_epoch: int,
+        cfg_t: Any = None,
+    ) -> Any:
+        """Build an LR scheduler from config.
+
+        Supported schedulers:
+        - ``"onecycle"``: OneCycleLR with per-batch stepping.
+        - ``"cosine"``: CosineAnnealingLR with per-epoch stepping.
+        - ``"reduce_on_plateau"``: ReduceLROnPlateau (per-epoch, on val_loss).
+
+        Args:
+            optimizer: The optimizer to schedule.
+            name: Scheduler name string from config.
+            max_epochs: Total training epochs.
+            steps_per_epoch: Number of batches per epoch.
+            cfg_t: Training config subtree for scheduler params.
+
+        Returns:
+            Scheduler instance, or None if name is None/unknown.
+        """
+        if not name:
+            return None
+
+        name = name.lower().replace("_", "").replace("-", "")
+
+        if name == "onecycle":
+            max_lr = optimizer.defaults["lr"]
+            pct_start = 0.3
+            if cfg_t and hasattr(cfg_t, "scheduler_pct_start"):
+                pct_start = cfg_t.scheduler_pct_start
+            return torch.optim.lr_scheduler.OneCycleLR(
+                optimizer,
+                max_lr=max_lr,
+                epochs=max_epochs,
+                steps_per_epoch=steps_per_epoch,
+                pct_start=pct_start,
+            )
+
+        if name == "cosine":
+            return torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=max_epochs,
+            )
+
+        if name in ("reduceonplateau", "reduce_on_plateau"):
+            patience = 5
+            factor = 0.5
+            if cfg_t and hasattr(cfg_t, "scheduler_patience"):
+                patience = cfg_t.scheduler_patience
+            if cfg_t and hasattr(cfg_t, "scheduler_factor"):
+                factor = cfg_t.scheduler_factor
+            return torch.optim.lr_scheduler.ReduceLROnPlateau(
+                optimizer, mode="min", patience=patience, factor=factor,
+            )
+
+        logger.warning("Unknown scheduler %r — training without LR schedule", name)
+        return None
 
     @staticmethod
     def save_checkpoint(

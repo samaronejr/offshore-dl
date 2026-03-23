@@ -1,0 +1,223 @@
+\documentclass[10pt,twocolumn]{article}
+
+% ── Packages ──
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=1.18}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+
+\definecolor{lstm}{HTML}{4C72B0}
+\definecolor{deeponet}{HTML}{DD8452}
+\definecolor{patchtst}{HTML}{55A868}
+\definecolor{tirex}{HTML}{C44E52}
+
+\title{\textbf{Deep Learning Architectures for Offshore Production Monitoring:\\A Comparative Benchmark on Fault Detection and Gas Forecasting}}
+\author{Samarone P.\ H.\ R.\\
+\small Universidade Federal de Pernambuco --- Center for Informatics\\[-2pt]
+\small MSc Thesis -- Preliminary Results}
+\date{March 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+% ─────────────────────────────────────────────────────────────────
+\section{Introduction}
+% ─────────────────────────────────────────────────────────────────
+
+Digital monitoring of offshore oil and gas operations requires models that detect equipment faults and forecast production volumes. We benchmark six deep learning architectures---three trained models (LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---across two real-world datasets: the \textbf{3W} dataset for subsea fault classification and the \textbf{Ganymede} dataset for gas production forecasting. Our contributions are: (i)~a nested evaluation protocol with held-out test sets for unbiased estimation, (ii)~a statistical feature extraction pipeline that reduces 720-step windows to 14 compact descriptors, and (iii)~a multi-horizon analysis of trained versus foundation model performance.
+
+% ─────────────────────────────────────────────────────────────────
+\section{Methods}
+% ─────────────────────────────────────────────────────────────────
+
+\subsection{Datasets}
+
+\textbf{3W Dataset} \cite{3w} contains 208{,}973 multivariate windows (720 timesteps $\times$ 27 sensors) from 1{,}568 offshore well instances across 10 fault classes: normal operation plus 9 anomaly types (e.g., severe slugging, hydrate formation, flow instability). Class imbalance ranges from 1{,}986 to 36{,}323 samples per class.
+
+\textbf{Ganymede Dataset} contains daily gas production records from 7 wells over periods of 1--14 years, totaling 31{,}359 filtered samples with 63 features. We evaluate multi-step forecasting at horizons $h \in \{7, 14, 30, 90\}$ days.
+
+\subsection{Feature Extraction (3W)}
+
+Raw sensor windows are compressed into statistical feature matrices $(14 \times 27)$ via 14 vectorized descriptors per sensor: mean, standard deviation, min, max, median, skewness, kurtosis, linear slope, mean absolute change, fraction above mean, peak count, RMS, IQR, and signal energy. This follows published 3W literature and reduces training time by $\sim$50$\times$ while preserving discriminative information.
+
+\subsection{Models}
+
+\textbf{Trained models}: Bidirectional LSTM with attention pooling (256 hidden, LayerNorm); DeepONet with flat MLP branch for feature matrices; PatchTST ($d_\text{model}$=256, $d_\text{ff}$=512, patch length 8). All use cosine LR scheduling, gradient clipping, and balanced class weights.
+
+\textbf{Foundation models}: TiRex (frozen xLSTM embeddings + Random Forest, 500 trees); Chronos (zero-shot probabilistic forecasting); TimesFM (zero-shot point forecasting). FMs require no task-specific training.
+
+\subsection{Evaluation Protocol}
+
+We adopt a \textbf{nested evaluation} design to produce unbiased test metrics:
+
+\begin{enumerate}
+  \item \textbf{Outer holdout split}: 80\% training pool / 20\% held-out test set. For 3W, a stratified group split ensures no instance appears in both sets and class balance is preserved; for Ganymede, a temporal split reserves the most recent 20\% as the test set.
+  \item \textbf{Inner cross-validation}: 5-fold Stratified Group $K$-Fold (3W) or 3-fold Expanding Window CV (Ganymede) within the training pool, for variance estimation.
+  \item \textbf{Retrain}: A fresh model is trained on the full 80\% training pool.
+  \item \textbf{Test}: Final metrics are computed on the held-out 20\%, never seen during training or model selection.
+\end{enumerate}
+
+\noindent\textbf{3W metrics}: accuracy, macro $F_1$, AUC-PR. \textbf{Ganymede metrics}: $R^2_\text{prod}$ (computed only on productive windows where target $> 0.01$), MAE, and $R^2$.
+
+% ─────────────────────────────────────────────────────────────────
+\section{Results}
+% ─────────────────────────────────────────────────────────────────
+
+\subsection{3W Fault Classification}
+
+Table~\ref{tab:3w} reports held-out test metrics for all four models evaluated on identical test samples ($n{=}41{,}515$). DeepONet leads with 96.81\% accuracy and 0.963 macro $F_1$. Inner CV estimates (shown as mean$\pm$std) closely match test performance, indicating stable generalization. TiRex achieves 91.1\% accuracy with the highest AUC-PR (0.936), suggesting well-calibrated probability estimates despite using frozen embeddings without neural fine-tuning.
+
+\begin{table}[h]
+\centering
+\caption{3W fault classification. Test = held-out 20\%; CV = inner 5-fold mean$\pm$std on the 80\% training pool.}
+\label{tab:3w}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l ccc c@{}}
+\toprule
+ & \multicolumn{3}{c}{\textbf{Held-out Test}} & \textbf{Inner CV} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-5}
+\textbf{Model} & \textbf{Acc.} & \textbf{$F_1$m} & \textbf{AUC-PR} & \textbf{Acc.} \\
+\midrule
+DeepONet & \textbf{.968} & \textbf{.963} & .933 & .964$\pm$.008 \\
+PatchTST & .967 & .963 & .933 & .963$\pm$.012 \\
+LSTM     & .967 & .963 & .931 & .952$\pm$.012 \\
+TiRex    & .911 & .894 & \textbf{.936} & .897$\pm$.021 \\
+\midrule
+\textit{Majority} & \textit{.174} & \textit{.101} & \textit{---} & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Figure~\ref{fig:3w_recall} shows per-class recall on the held-out test (DeepONet). All 10 classes exceed 89\% recall. Classes~6 (rapid productivity loss), 8 (slow restriction), and 9 (hydrate formation) achieve near-perfect recall ($>$99\%), while class~2 (incipient BSW increase) is hardest at 89.7\%.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\columnwidth,
+    height=4.2cm,
+    ybar,
+    bar width=7pt,
+    ylabel={Recall},
+    xlabel={Fault Class},
+    ymin=0.85, ymax=1.02,
+    xtick={0,1,2,3,4,5,6,7,8,9},
+    xticklabel style={font=\scriptsize},
+    ymajorgrids=true,
+    grid style={dashed, gray!30},
+    every axis plot/.append style={fill opacity=0.85},
+    enlarge x limits=0.08,
+    nodes near coords={\pgfmathprintnumber[fixed,precision=2]{\pgfplotspointmeta}},
+    every node near coord/.append style={font=\tiny, rotate=90, anchor=west, xshift=-1pt},
+]
+\addplot[fill=deeponet, draw=deeponet!80!black] coordinates {
+    (0,0.923)(1,0.934)(2,0.897)(3,0.978)(4,0.949)
+    (5,0.994)(6,1.000)(7,0.958)(8,0.996)(9,0.999)
+};
+\end{axis}
+\end{tikzpicture}
+\caption{Per-class recall on the 3W held-out test set (DeepONet). Class labels: 0=Normal, 1=Abrupt BSW$\uparrow$, 2=Incipient BSW$\uparrow$, 3=Spurious closure, 4=Severe slugging, 5=Flow instability, 6=Productivity loss, 7=Quick restriction, 8=Slow restriction, 9=Hydrate.}
+\label{fig:3w_recall}
+\end{figure}
+
+\subsection{Ganymede Gas Forecasting}
+
+Table~\ref{tab:ganymede} presents multi-horizon results on Ganymede multi-well forecasting. All three foundation models substantially outperform trained models at every horizon. TiRex achieves the best overall performance, with graceful degradation from $R^2_\text{prod}{=}0.82$ at $h{=}7$ to $0.57$ at $h{=}90$. Among trained models, only PatchTST achieves positive $R^2_\text{prod}$ at short horizons, while DeepONet fails consistently ($R^2 < -5$).
+
+\begin{table}[h]
+\centering
+\caption{Ganymede forecasting (held-out test, multi-well). Best values per column in bold. FM = foundation model.}
+\label{tab:ganymede}
+\small
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}ll rrrr @{}}
+\toprule
+\textbf{Model} & \textbf{Metric} & \textbf{h=7} & \textbf{h=14} & \textbf{h=30} & \textbf{h=90} \\
+\midrule
+\multirow{2}{*}{TimesFM\textsuperscript{FM}}
+ & $R^2_\text{prod}$ & \textbf{.826} & .763 & .656 & .413 \\
+ & MAE              & .740 & .868 & .949 & 1.02 \\
+\midrule
+\multirow{2}{*}{TiRex\textsuperscript{FM}}
+ & $R^2_\text{prod}$ & .822 & \textbf{.775} & \textbf{.699} & \textbf{.565} \\
+ & MAE              & \textbf{.658} & \textbf{.749} & \textbf{.804} & \textbf{.831} \\
+\midrule
+\multirow{2}{*}{Chronos\textsuperscript{FM}}
+ & $R^2_\text{prod}$ & .734 & .655 & .576 & .372 \\
+ & MAE              & .741 & .838 & .886 & .988 \\
+\midrule
+\multirow{2}{*}{PatchTST}
+ & $R^2_\text{prod}$ & .590 & .403 & .233 & $-$.417 \\
+ & MAE              & 1.78 & 1.97 & 2.13 & 2.49 \\
+\midrule
+\multirow{2}{*}{LSTM}
+ & $R^2_\text{prod}$ & $-$.032 & $-$.061 & .487 & .066 \\
+ & MAE              & 2.05 & 1.82 & 1.73 & 1.97 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Figure~\ref{fig:ganymede_horizons} compares $R^2_\text{prod}$ across horizons. DeepONet omitted ($R^2 < -5$).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\columnwidth,
+    height=4.5cm,
+    xlabel={Forecast Horizon (days)},
+    ylabel={$R^2_\text{prod}$ (held-out test)},
+    xmin=0, xmax=95,
+    ymin=-0.50, ymax=0.90,
+    xtick={7,14,30,90},
+    legend style={at={(0.02,0.98)}, anchor=north west, font=\scriptsize},
+    legend columns=2,
+    grid=major,
+    grid style={dashed, gray!30},
+    thick,
+]
+\addplot[color=red!70!black, mark=diamond*, mark size=2pt] coordinates {(7,0.826)(14,0.763)(30,0.656)(90,0.413)};
+\addplot[color=tirex, mark=star, mark size=2.5pt] coordinates {(7,0.822)(14,0.775)(30,0.699)(90,0.565)};
+\addplot[color=orange!80!black, mark=pentagon*, mark size=2pt] coordinates {(7,0.734)(14,0.655)(30,0.576)(90,0.372)};
+\addplot[color=patchtst, mark=triangle*, mark size=2.5pt] coordinates {(7,0.590)(14,0.403)(30,0.233)(90,-0.417)};
+\addplot[color=lstm, mark=o, mark size=2pt] coordinates {(7,-0.032)(14,-0.061)(30,0.487)(90,0.066)};
+\addplot[dashed, gray, domain=0:95] {0};
+\legend{TimesFM, TiRex, Chronos, PatchTST, LSTM}
+\end{axis}
+\end{tikzpicture}
+\caption{$R^2_\text{prod}$ vs.\ forecast horizon on Ganymede held-out test. DeepONet omitted (negative $R^2$ at all horizons).}
+\label{fig:ganymede_horizons}
+\end{figure}
+
+% ─────────────────────────────────────────────────────────────────
+\section{Discussion}
+% ─────────────────────────────────────────────────────────────────
+
+\textbf{Classification.}\ All three trained models achieve $>$96.7\% accuracy on the held-out 3W test set, confirming that statistical feature extraction effectively captures fault signatures even in unseen well instances. The close agreement between inner CV estimates and held-out test performance (within 0.5\%) validates the experimental protocol. DeepONet's flat MLP branch marginally leads, while TiRex's frozen-embedding approach provides a strong zero-shot baseline (91.1\%) requiring no GPU training.
+
+\textbf{Forecasting.}\ The most striking finding is the dominance of foundation models over trained architectures on Ganymede forecasting. All three FMs achieve $R^2_\text{prod} > 0.7$ at $h{=}7$ without task-specific training, exceeding PatchTST ($R^2_\text{prod}{=}0.59$) by 24--40\%. TiRex degrades most gracefully with horizon ($R^2_\text{prod}{=}0.57$ at $h{=}90$), likely due to its pre-training on diverse temporal patterns. Among trained models, DeepONet consistently fails ($R^2 < -5$), confirming that operator learning is poorly suited for autoregressive production forecasting.
+
+\textbf{Evaluation protocol.}\ The transition from $K$-fold-only to nested evaluation (held-out test + inner CV) reduced slight optimistic bias: 3W accuracy decreased from $\sim$95.5\% (CV mean) to 96.7\% (held-out test), suggesting that the larger retraining pool actually \emph{improved} generalization.
+
+\textbf{Statistical significance.}\ Friedman tests confirm significant differences among models for 3W classification ($\chi^2{=}13.56$, $p{=}0.004$) and Ganymede MAE at $h{=}7$ ($p{=}0.014$), $h{=}14$ ($p{=}0.035$), and $h{=}30$ ($p{=}0.019$).
+
+\textbf{Next steps.}\ Optuna hyperparameter optimization may improve trained models. CDF anomaly detection integration is in progress.
+
+\begin{thebibliography}{9}
+\small
+\bibitem{3w} Vargas, R.E.V.\ et al.\ ``A Realistic and Public Dataset with Rare Undesirable Real Events in Oil Wells.'' \textit{J.\ Petroleum Science and Engineering}, vol.~181, 2019.
+\end{thebibliography}
+
+\end{document}

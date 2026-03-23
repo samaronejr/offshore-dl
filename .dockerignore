@@ -1,28 +1,27 @@
-# Git
-.git/
+# Version control & agent state
+.git
+.gsd
 .gitignore
 
-# GSD artifacts
-.gsd/
-
-# Python
-__pycache__/
+# Python artifacts
+__pycache__
 *.pyc
 *.pyo
-*.egg-info/
-.eggs/
+*.egg-info
+dist/
+build/
 
-# ML artifacts (mounted at runtime, not baked in)
+# Runtime outputs (mounted at runtime, not baked in)
 mlruns/
 results/
 reports/
 data/
 
-# IDE
+# IDE & OS
 .vscode/
 .idea/
-
-# Misc
 *.swp
-*.swo
 .DS_Store
+
+# Docker
+docker/
