@@ -97,15 +97,22 @@ Deploy script: `scripts/deploy_lps.sh`
 Monitor: `ssh LPS_loginServer 'squeue -u $USER'`
 Fetch results: `rsync -avz LPS_loginServer:~/offshore-dl/results/ results/`
 
-### Why Re-Runs Are Necessary
-- **C2** (Ganymede target column): After `sorted()` alignment, column indices shift.
-  The old code might have forecasted a different sensor. All Ganymede results potentially affected.
-- **C3** (best-model restore): Without this, models were evaluated with weights from
-  `best_epoch + patience` epochs, not `best_epoch`. Affects all trained model results.
-- **H12** (PatchTST layers): Was always using 3 layers despite config saying 2.
-  PatchTST results may change.
-- **M9** (TiRex CDF): Was reporting train-mean baseline as "TiRex". Real TiRex
-  predictions will likely differ significantly.
+### 3W NaN Investigation (BLOCKER)
+All 3W trained models produce NaN from epoch 1 — both locally and on HPC.
+Confirmed NOT caused by audit fixes (same NaN with pre-audit code `28aaab4`).
+
+**Root cause**: The raw 3W parquets loaded from `data/raw/3w/` produce float32
+overflow in some sensor columns (logged warning at `datasets.py:172`). The
+`nan_to_num` cleans NaN/inf but feature extraction on overflowed values produces
+numerically unstable features. These propagate through normalization → class
+weights → cross-entropy loss → NaN.
+
+The old working results were built in the worktree using Docker-created processed
+data (`data/processed/3w/`) which no longer exists (root-owned, deleted with worktree).
+
+**Status**: Investigating. Need to either:
+1. Fix float32 overflow handling in `ThreeWDataset` (cast to float64 first), or
+2. Recreate the preprocessing pipeline that produced the clean processed data
 
 ## 6. Optuna HPO Status
 
