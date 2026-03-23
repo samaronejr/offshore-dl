@@ -470,7 +470,7 @@ Fig.~\ref{fig:ganymede} visualizes $R^2_\text{prod}$ across horizons. Foundation
 % ═══════════════════════════════════════════════════════════════════
 \subsection{CDF Anomaly Detection}
 
-Table~\ref{tab:cdf} presents reconstruction error on the CDF held-out test set (864 samples, last 20\% temporal split). Trained models dramatically outperform foundation models, reversing the pattern observed on Ganymede. LSTM achieves the lowest error (0.004), two orders of magnitude below PatchTST (0.069) and four orders below the best FM (Chronos: 24.8). The Friedman test confirms significant differences ($p{=}0.010$), with LSTM ranked first and TiRex last.
+Table~\ref{tab:cdf} presents reconstruction error on the CDF held-out test set (864 samples, last 20\% temporal split). Trained models dramatically outperform foundation models, reversing the pattern observed on Ganymede. LSTM achieves the lowest error (0.005), two orders of magnitude below PatchTST (0.061) and four orders below the FMs ($\sim$24.8). The Friedman test confirms significant differences ($p{=}0.010$), with LSTM ranked first. All three FMs achieve nearly identical error ($\sim$24.8--24.9), consistent with their shared limitation of per-channel univariate processing.
 
 \begin{table}[t]
 \centering
@@ -481,12 +481,12 @@ Table~\ref{tab:cdf} presents reconstruction error on the CDF held-out test set (
 \toprule
 \textbf{Model} & \textbf{Error Mean} & \textbf{Error P50} & \textbf{Rank} \\
 \midrule
-LSTM      & \textbf{0.004} & \textbf{0.004} & 1.0 \\
-PatchTST  & 0.069 & 0.053 & 2.0 \\
-DeepONet  & 0.217 & 0.185 & 3.0 \\
-TimesFM   & 24.9  & 19.1  & 4.0 \\
-Chronos   & 24.8  & 19.7  & 5.0 \\
-TiRex     & 41.5  & 39.7  & 6.0 \\
+LSTM      & \textbf{0.005} & \textbf{0.004} & 1.0 \\
+PatchTST  & 0.061 & 0.047 & 2.0 \\
+DeepONet  & 0.219 & 0.187 & 3.0 \\
+Chronos   & 24.8  & 19.7  & 4.0 \\
+TimesFM   & 24.9  & 19.1  & 5.0 \\
+TiRex     & 24.9  & 19.2  & 6.0 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -543,7 +543,7 @@ We benchmarked six deep learning architectures on offshore fault classification,
     \item \textbf{PatchTST is the best trained forecaster}: The Transformer-based patching architecture achieves $R^2_\text{prod}{=}0.59$ at the 7-day horizon, but all trained models are outperformed by FMs.
     \item \textbf{Foundation models dominate forecasting}: TimesFM, TiRex, and Chronos all achieve $R^2_\text{prod} > 0.7$ at $h{=}7$ without any task-specific training, exceeding the best trained model by 24--40\%. TiRex maintains the strongest performance at long horizons ($R^2_\text{prod}{=}0.57$ at $h{=}90$).
     \item \textbf{FMs provide competitive classification baselines}: TiRex achieves 91.1\% zero-shot classification with the highest AUC-PR (0.936), demonstrating the versatility of pre-trained time-series representations for offshore monitoring.
-    \item \textbf{Trained models dominate anomaly detection}: LSTM achieves reconstruction error 0.004 on CDF, three orders of magnitude below FMs (24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture.
+    \item \textbf{Trained models dominate anomaly detection}: LSTM achieves reconstruction error 0.005 on CDF, three orders of magnitude below FMs ($\sim$24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture.
 \end{enumerate}
 
 Future work includes Optuna hyperparameter optimization and model interpretability analysis.
