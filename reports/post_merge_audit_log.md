@@ -97,22 +97,26 @@ Deploy script: `scripts/deploy_lps.sh`
 Monitor: `ssh LPS_loginServer 'squeue -u $USER'`
 Fetch results: `rsync -avz LPS_loginServer:~/offshore-dl/results/ results/`
 
-### 3W NaN Investigation (BLOCKER)
-All 3W trained models produce NaN from epoch 1 — both locally and on HPC.
+### 3W NaN Investigation (RESOLVED)
+All 3W trained models produced NaN from epoch 1 — both locally and on HPC.
 Confirmed NOT caused by audit fixes (same NaN with pre-audit code `28aaab4`).
 
-**Root cause**: The raw 3W parquets loaded from `data/raw/3w/` produce float32
-overflow in some sensor columns (logged warning at `datasets.py:172`). The
-`nan_to_num` cleans NaN/inf but feature extraction on overflowed values produces
-numerically unstable features. These propagate through normalization → class
-weights → cross-entropy loss → NaN.
+**Root cause**: The raw 3W parquets contain **frozen sensor values** — pressure
+sensors reading constant `1e7 Pa` for thousands of consecutive timesteps. These
+are not missing data sentinels but physically frozen readings that the `preprocess_3w`
+pipeline was designed to detect and replace with NaN → forward fill.
 
-The old working results were built in the worktree using Docker-created processed
-data (`data/processed/3w/`) which no longer exists (root-owned, deleted with worktree).
+When running directly on raw data (the fallback path when `data/processed/3w/` doesn't
+exist), the frozen 1e7 values produce extreme statistical features:
+- Energy (sum x²) = `720 × (1e7)² = 7.2e16`
+- These dominate normalization, producing numerically unstable gradients → NaN
 
-**Status**: Investigating. Need to either:
-1. Fix float32 overflow handling in `ThreeWDataset` (cast to float64 first), or
-2. Recreate the preprocessing pipeline that produced the clean processed data
+**Fix**: Run `preprocess_3w()` to create `data/processed/3w/`. The frozen-value
+detection replaces constant readings with NaN, producing clean features.
+Training confirmed working: `train_loss=0.016, val_loss=1e-6` (no NaN).
+
+Also: changed Docker data mount from `:ro` to read-write so preprocessing
+can create `data/processed/` inside the container.
 
 ## 6. Optuna HPO Status
 
