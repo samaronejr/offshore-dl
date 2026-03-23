@@ -168,7 +168,10 @@ class ThreeWDataset(BaseDataset):
                 if hasattr(vals.dtype, "numpy_dtype"):
                     vals = vals.to_numpy(dtype="float64", na_value=np.nan)
                 else:
-                    vals = vals.values
+                    vals = vals.to_numpy(dtype="float64")
+                # Convert to float64 first to avoid float32 overflow during
+                # feature extraction (e.g. energy = sum(x²) on Pa-scale
+                # pressures ~1e7 would overflow float32).
                 features[:, i] = vals.astype(np.float32)
 
         # Replace NaN/Inf with 0

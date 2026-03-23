@@ -21,7 +21,7 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Build volume mount flags
 VOLUMES=(
-    -v "${PROJECT_ROOT}/data:/app/data:ro"
+    -v "${PROJECT_ROOT}/data:/app/data"
     -v "${PROJECT_ROOT}/results:/app/results"
     -v "${PROJECT_ROOT}/mlruns:/app/mlruns"
     -v "${PROJECT_ROOT}/reports:/app/reports"
