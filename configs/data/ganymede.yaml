@@ -12,7 +12,7 @@ data:
   # Column mapping
   time_column: "DAYTIME"
   well_column: "WELLNAME"
-  target_column: "ALLOC_GAS_VOL_SM3"
+  target_column: "ALLOC_GAS_VOL_MMSCF"
 
   # Feature columns to retain (after dropping 100%-missing ones)
   feature_columns:
