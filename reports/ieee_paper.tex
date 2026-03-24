@@ -27,7 +27,7 @@
 
 \begin{document}
 
-\title{Deep Learning Architectures for Offshore Production Monitoring: A Comparative Benchmark on Fault Detection, Gas Forecasting, and Anomaly Detection}
+\title{Deep Learning Architectures for Offshore Production Monitoring: A Comparative Benchmark on Fault Detection and Gas Forecasting}
 
 \author{
 \IEEEauthorblockN{Samarone Lima Santos J\'{u}nior}
@@ -41,11 +41,11 @@ Rio de Janeiro, Brazil\\
 
 % ═══════════════════════════════════════════════════════════════════
 \begin{abstract}
-Digital monitoring of offshore oil and gas operations demands models capable of detecting equipment faults, forecasting production volumes, and identifying sensor anomalies under challenging conditions: high class imbalance, limited labeled data, multi-well heterogeneity, and long forecast horizons. We present a systematic benchmark of six deep learning architectures---three trained models (Bidirectional LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---evaluated on three real-world offshore datasets using a nested evaluation protocol with held-out test sets and inner cross-validation. For fault classification on the Petrobras 3W dataset (208{,}973 windows, 10 classes), a statistical feature extraction pipeline compresses 720-step windows into 14-descriptor feature matrices; DeepONet achieves the best held-out accuracy of 96.83\% (macro $F_1{=}0.964$), while TiRex provides a competitive zero-shot baseline (91.2\%). For gas production forecasting on the Ganymede dataset (31{,}359 samples, 7 wells), foundation models dominate: TimesFM achieves $R^2_\text{prod}{=}0.83$ at the 7-day horizon, exceeding the best trained model (PatchTST, 0.59) by 40\%. For anomaly detection on the CDF dataset (4{,}320 windows, 11 sensors), the pattern reverses: LSTM achieves reconstruction error 0.004, three orders of magnitude below foundation models (24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture. Statistical significance is confirmed via Friedman tests across all three tasks ($p < 0.05$).
+Digital monitoring of offshore oil and gas operations demands models capable of detecting equipment faults and forecasting production volumes under challenging conditions: high class imbalance, limited labeled data, multi-well heterogeneity, and long forecast horizons. We present a systematic benchmark of six deep learning architectures---three trained models (Bidirectional LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---evaluated on two real-world offshore datasets using a nested evaluation protocol with held-out test sets and inner cross-validation. For fault classification on the Petrobras 3W dataset (208{,}973 windows, 10 classes), a statistical feature extraction pipeline compresses 720-step windows into 14-descriptor feature matrices; DeepONet achieves the best held-out accuracy of 96.83\% (macro $F_1{=}0.964$), while TiRex provides a competitive zero-shot baseline (91.2\%). For gas production forecasting on the Ganymede dataset (31{,}359 samples, 7 wells), foundation models dominate: TimesFM achieves $R^2_\text{prod}{=}0.83$ at the 7-day horizon, exceeding the best trained model (PatchTST, 0.59) by 40\%. Statistical significance is confirmed via Friedman tests on both tasks ($p < 0.05$).
 \end{abstract}
 
 \begin{IEEEkeywords}
-offshore production monitoring, fault classification, time-series forecasting, anomaly detection, deep learning, foundation models, benchmark
+offshore production monitoring, fault classification, time-series forecasting, deep learning, foundation models, benchmark
 \end{IEEEkeywords}
 
 % ═══════════════════════════════════════════════════════════════════
@@ -64,11 +64,10 @@ Recent advances in foundation models (FMs) for time series \cite{chronos, timesf
 We make the following contributions:
 
 \begin{enumerate}
-    \item A \textbf{systematic benchmark} of six architectures---three trained (LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---across three real-world offshore datasets covering fault classification, production forecasting, and anomaly detection.
+    \item A \textbf{systematic benchmark} of six architectures---three trained (LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---across two real-world offshore datasets covering fault classification and production forecasting.
     \item A \textbf{statistical feature extraction pipeline} that compresses raw 720-timestep sensor windows into compact 14-descriptor matrices, reducing computation by $\sim$50$\times$ while preserving discriminative information.
     \item A \textbf{nested evaluation protocol} with held-out test sets and inner cross-validation that provides both unbiased performance estimates and variance diagnostics, following best practices for ML evaluation \cite{cawley2010over}.
     \item A \textbf{multi-horizon analysis} comparing trained models and foundation models across 7, 14, 30, and 90-day forecasting horizons with per-well granularity.
-    \item Evidence that \textbf{FMs and trained models have complementary strengths}: FMs dominate univariate forecasting tasks while trained models excel at multivariate tasks requiring cross-sensor correlation learning.
 \end{enumerate}
 
 % ═══════════════════════════════════════════════════════════════════
@@ -129,10 +128,6 @@ Table~\ref{tab:3w_dist} summarizes the class distribution, which exhibits signif
 
 The Ganymede dataset contains daily gas production records from 7 wells on the Norwegian Continental Shelf, spanning periods of 1 to 14 years. After shutdown filtering (removing windows where the target is entirely zero, 35\% of samples), the dataset contains 31{,}359 samples with 63 features per timestep (9 raw measurements plus EMA lag features). We construct input windows of 90 timesteps and evaluate multi-step forecasting at horizons $h \in \{7, 14, 30, 90\}$ days. Target values are z-score normalized using statistics computed from non-zero training samples only, preserving the distinction between productive and shutdown periods.
 
-\subsection{CDF Dataset (Anomaly Detection)}
-
-The Cognite Data Fusion (CDF) dataset contains 4{,}320 multivariate time-series windows from industrial sensor data, each with 11 variables over 48 timesteps. The anomaly detection task is framed as autoregressive reconstruction: given an input window $\mathbf{x} \in \mathbb{R}^{48 \times 11}$, the model predicts $\hat{\mathbf{x}}$ and anomalies are detected via reconstruction error. Per-sensor z-score normalization is applied to both inputs and targets using training-set statistics.
-
 % ═══════════════════════════════════════════════════════════════════
 \section{Methods}
 \label{sec:methods}
@@ -186,9 +181,9 @@ PatchTST \cite{patchtst} segments multivariate time series into patches and appl
 
 \textbf{TiRex} \cite{tirex}: We extract frozen xLSTM embeddings (6{,}144-dimensional) for each 3W window and train a Random Forest classifier (500 trees, balanced class weights) on the embedding space. Embeddings are extracted once to a memory-mapped file (4.8\,GB float32) to avoid GPU memory issues.
 
-\textbf{Chronos} \cite{chronos}: Amazon's zero-shot probabilistic forecaster generates quantile predictions via tokenized time-series language modeling. Used for Ganymede forecasting and CDF anomaly detection (per-channel reconstruction).
+\textbf{Chronos} \cite{chronos}: Amazon's zero-shot probabilistic forecaster generates quantile predictions via tokenized time-series language modeling. Used for Ganymede forecasting.
 
-\textbf{TimesFM} \cite{timesfm}: Google's patched-decoder foundation model provides zero-shot point forecasts. Used for Ganymede forecasting and CDF anomaly detection.
+\textbf{TimesFM} \cite{timesfm}: Google's patched-decoder foundation model provides zero-shot point forecasts. Used for Ganymede forecasting.
 
 \subsection{Training Configuration}
 
@@ -260,7 +255,7 @@ We adopt a nested evaluation design (Fig.~\ref{fig:protocol}) to produce unbiase
 
 \textbf{3W (Classification)}: We use a stratified group split (80/20) where groups are defined by well instance ID. This ensures that (a) no windows from the same well instance appear in both training and test sets (preventing data leakage), and (b) class proportions are preserved across the split. The resulting split yields 167{,}458 training and 41{,}515 test samples with 1{,}261 and 307 groups, respectively, and zero group overlap.
 
-\textbf{Ganymede (Forecasting)} and \textbf{CDF (Anomaly Detection)}: A temporal split reserves the most recent 20\% as the test set, preserving temporal ordering and preventing future information leakage.
+\textbf{Ganymede (Forecasting)}: A temporal split reserves the most recent 20\% of each well's history as the test set, preserving temporal ordering and preventing future information leakage.
 
 \subsection{Inner Cross-Validation}
 
@@ -269,7 +264,6 @@ Within the 80\% training pool, we run inner CV to estimate model variance:
 \begin{itemize}
     \item \textbf{3W}: 5-fold Stratified Group $K$-Fold, maintaining group integrity and class balance within each fold.
     \item \textbf{Ganymede}: 3-fold Expanding Window CV with minimum training ratio 0.5, respecting temporal ordering.
-    \item \textbf{CDF}: 3-fold Sliding Window CV, preserving temporal ordering with fixed-size training windows.
 \end{itemize}
 
 \subsection{Final Model and Test Evaluation}
@@ -281,8 +275,6 @@ After inner CV, a fresh model is trained on the entire 80\% training pool and ev
 \textbf{Classification (3W)}: Accuracy, macro $F_1$ (unweighted average across classes), weighted $F_1$ (class-size weighted), and AUC-PR (area under the precision-recall curve, macro-averaged). We also report the Event Detection Rate (EDR), the fraction of classes with non-zero $F_1$.
 
 \textbf{Forecasting (Ganymede)}: MAE, RMSE, $R^2$, and $R^2_\text{prod}$---the coefficient of determination computed only on productive windows (target $> 0.01$). $R^2_\text{prod}$ isolates forecasting quality from shutdown prediction, providing a more meaningful measure for production planning.
-
-\textbf{Anomaly Detection (CDF)}: Mean and median (P50) reconstruction error across all sensors and timesteps. Lower values indicate better reconstruction of normal operating patterns; anomalies manifest as spikes in reconstruction error at test time.
 
 % ═══════════════════════════════════════════════════════════════════
 \section{Results}
@@ -468,30 +460,6 @@ Fig.~\ref{fig:ganymede} visualizes $R^2_\text{prod}$ across horizons. Foundation
 \end{figure}
 
 % ═══════════════════════════════════════════════════════════════════
-\subsection{CDF Anomaly Detection}
-
-Table~\ref{tab:cdf} presents reconstruction error on the CDF held-out test set (864 samples, last 20\% temporal split). Trained models dramatically outperform foundation models, reversing the pattern observed on Ganymede. LSTM achieves the lowest error (0.005), two orders of magnitude below PatchTST (0.061) and four orders below the FMs ($\sim$24.8). The Friedman test confirms significant differences ($p{=}0.010$), with LSTM ranked first. All three FMs achieve nearly identical error ($\sim$24.8--24.9), consistent with their shared limitation of per-channel univariate processing.
-
-\begin{table}[t]
-\centering
-\caption{CDF anomaly detection (held-out test). Lower is better.}
-\label{tab:cdf}
-\small
-\begin{tabular}{@{}l rrr @{}}
-\toprule
-\textbf{Model} & \textbf{Error Mean} & \textbf{Error P50} & \textbf{Rank} \\
-\midrule
-LSTM      & \textbf{0.005} & \textbf{0.004} & 1.0 \\
-PatchTST  & 0.061 & 0.047 & 2.0 \\
-DeepONet  & 0.219 & 0.187 & 3.0 \\
-Chronos   & 24.8  & 19.7  & 4.0 \\
-TimesFM   & 24.9  & 19.1  & 5.0 \\
-TiRex     & 24.9  & 19.2  & 6.0 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-% ═══════════════════════════════════════════════════════════════════
 \section{Discussion}
 \label{sec:discussion}
 % ═══════════════════════════════════════════════════════════════════
@@ -501,10 +469,6 @@ TiRex     & 24.9  & 19.2  & 6.0 \\
 The trained models achieve strong performance ($>$95.7\% accuracy), suggesting that the statistical feature extraction captures the essential fault signatures regardless of architectural choices. DeepONet's flat MLP branch is the most parameter-efficient (209K) while marginally leading in accuracy (96.83\%). The switch from a CNN branch (which treated features as a spatial sequence) to a flat MLP branch was critical---accuracy improved from 17.4\% to 97.9\% on earlier validation experiments.
 
 TiRex provides a strong zero-shot baseline (91.2\%) that would be adequate for initial deployment without labeled data. However, its 5.7 percentage point gap from trained models, concentrated in rare classes (67\% recall on class~2), suggests that domain-specific fine-tuning or at least a small amount of labeled data is needed for safety-critical applications.
-
-\subsection{Anomaly Detection: Trained Models Dominate}
-
-The CDF results present a striking contrast to Ganymede: trained models outperform FMs by three orders of magnitude. This reflects a fundamental architectural limitation: FMs perform per-channel univariate forecasting, missing cross-sensor correlations that are essential for multivariate reconstruction. Trained models learn the full joint distribution over all 11 sensors, enabling them to detect subtle inter-variable anomalies that univariate approaches cannot capture.
 
 \subsection{Forecasting: Foundation Models Dominate}
 
@@ -524,7 +488,7 @@ We apply the Friedman test with Nemenyi post-hoc analysis to the inner CV fold-l
 
 Interestingly, on AUC-PR the ranking reverses: TiRex ranks first (1.0) and LSTM last (4.0), with TiRex significantly better than LSTM (rank difference 3.0 $>$ CD). This reflects TiRex's well-calibrated probability estimates from the Random Forest on the high-dimensional embedding space.
 
-For Ganymede forecasting, MAE reaches significance at $h{=}7$ ($p{=}0.014$), $h{=}14$ ($p{=}0.035$), and $h{=}30$ ($p{=}0.019$), with limited statistical power from 3 inner CV folds. For CDF anomaly detection, error\_mean is significant ($p{=}0.010$), with LSTM significantly better than TiRex (rank diff 5.0 $>$ CD${=}4.35$).
+For Ganymede forecasting, MAE reaches significance at $h{=}7$ ($p{=}0.014$), $h{=}14$ ($p{=}0.035$), and $h{=}30$ ($p{=}0.019$), with limited statistical power from 3 inner CV folds.
 
 \subsection{Limitations}
 
@@ -535,7 +499,7 @@ This study has several limitations: (i) hyperparameters were manually tuned with
 \label{sec:conclusion}
 % ═══════════════════════════════════════════════════════════════════
 
-We benchmarked six deep learning architectures on offshore fault classification, gas production forecasting, and anomaly detection using a rigorous nested evaluation protocol. Key findings:
+We benchmarked six deep learning architectures on offshore fault classification and gas production forecasting using a rigorous nested evaluation protocol. Key findings:
 
 \begin{enumerate}
     \item \textbf{Statistical features enable efficient classification}: Compressing 720-step windows into 14-descriptor matrices yields $>$95.7\% accuracy on 3W fault detection with all three trained models, while reducing training time by $\sim$50$\times$.
@@ -543,7 +507,6 @@ We benchmarked six deep learning architectures on offshore fault classification,
     \item \textbf{PatchTST is the best trained forecaster}: The Transformer-based patching architecture achieves $R^2_\text{prod}{=}0.59$ at the 7-day horizon, but all trained models are outperformed by FMs.
     \item \textbf{Foundation models dominate forecasting}: TimesFM, TiRex, and Chronos all achieve $R^2_\text{prod} > 0.7$ at $h{=}7$ without any task-specific training, exceeding the best trained model by 24--40\%. TiRex maintains the strongest performance at long horizons ($R^2_\text{prod}{=}0.57$ at $h{=}90$).
     \item \textbf{FMs provide competitive classification baselines}: TiRex achieves 91.2\% zero-shot classification with the highest AUC-PR (0.938), demonstrating the versatility of pre-trained time-series representations for offshore monitoring.
-    \item \textbf{Trained models dominate anomaly detection}: LSTM achieves reconstruction error 0.005 on CDF, three orders of magnitude below FMs ($\sim$24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture.
 \end{enumerate}
 
 Future work includes Optuna hyperparameter optimization and model interpretability analysis.
