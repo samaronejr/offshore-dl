@@ -41,7 +41,7 @@ Rio de Janeiro, Brazil\\
 
 % ═══════════════════════════════════════════════════════════════════
 \begin{abstract}
-Digital monitoring of offshore oil and gas operations demands models capable of detecting equipment faults, forecasting production volumes, and identifying sensor anomalies under challenging conditions: high class imbalance, limited labeled data, multi-well heterogeneity, and long forecast horizons. We present a systematic benchmark of six deep learning architectures---three trained models (Bidirectional LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---evaluated on three real-world offshore datasets using a nested evaluation protocol with held-out test sets and inner cross-validation. For fault classification on the Petrobras 3W dataset (208{,}973 windows, 10 classes), a statistical feature extraction pipeline compresses 720-step windows into 14-descriptor feature matrices; DeepONet achieves the best held-out accuracy of 96.81\% (macro $F_1{=}0.963$), while TiRex provides a competitive zero-shot baseline (91.1\%). For gas production forecasting on the Ganymede dataset (31{,}359 samples, 7 wells), foundation models dominate: TimesFM achieves $R^2_\text{prod}{=}0.83$ at the 7-day horizon, exceeding the best trained model (PatchTST, 0.59) by 40\%. For anomaly detection on the CDF dataset (4{,}320 windows, 11 sensors), the pattern reverses: LSTM achieves reconstruction error 0.004, three orders of magnitude below foundation models (24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture. Statistical significance is confirmed via Friedman tests across all three tasks ($p < 0.05$).
+Digital monitoring of offshore oil and gas operations demands models capable of detecting equipment faults, forecasting production volumes, and identifying sensor anomalies under challenging conditions: high class imbalance, limited labeled data, multi-well heterogeneity, and long forecast horizons. We present a systematic benchmark of six deep learning architectures---three trained models (Bidirectional LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---evaluated on three real-world offshore datasets using a nested evaluation protocol with held-out test sets and inner cross-validation. For fault classification on the Petrobras 3W dataset (208{,}973 windows, 10 classes), a statistical feature extraction pipeline compresses 720-step windows into 14-descriptor feature matrices; DeepONet achieves the best held-out accuracy of 96.83\% (macro $F_1{=}0.964$), while TiRex provides a competitive zero-shot baseline (91.2\%). For gas production forecasting on the Ganymede dataset (31{,}359 samples, 7 wells), foundation models dominate: TimesFM achieves $R^2_\text{prod}{=}0.83$ at the 7-day horizon, exceeding the best trained model (PatchTST, 0.59) by 40\%. For anomaly detection on the CDF dataset (4{,}320 windows, 11 sensors), the pattern reverses: LSTM achieves reconstruction error 0.004, three orders of magnitude below foundation models (24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture. Statistical significance is confirmed via Friedman tests across all three tasks ($p < 0.05$).
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -291,7 +291,7 @@ After inner CV, a fresh model is trained on the entire 80\% training pool and ev
 
 \subsection{3W Fault Classification}
 
-Table~\ref{tab:3w_main} presents the primary results on the held-out test set ($n{=}41{,}515$). All four models are evaluated on identical test samples. The three trained models achieve near-identical accuracy ($\sim$96.7\%), with DeepONet marginally leading at 96.81\%. Inner CV estimates are within 0.5\% of test performance, indicating stable generalization.
+Table~\ref{tab:3w_main} presents the primary results on the held-out test set ($n{=}41{,}515$). All four models are evaluated on identical test samples. DeepONet and LSTM achieve near-identical accuracy ($\sim$96.8\%), with DeepONet marginally leading at 96.83\%. PatchTST achieves 95.72\% with a 2-layer architecture. Inner CV estimates are within 2\% of test performance, indicating stable generalization.
 
 \begin{table}[t]
 \centering
@@ -305,22 +305,22 @@ Table~\ref{tab:3w_main} presents the primary results on the held-out test set ($
 \cmidrule(lr){2-5} \cmidrule(lr){6-6}
 \textbf{Model} & \textbf{Acc.} & $\boldsymbol{F_1}$\textbf{m} & $\boldsymbol{F_1}$\textbf{w} & \textbf{AUC-PR} & mean$\pm$std \\
 \midrule
-DeepONet & \textbf{.968} & .963 & \textbf{.968} & .933 & .964$\pm$.008 \\
-PatchTST & .967 & \textbf{.963} & .967 & .933 & .963$\pm$.012 \\
-LSTM     & .967 & .963 & .967 & .931 & .952$\pm$.012 \\
+DeepONet & \textbf{.968} & \textbf{.964} & \textbf{.969} & .934 & .950$\pm$.019 \\
+PatchTST & .957 & .952 & .957 & .912 & .955$\pm$.021 \\
+LSTM     & .968 & .964 & .968 & .933 & .949$\pm$.018 \\
 \midrule
-TiRex (FM) & .911 & .894 & .911 & \textbf{.936} & .897$\pm$.021 \\
+TiRex (FM) & .912 & .895 & .911 & \textbf{.938} & .899$\pm$.021 \\
 \midrule
 \textit{Majority} & \textit{.174} & \textit{.101} & --- & --- & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-TiRex, using frozen embeddings without any neural fine-tuning, achieves 91.1\% accuracy---a remarkably strong zero-shot baseline. Notably, it achieves the \textit{highest} AUC-PR (0.936), suggesting well-calibrated class probability estimates from the Random Forest on the 6{,}144-dimensional embedding space.
+TiRex, using frozen embeddings without any neural fine-tuning, achieves 91.2\% accuracy---a remarkably strong zero-shot baseline. Notably, it achieves the \textit{highest} AUC-PR (0.938), suggesting well-calibrated class probability estimates from the Random Forest on the 6{,}144-dimensional embedding space.
 
 \subsubsection{Per-Class Analysis}
 
-Fig.~\ref{fig:recall} shows per-class recall on the held-out test set for all four models. Classes~5 (flow instability), 6 (rapid productivity loss), 8 (slow restriction), and 9 (hydrate formation) achieve $>$99\% recall across trained models. The most challenging classes are 2 (incipient BSW increase, 89--91\% recall) and 4 (severe slugging, 94--95\%), which are also the rarest and most gradual-onset fault types. TiRex shows reduced recall on class~2 (67.3\%) and class~4 (72.5\%), indicating that frozen embeddings lose fine-grained discriminative information for rare event types.
+Fig.~\ref{fig:recall} shows per-class recall on the held-out test set for all four models. Classes~5 (flow instability), 6 (rapid productivity loss), and 9 (hydrate formation) achieve $>$99\% recall across trained models. The most challenging classes are 2 (incipient BSW increase, 89--90\% recall) and 4 (severe slugging, 95\%), which are also the rarest and most gradual-onset fault types. PatchTST shows reduced recall on class~8 (slow restriction, 87\%), while TiRex shows the largest drops on class~2 (67.8\%) and class~4 (73.5\%), indicating that frozen embeddings lose fine-grained discriminative information for rare event types.
 
 \begin{figure}[t]
 \centering
@@ -343,20 +343,20 @@ Fig.~\ref{fig:recall} shows per-class recall on the held-out test set for all fo
     legend columns=2,
 ]
 \addplot[fill=lstm, draw=lstm!80!black] coordinates {
-    (0,0.932)(1,0.928)(2,0.889)(3,0.963)(4,0.939)
-    (5,0.994)(6,1.000)(7,0.959)(8,0.993)(9,0.998)
+    (0,0.930)(1,0.927)(2,0.894)(3,0.977)(4,0.945)
+    (5,0.996)(6,0.999)(7,0.959)(8,0.992)(9,0.998)
 };
 \addplot[fill=deeponet, draw=deeponet!80!black] coordinates {
-    (0,0.923)(1,0.934)(2,0.897)(3,0.978)(4,0.949)
-    (5,0.994)(6,1.000)(7,0.958)(8,0.996)(9,0.999)
+    (0,0.923)(1,0.934)(2,0.892)(3,0.983)(4,0.946)
+    (5,0.994)(6,1.000)(7,0.959)(8,0.998)(9,0.999)
 };
 \addplot[fill=patchtst, draw=patchtst!80!black] coordinates {
-    (0,0.933)(1,0.929)(2,0.907)(3,0.990)(4,0.947)
-    (5,0.992)(6,0.999)(7,0.960)(8,0.967)(9,0.999)
+    (0,0.927)(1,0.926)(2,0.899)(3,0.989)(4,0.956)
+    (5,0.994)(6,0.999)(7,0.959)(8,0.868)(9,0.999)
 };
 \addplot[fill=tirex, draw=tirex!80!black] coordinates {
-    (0,0.912)(1,0.908)(2,0.673)(3,0.892)(4,0.725)
-    (5,0.940)(6,0.893)(7,0.950)(8,0.906)(9,0.939)
+    (0,0.911)(1,0.909)(2,0.678)(3,0.887)(4,0.735)
+    (5,0.943)(6,0.892)(7,0.951)(8,0.908)(9,0.939)
 };
 \legend{LSTM, DeepONet, PatchTST, TiRex}
 \end{axis}
@@ -379,16 +379,16 @@ Table~\ref{tab:confusion} presents the confusion matrix for DeepONet (best overa
 \toprule
  & \textbf{0} & \textbf{1} & \textbf{2} & \textbf{3} & \textbf{4} & \textbf{5} & \textbf{6} & \textbf{7} & \textbf{8} & \textbf{9} \\
 \midrule
-\textbf{0} & \textbf{6056} &  &  &  & 99 &  &  &  & 395 &  \\
-\textbf{1} & 274 & \textbf{4593} &  &  & 40 &  &  &  &  &  \\
-\textbf{2} &  &  & \textbf{357} &  &  &  & 16 &  & 22 &  \\
-\textbf{3} &  & 59 &  & \textbf{2637} &  &  &  &  &  &  \\
-\textbf{4} & 85 &  &  &  & \textbf{1816} &  &  &  &  &  \\
-\textbf{5} &  &  &  &  &  & \textbf{7217} & 39 &  &  &  \\
-\textbf{6} &  &  &  &  &  &  & \textbf{3158} &  &  &  \\
-\textbf{7} & 200 &  &  &  & 17 &  &  & \textbf{5433} & 18 &  \\
-\textbf{8} &  &  &  &  &  &  &  &  & \textbf{3717} &  \\
-\textbf{9} &  &  &  &  &  &  &  &  &  & \textbf{5206} \\
+\textbf{0} & \textbf{6054} &  &  &  & 100 &  &  &  & 396 &  \\
+\textbf{1} & 274 & \textbf{4593} &  &  & 39 &  &  &  &  &  \\
+\textbf{2} &  &  & \textbf{355} &  &  &  & 18 &  & 23 &  \\
+\textbf{3} &  & 46 &  & \textbf{2650} &  &  &  &  &  &  \\
+\textbf{4} & 86 &  &  & 10 & \textbf{1811} &  &  &  &  &  \\
+\textbf{5} &  &  &  &  &  & \textbf{7216} & 39 &  &  &  \\
+\textbf{6} &  &  &  &  &  &  & \textbf{3159} &  &  &  \\
+\textbf{7} & 203 &  &  &  & 16 &  &  & \textbf{5435} & 16 &  \\
+\textbf{8} &  &  &  &  &  &  &  &  & \textbf{3724} &  \\
+\textbf{9} &  &  &  &  &  &  &  &  &  & \textbf{5204} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -498,9 +498,9 @@ TiRex     & 24.9  & 19.2  & 6.0 \\
 
 \subsection{Classification: Trained Models vs.\ Foundation Models}
 
-The three trained models achieve remarkably similar performance ($\sim$96.7\% accuracy), suggesting that the statistical feature extraction captures the essential fault signatures regardless of architectural choices. DeepONet's flat MLP branch is the most parameter-efficient (209K) while marginally leading in accuracy. The switch from a CNN branch (which treated features as a spatial sequence) to a flat MLP branch was critical---accuracy improved from 17.4\% to 97.9\% on earlier validation experiments.
+The trained models achieve strong performance ($>$95.7\% accuracy), suggesting that the statistical feature extraction captures the essential fault signatures regardless of architectural choices. DeepONet's flat MLP branch is the most parameter-efficient (209K) while marginally leading in accuracy (96.83\%). The switch from a CNN branch (which treated features as a spatial sequence) to a flat MLP branch was critical---accuracy improved from 17.4\% to 97.9\% on earlier validation experiments.
 
-TiRex provides a strong zero-shot baseline (91.1\%) that would be adequate for initial deployment without labeled data. However, its 5.7 percentage point gap from trained models, concentrated in rare classes (67\% recall on class~2), suggests that domain-specific fine-tuning or at least a small amount of labeled data is needed for safety-critical applications.
+TiRex provides a strong zero-shot baseline (91.2\%) that would be adequate for initial deployment without labeled data. However, its 5.7 percentage point gap from trained models, concentrated in rare classes (67\% recall on class~2), suggests that domain-specific fine-tuning or at least a small amount of labeled data is needed for safety-critical applications.
 
 \subsection{Anomaly Detection: Trained Models Dominate}
 
@@ -516,7 +516,7 @@ LSTM shows an unexpected non-monotonic pattern: negative $R^2_\text{prod}$ at sh
 
 \subsection{Evaluation Protocol Validation}
 
-The close agreement between inner CV estimates and held-out test performance (within 0.5\% for 3W) validates both the stratified-group splitting strategy and the overall protocol. The fact that test accuracy slightly \emph{exceeds} CV accuracy (96.7\% vs.\ 95.2--96.4\%) is expected: the retrained model benefits from the full 80\% training pool versus the $\sim$64\% available in each inner CV fold.
+The close agreement between inner CV estimates and held-out test performance (within 2\% for 3W) validates both the stratified-group splitting strategy and the overall protocol. The fact that test accuracy slightly \emph{exceeds} CV accuracy (96.8\% vs.\ 94.9--95.5\%) is expected: the retrained model benefits from the full 80\% training pool versus the $\sim$64\% available in each inner CV fold.
 
 \subsection{Statistical Significance}
 
@@ -538,11 +538,11 @@ This study has several limitations: (i) hyperparameters were manually tuned with
 We benchmarked six deep learning architectures on offshore fault classification, gas production forecasting, and anomaly detection using a rigorous nested evaluation protocol. Key findings:
 
 \begin{enumerate}
-    \item \textbf{Statistical features enable efficient classification}: Compressing 720-step windows into 14-descriptor matrices yields $>$96.7\% accuracy on 3W fault detection with all three trained models, while reducing training time by $\sim$50$\times$.
-    \item \textbf{DeepONet leads classification, fails forecasting}: The operator-learning framework achieves the best classification accuracy (96.81\%) with the fewest parameters (209K) but produces negative $R^2$ on all forecasting horizons.
+    \item \textbf{Statistical features enable efficient classification}: Compressing 720-step windows into 14-descriptor matrices yields $>$95.7\% accuracy on 3W fault detection with all three trained models, while reducing training time by $\sim$50$\times$.
+    \item \textbf{DeepONet leads classification, fails forecasting}: The operator-learning framework achieves the best classification accuracy (96.83\%) with the fewest parameters (209K) but produces negative $R^2$ on all forecasting horizons.
     \item \textbf{PatchTST is the best trained forecaster}: The Transformer-based patching architecture achieves $R^2_\text{prod}{=}0.59$ at the 7-day horizon, but all trained models are outperformed by FMs.
     \item \textbf{Foundation models dominate forecasting}: TimesFM, TiRex, and Chronos all achieve $R^2_\text{prod} > 0.7$ at $h{=}7$ without any task-specific training, exceeding the best trained model by 24--40\%. TiRex maintains the strongest performance at long horizons ($R^2_\text{prod}{=}0.57$ at $h{=}90$).
-    \item \textbf{FMs provide competitive classification baselines}: TiRex achieves 91.1\% zero-shot classification with the highest AUC-PR (0.936), demonstrating the versatility of pre-trained time-series representations for offshore monitoring.
+    \item \textbf{FMs provide competitive classification baselines}: TiRex achieves 91.2\% zero-shot classification with the highest AUC-PR (0.938), demonstrating the versatility of pre-trained time-series representations for offshore monitoring.
     \item \textbf{Trained models dominate anomaly detection}: LSTM achieves reconstruction error 0.005 on CDF, three orders of magnitude below FMs ($\sim$24.8), because trained models learn cross-sensor correlations that per-channel FMs cannot capture.
 \end{enumerate}
 
