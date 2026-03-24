@@ -31,7 +31,15 @@ def create_study(
     """
     import optuna
 
-    storage = cfg.optuna.storage if hasattr(cfg, "optuna") else "sqlite:///optuna.db"
+    storage = cfg.optuna.storage if hasattr(cfg, "optuna") else None
+    # Fall back to in-memory if SQLite path isn't writable (e.g. Singularity)
+    if storage and storage.startswith("sqlite:///"):
+        db_path = storage.replace("sqlite:///", "")
+        import os
+        db_dir = os.path.dirname(db_path) or "."
+        if not os.access(db_dir, os.W_OK):
+            logger.warning("Optuna storage dir not writable (%s), using in-memory", db_dir)
+            storage = None
     pruner_type = cfg.optuna.pruner if hasattr(cfg, "optuna") else "median"
 
     if pruner_type == "median":
