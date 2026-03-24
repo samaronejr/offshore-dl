@@ -49,3 +49,6 @@ optuna.db
 .gsd/milestones/**/*-CONTINUE.md
 .gsd/milestones/**/continue.md
 data/
+
+# ── GSD baseline (auto-generated) ──
+.gsd
