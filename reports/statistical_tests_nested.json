@@ -11,8 +11,8 @@
     "metrics": {
       "accuracy": {
         "friedman": {
-          "statistic": 13.560000000000002,
-          "p_value": 0.0035695719978437583,
+          "statistic": 10.679999999999993,
+          "p_value": 0.0135882729582177,
           "significant": true,
           "n_models": 4,
           "n_folds": 5,
@@ -24,28 +24,28 @@
           ]
         },
         "average_ranks": {
-          "deeponet": 1.4,
-          "lstm": 3.0,
-          "patchtst": 1.6,
+          "deeponet": 2.2,
+          "lstm": 2.4,
+          "patchtst": 1.4,
           "tirex": 4.0
         },
         "wilcoxon_pairwise": [
           {
             "model_a": "deeponet",
             "model_b": "lstm",
-            "statistic": 0.0,
-            "p_value": 0.0625,
-            "significant": false
-          },
-          {
-            "model_a": "deeponet",
-            "model_b": "patchtst",
             "statistic": 6.0,
             "p_value": 0.8125,
             "significant": false
           },
           {
             "model_a": "deeponet",
+            "model_b": "patchtst",
+            "statistic": 3.0,
+            "p_value": 0.3125,
+            "significant": false
+          },
+          {
+            "model_a": "deeponet",
             "model_b": "tirex",
             "statistic": 0.0,
             "p_value": 0.0625,
@@ -54,8 +54,8 @@
           {
             "model_a": "lstm",
             "model_b": "patchtst",
-            "statistic": 0.0,
-            "p_value": 0.0625,
+            "statistic": 4.0,
+            "p_value": 0.4375,
             "significant": false
           },
           {
@@ -76,21 +76,16 @@
         "nemenyi_cd": 2.0975797164033283,
         "nemenyi_significant_pairs": [
           {
-            "model_a": "deeponet",
-            "model_b": "tirex",
-            "rank_diff": 2.6
-          },
-          {
             "model_a": "patchtst",
             "model_b": "tirex",
-            "rank_diff": 2.4
+            "rank_diff": 2.6
           }
         ]
       },
       "f1_macro": {
         "friedman": {
-          "statistic": 13.560000000000002,
-          "p_value": 0.0035695719978437583,
+          "statistic": 11.159999999999997,
+          "p_value": 0.010891421468579314,
           "significant": true,
           "n_models": 4,
           "n_folds": 5,
@@ -102,24 +97,24 @@
           ]
         },
         "average_ranks": {
-          "deeponet": 1.4,
-          "lstm": 3.0,
-          "patchtst": 1.6,
+          "deeponet": 2.0,
+          "lstm": 2.6,
+          "patchtst": 1.4,
           "tirex": 4.0
         },
         "wilcoxon_pairwise": [
           {
             "model_a": "deeponet",
             "model_b": "lstm",
-            "statistic": 0.0,
-            "p_value": 0.0625,
+            "statistic": 4.0,
+            "p_value": 0.4375,
             "significant": false
           },
           {
             "model_a": "deeponet",
             "model_b": "patchtst",
-            "statistic": 7.0,
-            "p_value": 1.0,
+            "statistic": 2.0,
+            "p_value": 0.1875,
             "significant": false
           },
           {
@@ -132,8 +127,8 @@
           {
             "model_a": "lstm",
             "model_b": "patchtst",
-            "statistic": 0.0,
-            "p_value": 0.0625,
+            "statistic": 2.0,
+            "p_value": 0.1875,
             "significant": false
           },
           {
@@ -154,21 +149,16 @@
         "nemenyi_cd": 2.0975797164033283,
         "nemenyi_significant_pairs": [
           {
-            "model_a": "deeponet",
-            "model_b": "tirex",
-            "rank_diff": 2.6
-          },
-          {
             "model_a": "patchtst",
             "model_b": "tirex",
-            "rank_diff": 2.4
+            "rank_diff": 2.6
           }
         ]
       },
       "auc_pr": {
         "friedman": {
-          "statistic": 13.560000000000002,
-          "p_value": 0.0035695719978437583,
+          "statistic": 11.879999999999995,
+          "p_value": 0.0078057407518306934,
           "significant": true,
           "n_models": 4,
           "n_folds": 5,
@@ -180,24 +170,24 @@
           ]
         },
         "average_ranks": {
-          "deeponet": 2.4,
-          "lstm": 4.0,
-          "patchtst": 2.6,
+          "deeponet": 3.4,
+          "lstm": 3.4,
+          "patchtst": 2.2,
           "tirex": 1.0
         },
         "wilcoxon_pairwise": [
           {
             "model_a": "deeponet",
             "model_b": "lstm",
-            "statistic": 0.0,
-            "p_value": 0.0625,
+            "statistic": 5.0,
+            "p_value": 0.625,
             "significant": false
           },
           {
             "model_a": "deeponet",
             "model_b": "patchtst",
-            "statistic": 7.0,
-            "p_value": 1.0,
+            "statistic": 0.0,
+            "p_value": 0.0625,
             "significant": false
           },
           {
@@ -210,8 +200,8 @@
           {
             "model_a": "lstm",
             "model_b": "patchtst",
-            "statistic": 0.0,
-            "p_value": 0.0625,
+            "statistic": 2.0,
+            "p_value": 0.1875,
             "significant": false
           },
           {
@@ -232,9 +222,14 @@
         "nemenyi_cd": 2.0975797164033283,
         "nemenyi_significant_pairs": [
           {
+            "model_a": "deeponet",
+            "model_b": "tirex",
+            "rank_diff": 2.4
+          },
+          {
             "model_a": "lstm",
             "model_b": "tirex",
-            "rank_diff": 3.0
+            "rank_diff": 2.4
           }
         ]
       }
@@ -246,8 +241,8 @@
       "metrics": {
         "mae": {
           "friedman": {
-            "statistic": 14.23809523809524,
-            "p_value": 0.014165683684850317,
+            "statistic": 13.285714285714278,
+            "p_value": 0.02084347970324254,
             "significant": true,
             "n_models": 6,
             "n_folds": 3,
@@ -263,9 +258,9 @@
           "average_ranks": {
             "chronos": 2.3333333333333335,
             "deeponet": 6.0,
-            "lstm": 4.666666666666667,
+            "lstm": 4.333333333333333,
             "patchtst": 4.333333333333333,
-            "timesfm": 2.6666666666666665,
+            "timesfm": 3.0,
             "tirex": 1.0
           },
           "wilcoxon_pairwise": [
@@ -335,8 +330,8 @@
             {
               "model_a": "lstm",
               "model_b": "patchtst",
-              "statistic": 3.0,
-              "p_value": 1.0,
+              "statistic": 2.0,
+              "p_value": 0.75,
               "significant": false
             },
             {
@@ -356,8 +351,8 @@
             {
               "model_a": "patchtst",
               "model_b": "timesfm",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 2.0,
+              "p_value": 0.75,
               "significant": false
             },
             {
@@ -386,8 +381,8 @@
         },
         "r2_prod": {
           "friedman": {
-            "statistic": 10.61904761904762,
-            "p_value": 0.059478769992012875,
+            "statistic": 8.142857142857139,
+            "p_value": 0.14853624533090587,
             "significant": false,
             "n_models": 6,
             "n_folds": 3,
@@ -401,110 +396,110 @@
             ]
           },
           "average_ranks": {
-            "chronos": 4.333333333333333,
-            "deeponet": 6.0,
-            "lstm": 3.3333333333333335,
-            "patchtst": 2.6666666666666665,
+            "chronos": 4.666666666666667,
+            "deeponet": 5.666666666666667,
+            "lstm": 2.6666666666666665,
+            "patchtst": 2.3333333333333335,
             "timesfm": 3.3333333333333335,
-            "tirex": 1.3333333333333333
+            "tirex": 2.3333333333333335
           },
           "wilcoxon_pairwise": [
             {
               "model_a": "chronos",
               "model_b": "deeponet",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "chronos",
-              "model_b": "lstm",
-              "statistic": 3.0,
-              "p_value": 1.0,
-              "significant": false
-            },
-            {
-              "model_a": "chronos",
-              "model_b": "patchtst",
-              "statistic": 3.0,
-              "p_value": 1.0,
-              "significant": false
-            },
-            {
-              "model_a": "chronos",
-              "model_b": "timesfm",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "chronos",
-              "model_b": "tirex",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "deeponet",
-              "model_b": "lstm",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "deeponet",
-              "model_b": "patchtst",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "deeponet",
-              "model_b": "timesfm",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "deeponet",
-              "model_b": "tirex",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "lstm",
-              "model_b": "patchtst",
-              "statistic": 3.0,
-              "p_value": 1.0,
-              "significant": false
-            },
-            {
-              "model_a": "lstm",
-              "model_b": "timesfm",
-              "statistic": 3.0,
-              "p_value": 1.0,
-              "significant": false
-            },
-            {
-              "model_a": "lstm",
-              "model_b": "tirex",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
-              "model_a": "patchtst",
-              "model_b": "timesfm",
-              "statistic": 3.0,
-              "p_value": 1.0,
-              "significant": false
-            },
-            {
-              "model_a": "patchtst",
-              "model_b": "tirex",
               "statistic": 2.0,
               "p_value": 0.75,
+              "significant": false
+            },
+            {
+              "model_a": "chronos",
+              "model_b": "lstm",
+              "statistic": 1.0,
+              "p_value": 0.5,
+              "significant": false
+            },
+            {
+              "model_a": "chronos",
+              "model_b": "patchtst",
+              "statistic": 3.0,
+              "p_value": 1.0,
+              "significant": false
+            },
+            {
+              "model_a": "chronos",
+              "model_b": "timesfm",
+              "statistic": 0.0,
+              "p_value": 0.25,
+              "significant": false
+            },
+            {
+              "model_a": "chronos",
+              "model_b": "tirex",
+              "statistic": 0.0,
+              "p_value": 0.25,
+              "significant": false
+            },
+            {
+              "model_a": "deeponet",
+              "model_b": "lstm",
+              "statistic": 0.0,
+              "p_value": 0.25,
+              "significant": false
+            },
+            {
+              "model_a": "deeponet",
+              "model_b": "patchtst",
+              "statistic": 0.0,
+              "p_value": 0.25,
+              "significant": false
+            },
+            {
+              "model_a": "deeponet",
+              "model_b": "timesfm",
+              "statistic": 0.0,
+              "p_value": 0.25,
+              "significant": false
+            },
+            {
+              "model_a": "deeponet",
+              "model_b": "tirex",
+              "statistic": 0.0,
+              "p_value": 0.25,
+              "significant": false
+            },
+            {
+              "model_a": "lstm",
+              "model_b": "patchtst",
+              "statistic": 3.0,
+              "p_value": 1.0,
+              "significant": false
+            },
+            {
+              "model_a": "lstm",
+              "model_b": "timesfm",
+              "statistic": 3.0,
+              "p_value": 1.0,
+              "significant": false
+            },
+            {
+              "model_a": "lstm",
+              "model_b": "tirex",
+              "statistic": 3.0,
+              "p_value": 1.0,
+              "significant": false
+            },
+            {
+              "model_a": "patchtst",
+              "model_b": "timesfm",
+              "statistic": 3.0,
+              "p_value": 1.0,
+              "significant": false
+            },
+            {
+              "model_a": "patchtst",
+              "model_b": "tirex",
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -523,8 +518,8 @@
       "metrics": {
         "mae": {
           "friedman": {
-            "statistic": 11.952380952380949,
-            "p_value": 0.03544612949501381,
+            "statistic": 12.333333333333329,
+            "p_value": 0.030495068288153064,
             "significant": true,
             "n_models": 6,
             "n_folds": 3,
@@ -538,11 +533,11 @@
             ]
           },
           "average_ranks": {
-            "chronos": 2.6666666666666665,
+            "chronos": 2.3333333333333335,
             "deeponet": 6.0,
             "lstm": 3.6666666666666665,
-            "patchtst": 3.3333333333333335,
-            "timesfm": 4.333333333333333,
+            "patchtst": 4.0,
+            "timesfm": 4.0,
             "tirex": 1.0
           },
           "wilcoxon_pairwise": [
@@ -563,8 +558,8 @@
             {
               "model_a": "chronos",
               "model_b": "patchtst",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 0.0,
+              "p_value": 0.25,
               "significant": false
             },
             {
@@ -619,8 +614,8 @@
             {
               "model_a": "lstm",
               "model_b": "timesfm",
-              "statistic": 3.0,
-              "p_value": 1.0,
+              "statistic": 2.0,
+              "p_value": 0.75,
               "significant": false
             },
             {
@@ -663,8 +658,8 @@
         },
         "r2_prod": {
           "friedman": {
-            "statistic": 7.952380952380949,
-            "p_value": 0.15887960694309788,
+            "statistic": 5.857142857142847,
+            "p_value": 0.32036869858583733,
             "significant": false,
             "n_models": 6,
             "n_folds": 3,
@@ -678,19 +673,19 @@
             ]
           },
           "average_ranks": {
-            "chronos": 4.333333333333333,
-            "deeponet": 5.666666666666667,
-            "lstm": 3.0,
+            "chronos": 4.666666666666667,
+            "deeponet": 4.666666666666667,
+            "lstm": 2.6666666666666665,
             "patchtst": 2.3333333333333335,
-            "timesfm": 3.6666666666666665,
-            "tirex": 2.0
+            "timesfm": 4.333333333333333,
+            "tirex": 2.3333333333333335
           },
           "wilcoxon_pairwise": [
             {
               "model_a": "chronos",
               "model_b": "deeponet",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -738,8 +733,8 @@
             {
               "model_a": "deeponet",
               "model_b": "timesfm",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -752,8 +747,8 @@
             {
               "model_a": "lstm",
               "model_b": "patchtst",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -766,8 +761,8 @@
             {
               "model_a": "lstm",
               "model_b": "tirex",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -800,8 +795,8 @@
       "metrics": {
         "mae": {
           "friedman": {
-            "statistic": 13.476190476190467,
-            "p_value": 0.019302430752011348,
+            "statistic": 12.714285714285708,
+            "p_value": 0.026208517678249093,
             "significant": true,
             "n_models": 6,
             "n_folds": 3,
@@ -817,8 +812,8 @@
           "average_ranks": {
             "chronos": 2.3333333333333335,
             "deeponet": 6.0,
-            "lstm": 4.666666666666667,
-            "patchtst": 3.0,
+            "lstm": 4.333333333333333,
+            "patchtst": 3.3333333333333335,
             "timesfm": 4.0,
             "tirex": 1.0
           },
@@ -889,8 +884,8 @@
             {
               "model_a": "lstm",
               "model_b": "patchtst",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -940,8 +935,8 @@
         },
         "r2_prod": {
           "friedman": {
-            "statistic": 7.761904761904759,
-            "p_value": 0.1698549057594917,
+            "statistic": 6.61904761904762,
+            "p_value": 0.2505481941283952,
             "significant": false,
             "n_models": 6,
             "n_folds": 3,
@@ -955,19 +950,19 @@
             ]
           },
           "average_ranks": {
-            "chronos": 4.333333333333333,
+            "chronos": 4.666666666666667,
             "deeponet": 5.0,
-            "lstm": 4.0,
-            "patchtst": 2.0,
+            "lstm": 3.0,
+            "patchtst": 2.3333333333333335,
             "timesfm": 4.0,
-            "tirex": 1.6666666666666667
+            "tirex": 2.0
           },
           "wilcoxon_pairwise": [
             {
               "model_a": "chronos",
               "model_b": "deeponet",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -1001,8 +996,8 @@
             {
               "model_a": "deeponet",
               "model_b": "lstm",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 0.0,
+              "p_value": 0.25,
               "significant": false
             },
             {
@@ -1015,8 +1010,8 @@
             {
               "model_a": "deeponet",
               "model_b": "timesfm",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 2.0,
+              "p_value": 0.75,
               "significant": false
             },
             {
@@ -1029,8 +1024,8 @@
             {
               "model_a": "lstm",
               "model_b": "patchtst",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -1043,8 +1038,8 @@
             {
               "model_a": "lstm",
               "model_b": "tirex",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 2.0,
+              "p_value": 0.75,
               "significant": false
             },
             {
@@ -1077,8 +1072,8 @@
       "metrics": {
         "mae": {
           "friedman": {
-            "statistic": 10.61904761904762,
-            "p_value": 0.059478769992012875,
+            "statistic": 8.904761904761898,
+            "p_value": 0.11292371609299061,
             "significant": false,
             "n_models": 6,
             "n_folds": 3,
@@ -1093,10 +1088,10 @@
           },
           "average_ranks": {
             "chronos": 2.6666666666666665,
-            "deeponet": 5.333333333333333,
-            "lstm": 5.333333333333333,
-            "patchtst": 3.0,
-            "timesfm": 3.3333333333333335,
+            "deeponet": 5.666666666666667,
+            "lstm": 4.0,
+            "patchtst": 3.6666666666666665,
+            "timesfm": 3.6666666666666665,
             "tirex": 1.3333333333333333
           },
           "wilcoxon_pairwise": [
@@ -1138,8 +1133,8 @@
             {
               "model_a": "deeponet",
               "model_b": "lstm",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 0.0,
+              "p_value": 0.25,
               "significant": false
             },
             {
@@ -1166,15 +1161,15 @@
             {
               "model_a": "lstm",
               "model_b": "patchtst",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
               "model_a": "lstm",
               "model_b": "timesfm",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -1209,8 +1204,8 @@
         },
         "r2_prod": {
           "friedman": {
-            "statistic": 8.904761904761898,
-            "p_value": 0.11292371609299061,
+            "statistic": 4.904761904761898,
+            "p_value": 0.42761351083300514,
             "significant": false,
             "n_models": 6,
             "n_folds": 3,
@@ -1224,12 +1219,12 @@
             ]
           },
           "average_ranks": {
-            "chronos": 4.333333333333333,
-            "deeponet": 4.333333333333333,
-            "lstm": 5.333333333333333,
+            "chronos": 4.666666666666667,
+            "deeponet": 4.666666666666667,
+            "lstm": 3.3333333333333335,
             "patchtst": 2.6666666666666665,
-            "timesfm": 3.0,
-            "tirex": 1.3333333333333333
+            "timesfm": 3.6666666666666665,
+            "tirex": 2.0
           },
           "wilcoxon_pairwise": [
             {
@@ -1242,8 +1237,8 @@
             {
               "model_a": "chronos",
               "model_b": "lstm",
-              "statistic": 1.0,
-              "p_value": 0.5,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -1270,8 +1265,8 @@
             {
               "model_a": "deeponet",
               "model_b": "lstm",
-              "statistic": 3.0,
-              "p_value": 1.0,
+              "statistic": 0.0,
+              "p_value": 0.25,
               "significant": false
             },
             {
@@ -1284,43 +1279,43 @@
             {
               "model_a": "deeponet",
               "model_b": "timesfm",
+              "statistic": 2.0,
+              "p_value": 0.75,
+              "significant": false
+            },
+            {
+              "model_a": "deeponet",
+              "model_b": "tirex",
               "statistic": 1.0,
               "p_value": 0.5,
               "significant": false
             },
             {
-              "model_a": "deeponet",
-              "model_b": "tirex",
-              "statistic": 0.0,
-              "p_value": 0.25,
-              "significant": false
-            },
-            {
               "model_a": "lstm",
               "model_b": "patchtst",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
               "model_a": "lstm",
               "model_b": "timesfm",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 2.0,
+              "p_value": 0.75,
               "significant": false
             },
             {
               "model_a": "lstm",
               "model_b": "tirex",
-              "statistic": 0.0,
-              "p_value": 0.25,
+              "statistic": 1.0,
+              "p_value": 0.5,
               "significant": false
             },
             {
               "model_a": "patchtst",
               "model_b": "timesfm",
-              "statistic": 2.0,
-              "p_value": 0.75,
+              "statistic": 3.0,
+              "p_value": 1.0,
               "significant": false
             },
             {
@@ -1362,12 +1357,12 @@
           ]
         },
         "average_ranks": {
-          "chronos": 5.0,
+          "chronos": 6.0,
           "deeponet": 3.0,
           "lstm": 1.0,
           "patchtst": 2.0,
-          "timesfm": 4.0,
-          "tirex": 6.0
+          "timesfm": 5.0,
+          "tirex": 4.0
         },
         "wilcoxon_pairwise": [
           {
@@ -1479,8 +1474,8 @@
         "nemenyi_cd": 4.353446910208048,
         "nemenyi_significant_pairs": [
           {
-            "model_a": "lstm",
-            "model_b": "tirex",
+            "model_a": "chronos",
+            "model_b": "lstm",
             "rank_diff": 5.0
           }
         ]
@@ -1502,12 +1497,12 @@
           ]
         },
         "average_ranks": {
-          "chronos": 5.0,
+          "chronos": 6.0,
           "deeponet": 3.0,
           "lstm": 1.0,
           "patchtst": 2.0,
-          "timesfm": 4.0,
-          "tirex": 6.0
+          "timesfm": 5.0,
+          "tirex": 4.0
         },
         "wilcoxon_pairwise": [
           {
@@ -1619,8 +1614,8 @@
         "nemenyi_cd": 4.353446910208048,
         "nemenyi_significant_pairs": [
           {
-            "model_a": "lstm",
-            "model_b": "tirex",
+            "model_a": "chronos",
+            "model_b": "lstm",
             "rank_diff": 5.0
           }
         ]
