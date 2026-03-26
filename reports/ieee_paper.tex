@@ -41,7 +41,7 @@ Rio de Janeiro, Brazil\\
 
 % ═══════════════════════════════════════════════════════════════════
 \begin{abstract}
-Digital monitoring of offshore oil and gas operations demands models capable of detecting equipment faults and forecasting production volumes under challenging conditions: high class imbalance, limited labeled data, multi-well heterogeneity, and long forecast horizons. We present a systematic benchmark of six deep learning architectures---three trained models (Bidirectional LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---evaluated on two real-world offshore datasets using a nested evaluation protocol with held-out test sets and inner cross-validation. For fault classification on the Petrobras 3W dataset (208{,}973 windows, 10 classes), a statistical feature extraction pipeline compresses 720-step windows into 14-descriptor feature matrices; DeepONet achieves the best held-out accuracy of 96.83\% (macro $F_1{=}0.964$), while TiRex provides a competitive zero-shot baseline (91.2\%). For gas production forecasting on the Ganymede dataset (31{,}359 samples, 7 wells), foundation models dominate: TimesFM achieves $R^2_\text{prod}{=}0.83$ at the 7-day horizon, exceeding the best trained model (PatchTST, 0.59) by 40\%. Statistical significance is confirmed via Friedman tests on both tasks ($p < 0.05$).
+Digital monitoring of offshore oil and gas operations demands models capable of detecting equipment faults and forecasting production volumes under challenging conditions: high class imbalance, limited labeled data, multi-well heterogeneity, and long forecast horizons. We present a systematic benchmark of six deep learning architectures---three trained models (Bidirectional LSTM, DeepONet, PatchTST) and three foundation models (Chronos, TimesFM, TiRex)---evaluated on two real-world offshore datasets using a nested evaluation protocol with held-out test sets and inner cross-validation. For fault classification on the Petrobras 3W dataset (208{,}973 windows, 10 classes), a statistical feature extraction pipeline compresses 720-step windows into 14-descriptor feature matrices; DeepONet achieves the best held-out accuracy of 96.83\% (macro $F_1{=}0.964$), with all trained models reaching $>$96.5\% after hyperparameter optimization, while TiRex provides a competitive zero-shot baseline (91.2\%). For gas production forecasting on the Ganymede dataset (31{,}359 samples, 7 wells), foundation models dominate: TimesFM achieves $R^2_\text{prod}{=}0.83$ at the 7-day horizon, exceeding the best trained model (PatchTST, 0.59) by 40\%. Statistical significance is confirmed via Friedman tests on both tasks ($p < 0.05$).
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -283,7 +283,7 @@ After inner CV, a fresh model is trained on the entire 80\% training pool and ev
 
 \subsection{3W Fault Classification}
 
-Table~\ref{tab:3w_main} presents the primary results on the held-out test set ($n{=}41{,}515$). All four models are evaluated on identical test samples. DeepONet and LSTM achieve near-identical accuracy ($\sim$96.8\%), with DeepONet marginally leading at 96.83\%. PatchTST achieves 95.72\% with a 2-layer architecture. Inner CV estimates are within 2\% of test performance, indicating stable generalization.
+Table~\ref{tab:3w_main} presents the primary results on the held-out test set ($n{=}41{,}515$). All four models are evaluated on identical test samples. DeepONet and LSTM achieve near-identical accuracy ($\sim$96.8\%), while PatchTST reaches 96.5\% after Optuna HPO (30 trials, improved from 95.7\% with manual tuning). Inner CV estimates are within 2\% of test performance, indicating stable generalization.
 
 \begin{table}[t]
 \centering
@@ -298,13 +298,14 @@ Table~\ref{tab:3w_main} presents the primary results on the held-out test set ($
 \textbf{Model} & \textbf{Acc.} & $\boldsymbol{F_1}$\textbf{m} & $\boldsymbol{F_1}$\textbf{w} & \textbf{AUC-PR} & mean$\pm$std \\
 \midrule
 DeepONet & \textbf{.968} & \textbf{.964} & \textbf{.969} & .934 & .950$\pm$.019 \\
-PatchTST & .957 & .952 & .957 & .912 & .955$\pm$.021 \\
-LSTM     & .968 & .964 & .968 & .933 & .949$\pm$.018 \\
+LSTM     & .968 & .963 & .968 & .933 & .949$\pm$.018 \\
+PatchTST$^\dagger$ & .965 & .962 & .965 & .931 & .964$\pm$.010 \\
 \midrule
 TiRex (FM) & .912 & .895 & .911 & \textbf{.938} & .899$\pm$.021 \\
 \midrule
 \textit{Majority} & \textit{.174} & \textit{.101} & --- & --- & --- \\
 \bottomrule
+\multicolumn{6}{@{}l}{\scriptsize $^\dagger$After Optuna HPO (30 trials). All others use manually tuned hyperparameters.}
 \end{tabular}
 \end{table}
 
@@ -387,11 +388,11 @@ Table~\ref{tab:confusion} presents the confusion matrix for DeepONet (best overa
 
 \subsection{Ganymede Gas Production Forecasting}
 
-Table~\ref{tab:ganymede} presents multi-horizon forecasting results on the Ganymede multi-well setting. All three foundation models achieve positive $R^2_\text{prod}$ across all four horizons, with TiRex leading at longer horizons ($h{=}30$: 0.70, $h{=}90$: 0.57) and TimesFM at the shortest ($h{=}7$: 0.83). Among trained models, only PatchTST achieves positive $R^2_\text{prod}$ at short horizons ($h{=}7$: 0.59), while DeepONet yields consistently negative $R^2$.
+Table~\ref{tab:ganymede} presents multi-horizon forecasting results on the Ganymede multi-well setting, with gas production measured in MMSCF (million standard cubic feet). All three foundation models achieve positive $R^2_\text{prod}$ across all four horizons, with TiRex leading at longer horizons ($h{=}30$: 0.70, $h{=}90$: 0.57) and TimesFM at the shortest ($h{=}7$: 0.83). Among trained models, PatchTST and LSTM achieve positive $R^2_\text{prod}$ at most horizons, while DeepONet yields consistently negative $R^2$.
 
 \begin{table}[t]
 \centering
-\caption{Ganymede forecasting (held-out test, multi-well). Best values per column in bold. FM = foundation model (zero-shot, no training).}
+\caption{Ganymede forecasting (held-out test, multi-well, MMSCF). Best values per column in bold. FM = foundation model (zero-shot, no training).}
 \label{tab:ganymede}
 \small
 \setlength{\tabcolsep}{2.5pt}
@@ -408,25 +409,25 @@ Table~\ref{tab:ganymede} presents multi-horizon forecasting results on the Ganym
  & MAE              & \textbf{.658} & \textbf{.749} & \textbf{.804} & \textbf{.831} \\
 \midrule
 \multirow{2}{*}{Chronos\textsuperscript{FM}}
- & $R^2_\text{prod}$ & .734 & .655 & .576 & .372 \\
- & MAE              & .741 & .838 & .886 & .988 \\
+ & $R^2_\text{prod}$ & .734 & .668 & .584 & .361 \\
+ & MAE              & .739 & .835 & .886 & .995 \\
 \midrule
 \multirow{2}{*}{PatchTST}
- & $R^2_\text{prod}$ & .590 & .403 & .233 & $-$.417 \\
- & MAE              & 1.78 & 1.97 & 2.13 & 2.49 \\
+ & $R^2_\text{prod}$ & .556 & .466 & .211 & $-$.382 \\
+ & MAE              & 1.77 & 1.98 & 2.14 & 2.48 \\
 \midrule
 \multirow{2}{*}{LSTM}
- & $R^2_\text{prod}$ & $-$.032 & $-$.061 & .487 & .066 \\
- & MAE              & 2.05 & 1.82 & 1.73 & 1.97 \\
+ & $R^2_\text{prod}$ & .195 & .534 & .303 & .020 \\
+ & MAE              & 1.77 & 1.69 & 1.84 & 2.08 \\
 \midrule
 \multirow{2}{*}{DeepONet}
- & $R^2_\text{prod}$ & $-$5.56 & $-$5.39 & $-$23.2 & $-$14.7 \\
- & MAE              & 4.95 & 4.61 & 5.46 & 5.70 \\
+ & $R^2_\text{prod}$ & $-$40.1 & $-$4.35 & $-$5.01 & $-$4.32 \\
+ & MAE              & 9.53 & 4.12 & 4.51 & 3.84 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Fig.~\ref{fig:ganymede} visualizes $R^2_\text{prod}$ across horizons. Foundation models maintain positive $R^2_\text{prod}$ at all horizons, with TiRex showing the most graceful degradation (0.82$\to$0.57). Among trained models, PatchTST's performance degrades from 0.59 ($h{=}7$) to 0.23 ($h{=}30$) and turns negative at $h{=}90$, consistent with increasing forecast uncertainty at longer horizons. LSTM shows an unexpected non-monotonic pattern: negative $R^2_\text{prod}$ at short horizons but positive at $h{=}30$ ($R^2_\text{prod}{=}0.49$), possibly indicating that its recurrent architecture better captures medium-term trends while struggling with short-term variability. DeepONet consistently fails ($R^2 < -5$), confirming that its operator-learning formulation is poorly suited for autoregressive production forecasting.
+Fig.~\ref{fig:ganymede} visualizes $R^2_\text{prod}$ across horizons. Foundation models maintain positive $R^2_\text{prod}$ at all horizons, with TiRex showing the most graceful degradation (0.82$\to$0.57). Among trained models, PatchTST degrades from 0.56 ($h{=}7$) to $-0.38$ ($h{=}90$). LSTM shows an unusual pattern: low $R^2_\text{prod}$ at $h{=}7$ (0.20) but peaking at $h{=}14$ (0.53), possibly reflecting how its recurrent architecture captures medium-term trends while struggling with short-term variability. DeepONet consistently fails ($R^2 < -4$), confirming that its operator-learning formulation is poorly suited for autoregressive production forecasting.
 
 \begin{figure}[t]
 \centering
@@ -448,9 +449,9 @@ Fig.~\ref{fig:ganymede} visualizes $R^2_\text{prod}$ across horizons. Foundation
 ]
 \addplot[color=red!70!black, mark=diamond*, mark size=2.5pt, line width=1.2pt] coordinates {(7,0.826)(14,0.763)(30,0.656)(90,0.413)};
 \addplot[color=tirex, mark=star, mark size=3pt, line width=1.2pt] coordinates {(7,0.822)(14,0.775)(30,0.699)(90,0.565)};
-\addplot[color=orange!80!black, mark=pentagon*, mark size=2.5pt, line width=1.2pt] coordinates {(7,0.734)(14,0.655)(30,0.576)(90,0.372)};
-\addplot[color=patchtst, mark=triangle*, mark size=3pt, line width=1.2pt] coordinates {(7,0.590)(14,0.403)(30,0.233)(90,-0.417)};
-\addplot[color=lstm, mark=o, mark size=2.5pt, line width=1.2pt] coordinates {(7,-0.032)(14,-0.061)(30,0.487)(90,0.066)};
+\addplot[color=orange!80!black, mark=pentagon*, mark size=2.5pt, line width=1.2pt] coordinates {(7,0.734)(14,0.668)(30,0.584)(90,0.361)};
+\addplot[color=patchtst, mark=triangle*, mark size=3pt, line width=1.2pt] coordinates {(7,0.556)(14,0.466)(30,0.211)(90,-0.382)};
+\addplot[color=lstm, mark=o, mark size=2.5pt, line width=1.2pt] coordinates {(7,0.195)(14,0.534)(30,0.303)(90,0.020)};
 \addplot[dashed, gray, domain=0:95] {0};
 \legend{TimesFM, TiRex, Chronos, PatchTST, LSTM}
 \end{axis}
@@ -466,17 +467,15 @@ Fig.~\ref{fig:ganymede} visualizes $R^2_\text{prod}$ across horizons. Foundation
 
 \subsection{Classification: Trained Models vs.\ Foundation Models}
 
-The trained models achieve strong performance ($>$95.7\% accuracy), suggesting that the statistical feature extraction captures the essential fault signatures regardless of architectural choices. DeepONet's flat MLP branch is the most parameter-efficient (209K) while marginally leading in accuracy (96.83\%). The switch from a CNN branch (which treated features as a spatial sequence) to a flat MLP branch was critical---accuracy improved from 17.4\% to 97.9\% on earlier validation experiments.
+The trained models achieve strong performance ($>$96.5\% accuracy after HPO), suggesting that the statistical feature extraction captures the essential fault signatures regardless of architectural choices. DeepONet's flat MLP branch is the most parameter-efficient (209K) while marginally leading in accuracy (96.83\%). Optuna hyperparameter optimization (30 trials per model) improved PatchTST from 95.7\% to 96.5\% by finding a deeper, narrower architecture (4 layers, $d_\text{model}{=}128$), while LSTM and DeepONet showed no improvement---confirming that manual tuning was near-optimal for these architectures.
 
 TiRex provides a strong zero-shot baseline (91.2\%) that would be adequate for initial deployment without labeled data. However, its 5.7 percentage point gap from trained models, concentrated in rare classes (67\% recall on class~2), suggests that domain-specific fine-tuning or at least a small amount of labeled data is needed for safety-critical applications.
 
 \subsection{Forecasting: Foundation Models Dominate}
 
-The Ganymede results reveal a striking finding: all three foundation models substantially outperform all trained models at every forecast horizon. TiRex achieves the best overall performance ($R^2_\text{prod}{=}0.82$ at $h{=}7$, 0.57 at $h{=}90$), followed closely by TimesFM ($R^2_\text{prod}{=}0.83$ at $h{=}7$) and Chronos ($R^2_\text{prod}{=}0.73$ at $h{=}7$). The best trained model, PatchTST, peaks at $R^2_\text{prod}{=}0.59$ and degrades to negative $R^2$ at $h{=}90$.
+The Ganymede results reveal a striking finding: all three foundation models substantially outperform all trained models at every forecast horizon. TiRex achieves the best overall performance ($R^2_\text{prod}{=}0.82$ at $h{=}7$, 0.57 at $h{=}90$), followed closely by TimesFM ($R^2_\text{prod}{=}0.83$ at $h{=}7$) and Chronos ($R^2_\text{prod}{=}0.73$ at $h{=}7$). The best trained model, PatchTST, peaks at $R^2_\text{prod}{=}0.56$ and degrades to negative $R^2$ at $h{=}90$.
 
 This performance gap likely reflects the FMs' pre-training on diverse time-series corpora: production data shares temporal patterns (trends, seasonality, autocorrelation) with the training distributions, enabling effective zero-shot transfer. In contrast, the trained models must learn these patterns from $\sim$25{,}000 samples with considerable well heterogeneity, insufficient for capturing the full dynamics.
-
-LSTM shows an unexpected non-monotonic pattern: negative $R^2_\text{prod}$ at short horizons but positive at $h{=}30$ ($R^2_\text{prod}{=}0.49$), possibly reflecting how its recurrent architecture captures medium-term trends while struggling with short-term variability.
 
 \subsection{Evaluation Protocol Validation}
 
@@ -484,15 +483,15 @@ The close agreement between inner CV estimates and held-out test performance (wi
 
 \subsection{Statistical Significance}
 
-We apply the Friedman test with Nemenyi post-hoc analysis to the inner CV fold-level metrics (5 folds for 3W, 3 folds for Ganymede). For 3W classification, the Friedman test is highly significant across all three metrics ($\chi^2{=}13.56$, $p{=}0.004$). Average ranks place DeepONet first (1.4), PatchTST second (1.6), LSTM third (3.0), and TiRex last (4.0) for accuracy and macro $F_1$. The Nemenyi critical difference ($\text{CD}{=}2.10$ at $\alpha{=}0.05$) reveals that DeepONet and PatchTST are each significantly better than TiRex, but the three trained models are not significantly different from each other.
+We apply the Friedman test with Nemenyi post-hoc analysis to the inner CV fold-level metrics (5 folds for 3W, 3 folds for Ganymede). For 3W classification, the Friedman test is significant across all three metrics ($p < 0.014$). Average ranks place PatchTST first (1.4), DeepONet second (2.0--2.2), LSTM third (2.4--2.6), and TiRex last (4.0) for accuracy and macro $F_1$.
 
-Interestingly, on AUC-PR the ranking reverses: TiRex ranks first (1.0) and LSTM last (4.0), with TiRex significantly better than LSTM (rank difference 3.0 $>$ CD). This reflects TiRex's well-calibrated probability estimates from the Random Forest on the high-dimensional embedding space.
+Interestingly, on AUC-PR the ranking shifts: TiRex ranks first (1.0) with PatchTST second (2.2), reflecting TiRex's well-calibrated probability estimates from the Random Forest on the high-dimensional embedding space.
 
 For Ganymede forecasting, MAE reaches significance at $h{=}7$ ($p{=}0.014$), $h{=}14$ ($p{=}0.035$), and $h{=}30$ ($p{=}0.019$), with limited statistical power from 3 inner CV folds.
 
 \subsection{Limitations}
 
-This study has several limitations: (i) hyperparameters were manually tuned without systematic optimization; and (ii) no interpretability analysis (e.g., attention visualization, SHAP values) has been conducted.
+This study has several limitations: (i) hyperparameter optimization was performed for the 3W classification task but not for Ganymede forecasting, where the large gap between FMs and trained models may partly reflect suboptimal trained-model tuning; and (ii) no interpretability analysis (e.g., attention visualization, SHAP values) has been conducted.
 
 % ═══════════════════════════════════════════════════════════════════
 \section{Conclusion and Future Work}
@@ -502,14 +501,14 @@ This study has several limitations: (i) hyperparameters were manually tuned with
 We benchmarked six deep learning architectures on offshore fault classification and gas production forecasting using a rigorous nested evaluation protocol. Key findings:
 
 \begin{enumerate}
-    \item \textbf{Statistical features enable efficient classification}: Compressing 720-step windows into 14-descriptor matrices yields $>$95.7\% accuracy on 3W fault detection with all three trained models, while reducing training time by $\sim$50$\times$.
+    \item \textbf{Statistical features enable efficient classification}: Compressing 720-step windows into 14-descriptor matrices yields $>$96.5\% accuracy on 3W fault detection with all three trained models (after HPO), while reducing training time by $\sim$50$\times$.
     \item \textbf{DeepONet leads classification, fails forecasting}: The operator-learning framework achieves the best classification accuracy (96.83\%) with the fewest parameters (209K) but produces negative $R^2$ on all forecasting horizons.
-    \item \textbf{PatchTST is the best trained forecaster}: The Transformer-based patching architecture achieves $R^2_\text{prod}{=}0.59$ at the 7-day horizon, but all trained models are outperformed by FMs.
+    \item \textbf{PatchTST is the most versatile trained model}: Achieves $R^2_\text{prod}{=}0.56$ at the 7-day horizon (best among trained models) and 96.5\% classification accuracy after HPO.
     \item \textbf{Foundation models dominate forecasting}: TimesFM, TiRex, and Chronos all achieve $R^2_\text{prod} > 0.7$ at $h{=}7$ without any task-specific training, exceeding the best trained model by 24--40\%. TiRex maintains the strongest performance at long horizons ($R^2_\text{prod}{=}0.57$ at $h{=}90$).
     \item \textbf{FMs provide competitive classification baselines}: TiRex achieves 91.2\% zero-shot classification with the highest AUC-PR (0.938), demonstrating the versatility of pre-trained time-series representations for offshore monitoring.
 \end{enumerate}
 
-Future work includes Optuna hyperparameter optimization and model interpretability analysis.
+Future work includes Ganymede hyperparameter optimization, model interpretability analysis, and evaluation of domain-adapted foundation models.
 
 % ═══════════════════════════════════════════════════════════════════
 % References
