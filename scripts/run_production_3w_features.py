@@ -115,6 +115,7 @@ def _run_model(
     groups: np.ndarray,
     train_pool: np.ndarray,
     test_indices: np.ndarray,
+    use_mlflow: bool = False,
 ) -> dict:
     """Train one model with nested CV: inner CV on train pool → retrain → test."""
     set_global_seed(42)
@@ -177,7 +178,7 @@ def _run_model(
     return runner.run_nested(
         train_pool=train_pool,
         test_indices=test_indices,
-        use_mlflow=args.use_mlflow,
+        use_mlflow=use_mlflow,
     )
 
 
@@ -242,6 +243,7 @@ def main() -> None:
                 groups=groups,
                 train_pool=train_pool,
                 test_indices=test_indices,
+                use_mlflow=args.use_mlflow,
             )
             elapsed = time.time() - start
 

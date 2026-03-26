@@ -167,6 +167,7 @@ def _run_trained_model(
     well: str | None,
     max_epochs: int | None,
     device: str,
+    use_mlflow: bool = False,
 ) -> dict:
     """Run a trained model with nested CV: temporal holdout + inner CV.
 
@@ -196,7 +197,7 @@ def _run_trained_model(
     results = runner.run_nested(
         train_pool=train_pool,
         test_indices=test_indices,
-        use_mlflow=args.use_mlflow,
+        use_mlflow=use_mlflow,
     )
 
     # Save results
@@ -534,7 +535,7 @@ def main() -> None:
                     logger.info("  Saved %s", out_path)
             else:
                 # Trained model — uses nested CV
-                result = _run_trained_model(model, horizon, mode, well, args.max_epochs, args.device)
+                result = _run_trained_model(model, horizon, mode, well, args.max_epochs, args.device, use_mlflow=args.use_mlflow)
 
             # Extract primary metrics (test_metrics for nested, fall back to aggregate)
             tm = result.get("test_metrics", result.get("aggregate", {}))
