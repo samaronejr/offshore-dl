@@ -177,7 +177,7 @@ def _run_model(
     return runner.run_nested(
         train_pool=train_pool,
         test_indices=test_indices,
-        use_mlflow=False,
+        use_mlflow=args.use_mlflow,
     )
 
 
@@ -189,6 +189,7 @@ def main() -> None:
     parser.add_argument("--device", type=str, default="cuda", help="Compute device")
     parser.add_argument("--max-epochs", type=int, default=100, help="Max training epochs")
     parser.add_argument("--batch-size", type=int, default=256, help="Batch size")
+    parser.add_argument("--use-mlflow", action="store_true", help="Enable MLflow tracking")
 
     args = parser.parse_args()
 

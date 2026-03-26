@@ -196,7 +196,7 @@ def _run_trained_model(
     results = runner.run_nested(
         train_pool=train_pool,
         test_indices=test_indices,
-        use_mlflow=False,
+        use_mlflow=args.use_mlflow,
     )
 
     # Save results
@@ -432,6 +432,7 @@ def main() -> None:
     parser.add_argument("--models", nargs="+", default=ALL_MODELS, choices=ALL_MODELS, help="Models to run")
     parser.add_argument("--dry-run", action="store_true", help="Print plan without executing")
     parser.add_argument("--max-samples", type=int, default=None, help="Cap val samples per FM fold (for smoke tests)")
+    parser.add_argument("--use-mlflow", action="store_true", help="Enable MLflow tracking")
 
     args = parser.parse_args()
 

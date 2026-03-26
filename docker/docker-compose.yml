@@ -13,8 +13,11 @@ services:
               capabilities: [gpu]
     volumes:
       - ../data:/app/data
+      - ../results:/app/results
+      - ../reports:/app/reports
       - ../mlruns:/app/mlruns
       - ../configs:/app/configs
+      - ${HF_CACHE_DIR:-~/.cache/huggingface}:/app/.cache/huggingface
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
       - OPTUNA_STORAGE=sqlite:///optuna.db
