@@ -42,36 +42,26 @@ The six models span four architectural paradigms:
 |-------|:-------:|:---:|
 | **TimesFM** | **0.826** | 0.740 |
 | **TiRex** | 0.822 | **0.658** |
-| Chronos-2 | 0.734 | 0.741 |
-| PatchTST | 0.590 | 1.776 |
-| LSTM | −0.032 | 2.054 |
-| DeepONet | −5.565 | 4.953 |
+| Chronos-2 | 0.734 | 0.739 |
+| PatchTST | 0.556 | 1.772 |
+| LSTM | 0.195 | 1.772 |
+| DeepONet | −40.1 | 9.525 |
 
-R²_prod is R² computed on productive windows only (excluding well shutdowns). Foundation models dominate forecasting — TimesFM and TiRex achieve R²>0.82 zero-shot. Nested evaluation: 80/20 temporal holdout, 3-fold ExpandingWindowCV inner loop.
+R²_prod is R² computed on productive windows only (excluding well shutdowns). Gas production measured in MMSCF (million standard cubic feet). Foundation models dominate — TimesFM and TiRex achieve R²>0.82 zero-shot. Nested evaluation: 80/20 temporal holdout, 3-fold ExpandingWindowCV inner loop. Friedman test significant on MAE at h7/h14/h30 (p<0.03).
 
 ### 3W — Fault Classification (nested holdout test, Accuracy ↑)
 
 | Model | Method | Accuracy | F1-macro | AUC-PR |
 |-------|--------|:--------:|:--------:|:------:|
-| **DeepONet** | Feature extraction + fine-tune | **96.81%** | **0.963** | 0.933 |
-| **PatchTST** | Feature extraction + fine-tune | 96.70% | 0.963 | 0.932 |
-| **LSTM** | Feature extraction + fine-tune | 96.70% | 0.963 | 0.931 |
-| **TiRex** | Frozen embeddings + RF | 91.09% | 0.894 | **0.936** |
+| **DeepONet** | Feature extraction + fine-tune | **96.83%** | **0.964** | 0.934 |
+| **LSTM** | Feature extraction + fine-tune | 96.80% | 0.963 | 0.933 |
+| **PatchTST†** | Feature extraction + HPO | 96.47% | 0.962 | 0.931 |
+| **TiRex** | Frozen embeddings + RF | 91.16% | 0.895 | **0.938** |
 
-Feature extraction: 14 statistical descriptors per sensor compress each (720, 27) window into (14, 27). TiRex uses frozen xLSTM embeddings + Random Forest classifier. Nested evaluation: 80/20 stratified-group holdout, 5-fold StratifiedGroupKFold inner loop. Friedman test significant (p=0.004).
+†PatchTST improved from 95.72% to 96.47% after Optuna HPO (30 trials). LSTM and DeepONet showed no improvement — manual tuning was near-optimal.
 
-### CDF — Anomaly Detection (nested holdout test, Reconstruction Error ↓)
+Feature extraction: 14 statistical descriptors per sensor compress each (720, 27) window into (14, 27). TiRex uses frozen xLSTM embeddings + Random Forest classifier. Nested evaluation: 80/20 stratified-group holdout, 5-fold StratifiedGroupKFold inner loop. Friedman test significant (p<0.014).
 
-| Model | Error Mean | Error P50 |
-|-------|:----------:|:---------:|
-| **LSTM** | **0.004** | **0.004** |
-| PatchTST | 0.069 | 0.053 |
-| DeepONet | 0.217 | 0.185 |
-| Chronos-2 | 24.8 | 19.7 |
-| TimesFM | 24.9 | 19.1 |
-| TiRex | 41.5 | 39.7 |
-
-Trained models crush foundation models on anomaly detection — LSTM error is 3 orders of magnitude below FMs. FMs process channels independently, missing cross-sensor correlations essential for multivariate reconstruction. Nested evaluation: 80/20 temporal holdout, 3-fold SlidingWindowCV inner loop. Friedman test significant (p=0.010).
 
 ---
 
