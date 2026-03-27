@@ -11,6 +11,7 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+    shm_size: '16g'
     volumes:
       - ../data:/app/data
       - ../results:/app/results
