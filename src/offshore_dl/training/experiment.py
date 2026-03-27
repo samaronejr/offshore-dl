@@ -409,6 +409,21 @@ class ExperimentRunner:
         )
 
         cv_fold_results = []
+        parent_run_ctx = None
+        parent_run = None
+
+        if mlflow is not None:
+            parent_run_ctx = mlflow.start_run(run_name=f"{task}-nested")
+            parent_run_ctx.__enter__()
+            parent_run = mlflow.active_run()
+            mlflow.log_params({
+                f"model_{k}": v for k, v in self.model_kwargs.items()
+                if isinstance(v, (str, int, float, bool))
+            })
+            mlflow.log_param("n_train", len(train_pool))
+            mlflow.log_param("n_test", len(test_indices))
+            mlflow.log_param("n_cv_folds", len(inner_splits))
+
         for fold_idx, (local_train, local_val) in enumerate(inner_splits):
             logger.info("── Inner fold %d/%d ──", fold_idx + 1, len(inner_splits))
             # Map local indices back to global dataset indices
@@ -416,6 +431,7 @@ class ExperimentRunner:
             global_val = train_pool[local_val]
             fold_result = self._run_fold(
                 fold_idx, global_train, global_val, task,
+                mlflow=mlflow, parent_run=parent_run,
             )
             cv_fold_results.append(fold_result)
 
@@ -489,6 +505,16 @@ class ExperimentRunner:
             ),
         )
 
+        # Log retrain per-epoch curves to MLflow
+        if mlflow is not None:
+            for epoch, (tl, vl) in enumerate(zip(
+                retrain_history["train_loss"], retrain_history["val_loss"]
+            )):
+                mlflow.log_metrics({
+                    "retrain_train_loss": tl,
+                    "retrain_val_loss": vl,
+                }, step=epoch)
+
         # ── Step 3: Evaluate on held-out test set ──
         logger.info("═══ Evaluating on held-out test set (%d samples) ═══",
                      len(test_indices))
@@ -535,23 +561,17 @@ class ExperimentRunner:
             for k, v in test_metrics.items()
         })
 
-        # ── Log to MLflow ──
+        # ── Log final test metrics + close parent run ──
         if mlflow is not None:
-            with mlflow.start_run(run_name=f"{task}-nested"):
-                mlflow.log_params({
-                    f"model_{k}": v for k, v in self.model_kwargs.items()
-                    if isinstance(v, (str, int, float, bool))
-                })
-                mlflow.log_param("n_train", len(train_pool))
-                mlflow.log_param("n_test", len(test_indices))
-                mlflow.log_param("n_cv_folds", len(inner_splits))
-                for k, v in cv_aggregate.items():
-                    if isinstance(v, (int, float)):
-                        mlflow.log_metric(f"cv_{k}", v)
-                for k, v in test_metrics.items():
-                    if isinstance(v, (int, float)):
-                        mlflow.log_metric(f"test_{k}", v)
-                logger.info("MLflow run logged successfully")
+            for k, v in cv_aggregate.items():
+                if isinstance(v, (int, float)):
+                    mlflow.log_metric(f"cv_{k}", v)
+            for k, v in test_metrics.items():
+                if isinstance(v, (int, float)):
+                    mlflow.log_metric(f"test_{k}", v)
+            logger.info("MLflow run logged successfully")
+            if parent_run_ctx is not None:
+                parent_run_ctx.__exit__(None, None, None)
 
         return {
             "test_metrics": test_metrics,
@@ -675,6 +695,9 @@ class ExperimentRunner:
             if mlflow and child_run:
                 for epoch, (tl, vl) in enumerate(zip(history["train_loss"], history["val_loss"])):
                     mlflow.log_metrics({"train_loss": tl, "val_loss": vl}, step=epoch)
+                mlflow.log_metric("best_epoch", history.get("best_epoch", 0))
+                mlflow.log_metric("epochs_run", history.get("epochs_run", 0))
+                mlflow.log_metric("stopped_early", int(history.get("stopped_early", False)))
 
             # Collect predictions on val set
             model.eval()
