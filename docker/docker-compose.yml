@@ -19,8 +19,10 @@ services:
       - ../configs:/app/configs
       - ${HF_CACHE_DIR:-~/.cache/huggingface}:/app/.cache/huggingface
     environment:
-      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - MLFLOW_TRACKING_URI=http://host.docker.internal:5000
       - OPTUNA_STORAGE=sqlite:///optuna.db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - mlflow
 
@@ -33,7 +35,7 @@ services:
       --backend-store-uri sqlite:///mlflow.db
       --default-artifact-root /mlruns
       --host 0.0.0.0
-      --allowed-host mlflow
+      --allowed-hosts "mlflow,host.docker.internal,localhost,*"
     volumes:
       - ../mlruns:/mlruns
       - mlflow-db:/app
