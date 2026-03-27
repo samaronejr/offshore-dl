@@ -33,6 +33,7 @@ services:
       --backend-store-uri sqlite:///mlflow.db
       --default-artifact-root /mlruns
       --host 0.0.0.0
+      --allowed-host mlflow
     volumes:
       - ../mlruns:/mlruns
       - mlflow-db:/app
