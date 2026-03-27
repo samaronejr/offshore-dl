@@ -377,6 +377,17 @@ class ExperimentRunner:
         """
         task = self.model_kwargs.get("task", "classification")
 
+        # ── MLflow setup ──
+        mlflow = None
+        if use_mlflow:
+            mlflow_available = _setup_mlflow(self.cfg)
+            if mlflow_available:
+                import mlflow as _mlflow
+                mlflow = _mlflow
+                exp_name = experiment_name or f"offshore-dl-{task}-nested"
+                mlflow.set_experiment(exp_name)
+                logger.info("MLflow tracking enabled: experiment=%s", exp_name)
+
         # ── Step 1: Inner CV on training pool ──
         # Remap global indices to local [0, len(train_pool)) for the CV
         # strategy, then map back to global for _run_fold.
@@ -518,6 +529,24 @@ class ExperimentRunner:
             k: f"{v:.4f}" if isinstance(v, float) else v
             for k, v in test_metrics.items()
         })
+
+        # ── Log to MLflow ──
+        if mlflow is not None:
+            with mlflow.start_run(run_name=f"{task}-nested"):
+                mlflow.log_params({
+                    f"model_{k}": v for k, v in self.model_kwargs.items()
+                    if isinstance(v, (str, int, float, bool))
+                })
+                mlflow.log_param("n_train", len(train_pool))
+                mlflow.log_param("n_test", len(test_indices))
+                mlflow.log_param("n_cv_folds", len(inner_splits))
+                for k, v in cv_aggregate.items():
+                    if isinstance(v, (int, float)):
+                        mlflow.log_metric(f"cv_{k}", v)
+                for k, v in test_metrics.items():
+                    if isinstance(v, (int, float)):
+                        mlflow.log_metric(f"test_{k}", v)
+                logger.info("MLflow run logged successfully")
 
         return {
             "test_metrics": test_metrics,
