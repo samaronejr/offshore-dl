@@ -36,6 +36,9 @@ ENV_FLAGS=()
 if [[ -n "${HF_TOKEN:-}" ]]; then
     ENV_FLAGS+=(-e "HF_TOKEN=${HF_TOKEN}")
 fi
+if [[ -n "${MLFLOW_TRACKING_URI:-}" ]]; then
+    ENV_FLAGS+=(-e "MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI}")
+fi
 
 # Detect interactive mode
 TTY_FLAGS=""
