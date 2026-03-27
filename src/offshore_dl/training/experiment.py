@@ -218,9 +218,14 @@ def _setup_mlflow(cfg: DictConfig) -> bool:
     """Configure MLflow tracking. Returns True if available."""
     try:
         import mlflow
+        import os
 
-        tracking_uri = cfg.mlflow.tracking_uri if hasattr(cfg, "mlflow") else "mlruns"
+        # Prefer MLFLOW_TRACKING_URI env var (set by Docker Compose)
+        tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
+        if not tracking_uri:
+            tracking_uri = cfg.mlflow.tracking_uri if hasattr(cfg, "mlflow") else "mlruns"
         mlflow.set_tracking_uri(tracking_uri)
+        logger.info("MLflow tracking URI: %s", tracking_uri)
         return True
     except ImportError:
         logger.warning("mlflow not installed — runs will not be tracked")
