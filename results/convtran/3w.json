@@ -622876,8 +622876,8 @@
   "cv_aggregate": {
     "accuracy_mean": 0.9560049515266664,
     "accuracy_std": 0.014125101149285715,
-    "auc_pr_mean": 0.5873992920449879,
-    "auc_pr_std": 0.4796225168846002,
+    "auc_pr_mean": 0.976190109262269,
+    "auc_pr_std": 0.006119293117754006,
     "edr_mean": 0.9931351556667554,
     "edr_std": 0.004441093715341331,
     "f1_macro_mean": 0.9371683487010264,
@@ -723552,8 +723552,8 @@
         "final_val_loss": 0.3895448849221127
       },
       "cost": {
-        "wall_time_seconds": 386.93,
-        "gpu_memory_peak_mb": 191.89,
+        "wall_time_seconds": 522.58,
+        "gpu_memory_peak_mb": 189.8,
         "param_count": 153171,
         "trainable_params": 153171,
         "model_size_mb": 0.5843
@@ -823862,8 +823862,8 @@
         "final_val_loss": 0.0790929730605724
       },
       "cost": {
-        "wall_time_seconds": 596.11,
-        "gpu_memory_peak_mb": 191.89,
+        "wall_time_seconds": 614.68,
+        "gpu_memory_peak_mb": 189.8,
         "param_count": 153171,
         "trainable_params": 153171,
         "model_size_mb": 0.5843
@@ -924961,8 +924961,8 @@
         "final_val_loss": 0.1476360888518753
       },
       "cost": {
-        "wall_time_seconds": 387.68,
-        "gpu_memory_peak_mb": 191.89,
+        "wall_time_seconds": 398.9,
+        "gpu_memory_peak_mb": 189.8,
         "param_count": 153171,
         "trainable_params": 153171,
         "model_size_mb": 0.5843
@@ -924974,7 +924974,7 @@
         "f1_macro": 0.937416295418408,
         "f1_weighted": 0.9433382487016941,
         "accuracy": 0.9434681598856258,
-        "auc_pr": 0.0,
+        "auc_pr": 0.9777083803362832,
         "edr": 0.9886792452830189,
         "confusion_matrix": [
           [
@@ -1025847,8 +1025847,8 @@
         "final_val_loss": 0.20179659231204042
       },
       "cost": {
-        "wall_time_seconds": 502.99,
-        "gpu_memory_peak_mb": 191.36,
+        "wall_time_seconds": 528.12,
+        "gpu_memory_peak_mb": 188.39,
         "param_count": 153171,
         "trainable_params": 153171,
         "model_size_mb": 0.5843
@@ -1025860,7 +1025860,7 @@
         "f1_macro": 0.9367659782015864,
         "f1_weighted": 0.963859121609192,
         "accuracy": 0.963722492054926,
-        "auc_pr": 0.0,
+        "auc_pr": 0.9662457057501228,
         "edr": 0.9884615384615385,
         "confusion_matrix": [
           [
@@ -1126073,8 +1126073,8 @@
         "final_val_loss": 0.13611499176976255
       },
       "cost": {
-        "wall_time_seconds": 513.85,
-        "gpu_memory_peak_mb": 191.89,
+        "wall_time_seconds": 526.27,
+        "gpu_memory_peak_mb": 189.8,
         "param_count": 153171,
         "trainable_params": 153171,
         "model_size_mb": 0.5843
