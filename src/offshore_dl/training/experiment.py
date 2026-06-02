@@ -16,6 +16,10 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset, Subset
 
+from offshore_dl.data.forecasting_transforms import (
+    fit_forecasting_window_transform,
+    normalize_window_profile,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import model_summary
 from offshore_dl.training.trainer import Trainer
@@ -44,6 +48,7 @@ class NormalizedSubset(Dataset):
         augment: bool = False,
         target_mean: float | None = None,
         target_std: float | None = None,
+        feature_transform: Any | None = None,
     ) -> None:
         self.dataset = dataset
         self.indices = indices
@@ -52,12 +57,15 @@ class NormalizedSubset(Dataset):
         self.augment = augment
         self.target_mean = target_mean
         self.target_std = target_std
+        self.feature_transform = feature_transform
 
     def __len__(self) -> int:
         return len(self.indices)
 
     def __getitem__(self, idx: int):
         features, target, metadata = self.dataset[self.indices[idx]]
+        if self.feature_transform is not None:
+            features = self.feature_transform.transform_tensor(features)
         # z-score normalize features: (x - mean) / std
         # For near-constant features (std was ~0), mean and std are set to
         # 0 and 1 respectively, so the raw value passes through unchanged.
@@ -168,7 +176,10 @@ class NormalizedSubset(Dataset):
 
     @staticmethod
     def compute_stats(
-        dataset, indices: list[int], max_samples: int = 10000
+        dataset,
+        indices: list[int],
+        max_samples: int = 10000,
+        feature_transform: Any | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute normalization statistics from a subset of training samples.
 
@@ -195,6 +206,8 @@ class NormalizedSubset(Dataset):
         all_features = []
         for i in sample_idx:
             feat, _, _ = dataset[indices[i]]
+            if feature_transform is not None:
+                feat = feature_transform.transform_tensor(feat)
             all_features.append(feat)
 
         stacked = torch.stack(all_features)  # [N, window, n_vars]
@@ -267,6 +280,7 @@ class ExperimentRunner:
         cfg: DictConfig,
         model_kwargs: dict | None = None,
         runtime_adjustments: dict | None = None,
+        forecasting_preprocessing_profile: str | None = None,
     ) -> None:
         self.model_class = model_class
         self.dataset = dataset
@@ -274,6 +288,22 @@ class ExperimentRunner:
         self.cfg = cfg
         self.model_kwargs = model_kwargs or {}
         self.runtime_adjustments = runtime_adjustments or {}
+        normalized_profile = (
+            normalize_window_profile(forecasting_preprocessing_profile)
+            if forecasting_preprocessing_profile
+            else None
+        )
+        self.forecasting_preprocessing_profile = (
+            None if normalized_profile == "A0_current_baseline" else normalized_profile
+        )
+        if self.forecasting_preprocessing_profile:
+            self.runtime_adjustments.setdefault("forecasting_preprocessing", {})
+            self.runtime_adjustments["forecasting_preprocessing"].update(
+                {
+                    "preprocessing_profile": self.forecasting_preprocessing_profile,
+                    "transform_fit_scope": "train_only",
+                }
+            )
 
     @staticmethod
     def _is_mlflow_metric_value(value: Any) -> bool:
@@ -317,6 +347,54 @@ class ExperimentRunner:
             "best_epoch": None,
             "stopped_early": False,
             "cost": {},
+        }
+
+    def _fit_feature_transform(self, indices: list[int], task: str):
+        """Fit an optional forecasting transform from train indices only."""
+        if task != "forecasting" or not self.forecasting_preprocessing_profile:
+            return None
+        return fit_forecasting_window_transform(
+            self.dataset,
+            indices,
+            profile=self.forecasting_preprocessing_profile,
+        )
+
+    def _feature_stats(
+        self,
+        indices: list[int],
+        feature_transform: Any | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return feature normalization stats after optional preprocessing."""
+        if feature_transform is not None and getattr(
+            feature_transform, "handles_feature_scaling", False
+        ):
+            sample_features, _target, _metadata = self.dataset[indices[0]]
+            sample_features = feature_transform.transform_tensor(sample_features)
+            n_vars = sample_features.shape[-1]
+            mean = torch.zeros(n_vars, dtype=sample_features.dtype)
+            std = torch.ones(n_vars, dtype=sample_features.dtype)
+            return mean, std
+        return NormalizedSubset.compute_stats(
+            self.dataset,
+            indices,
+            feature_transform=feature_transform,
+        )
+
+    def _model_shape_metadata(
+        self,
+        feature_transform: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return shape-sensitive model metadata for result JSONs."""
+        sample_features, _target, _metadata = self.dataset[0]
+        if feature_transform is not None:
+            sample_features = feature_transform.transform_tensor(sample_features)
+        return {
+            "n_vars": int(self.model_kwargs.get("n_vars", sample_features.shape[-1])),
+            "input_n_vars": int(getattr(feature_transform, "input_n_vars", sample_features.shape[-1])),
+            "output_n_vars": int(sample_features.shape[-1]),
+            "window_size": int(self.model_kwargs.get("window_size", sample_features.shape[0])),
+            "horizon": int(self.model_kwargs.get("horizon", 0) or 0),
+            "target_channel": self.model_kwargs.get("target_channel"),
         }
 
     def run(
@@ -545,9 +623,13 @@ class ExperimentRunner:
         retrain_train_idx, retrain_val_idx = self._split_retrain_train_val(
             train_pool_list,
         )
-        mean, std = NormalizedSubset.compute_stats(
-            self.dataset,
+        retrain_feature_transform = self._fit_feature_transform(
             retrain_train_idx,
+            task,
+        )
+        mean, std = self._feature_stats(
+            retrain_train_idx,
+            retrain_feature_transform,
         )
         use_augment = task == "classification" and mean.dim() == 1
 
@@ -566,6 +648,7 @@ class ExperimentRunner:
             augment=use_augment,
             target_mean=target_mean,
             target_std=target_std,
+            feature_transform=retrain_feature_transform,
         )
 
         batch_size = (
@@ -586,6 +669,7 @@ class ExperimentRunner:
             std,
             target_mean=target_mean,
             target_std=target_std,
+            feature_transform=retrain_feature_transform,
         )
         retrain_val_loader = DataLoader(
             retrain_val_subset,
@@ -646,6 +730,7 @@ class ExperimentRunner:
             std,
             target_mean=target_mean,
             target_std=target_std,
+            feature_transform=retrain_feature_transform,
         )
         test_loader = DataLoader(
             test_subset,
@@ -827,6 +912,14 @@ class ExperimentRunner:
             "n_cv_folds": len(inner_splits),
             "experiment_name": experiment_name or "unknown",
             "runtime_adjustments": self.runtime_adjustments,
+            "preprocessing_metadata": (
+                retrain_feature_transform.metadata()
+                if retrain_feature_transform is not None
+                else None
+            ),
+            "model_shape_metadata": self._model_shape_metadata(
+                retrain_feature_transform
+            ),
         }
 
     def _run_fold(
@@ -850,7 +943,8 @@ class ExperimentRunner:
                 f"LeakageGuard: {len(overlap)} indices overlap between train and val"
             )
 
-        mean, std = NormalizedSubset.compute_stats(self.dataset, train_indices)
+        feature_transform = self._fit_feature_transform(train_indices, task)
+        mean, std = self._feature_stats(train_indices, feature_transform)
         # Disable augmentation for feature-based datasets (short sequences)
         # — jitter on statistical features would corrupt the signal
         use_augment = task == "classification" and mean.dim() == 1
@@ -876,6 +970,7 @@ class ExperimentRunner:
             augment=use_augment,
             target_mean=target_mean,
             target_std=target_std,
+            feature_transform=feature_transform,
         )
         val_subset = NormalizedSubset(
             self.dataset,
@@ -884,6 +979,7 @@ class ExperimentRunner:
             std,
             target_mean=target_mean,
             target_std=target_std,
+            feature_transform=feature_transform,
         )
 
         batch_size = (
@@ -1101,6 +1197,12 @@ class ExperimentRunner:
                     else None,
                 },
                 "cost": history.get("cost", {}),
+                "preprocessing_metadata": (
+                    feature_transform.metadata()
+                    if feature_transform is not None
+                    else None
+                ),
+                "model_shape_metadata": self._model_shape_metadata(feature_transform),
             }
 
         finally:

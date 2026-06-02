@@ -34,7 +34,20 @@ LINE=$(awk -v n=$((TASK_ID + 2)) 'NR == n {gsub(/\r$/, ""); print; found=1} END 
     echo "ERROR: SLURM_ARRAY_TASK_ID=${TASK_ID} outside manifest ${MANIFEST}" >&2
     exit 42
 }
-IFS=$'\t' read -r DATASET MODEL HORIZON MODES WELLS <<<"${LINE}"
+IFS=$'\t' read -r DATASET MODEL HORIZON MODES WELLS CAMPAIGN_ID PREPROCESSING_PROFILE EVALUATION_TRACK ROW_RESULTS_ROOT RESOURCE_HINT <<<"${LINE}"
+
+CAMPAIGN_ID="${CAMPAIGN_ID:-}"
+PREPROCESSING_PROFILE="${PREPROCESSING_PROFILE:-}"
+EVALUATION_TRACK="${EVALUATION_TRACK:-all_period}"
+RESOURCE_HINT="${RESOURCE_HINT:-gpu}"
+if [[ -n "${ROW_RESULTS_ROOT:-}" ]]; then
+    RESULTS_ROOT="${ROW_RESULTS_ROOT}"
+    case "${RESULTS_ROOT}" in
+        /*) ;;
+        *) RESULTS_ROOT="${PROJECT}/${RESULTS_ROOT}" ;;
+    esac
+    mkdir -p "${RESULTS_ROOT}"
+fi
 
 case "${DATASET}" in
     ganymede)       SCRIPT="scripts/run_production_ganymede.py" ;;
@@ -47,7 +60,24 @@ case "${DATASET}" in
         ;;
 esac
 
-CMD=(python "${SCRIPT}" --device cuda --no-mlflow --models "${MODEL}" --horizons "${HORIZON}")
+CMD=(
+    python "${SCRIPT}"
+    --device cuda
+    --no-mlflow
+    --models "${MODEL}"
+    --horizons "${HORIZON}"
+    --results-dir /app/results
+)
+
+if [[ -n "${CAMPAIGN_ID}" ]]; then
+    CMD+=(--campaign-id "${CAMPAIGN_ID}")
+fi
+if [[ -n "${PREPROCESSING_PROFILE}" ]]; then
+    CMD+=(--preprocessing-profile "${PREPROCESSING_PROFILE}")
+fi
+if [[ -n "${EVALUATION_TRACK}" ]]; then
+    CMD+=(--evaluation-track "${EVALUATION_TRACK}")
+fi
 
 IFS=',' read -ra MODE_LIST <<<"${MODES}"
 if [[ ${#MODE_LIST[@]} -gt 0 && -n "${MODE_LIST[0]}" ]]; then
@@ -66,8 +96,10 @@ printf '=== Forecasting MASE rerun slice ===\n'
 printf 'Job: %s task %s\n' "${JOB_ID}" "${TASK_ID}"
 printf 'Node: %s\n' "$(hostname)"
 printf 'Date: %s\n' "$(date)"
-printf 'Dataset=%s Model=%s Horizon=%s Modes=%s Wells=%s\n' \
-    "${DATASET}" "${MODEL}" "${HORIZON}" "${MODES}" "${WELLS:-<none>}"
+printf 'Dataset=%s Model=%s Horizon=%s Modes=%s Wells=%s Campaign=%s Profile=%s Track=%s Results=%s Resource=%s\n' \
+    "${DATASET}" "${MODEL}" "${HORIZON}" "${MODES}" "${WELLS:-<none>}" \
+    "${CAMPAIGN_ID:-<legacy>}" "${PREPROCESSING_PROFILE:-<none>}" \
+    "${EVALUATION_TRACK}" "${RESULTS_ROOT}" "${RESOURCE_HINT}"
 nvidia-smi -L || true
 printf 'Command: %q ' "${CMD[@]}"; printf '\n'
 

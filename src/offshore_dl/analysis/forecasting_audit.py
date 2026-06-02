@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 from omegaconf import OmegaConf
 
+from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
+
 DATASETS = ("ganymede", "spe_berg", "inner_mongolia", "volve")
 HORIZONS = (7, 14, 30, 90)
 METRICS = ("mae", "rmse", "r2", "r2_prod", "mase")
@@ -301,16 +303,20 @@ def _flat_metrics(payload: Any) -> tuple[dict[str, Any], bool]:
     return metrics, malformed
 
 
-def _contains_model_result_jsons(root: Path) -> bool:
-    """Return whether ``root`` looks like a result root with model subdirs."""
+def _result_json_paths(root: Path) -> list[Path]:
+    """Return forecasting result JSONs in legacy or nested campaign layouts."""
     if not root.exists() or not root.is_dir():
-        return False
-    for model_dir in root.iterdir():
-        if not model_dir.is_dir():
-            continue
-        if any(path.is_file() and parse_result_filename(path) for path in model_dir.iterdir()):
-            return True
-    return False
+        return []
+    return sorted(
+        path
+        for path in root.rglob("*.json")
+        if path.is_file() and parse_result_filename(path) is not None
+    )
+
+
+def _contains_model_result_jsons(root: Path) -> bool:
+    """Return whether ``root`` contains forecasting result JSON artifacts."""
+    return bool(_result_json_paths(root))
 
 
 def resolve_results_dir(results_dir: Path | None = None) -> Path:
@@ -323,8 +329,6 @@ def resolve_results_dir(results_dir: Path | None = None) -> Path:
     """
     if results_dir is not None:
         root = Path(results_dir)
-        if _contains_model_result_jsons(root):
-            return root
         if root.name == "results":
             post_fix = root / "post_fix"
             pre_fix = root / "pre_fix"
@@ -332,6 +336,8 @@ def resolve_results_dir(results_dir: Path | None = None) -> Path:
                 return post_fix
             if _contains_model_result_jsons(pre_fix):
                 return pre_fix
+        if _contains_model_result_jsons(root):
+            return root
         return root
 
     root = Path("results")
@@ -351,54 +357,62 @@ def collect_result_rows(results_dir: Path | None = None) -> pd.DataFrame:
     if not results_dir.exists():
         return pd.DataFrame()
 
-    for model_dir in sorted(p for p in results_dir.iterdir() if p.is_dir()):
-        model = model_dir.name
-        for path in sorted(model_dir.iterdir()):
-            parsed = parse_result_filename(path)
-            if parsed is None:
-                continue
-            row = {"model": model, **parsed, "file_path": str(path)}
-            try:
-                data = json.loads(path.read_text())
-            except (json.JSONDecodeError, OSError) as exc:
-                row.update(
-                    {
-                        "status": "malformed",
-                        "reason": f"{type(exc).__name__}: {exc}",
-                    }
-                )
-                for metric in METRICS:
-                    row[metric] = np.nan
-                rows.append(row)
-                continue
-
-            raw_status = str(data.get("status", "ok"))
-            metrics, malformed_metrics = _flat_metrics(data.get("test_metrics", {}))
-            status = raw_status
-            if raw_status == "ok" and malformed_metrics:
-                status = "malformed"
-            elif raw_status == "ok" and not any(np.isfinite(metrics[m]) for m in METRICS):
-                status = "partial"
-
+    for path in _result_json_paths(results_dir):
+        parsed = parse_result_filename(path)
+        if parsed is None:
+            continue
+        data: dict[str, Any] = {}
+        context = infer_result_context(path, results_dir, data)
+        row = {"model": context["model"], **parsed, "file_path": str(path)}
+        try:
+            data = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError) as exc:
             row.update(
                 {
-                    "status": status,
-                    "raw_status": raw_status,
-                    "reason": data.get("reason", ""),
-                    "n_train": data.get("n_train", np.nan),
-                    "n_test": data.get("n_test", np.nan),
-                    "n_cv_folds": data.get("n_cv_folds", np.nan),
-                    "has_test_predictions": "test_predictions" in data,
-                    "has_test_targets": "test_targets" in data,
-                    "cv_fold_count": len(data.get("cv_fold_results", []) or []),
+                    "status": "malformed",
+                    "raw_status": "malformed",
+                    "reason": f"{type(exc).__name__}: {exc}",
                 }
             )
-            row.update(metrics)
+            for key in CAMPAIGN_METADATA_KEYS:
+                row[key] = context.get(key, "")
+            for metric in METRICS:
+                row[metric] = np.nan
             rows.append(row)
+            continue
+
+        context = infer_result_context(path, results_dir, data)
+        row["model"] = context["model"]
+        for key in CAMPAIGN_METADATA_KEYS:
+            row[key] = context.get(key, "")
+        raw_status = str(data.get("status", "ok"))
+        metrics, malformed_metrics = _flat_metrics(data.get("test_metrics", {}))
+        status = raw_status
+        if raw_status == "ok" and malformed_metrics:
+            status = "malformed"
+        elif raw_status == "ok" and not any(np.isfinite(metrics[m]) for m in METRICS):
+            status = "partial"
+
+        row.update(
+            {
+                "status": status,
+                "raw_status": raw_status,
+                "reason": data.get("reason", ""),
+                "n_train": data.get("n_train", np.nan),
+                "n_test": data.get("n_test", np.nan),
+                "n_cv_folds": data.get("n_cv_folds", np.nan),
+                "has_test_predictions": "test_predictions" in data,
+                "has_test_targets": "test_targets" in data,
+                "cv_fold_count": len(data.get("cv_fold_results", []) or []),
+            }
+        )
+        row.update(metrics)
+        rows.append(row)
 
     if not rows:
         return pd.DataFrame()
-    return pd.DataFrame(rows).sort_values(["dataset", "horizon", "mode", "well", "model"])
+    sort_columns = ["dataset", "horizon", "mode", "well", "model", "campaign_id", "preprocessing_profile", "evaluation_track"]
+    return pd.DataFrame(rows).sort_values(sort_columns)
 
 
 def build_coverage_audit(

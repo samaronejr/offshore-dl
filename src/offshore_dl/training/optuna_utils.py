@@ -132,6 +132,7 @@ class OptunaObjective:
         model_kwargs: dict,
         primary_metric: str = "val_loss",
         search_space: dict | None = None,
+        forecasting_preprocessing_profile: str | None = None,
     ) -> None:
         self.model_class = model_class
         self.dataset = dataset
@@ -140,6 +141,7 @@ class OptunaObjective:
         self.model_kwargs = model_kwargs
         self.primary_metric = primary_metric
         self.search_space = search_space or {}
+        self.forecasting_preprocessing_profile = forecasting_preprocessing_profile
 
     # Optimizer params must reach both the model constructor kwargs and cfg
     # because model defaults are stored on the instance while AdamW reads cfg.
@@ -179,6 +181,7 @@ class OptunaObjective:
             cv_strategy=self.cv_strategy,
             cfg=cfg,
             model_kwargs=kwargs,
+            forecasting_preprocessing_profile=self.forecasting_preprocessing_profile,
         )
 
         run_kwargs = {"use_mlflow": False}
@@ -267,6 +270,7 @@ def run_hpo(
     study_name: str | None = None,
     direction: str = "minimize",
     resume: bool = True,
+    forecasting_preprocessing_profile: str | None = None,
 ) -> dict:
     """Run hyperparameter optimization.
 
@@ -307,6 +311,7 @@ def run_hpo(
         model_kwargs=model_kwargs,
         primary_metric=primary_metric,
         search_space=search_space,
+        forecasting_preprocessing_profile=forecasting_preprocessing_profile,
     )
 
     study.optimize(
