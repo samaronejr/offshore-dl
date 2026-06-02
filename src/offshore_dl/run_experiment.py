@@ -74,6 +74,13 @@ except ImportError:
     RandomForestModel = None
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
+from offshore_dl.utils.campaign import (
+    attach_campaign_metadata,
+    build_campaign_metadata,
+    campaign_enabled,
+    campaign_output_root,
+    track_filter_shutdowns,
+)
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
 
@@ -383,6 +390,7 @@ def build_experiment(
     batch_size: int | None = None,
     device: str = "cpu",
     dataset_kwargs: dict | None = None,
+    preprocessing_profile: str | None = None,
 ) -> tuple[ExperimentRunner, dict]:
     """Build an ExperimentRunner from model and dataset names.
 
@@ -471,6 +479,7 @@ def build_experiment(
         cfg=cfg,
         model_kwargs=model_kwargs,
         runtime_adjustments=runtime_adjustments,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
 
     return runner, cfg
@@ -485,6 +494,8 @@ def run_and_save(
     use_mlflow: bool = True,
     output_dir: str | Path | None = None,
     dataset_kwargs: dict | None = None,
+    campaign_metadata: dict[str, str] | None = None,
+    preprocessing_profile: str | None = None,
 ) -> dict:
     """Run an experiment and save results to JSON.
 
@@ -501,7 +512,13 @@ def run_and_save(
         Results dict.
     """
     runner, cfg = build_experiment(
-        model_name, dataset_name, max_epochs, batch_size, device, dataset_kwargs
+        model_name=model_name,
+        dataset_name=dataset_name,
+        max_epochs=max_epochs,
+        batch_size=batch_size,
+        device=device,
+        dataset_kwargs=dataset_kwargs,
+        preprocessing_profile=preprocessing_profile,
     )
 
     logger.info(
@@ -516,10 +533,11 @@ def run_and_save(
 
     # Save results
     output_root = resolve_results_dir(output_dir, for_write=True)
+    output_root = campaign_output_root(output_root, campaign_metadata)
     out_path = output_root / model_name / f"{dataset_name}.json"
 
-    # Encode horizon/mode in filename for ganymede multi-horizon runs
-    if dataset_name == "ganymede" and dataset_kwargs:
+    # Encode horizon/mode in filename for forecasting multi-horizon runs.
+    if dataset_name in {"ganymede", "spe_berg", "volve", "inner_mongolia"} and dataset_kwargs:
         horizon = dataset_kwargs.get("horizon", 30)
         mode = dataset_kwargs.get("mode", "multi_well")
         well_name = dataset_kwargs.get("well_name")
@@ -528,16 +546,24 @@ def run_and_save(
             out_path = (
                 output_root
                 / model_name
-                / f"ganymede_h{horizon}_{mode}_{safe_name}.json"
+                / f"{dataset_name}_h{horizon}_{mode}_{safe_name}.json"
             )
         else:
             out_path = (
-                output_root / model_name / f"ganymede_h{horizon}_{mode}.json"
+                output_root / model_name / f"{dataset_name}_h{horizon}_{mode}.json"
             )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Make results JSON-serializable
+    attach_campaign_metadata(
+        results,
+        campaign_metadata,
+        output_path=out_path,
+        model_shape_metadata=(
+            runner._model_shape_metadata() if campaign_enabled(campaign_metadata) else None
+        ),
+    )
     serializable = _make_serializable(results)
     out_path.write_text(json.dumps(serializable, indent=2))
     logger.info("Results saved to %s", out_path)
@@ -604,14 +630,30 @@ def main() -> None:
         "--horizon",
         type=int,
         default=None,
-        help="Forecast horizon in days (Ganymede only)",
+        help="Forecast horizon in days (forecasting datasets)",
     )
     parser.add_argument(
         "--mode",
         type=str,
         default=None,
         choices=["multi_well", "per_well"],
-        help="Ganymede well mode",
+        help="Forecasting well mode",
+    )
+    parser.add_argument(
+        "--campaign-id",
+        default=None,
+        help="Optional campaign id; enables nested campaign output paths",
+    )
+    parser.add_argument(
+        "--preprocessing-profile",
+        default=None,
+        help="Optional forecasting preprocessing profile",
+    )
+    parser.add_argument(
+        "--evaluation-track",
+        default=None,
+        choices=["all_period", "productive_filtered"],
+        help="Campaign evaluation track",
     )
 
     args = parser.parse_args()
@@ -624,11 +666,20 @@ def main() -> None:
     ds_kwargs = {}
     if args.max_instances and args.dataset == "3w":
         ds_kwargs["max_instances_per_class"] = args.max_instances
-    if args.dataset == "ganymede":
+    if args.dataset in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
         if args.horizon is not None:
             ds_kwargs["horizon"] = args.horizon
         if args.mode is not None:
             ds_kwargs["mode"] = args.mode
+
+    campaign_metadata = build_campaign_metadata(
+        campaign_id=args.campaign_id,
+        preprocessing_profile=args.preprocessing_profile,
+        evaluation_track=args.evaluation_track,
+    )
+    if args.dataset in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
+        if track_filter_shutdowns(campaign_metadata.get("evaluation_track")):
+            ds_kwargs["filter_shutdowns"] = True
 
     run_and_save(
         model_name=args.model,
@@ -639,6 +690,8 @@ def main() -> None:
         use_mlflow=not args.no_mlflow,
         output_dir=args.output_dir,
         dataset_kwargs=ds_kwargs if ds_kwargs else None,
+        campaign_metadata=campaign_metadata,
+        preprocessing_profile=args.preprocessing_profile,
     )
 
 

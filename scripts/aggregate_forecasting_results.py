@@ -13,6 +13,7 @@ Walks ``results/<model>/<dataset>_h<H>_<mode>[_<well>].json`` files, collects
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import re
@@ -22,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
 from offshore_dl.utils.results import resolve_results_dir
 
 import numpy as np
@@ -42,33 +44,46 @@ FILENAME_RE = re.compile(
 )
 
 
-def collect_rows() -> pd.DataFrame:
+def _result_json_paths(results_dir: Path) -> list[Path]:
+    """Return legacy and nested-campaign result JSON files under ``results_dir``."""
+    if not results_dir.exists():
+        return []
+    return sorted(
+        path
+        for path in results_dir.rglob("*.json")
+        if path.is_file() and FILENAME_RE.match(path.name)
+    )
+
+
+def collect_rows(results_dir: Path | None = None) -> pd.DataFrame:
+    """Collect forecasting result rows from legacy or campaign result roots."""
+    resolved_dir = Path(results_dir) if results_dir is not None else RESULTS_DIR
     rows = []
-    for model_dir in sorted(RESULTS_DIR.iterdir()):
-        if not model_dir.is_dir():
+    for path in _result_json_paths(resolved_dir):
+        m = FILENAME_RE.match(path.name)
+        if not m:
             continue
-        model = model_dir.name
-        for path in sorted(model_dir.iterdir()):
-            m = FILENAME_RE.match(path.name)
-            if not m:
-                continue
-            try:
-                data = json.loads(path.read_text())
-            except (json.JSONDecodeError, OSError) as exc:
-                logger.warning("Skipping %s: %s", path, exc)
-                continue
-            tm = data.get("test_metrics", {}) or {}
-            row = {
-                "model": model,
-                "dataset": m.group("dataset"),
-                "horizon": int(m.group("horizon")),
-                "mode": m.group("mode"),
-                "well": m.group("well") or "",
-                "status": data.get("status", "ok"),
-            }
-            for k in METRICS:
-                row[k] = tm.get(k, np.nan)
-            rows.append(row)
+        try:
+            data = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning("Skipping %s: %s", path, exc)
+            continue
+        tm = data.get("test_metrics", {}) or {}
+        context = infer_result_context(path, resolved_dir, data)
+        row = {
+            "model": context["model"],
+            "dataset": m.group("dataset"),
+            "horizon": int(m.group("horizon")),
+            "mode": m.group("mode"),
+            "well": m.group("well") or "",
+            "status": data.get("status", "ok"),
+            "file_path": str(path),
+        }
+        for key in CAMPAIGN_METADATA_KEYS:
+            row[key] = context.get(key, "")
+        for k in METRICS:
+            row[k] = tm.get(k, np.nan)
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -128,8 +143,24 @@ def borda_rankings(df: pd.DataFrame) -> dict:
     return out
 
 
-def main() -> None:
-    df = collect_rows()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=None,
+        help="Result root to aggregate. Defaults to OFFSHORE_DL_RESULTS_DIR/post_fix/pre_fix resolution.",
+    )
+    parser.add_argument(
+        "--reports-dir",
+        type=Path,
+        default=REPORT_DIR,
+        help="Directory for Borda/report outputs.",
+    )
+    args = parser.parse_args(argv)
+
+    results_dir = resolve_results_dir(args.results_dir, for_write=False)
+    df = collect_rows(results_dir)
     if df.empty:
         logger.warning("No forecasting result files matched. Nothing to aggregate.")
         return
@@ -141,14 +172,14 @@ def main() -> None:
         df["dataset"].nunique(),
     )
 
-    write_long(df, RESULTS_DIR / "forecasting_summary.csv")
-    write_wide(df, "mae", RESULTS_DIR / "forecasting_summary_wide_mae.csv")
-    write_wide(df, "r2_prod", RESULTS_DIR / "forecasting_summary_wide_r2_prod.csv")
+    write_long(df, results_dir / "forecasting_summary.csv")
+    write_wide(df, "mae", results_dir / "forecasting_summary_wide_mae.csv")
+    write_wide(df, "r2_prod", results_dir / "forecasting_summary_wide_r2_prod.csv")
 
     borda = borda_rankings(df)
-    REPORT_DIR.mkdir(exist_ok=True)
-    (REPORT_DIR / "forecasting_borda.json").write_text(json.dumps(borda, indent=2))
-    logger.info("Wrote %s", REPORT_DIR / "forecasting_borda.json")
+    args.reports_dir.mkdir(exist_ok=True)
+    (args.reports_dir / "forecasting_borda.json").write_text(json.dumps(borda, indent=2))
+    logger.info("Wrote %s", args.reports_dir / "forecasting_borda.json")
 
     logger.info("Cross-dataset Borda (lower = better) — MAE:")
     for m, r in sorted(borda["cross_dataset"]["mae"].items(), key=lambda kv: kv[1]):

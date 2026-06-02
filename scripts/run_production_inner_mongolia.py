@@ -39,6 +39,13 @@ import torch
 
 from offshore_dl.data.datasets import InnerMongoliaDataset
 from offshore_dl.utils.reproducibility import set_global_seed
+from offshore_dl.utils.campaign import (
+    attach_campaign_metadata,
+    build_campaign_metadata,
+    campaign_output_root,
+    track_filter_shutdowns,
+    validate_zero_shot_preprocessing_metadata,
+)
 from offshore_dl.utils.results import resolve_results_dir
 from sweep_utils import (
     FM_WRAPPER_MAP,
@@ -107,6 +114,7 @@ WELLS = [
 ]
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
+CAMPAIGN_METADATA = build_campaign_metadata()
 
 
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
@@ -138,7 +146,13 @@ def _run_trained_model(
     # a trained model is actually requested (not needed for tree/FM paths).
     from offshore_dl.run_experiment import build_experiment  # noqa: F811
 
-    ds_kwargs: dict = {"horizon": horizon, "mode": mode, "filter_shutdowns": False}
+    ds_kwargs: dict = {
+        "horizon": horizon,
+        "mode": mode,
+        "filter_shutdowns": track_filter_shutdowns(
+            CAMPAIGN_METADATA.get("evaluation_track")
+        ),
+    }
     if well:
         ds_kwargs["well_name"] = well
 
@@ -148,6 +162,7 @@ def _run_trained_model(
         max_epochs=max_epochs,
         device=device,
         dataset_kwargs=ds_kwargs,
+        preprocessing_profile=CAMPAIGN_METADATA.get("preprocessing_profile") or None,
     )
 
     # Temporal holdout: last 20% as test
@@ -179,6 +194,12 @@ def _run_trained_model(
         out_path = RESULTS_DIR / model_name / f"inner_mongolia_h{horizon}_{mode}.json"
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    attach_campaign_metadata(
+        results,
+        CAMPAIGN_METADATA,
+        output_path=out_path,
+        model_shape_metadata=runner._model_shape_metadata(),
+    )
     out_path.write_text(json.dumps(_make_serializable(results), indent=2))
     logger.info("  Saved %s", out_path)
 
@@ -222,7 +243,9 @@ def _run_fm_multi_well(
         "configs/data/inner_mongolia.yaml",
         horizon=horizon,
         mode="multi_well",
-        filter_shutdowns=False,
+        filter_shutdowns=track_filter_shutdowns(
+                            CAMPAIGN_METADATA.get("evaluation_track")
+                        ),
     )
     n_vars = dataset.n_vars
 
@@ -291,6 +314,7 @@ def _run_fm_multi_well(
     # Save
     out_path = RESULTS_DIR / model_name / f"inner_mongolia_h{horizon}_multi_well.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    attach_campaign_metadata(result, CAMPAIGN_METADATA, output_path=out_path)
     out_path.write_text(json.dumps(_make_serializable(result), indent=2))
     logger.info("  Saved %s", out_path)
 
@@ -319,7 +343,9 @@ def _run_fm_per_well(
             horizon=horizon,
             mode="per_well",
             well_name=well,
-            filter_shutdowns=False,
+            filter_shutdowns=track_filter_shutdowns(
+                            CAMPAIGN_METADATA.get("evaluation_track")
+                        ),
         )
 
         if len(dataset) == 0:
@@ -503,7 +529,7 @@ def _print_plan(plan: list[dict]) -> None:
 
 
 def main() -> None:
-    global RESULTS_DIR
+    global RESULTS_DIR, CAMPAIGN_METADATA
     set_global_seed(42)
 
     parser = argparse.ArgumentParser(
@@ -576,8 +602,31 @@ def main() -> None:
         ),
     )
 
+    parser.add_argument(
+        "--campaign-id",
+        default=None,
+        help="Optional campaign id; enables nested campaign output paths",
+    )
+    parser.add_argument(
+        "--preprocessing-profile",
+        default=None,
+        help="Optional forecasting preprocessing profile",
+    )
+    parser.add_argument(
+        "--evaluation-track",
+        default=None,
+        choices=["all_period", "productive_filtered"],
+        help="Campaign evaluation track",
+    )
+
     args = parser.parse_args()
-    RESULTS_DIR = resolve_results_dir(args.results_dir, for_write=True)
+    base_results_dir = resolve_results_dir(args.results_dir, for_write=True)
+    CAMPAIGN_METADATA = build_campaign_metadata(
+        campaign_id=args.campaign_id,
+        preprocessing_profile=args.preprocessing_profile,
+        evaluation_track=args.evaluation_track,
+    )
+    RESULTS_DIR = campaign_output_root(base_results_dir, CAMPAIGN_METADATA)
 
     horizons_filt = _parse_horizons(args.horizons, HORIZONS)
     modes_filt = _parse_modes(args.modes, MODES)
@@ -608,6 +657,12 @@ def main() -> None:
         f"modes={modes_expanded} wells={len(wells_filt)} "
         f"→ expected_runs={n_expected} actual_plan={len(plan)}"
     )
+
+    for run_spec in plan:
+        if run_spec["is_fm"]:
+            validate_zero_shot_preprocessing_metadata(
+                CAMPAIGN_METADATA, model_name=run_spec["model"]
+            )
 
     if args.dry_run:
         _print_plan(plan)
@@ -690,7 +745,9 @@ def main() -> None:
                         horizon=horizon,
                         mode="per_well",
                         well_name=well,
-                        filter_shutdowns=False,
+                        filter_shutdowns=track_filter_shutdowns(
+                            CAMPAIGN_METADATA.get("evaluation_track")
+                        ),
                     )
                     if len(dataset) == 0:
                         elapsed = time.time() - start
@@ -771,6 +828,9 @@ def main() -> None:
                         / f"inner_mongolia_h{horizon}_per_well_{safe}.json"
                     )
                     out_path.parent.mkdir(parents=True, exist_ok=True)
+                    attach_campaign_metadata(
+                        result, CAMPAIGN_METADATA, output_path=out_path
+                    )
                     out_path.write_text(
                         json.dumps(_make_serializable(result), indent=2)
                     )
@@ -826,6 +886,7 @@ def main() -> None:
                 try:
                     stub_path = out_path
                     stub_path.parent.mkdir(parents=True, exist_ok=True)
+                    attach_campaign_metadata(stub, CAMPAIGN_METADATA, output_path=stub_path)
                     stub_path.write_text(json.dumps(stub, indent=2))
                     logger.warning(
                         "  UNAVAILABLE %s → stub written: %s", run_label, stub_path

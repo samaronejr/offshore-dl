@@ -44,6 +44,11 @@ from offshore_dl.evaluation.cv import (
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.utils.campaign import (
+    attach_campaign_metadata,
+    build_campaign_metadata,
+    track_filter_shutdowns,
+)
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
 
@@ -95,10 +100,21 @@ def _resolve_output_dir(output_dir: str | Path) -> Path:
     return Path(output_dir)
 
 
-def _result_dir(output_dir: Path, dataset: str, campaign_id: str | None) -> Path:
+def _result_dir(
+    output_dir: Path,
+    dataset: str,
+    campaign_id: str | None,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
+) -> Path:
     """Directory for per-model HPO artifacts."""
     base = output_dir / dataset
-    return base / campaign_id if campaign_id else base
+    if not campaign_id:
+        return base
+    path = base / campaign_id
+    if preprocessing_profile and evaluation_track:
+        path = path / preprocessing_profile / evaluation_track
+    return path
 
 
 def _result_path(
@@ -107,17 +123,72 @@ def _result_path(
     campaign_id: str | None,
     model_name: str,
     horizon: str | None = None,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
 ) -> Path:
     """Path to a per-model result JSON."""
     suffix = f"_{horizon}" if dataset in {"ganymede", "spe_berg", "volve"} else ""
-    return _result_dir(output_dir, dataset, campaign_id) / f"{model_name}{suffix}.json"
+    return (
+        _result_dir(
+            output_dir,
+            dataset,
+            campaign_id,
+            preprocessing_profile=preprocessing_profile,
+            evaluation_track=evaluation_track,
+        )
+        / f"{model_name}{suffix}.json"
+    )
 
 
-def _summary_path(output_dir: Path, dataset: str, campaign_id: str | None) -> Path:
+def _summary_path(
+    output_dir: Path,
+    dataset: str,
+    campaign_id: str | None,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
+) -> Path:
     """Path to a campaign or legacy summary JSON."""
     if campaign_id:
-        return _result_dir(output_dir, dataset, campaign_id) / "summary.json"
+        return (
+            _result_dir(
+                output_dir,
+                dataset,
+                campaign_id,
+                preprocessing_profile=preprocessing_profile,
+                evaluation_track=evaluation_track,
+            )
+            / "summary.json"
+        )
     return output_dir / f"summary_{dataset}.json"
+
+
+def _storage_safe(value: str | None) -> str:
+    """Return a filesystem/study-name safe token for campaign HPO scoping."""
+    if value in (None, ""):
+        return ""
+    token = str(value)
+    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in token)
+    return safe.strip("_") or "empty"
+
+
+def _campaign_study_name(
+    dataset: str,
+    model_name: str,
+    horizon: str | None = None,
+    *,
+    campaign_id: str | None = None,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
+) -> str:
+    """Build an Optuna study/storage key scoped to campaign/profile/track."""
+    parts = [dataset, model_name]
+    if horizon:
+        parts.append(horizon)
+    for value in (campaign_id, preprocessing_profile, evaluation_track):
+        safe = _storage_safe(value)
+        if safe:
+            parts.append(safe)
+    return "_".join(parts)
 
 
 def _has_nonempty_mapping(value: object) -> bool:
@@ -1098,7 +1169,17 @@ def run_3w_rf_hpo(
 
 
 def run_ganymede_hpo(
-    model_name: str, horizon: str, n_trials: int, device: str,
+    model_name: str,
+    horizon: str,
+    n_trials: int,
+    device: str,
+    *,
+    campaign_id: str | None = None,
+    storage_dir: str | Path | None = None,
+    resume: bool = False,
+    force: bool = False,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
 ) -> dict:
     """Run HPO for a Ganymede model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
@@ -1118,9 +1199,28 @@ def run_ganymede_hpo(
     cfg.training.batch_size = 32
     cfg.device = device
     cfg.training.scheduler = "cosine"
+    study_name = _campaign_study_name(
+        "ganymede",
+        model_name,
+        horizon,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+        evaluation_track=evaluation_track,
+    )
+    _configure_optuna_storage(
+        cfg,
+        storage_dir,
+        study_name,
+        resume=resume,
+        force=force,
+    )
 
     horizon_days = int(horizon.replace("h", ""))
-    dataset = GanymedeDataset("configs/data/ganymede.yaml", horizon=horizon_days, filter_shutdowns=False)
+    dataset = GanymedeDataset(
+        "configs/data/ganymede.yaml",
+        horizon=horizon_days,
+        filter_shutdowns=track_filter_shutdowns(evaluation_track),
+    )
     logger.info("  Ganymede %s loaded: %d samples", horizon, len(dataset))
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
@@ -1145,7 +1245,9 @@ def run_ganymede_hpo(
         primary_metric="mae",
         search_space=search_space,
         n_trials=n_trials,
-        study_name=f"ganymede_{model_name}_{horizon}",
+        study_name=study_name,
+        resume=resume,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
 
     logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
@@ -1171,6 +1273,7 @@ def run_ganymede_hpo(
         cv_strategy=final_cv,
         cfg=best_cfg,
         model_kwargs=best_kwargs,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
     nested_result = runner.run_nested(
         train_pool=train_pool,
@@ -1207,7 +1310,17 @@ def run_ganymede_hpo(
 
 
 def run_spe_berg_hpo(
-    model_name: str, horizon: str, n_trials: int, device: str,
+    model_name: str,
+    horizon: str,
+    n_trials: int,
+    device: str,
+    *,
+    campaign_id: str | None = None,
+    storage_dir: str | Path | None = None,
+    resume: bool = False,
+    force: bool = False,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
 ) -> dict:
     """Run HPO for a SPE BERG model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
@@ -1227,9 +1340,28 @@ def run_spe_berg_hpo(
     cfg.training.batch_size = 32
     cfg.device = device
     cfg.training.scheduler = "cosine"
+    study_name = _campaign_study_name(
+        "spe_berg",
+        model_name,
+        horizon,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+        evaluation_track=evaluation_track,
+    )
+    _configure_optuna_storage(
+        cfg,
+        storage_dir,
+        study_name,
+        resume=resume,
+        force=force,
+    )
 
     horizon_days = int(horizon.replace("h", ""))
-    dataset = SPEBergDataset("configs/data/spe_berg.yaml", horizon=horizon_days, filter_shutdowns=False)
+    dataset = SPEBergDataset(
+        "configs/data/spe_berg.yaml",
+        horizon=horizon_days,
+        filter_shutdowns=track_filter_shutdowns(evaluation_track),
+    )
     logger.info("  SPE BERG %s loaded: %d samples", horizon, len(dataset))
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
@@ -1254,7 +1386,9 @@ def run_spe_berg_hpo(
         primary_metric="mae",
         search_space=search_space,
         n_trials=n_trials,
-        study_name=f"spe_berg_{model_name}_{horizon}",
+        study_name=study_name,
+        resume=resume,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
 
     logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
@@ -1280,6 +1414,7 @@ def run_spe_berg_hpo(
         cv_strategy=final_cv,
         cfg=best_cfg,
         model_kwargs=best_kwargs,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
     nested_result = runner.run_nested(
         train_pool=train_pool,
@@ -1316,7 +1451,17 @@ def run_spe_berg_hpo(
 
 
 def run_volve_hpo(
-    model_name: str, horizon: str, n_trials: int, device: str,
+    model_name: str,
+    horizon: str,
+    n_trials: int,
+    device: str,
+    *,
+    campaign_id: str | None = None,
+    storage_dir: str | Path | None = None,
+    resume: bool = False,
+    force: bool = False,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
 ) -> dict:
     """Run HPO for a Volve model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
@@ -1336,9 +1481,28 @@ def run_volve_hpo(
     cfg.training.batch_size = 32
     cfg.device = device
     cfg.training.scheduler = "cosine"
+    study_name = _campaign_study_name(
+        "volve",
+        model_name,
+        horizon,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+        evaluation_track=evaluation_track,
+    )
+    _configure_optuna_storage(
+        cfg,
+        storage_dir,
+        study_name,
+        resume=resume,
+        force=force,
+    )
 
     horizon_days = int(horizon.replace("h", ""))
-    dataset = VolveDataset("configs/data/volve.yaml", horizon=horizon_days, filter_shutdowns=False)
+    dataset = VolveDataset(
+        "configs/data/volve.yaml",
+        horizon=horizon_days,
+        filter_shutdowns=track_filter_shutdowns(evaluation_track),
+    )
     logger.info("  Volve %s loaded: %d samples", horizon, len(dataset))
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
@@ -1363,7 +1527,9 @@ def run_volve_hpo(
         primary_metric="mae",
         search_space=search_space,
         n_trials=n_trials,
-        study_name=f"volve_{model_name}_{horizon}",
+        study_name=study_name,
+        resume=resume,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
 
     logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
@@ -1389,6 +1555,7 @@ def run_volve_hpo(
         cv_strategy=final_cv,
         cfg=best_cfg,
         model_kwargs=best_kwargs,
+        forecasting_preprocessing_profile=preprocessing_profile,
     )
     nested_result = runner.run_nested(
         train_pool=train_pool,
@@ -1431,11 +1598,21 @@ def _merge_summary(
     campaign_id: str | None,
     models: list[str],
     horizon: str,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
 ) -> dict:
     """Merge per-model result JSONs into a compact status summary."""
     summary = {}
     for model_name in models:
-        path = _result_path(output_dir, dataset, campaign_id, model_name, horizon=horizon)
+        path = _result_path(
+            output_dir,
+            dataset,
+            campaign_id,
+            model_name,
+            horizon=horizon,
+            preprocessing_profile=preprocessing_profile,
+            evaluation_track=evaluation_track,
+        )
         data = _load_json(path)
         if data is None:
             summary[model_name] = {
@@ -1483,6 +1660,17 @@ def main():
             "Campaign identifier. For 3W, omitted means a fresh UTC id; "
             "for forecasting datasets, omitted preserves legacy output paths."
         ),
+    )
+    parser.add_argument(
+        "--preprocessing-profile",
+        default=None,
+        help="Optional forecasting preprocessing profile for HPO trials/final eval",
+    )
+    parser.add_argument(
+        "--evaluation-track",
+        default=None,
+        choices=["all_period", "productive_filtered"],
+        help="Campaign evaluation track metadata for forecasting HPO outputs",
     )
     parser.add_argument(
         "--output-dir",
@@ -1569,9 +1757,31 @@ def main():
     campaign_id = args.campaign_id
     if args.dataset == "3w" and campaign_id is None:
         campaign_id = _utc_campaign_id("3w-hpo")
+    campaign_metadata = build_campaign_metadata(
+        campaign_id=campaign_id if args.dataset != "3w" else None,
+        preprocessing_profile=args.preprocessing_profile
+        if args.dataset != "3w"
+        else None,
+        evaluation_track=args.evaluation_track if args.dataset != "3w" else None,
+    )
+    if args.dataset != "3w" and campaign_metadata.get("campaign_id"):
+        campaign_id = campaign_metadata["campaign_id"]
+    forecasting_preprocessing_profile = (
+        campaign_metadata.get("preprocessing_profile") or None
+    )
+    forecasting_evaluation_track = campaign_metadata.get("evaluation_track") or None
     storage_dir = args.storage_dir
     if storage_dir is None and campaign_id:
-        storage_dir = output_dir / args.dataset / campaign_id / "optuna"
+        storage_dir = output_dir / args.dataset / campaign_id
+        if campaign_metadata.get("preprocessing_profile") and campaign_metadata.get(
+            "evaluation_track"
+        ):
+            storage_dir = (
+                storage_dir
+                / campaign_metadata["preprocessing_profile"]
+                / campaign_metadata["evaluation_track"]
+            )
+        storage_dir = storage_dir / "optuna"
 
     if args.summary_only:
         summary = _merge_summary(
@@ -1580,8 +1790,16 @@ def main():
             campaign_id=campaign_id,
             models=models,
             horizon=args.horizon,
+            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            evaluation_track=campaign_metadata.get("evaluation_track"),
         )
-        path = _summary_path(output_dir, args.dataset, campaign_id)
+        path = _summary_path(
+            output_dir,
+            args.dataset,
+            campaign_id,
+            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            evaluation_track=campaign_metadata.get("evaluation_track"),
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(_make_serializable(summary), indent=2))
         logger.info("HPO summary saved: %s", path)
@@ -1618,6 +1836,8 @@ def main():
             campaign_id,
             model_name,
             horizon=args.horizon,
+            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         if not args.force and _should_skip_existing(
             out_path,
@@ -1661,16 +1881,50 @@ def main():
                         final_eval=args.final_eval,
                     )
             elif args.dataset == "spe_berg":
-                result = run_spe_berg_hpo(model_name, args.horizon, args.n_trials, args.device)
+                result = run_spe_berg_hpo(
+                    model_name,
+                    args.horizon,
+                    args.n_trials,
+                    args.device,
+                    campaign_id=campaign_id,
+                    storage_dir=storage_dir,
+                    resume=args.resume,
+                    force=args.force,
+                    preprocessing_profile=forecasting_preprocessing_profile,
+                    evaluation_track=forecasting_evaluation_track,
+                )
             elif args.dataset == "volve":
-                result = run_volve_hpo(model_name, args.horizon, args.n_trials, args.device)
+                result = run_volve_hpo(
+                    model_name,
+                    args.horizon,
+                    args.n_trials,
+                    args.device,
+                    campaign_id=campaign_id,
+                    storage_dir=storage_dir,
+                    resume=args.resume,
+                    force=args.force,
+                    preprocessing_profile=forecasting_preprocessing_profile,
+                    evaluation_track=forecasting_evaluation_track,
+                )
             else:
-                result = run_ganymede_hpo(model_name, args.horizon, args.n_trials, args.device)
+                result = run_ganymede_hpo(
+                    model_name,
+                    args.horizon,
+                    args.n_trials,
+                    args.device,
+                    campaign_id=campaign_id,
+                    storage_dir=storage_dir,
+                    resume=args.resume,
+                    force=args.force,
+                    preprocessing_profile=forecasting_preprocessing_profile,
+                    evaluation_track=forecasting_evaluation_track,
+                )
 
             elapsed = time.time() - start
 
             # Save per-model result
             out_path.parent.mkdir(parents=True, exist_ok=True)
+            attach_campaign_metadata(result, campaign_metadata, output_path=out_path)
             out_path.write_text(json.dumps(_make_serializable(result), indent=2))
 
             tm = result.get("test_metrics", {})
@@ -1705,6 +1959,7 @@ def main():
             summary[model_name] = error_result
             try:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
+                attach_campaign_metadata(error_result, campaign_metadata, output_path=out_path)
                 out_path.write_text(json.dumps(_make_serializable(error_result), indent=2))
             except OSError as write_err:
                 logger.warning("Could not write error artifact %s: %s", out_path, write_err)
@@ -1713,7 +1968,13 @@ def main():
     if args.no_summary:
         logger.info("HPO summary skipped (--no-summary)")
     else:
-        summary_path = _summary_path(output_dir, args.dataset, campaign_id)
+        summary_path = _summary_path(
+            output_dir,
+            args.dataset,
+            campaign_id,
+            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            evaluation_track=campaign_metadata.get("evaluation_track"),
+        )
         summary_path.parent.mkdir(parents=True, exist_ok=True)
         summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
         logger.info("HPO summary saved: %s", summary_path)

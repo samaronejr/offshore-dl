@@ -8,7 +8,11 @@ REMOTE_DIR="${REMOTE_DIR:-~/offshore-dl}"
 THROTTLE="${THROTTLE:-6}"
 WELLS_PER_CHUNK="${WELLS_PER_CHUNK:-10}"
 RESULTS_ROOT="${RESULTS_ROOT:-results/post_fix}"
-CAMPAIGN_ID="${CAMPAIGN_ID:-forecast-mase-$(date -u +%Y%m%dT%H%M%SZ)}"
+CAMPAIGN_ID="${CAMPAIGN_ID:-forecast_preproc_$(date -u +%Y%m%dT%H%M%SZ)}"
+PREPROCESSING_PROFILES="${PREPROCESSING_PROFILES:-A0_current_baseline}"
+EVALUATION_TRACKS="${EVALUATION_TRACKS:-all_period}"
+RESOURCE_HINT="${RESOURCE_HINT:-gpu}"
+DRY_RUN="${DRY_RUN:-0}"
 LOCAL_MANIFEST="logs/${CAMPAIGN_ID}_manifest.tsv"
 REMOTE_MANIFEST="logs/${CAMPAIGN_ID}_manifest.tsv"
 
@@ -19,13 +23,31 @@ fi
 
 python scripts/build_forecasting_mase_manifest.py \
     --output "${LOCAL_MANIFEST}" \
-    --wells-per-chunk "${WELLS_PER_CHUNK}"
+    --wells-per-chunk "${WELLS_PER_CHUNK}" \
+    --campaign-id "${CAMPAIGN_ID}" \
+    --preprocessing-profiles ${PREPROCESSING_PROFILES} \
+    --evaluation-tracks ${EVALUATION_TRACKS} \
+    --results-root "${RESULTS_ROOT}" \
+    --resource-hint "${RESOURCE_HINT}"
 TASKS=$(( $(wc -l < "${LOCAL_MANIFEST}") - 1 ))
 if (( TASKS < 1 )); then
     echo "ERROR: manifest has no tasks" >&2
     exit 3
 fi
 ARRAY_SPEC="0-$((TASKS - 1))%${THROTTLE}"
+
+if [[ "${DRY_RUN}" == "1" || "${DRY_RUN}" == "true" ]]; then
+    printf '═══ DRY RUN: forecasting rerun array ═══\n'
+    printf 'manifest=%s tasks=%s array=%s\n' "${LOCAL_MANIFEST}" "${TASKS}" "${ARRAY_SPEC}"
+    printf 'remote=%s remote_dir=%s results_root=%s\n' "${REMOTE}" "${REMOTE_DIR}" "${RESULTS_ROOT}"
+    printf 'campaign_id=%s profiles=%s tracks=%s resource=%s\n' \
+        "${CAMPAIGN_ID}" "${PREPROCESSING_PROFILES}" "${EVALUATION_TRACKS}" "${RESOURCE_HINT}"
+    printf 'array command: sbatch --parsable --job-name=forecast-mase-rerun --array=%s --export=ALL,RESULTS_ROOT=%s scripts/slurm_forecasting_mase_rerun_array.sh %s\n' \
+        "${ARRAY_SPEC}" "${RESULTS_ROOT}" "${REMOTE_MANIFEST}"
+    printf 'post command: sbatch --parsable --dependency=afterok:<ARRAY_JOB> --export=ALL,RESULTS_ROOT=%s,CAMPAIGN_ID=%s scripts/slurm_forecasting_mase_postprocess.sh\n' \
+        "${RESULTS_ROOT}" "${CAMPAIGN_ID}"
+    exit 0
+fi
 
 printf '═══ Deploying committed tree to %s:%s ═══\n' "${REMOTE}" "${REMOTE_DIR}"
 git archive --format=tar HEAD | ssh "${REMOTE}" "mkdir -p ${REMOTE_DIR} && cd ${REMOTE_DIR} && tar xf - && mkdir -p logs ${RESULTS_ROOT} reports"
@@ -36,7 +58,7 @@ ARRAY_JOB=$(ssh "${REMOTE}" "cd ${REMOTE_DIR} && sbatch --parsable --job-name=fo
 printf 'Array job: %s\n' "${ARRAY_JOB}"
 
 printf '═══ Submitting dependent postprocess job ═══\n'
-POST_JOB=$(ssh "${REMOTE}" "cd ${REMOTE_DIR} && sbatch --parsable --dependency=afterok:${ARRAY_JOB} --export=ALL,RESULTS_ROOT=${RESULTS_ROOT} scripts/slurm_forecasting_mase_postprocess.sh")
+POST_JOB=$(ssh "${REMOTE}" "cd ${REMOTE_DIR} && sbatch --parsable --dependency=afterok:${ARRAY_JOB} --export=ALL,RESULTS_ROOT=${RESULTS_ROOT},CAMPAIGN_ID=${CAMPAIGN_ID} scripts/slurm_forecasting_mase_postprocess.sh")
 printf 'Postprocess job: %s\n' "${POST_JOB}"
 
 SUBMISSION_LOG="logs/${CAMPAIGN_ID}_submission.txt"
@@ -47,6 +69,9 @@ SUBMISSION_LOG="logs/${CAMPAIGN_ID}_submission.txt"
     echo "tasks=${TASKS}"
     echo "throttle=${THROTTLE}"
     echo "results_root=${RESULTS_ROOT}"
+    echo "preprocessing_profiles=${PREPROCESSING_PROFILES}"
+    echo "evaluation_tracks=${EVALUATION_TRACKS}"
+    echo "resource_hint=${RESOURCE_HINT}"
     echo "array_job=${ARRAY_JOB}"
     echo "postprocess_job=${POST_JOB}"
     echo "remote=${REMOTE}"

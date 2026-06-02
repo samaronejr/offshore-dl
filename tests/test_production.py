@@ -7,6 +7,7 @@ per-well dataset variability, and CV performance fast-paths.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -160,6 +161,109 @@ class TestCLIFlags:
         ])
         assert args.horizon is None
         assert args.mode == "per_well"
+
+
+class TestForecastingCampaignCLISmoke:
+    """Campaign-labeled CLI smoke writes parseable forecasting JSONs."""
+
+    @pytest.mark.parametrize(
+        ("dataset", "expected_name"),
+        [
+            ("ganymede", "ganymede_h7_multi_well.json"),
+            ("volve", "volve_h7_multi_well.json"),
+        ],
+    )
+    def test_run_experiment_campaign_cli_writes_nested_result(
+        self,
+        dataset,
+        expected_name,
+        tmp_path,
+        monkeypatch,
+    ):
+        import offshore_dl.run_experiment as run_experiment
+
+        class DummyRunner:
+            model_kwargs = {
+                "task": "forecasting",
+                "n_vars": 3,
+                "horizon": 7,
+                "window_size": 90,
+                "target_channel": 0,
+            }
+
+            def run(self, use_mlflow=True):
+                return {
+                    "fold_results": [],
+                    "aggregate": {"mae_mean": 1.0},
+                    "cost": {},
+                    "experiment_name": "smoke",
+                    "n_folds": 0,
+                }
+
+            def _model_shape_metadata(self):
+                return {
+                    "n_vars": 3,
+                    "input_n_vars": 3,
+                    "output_n_vars": 3,
+                    "window_size": 90,
+                    "horizon": 7,
+                    "target_channel": 0,
+                }
+
+        captured = {}
+
+        def fake_build_experiment(*args, **kwargs):
+            captured["kwargs"] = kwargs
+            return DummyRunner(), MagicMock()
+
+        monkeypatch.setattr(run_experiment, "build_experiment", fake_build_experiment)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "run_experiment.py",
+                "--model",
+                "lstm",
+                "--dataset",
+                dataset,
+                "--horizon",
+                "7",
+                "--mode",
+                "multi_well",
+                "--output-dir",
+                str(tmp_path),
+                "--campaign-id",
+                "forecast_preproc_test",
+                "--preprocessing-profile",
+                "A1_missing_robust",
+                "--evaluation-track",
+                "all_period",
+                "--no-mlflow",
+            ],
+        )
+
+        run_experiment.main()
+
+        expected = (
+            tmp_path
+            / "forecast_preproc_test"
+            / "A1_missing_robust"
+            / "all_period"
+            / "lstm"
+            / expected_name
+        )
+        payload = json.loads(expected.read_text())
+        assert captured["kwargs"]["preprocessing_profile"] == "A1_missing_robust"
+        assert captured["kwargs"]["dataset_kwargs"] == {
+            "horizon": 7,
+            "mode": "multi_well",
+        }
+        assert payload["campaign_id"] == "forecast_preproc_test"
+        assert payload["preprocessing_profile"] == "A1_missing_robust"
+        assert payload["evaluation_track"] == "all_period"
+        assert payload["transform_fit_scope"] == "train_only"
+        assert payload["output_path"] == str(expected)
+        assert payload["model_shape_metadata"]["n_vars"] == 3
 
 
 # ────────────────────────────────────────────────────────────────
@@ -593,6 +697,31 @@ class TestForecastingMaseManifest:
         assert {row["dataset"] for row in rows} == {"ganymede"}
         assert {row["model"] for row in rows} == {"lstm"}
         assert {row["modes"] for row in rows} == {"multi_well,per_well"}
+        assert {row["campaign_id"] for row in rows} == {"forecast_preproc_202606"}
+        assert {row["preprocessing_profile"] for row in rows} == {"A0_current_baseline"}
+        assert {row["evaluation_track"] for row in rows} == {"all_period"}
+
+    def test_manifest_expands_profiles_and_tracks(self):
+        from scripts.build_forecasting_mase_manifest import build_rows
+
+        rows = build_rows(
+            ["ganymede"],
+            ["lstm"],
+            wells_per_chunk=10,
+            campaign_id="forecast_preproc_test",
+            preprocessing_profiles=["A0_current_baseline", "A1_missing_robust"],
+            evaluation_tracks=["all_period", "productive_filtered"],
+            results_root="results/forecast_preproc_test",
+            resource_hint="gpu",
+        )
+
+        assert len(rows) == 16
+        assert {row["campaign_id"] for row in rows} == {"forecast_preproc_test"}
+        assert {row["evaluation_track"] for row in rows} == {
+            "all_period",
+            "productive_filtered",
+        }
+        assert {row["results_root"] for row in rows} == {"results/forecast_preproc_test"}
 
 
 class TestVolveProductionFilters:
@@ -645,3 +774,166 @@ class TestVolveProductionFilters:
         volve.main()
 
         assert volve.RESULTS_DIR == output_dir
+
+    def test_campaign_cli_sets_nested_output_root(self, tmp_path, monkeypatch):
+        import scripts.run_production_volve as volve
+
+        output_dir = tmp_path / "post_fix"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "run_production_volve.py",
+                "--dry-run",
+                "--models",
+                "lstm",
+                "--horizons",
+                "7",
+                "--modes",
+                "multi_well",
+                "--results-dir",
+                str(output_dir),
+                "--campaign-id",
+                "forecast_preproc_test",
+                "--preprocessing-profile",
+                "A1_missing_robust",
+                "--evaluation-track",
+                "all_period",
+            ],
+        )
+
+        volve.main()
+
+        assert (
+            volve.RESULTS_DIR
+            == output_dir / "forecast_preproc_test" / "A1_missing_robust" / "all_period"
+        )
+        assert volve.CAMPAIGN_METADATA["transform_fit_scope"] == "train_only"
+
+
+class TestForecastingHPOCampaignPaths:
+    """Forecasting HPO campaign paths must not collide across profiles/tracks."""
+
+    def test_hpo_result_path_includes_profile_and_track(self, tmp_path):
+        import scripts.run_optuna_hpo as hpo
+
+        path = hpo._result_path(
+            tmp_path,
+            "ganymede",
+            "forecast_preproc_test",
+            "lstm",
+            horizon="h7",
+            preprocessing_profile="A1_missing_robust",
+            evaluation_track="productive_filtered",
+        )
+
+        assert path == (
+            tmp_path
+            / "ganymede"
+            / "forecast_preproc_test"
+            / "A1_missing_robust"
+            / "productive_filtered"
+            / "lstm_h7.json"
+        )
+
+    def test_hpo_legacy_path_is_preserved(self, tmp_path):
+        import scripts.run_optuna_hpo as hpo
+
+        path = hpo._result_path(tmp_path, "ganymede", None, "lstm", horizon="h7")
+
+        assert path == tmp_path / "ganymede" / "lstm_h7.json"
+
+    def test_forecasting_study_name_scopes_campaign_profile_and_track(self):
+        import scripts.run_optuna_hpo as hpo
+
+        study_name = hpo._campaign_study_name(
+            "ganymede",
+            "lstm",
+            "h7",
+            campaign_id="forecast/preproc",
+            preprocessing_profile="A1_missing_robust",
+            evaluation_track="productive_filtered",
+        )
+
+        assert study_name == (
+            "ganymede_lstm_h7_forecast_preproc_A1_missing_robust_"
+            "productive_filtered"
+        )
+
+    def test_campaign_id_only_study_name_scopes_default_profile_and_track(self):
+        import scripts.run_optuna_hpo as hpo
+        from offshore_dl.utils.campaign import build_campaign_metadata
+
+        metadata = build_campaign_metadata(campaign_id="forecast_preproc_test")
+
+        study_name = hpo._campaign_study_name(
+            "ganymede",
+            "lstm",
+            "h7",
+            campaign_id=metadata["campaign_id"],
+            preprocessing_profile=metadata["preprocessing_profile"],
+            evaluation_track=metadata["evaluation_track"],
+        )
+
+        assert study_name == (
+            "ganymede_lstm_h7_forecast_preproc_test_A0_current_baseline_all_period"
+        )
+
+    def test_configure_optuna_storage_uses_scoped_sqlite_path(self, tmp_path):
+        import scripts.run_optuna_hpo as hpo
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create({"optuna": {"storage": None}})
+
+        hpo._configure_optuna_storage(
+            cfg,
+            tmp_path,
+            "ganymede_lstm_h7_campaign_a_A1_all_period",
+            resume=False,
+            force=False,
+        )
+
+        assert cfg.optuna.storage == (
+            f"sqlite:///{tmp_path / 'ganymede_lstm_h7_campaign_a_A1_all_period.db'}"
+        )
+
+    def test_forecasting_hpo_functions_thread_scoped_storage(self):
+        import inspect
+        import scripts.run_optuna_hpo as hpo
+
+        for func in (hpo.run_ganymede_hpo, hpo.run_spe_berg_hpo, hpo.run_volve_hpo):
+            source = inspect.getsource(func)
+            assert "_configure_optuna_storage" in source
+            assert "study_name=study_name" in source
+            assert "resume=resume" in source
+
+    def test_fm_campaign_rejects_nonbaseline_preprocessing_label(
+        self, tmp_path, monkeypatch
+    ):
+        import scripts.run_production_volve as volve
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "run_production_volve.py",
+                "--dry-run",
+                "--models",
+                "chronos",
+                "--horizons",
+                "7",
+                "--modes",
+                "multi_well",
+                "--results-dir",
+                str(tmp_path / "post_fix"),
+                "--campaign-id",
+                "forecast_preproc_test",
+                "--preprocessing-profile",
+                "A1_missing_robust",
+                "--evaluation-track",
+                "all_period",
+            ],
+        )
+
+        with pytest.raises(ValueError, match="Zero-shot forecasting model"):
+            volve.main()
