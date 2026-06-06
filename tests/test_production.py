@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -937,3 +939,63 @@ class TestForecastingHPOCampaignPaths:
 
         with pytest.raises(ValueError, match="Zero-shot forecasting model"):
             volve.main()
+
+
+class TestForecastingSlurmManifestParsing:
+    """SLURM array manifest parsing must preserve empty TSV fields."""
+
+    def test_empty_wells_column_does_not_shift_campaign_fields(self, tmp_path):
+        manifest = tmp_path / "manifest.tsv"
+        manifest.write_text(
+            "\t".join(
+                [
+                    "dataset",
+                    "model",
+                    "horizon",
+                    "modes",
+                    "wells",
+                    "campaign_id",
+                    "preprocessing_profile",
+                    "evaluation_track",
+                    "results_root",
+                    "resource_hint",
+                ]
+            )
+            + "\n"
+            + "\t".join(
+                [
+                    "ganymede",
+                    "lstm",
+                    "7",
+                    "multi_well",
+                    "",
+                    "campaign_x",
+                    "A0_current_baseline",
+                    "all_period",
+                    "results/post_fix",
+                    "gpu",
+                ]
+            )
+            + "\n"
+        )
+        log_dir = tmp_path / "logs"
+        env = {
+            **os.environ,
+            "PROJECT": str(Path.cwd()),
+            "LOG_DIR": str(log_dir),
+            "RESULTS_ROOT": str(tmp_path / "results"),
+            "SLURM_ARRAY_JOB_ID": "localtest",
+            "SLURM_ARRAY_TASK_ID": "0",
+            "DRY_RUN": "1",
+        }
+
+        subprocess.run(
+            ["bash", "scripts/slurm_forecasting_mase_rerun_array.sh", str(manifest)],
+            check=True,
+            env=env,
+        )
+
+        out = (log_dir / "forecasting_mase_localtest_0.out").read_text()
+        assert "Wells=<none> Campaign=campaign_x" in out
+        assert "Profile=A0_current_baseline Track=all_period" in out
+        assert "--wells" not in out

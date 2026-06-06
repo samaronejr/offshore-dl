@@ -30,11 +30,38 @@ exec >"${LOG_DIR}/forecasting_mase_${JOB_ID}_${TASK_ID}.out" \
 
 cd "${PROJECT}"
 
-LINE=$(awk -v n=$((TASK_ID + 2)) 'NR == n {gsub(/\r$/, ""); print; found=1} END {if (!found) exit 42}' "${MANIFEST}") || {
+if ! LINE=$(python - "${MANIFEST}" "${TASK_ID}" <<'PY'
+import csv
+import sys
+
+manifest = sys.argv[1]
+task_id = int(sys.argv[2])
+fieldnames = [
+    "dataset",
+    "model",
+    "horizon",
+    "modes",
+    "wells",
+    "campaign_id",
+    "preprocessing_profile",
+    "evaluation_track",
+    "results_root",
+    "resource_hint",
+]
+with open(manifest, newline="") as f:
+    reader = csv.DictReader(f, delimiter="\t")
+    for idx, row in enumerate(reader):
+        if idx == task_id:
+            print("\037".join((row.get(name) or "") for name in fieldnames))
+            break
+    else:
+        sys.exit(42)
+PY
+); then
     echo "ERROR: SLURM_ARRAY_TASK_ID=${TASK_ID} outside manifest ${MANIFEST}" >&2
     exit 42
-}
-IFS=$'\t' read -r DATASET MODEL HORIZON MODES WELLS CAMPAIGN_ID PREPROCESSING_PROFILE EVALUATION_TRACK ROW_RESULTS_ROOT RESOURCE_HINT <<<"${LINE}"
+fi
+IFS=$'\037' read -r DATASET MODEL HORIZON MODES WELLS CAMPAIGN_ID PREPROCESSING_PROFILE EVALUATION_TRACK ROW_RESULTS_ROOT RESOURCE_HINT <<<"${LINE}"
 
 CAMPAIGN_ID="${CAMPAIGN_ID:-}"
 PREPROCESSING_PROFILE="${PREPROCESSING_PROFILE:-}"
@@ -102,6 +129,10 @@ printf 'Dataset=%s Model=%s Horizon=%s Modes=%s Wells=%s Campaign=%s Profile=%s 
     "${EVALUATION_TRACK}" "${RESULTS_ROOT}" "${RESOURCE_HINT}"
 nvidia-smi -L || true
 printf 'Command: %q ' "${CMD[@]}"; printf '\n'
+if [[ "${DRY_RUN:-0}" == "1" || "${DRY_RUN:-0}" == "true" ]]; then
+    printf 'DRY_RUN=1; skipping singularity execution.\n'
+    exit 0
+fi
 
 singularity exec --nv \
     --no-home \
