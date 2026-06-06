@@ -15,6 +15,7 @@ set -euo pipefail
 MANIFEST="${1:?Usage: slurm_forecasting_mase_rerun_array.sh <manifest.tsv>}"
 TASK_ID="${SLURM_ARRAY_TASK_ID:-0}"
 JOB_ID="${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:-local}}"
+PYTHON="${PYTHON:-python3}"
 PROJECT="${PROJECT:-${HOME}/offshore-dl}"
 SIF="${SIF:-${PROJECT}/offshore-dl-train.sif}"
 LOG_DIR="${LOG_DIR:-${PROJECT}/logs}"
@@ -30,7 +31,12 @@ exec >"${LOG_DIR}/forecasting_mase_${JOB_ID}_${TASK_ID}.out" \
 
 cd "${PROJECT}"
 
-if ! LINE=$(python - "${MANIFEST}" "${TASK_ID}" <<'PY'
+if ! command -v "${PYTHON}" >/dev/null 2>&1; then
+    echo "ERROR: Python interpreter '${PYTHON}' not found on host for manifest parsing" >&2
+    exit 2
+fi
+
+if ! LINE=$("${PYTHON}" - "${MANIFEST}" "${TASK_ID}" <<'PY'
 import csv
 import sys
 
