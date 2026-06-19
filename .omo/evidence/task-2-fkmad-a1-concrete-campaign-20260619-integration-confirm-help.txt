@@ -1,0 +1,32 @@
+usage: validate_fkmad_confirmatory_results.py [-h] --campaign-id CAMPAIGN_ID
+                                              [--output-dir OUTPUT_DIR]
+                                              --source-result SOURCE_RESULT
+                                              [--baseline-report BASELINE_REPORT]
+                                              [--seeds SEEDS [SEEDS ...]]
+                                              [--report-dir REPORT_DIR]
+                                              [--report-stem REPORT_STEM]
+                                              [--minimum-seeds MINIMUM_SEEDS]
+                                              [--required-wins REQUIRED_WINS]
+                                              [--allowed-negative-outlier ALLOWED_NEGATIVE_OUTLIER]
+                                              [--write-report]
+                                              [--allow-unstable]
+
+Validate and summarize FK-MAD A0 fixed-parameter multi-seed results.
+
+options:
+  -h, --help            show this help message and exit
+  --campaign-id CAMPAIGN_ID
+  --output-dir OUTPUT_DIR
+  --source-result SOURCE_RESULT
+  --baseline-report BASELINE_REPORT
+  --seeds SEEDS [SEEDS ...]
+  --report-dir REPORT_DIR
+  --report-stem REPORT_STEM
+                        Report filename stem to write under --report-dir
+                        (default: fkmad_a0_confirmatory_multiseed).
+  --minimum-seeds MINIMUM_SEEDS
+  --required-wins REQUIRED_WINS
+  --allowed-negative-outlier ALLOWED_NEGATIVE_OUTLIER
+  --write-report
+  --allow-unstable      Exit 0 for unstable/reject decisions as long as
+                        artifacts are parseable.

@@ -1,0 +1,15 @@
+usage: fkmad_a1_decision.py [-h]
+                            --mode {smoke-rejection,hpo-qualification,confirmatory-promotion}
+                            --source-result SOURCE_RESULT
+                            --a0-final-status A0_FINAL_STATUS --output OUTPUT
+                            [--validator-log VALIDATOR_LOG]
+
+FK-MAD A1 decision gate
+
+options:
+  -h, --help            show this help message and exit
+  --mode {smoke-rejection,hpo-qualification,confirmatory-promotion}
+  --source-result SOURCE_RESULT
+  --a0-final-status A0_FINAL_STATUS
+  --output OUTPUT
+  --validator-log VALIDATOR_LOG

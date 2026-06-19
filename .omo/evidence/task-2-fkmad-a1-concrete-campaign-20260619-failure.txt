@@ -1,0 +1,2 @@
+{"decision": "reject_after_hpo", "output": ".omo/tmp/task-2/out.json"}
+ASSERT_REJECT_AFTER_HPO_PASS
