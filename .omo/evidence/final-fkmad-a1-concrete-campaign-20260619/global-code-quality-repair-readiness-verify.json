@@ -1,0 +1,2760 @@
+{
+  "blockers": [],
+  "checkedArtifactPaths": [
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-manual-qa.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-targeted-pytest-final.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-pytest.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-ruff.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-no-excuse.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify.md",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-diff.patch",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-new-files.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-doneclaim.json",
+    ".git/info/exclude",
+    ".gitignore",
+    "scripts/run_fkmad_fixed_params_eval.py",
+    "src/offshore_dl/analysis/fkmad_fixed_params_outputs.py",
+    "tests/test_fkmad_a1_code_quality_repair.py"
+  ],
+  "checks": {
+    "code_review_slop_has_required_skill_coverage": true,
+    "code_review_slop_not_rubber_stamp": true,
+    "debug_journal_absent": true,
+    "force_add_includes_ignored_script": true,
+    "force_add_plan_includes_untracked_runtime_repair_files": true,
+    "force_add_plan_uses_explicit_paths_not_add_A": true,
+    "git_info_exclude_has_no_debug_journal": true,
+    "hpc_no_jobs_and_no_todo8_todo9": true,
+    "hpc_verdict_no_real_blocker": true,
+    "json_artifacts_parse": true,
+    "no_staged_paths_before_verifier_artifact_write": true,
+    "omo_tmp_task_dirs_absent": true,
+    "three_blockers_addressed_by_doneclaim": true
+  },
+  "codeReviewSlopReview": {
+    "criteriaVerdicts": {
+      "deletion_only_tests": "PASS",
+      "false_confidence_or_stale_artifacts": "PASS",
+      "ignored_file_commit_hazard": "PASS_IF_FORCE_ADD_PLAN_FOLLOWED",
+      "implementation_mirroring": "PASS_WITH_DISCLOSED_RISK",
+      "overfit_or_slop_tests": "PASS_WITH_DISCLOSED_RISK",
+      "tautological_tests": "PASS",
+      "typed_json_boundary": "PASS_WITH_REMAINING_RISK",
+      "unnecessary_extraction": "PASS_WITH_DISCLOSED_RISK"
+    },
+    "missingRequiredCriteria": [],
+    "remainingRisks": [
+      "scripts/run_fkmad_fixed_params_eval.py is exactly 250 pure LOC; future edits must split before adding behavior.",
+      "Existing dict[str, Any] JSON surfaces remain in script/test/helper code; no wider typing migration was attempted in this no-behavior-change readiness task.",
+      "Commit safety depends on git-master following the explicit git add -f command for the ignored script."
+    ],
+    "skillsLoaded": {
+      "programming": "/home/samarone/.codex/plugins/cache/sisyphuslabs/omo/4.11.0/skills/programming/SKILL.md",
+      "python": "/home/samarone/.codex/plugins/cache/sisyphuslabs/omo/4.11.0/skills/programming/references/python/README.md",
+      "remove_ai_slops": "/home/samarone/.codex/plugins/cache/sisyphuslabs/omo/4.11.0/skills/remove-ai-slops/SKILL.md"
+    },
+    "verdict": "APPROVE_WITH_STAGING_RISK_CLOSED_BY_FORCE_ADD_PLAN"
+  },
+  "desiredOutcome": "A commit-ready global code-quality repair where the runtime repair paths and readiness evidence can be staged explicitly, while unrelated pre-existing/approved HPC and dirty-worktree paths remain out of this repair commit.",
+  "exactEvidenceGaps": [],
+  "forceAddPlan": {
+    "commandsForGitMaster": [
+      "git add -f -- scripts/run_fkmad_fixed_params_eval.py",
+      "git add -- src/offshore_dl/analysis/fkmad_fixed_params_outputs.py src/offshore_dl/analysis/fkmad_a1_common.py src/offshore_dl/analysis/fkmad_a1_confirmatory.py src/offshore_dl/analysis/fkmad_confirmatory_gate.py src/offshore_dl/analysis/fkmad_confirmatory_report.py tests/test_fkmad_a1_decision.py tests/test_fkmad_a1_code_quality_repair.py tests/test_fkmad_confirmatory_cli.py",
+      "git add -- .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt",
+      "git status --short --ignored -- scripts/run_fkmad_fixed_params_eval.py src/offshore_dl/analysis/fkmad_fixed_params_outputs.py tests/test_fkmad_a1_code_quality_repair.py",
+      "git add -- .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verify.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verify.md"
+    ],
+    "mustForceAdd": [
+      "scripts/run_fkmad_fixed_params_eval.py"
+    ],
+    "mustNormalAddReadinessArtifacts": [
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.txt",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.txt",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt"
+    ],
+    "mustNormalAddRuntimeRepair": [
+      "src/offshore_dl/analysis/fkmad_fixed_params_outputs.py",
+      "src/offshore_dl/analysis/fkmad_a1_common.py",
+      "src/offshore_dl/analysis/fkmad_a1_confirmatory.py",
+      "src/offshore_dl/analysis/fkmad_confirmatory_gate.py",
+      "src/offshore_dl/analysis/fkmad_confirmatory_report.py",
+      "tests/test_fkmad_a1_decision.py",
+      "tests/test_fkmad_a1_code_quality_repair.py",
+      "tests/test_fkmad_confirmatory_cli.py"
+    ],
+    "mustNormalAddThisVerifierArtifacts": [
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verify.json",
+      ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verify.md"
+    ]
+  },
+  "generatedAt": "2026-06-19T18:19:20.014955+00:00",
+  "goal": "final-fkmad-a1-concrete-campaign-20260619",
+  "hpcDriftReview": {
+    "blockerPaths": [],
+    "classificationCounts": {
+      "approved_campaign_scope": 4,
+      "blocker": 0,
+      "pre_existing_baseline": 66
+    },
+    "noHpcJobsSubmittedByThisTask": true,
+    "sourceArtifacts": {
+      "f4_allowlist_review": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-allowlist-plan-update-review.json",
+      "f4_scope_fidelity_rerun": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-r2.json",
+      "todo1_dirty_baseline": ".omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-dirty-status-before.txt",
+      "todo1_untracked_baseline": ".omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-untracked-before.txt",
+      "tracking_scan": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt"
+    },
+    "todo8Todo9NotRunByThisTask": true,
+    "verdict": "NO_REAL_HPC_DRIFT_BLOCKER"
+  },
+  "independentDirectPass": {
+    "gitCheckIgnore": "scripts/run_fkmad_fixed_params_eval.py ignored by .gitignore:73:scripts/; other runtime/test repair paths are not ignored",
+    "manualQaEvidence": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-manual-qa.txt",
+    "pureLoc": {
+      "scripts/run_fkmad_fixed_params_eval.py": 250,
+      "src/offshore_dl/analysis/fkmad_a1_common.py": 101,
+      "src/offshore_dl/analysis/fkmad_a1_confirmatory.py": 230,
+      "src/offshore_dl/analysis/fkmad_confirmatory_gate.py": 128,
+      "src/offshore_dl/analysis/fkmad_confirmatory_report.py": 235,
+      "src/offshore_dl/analysis/fkmad_fixed_params_outputs.py": 48,
+      "tests/test_fkmad_a1_code_quality_repair.py": 138,
+      "tests/test_fkmad_a1_decision.py": 242,
+      "tests/test_fkmad_confirmatory_cli.py": 124
+    },
+    "qualityEvidence": {
+      "adversarialPytest": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-pytest.txt",
+      "compileallStatus": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-compileall.status",
+      "noExcuse": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-no-excuse.txt",
+      "ruff": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-ruff.txt",
+      "targetedPytestFinal": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-targeted-pytest-final.txt"
+    },
+    "stagedPaths": [],
+    "syntaxParse": "ast.parse succeeded for all 9 runtime/test repair files"
+  },
+  "mustRemainUnstagedUncommittedForThisRepairCommit": {
+    "currentNonStagePathsBeforeVerifierArtifactWrite": [
+      {
+        "path": "scripts/aggregate_forecasting_results.py",
+        "status": " M"
+      },
+      {
+        "path": "scripts/singularity_run.sh",
+        "status": " M"
+      },
+      {
+        "path": "scripts/slurm_forecasting_mase_postprocess.sh",
+        "status": " M"
+      },
+      {
+        "path": "scripts/slurm_forecasting_mase_rerun_array.sh",
+        "status": " M"
+      },
+      {
+        "path": "scripts/slurm_hpo_3w_array.sh",
+        "status": " M"
+      },
+      {
+        "path": "scripts/submit_hpo_3w_array.sh",
+        "status": " M"
+      },
+      {
+        "path": "src/offshore_dl/evaluation/metrics.py",
+        "status": " M"
+      },
+      {
+        "path": "src/offshore_dl/run_experiment.py",
+        "status": " M"
+      },
+      {
+        "path": "src/offshore_dl/training/experiment.py",
+        "status": " M"
+      },
+      {
+        "path": "src/offshore_dl/training/optuna_utils.py",
+        "status": " M"
+      },
+      {
+        "path": "tests/test_aggregate_forecasting_results.py",
+        "status": " M"
+      },
+      {
+        "path": "tests/test_metrics.py",
+        "status": " M"
+      },
+      {
+        "path": "tests/test_optuna_lr_routing.py",
+        "status": " M"
+      },
+      {
+        "path": "tests/test_training.py",
+        "status": " M"
+      },
+      {
+        "path": "tests/test_wavelet.py",
+        "status": " M"
+      },
+      {
+        "path": ".omo/boulder.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/drafts/fkmad-a1-concrete-campaign-20260619.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review2-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review2-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review3-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review3-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review4-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review4-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review5-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review5-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review6-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review6-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review7-fkmad-a1-concrete-campaign-20260619.events.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/codex-cli-review7-fkmad-a1-concrete-campaign-20260619.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619-code-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/code-quality-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/code-review.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/committed-paths-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f1-plan-compliance-audit-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f1-plan-compliance-audit.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-code-quality-review-r2.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-code-quality-review.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-actual-a1-validator.err",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-actual-a1-validator.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-actual-a1-validator.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-focused-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-repro-fail-closed.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-ruff-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-ruff-format.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-scope-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-r2-targeted-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-affected-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-failing-first.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-regenerate-campaign-artifacts.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-repro-fail-closed.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-ruff-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-ruff-format.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f2-repair-targeted-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f3-json-sidecar-qa.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-allowlist-plan-update-review.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-allowlist-plan-update-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-command.err",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-command.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-command.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-r2.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/git-status-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-cache-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-cleanup-scope-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-cleanup-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-commands.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-compileall.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-diff-check.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-diff-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-format.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-format.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo_decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo_rerun.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo_rerun.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo_rerun.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata_decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata_rerun.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata_rerun.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata_rerun.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_valid_metadata.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/final_campaign_decision.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/final_campaign_decision.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/final_campaign_decision.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/make_fixtures.py",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/missing_mode_fixed_dryrun.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/missing_mode_fixed_dryrun.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/missing_mode_fixed_dryrun.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/missing_mode_source.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_fixed_dryrun.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_fixed_dryrun.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_fixed_dryrun.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo_decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo_rerun.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo_rerun.stderr",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo_rerun.stdout",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_source.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-no-excuse.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-pytest.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-ruff.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-compileall-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-debug-summary.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-diff-check-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-diff-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-diff.patch",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-final-outcome-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-focused-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-format-check-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-format-check-rerun.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-format-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-green-confirmatory-metadata.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-green-cv-threshold.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-green-fixed-source-metadata.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-journal-setup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-loc-hygiene-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-loc-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-manual-qa-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-new-files.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-no-excuse-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-no-excuse-focused.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-pycache-after-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-pycache-before-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-red-confirmatory-metadata.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-red-cv-threshold.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-red-fixed-source-metadata.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-ruff-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-ruff-focused.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-ruff-rerun.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-targeted-pytest-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-targeted-pytest-rerun.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-targeted-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-worktree-status.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-confirmatory-metadata-probe.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-confirmatory-metadata-probe.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-fixed-source-probe.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-fixed-source-probe.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-hpo-cv-threshold-probe.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-hpo-cv-threshold-probe.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-no-excuse.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-pytest.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-ruff.status",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-type-slop-scan.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-context-mining.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-context-mining.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-goal-constraints.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-goal-constraints.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-brainstorm.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-execution.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-execution.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-001-final-json.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-002-final-md.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-003-smoke-sha.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-004-absence.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-005-strict-validator.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-007-generic-validator.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p0-008-report-generator.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p1-001-smoke-content.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p1-002-provenance.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p1-003-final-vs-generated.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p1-004-prior-evidence-parse.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-p1-005-generic-summary.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-run/isolated-report-generator/fkmad_a1_norm_gate_final_status.generated.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-run/isolated-report-generator/fkmad_a1_norm_gate_final_status.generated.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-run/isolated-strict-generic/3w/fkmad-a1-norm-gate-smoke-20260619/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-run/isolated-strict-generic/3w/fkmad-a1-norm-gate-smoke-20260619/summary.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-runner.py",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-security.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-security.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/json-sidecar-audit.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/planned-diff.patch",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/probes/confirmatory_report_no_input_norm_metadata.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/probes/full_hpo_missing_input_norm_mode.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/probes/hpo_bad_cv_passes_other_thresholds.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm-r2/3w/fkmad-a1-norm-gate-smoke-20260619/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm-r2/3w/fkmad-a1-norm-gate-smoke-20260619/summary.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm-r2/generic.err",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm-r2/generic.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm-r2/strict.err",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm-r2/strict.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/3w/a1-missing/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/a1-decision.err",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/a1-decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/a1-decision.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/result.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/validator.err",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/repro-validator-missing-input-norm/validator.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/scope-keyword-diff-scan.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/scope-keyword-scan.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/scratch-task-dirs-after.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/scratch-task-dirs-before.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/security-review-diff.patch",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/security-review-scope-files.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/staged-paths-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/unstaged-paths-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/untracked-final.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/fresh-stop-verification-fkmad-a1-concrete-campaign-20260619.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/plan-grounding-fkmad-a1-concrete-campaign-20260619.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-adversarial-verify-r2.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-gate-review-r2.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/gate_failed_confirmatory.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/gate_failed_confirmatory_out.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/baseline.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/hpo/3w/confirm/seed_42/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/reports-custom/fkmad_a1_norm_gate_multiseed.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/reports-custom/fkmad_a1_norm_gate_multiseed.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/reports-default/fkmad_a0_confirmatory_multiseed.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/reports-default/fkmad_a0_confirmatory_multiseed.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/report-stem/source.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/weak_hpo.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-final-verify-inputs/weak_hpo_out.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-help.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-adversarial-verify-confirmed.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-adversarial-verify-final.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-invalid-confirmatory.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-report-stem.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-weak-hpo.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-gate-fix-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-integration-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-integration-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-quality-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-baseline-characterization.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-dirty-worktree.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-failing-first.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-help.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-manual-cli-output.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-invalid-seed-out.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-invalid-seed-report.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-pytest-rerun.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-weak-hpo-out.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-weak-hpo.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-adversarial-verify-final.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-dirty-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-dirty-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-programming-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-adversarial-verify-final.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-adversarial-verify-scope-corrected.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-manual-probe/3w/manual-fixed-proof/seed_41/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-manual-probe/missing-input-norm-mode-decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-manual-probe/missing-input-norm-mode-source.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-artifact-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-cleanup-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-code-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-diff-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-fixtures-diff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-initial-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-plan-todo4.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-prior-and-slop.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-final-verify-slop-review.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-manual-probe/3w/manual-probe-campaign/seed_41/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-manual-probe/missing-input-norm-mode-decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-manual-probe/missing-input-norm-mode-source.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-diff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-manual-probe/missing-input-norm-mode-decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-manual-probe/missing-input-norm-mode-source.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-scope-corrected-slop-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-compileall.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-diff-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-verify-slop.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-adversarial-verify-confirmed.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-code-review-slop.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-code-review-slop.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-artifact-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-diff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-failure.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/logs/fkmad-a1-norm-gate-20260619_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/logs/fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/logs/latest_fkmad_improvement_hpc_manifest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/reports/fkmad_hpc_campaign.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/reports/fkmad_hpc_campaign.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-malformed.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-cleanup-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-code-review-gap.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-diff-scope.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-failure.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-happy.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-help.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-loc.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-manual.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-no-excuse.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-pytest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-verify-ruff.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-assertions.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-failure.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-happy.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-manifest-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-assertions.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/full-dryrun.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/missing-manifest.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/smoke-dryrun.out",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-happy-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-failure.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-gate-review.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-job.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-local-validation-crosscheck.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-preflight.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fifth-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fifth-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fifth-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fifth-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fifth-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fourth-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fourth-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-interrupt-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-job.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-manifest.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-preflight-supplemental.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-preflight.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-result-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-resume-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-resume-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-second-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-second-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-second-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-second-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-second-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-submission.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sync.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-third-monitor.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-third-status.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-adversarial.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-artifact-check.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-cleanup.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-doneclaim.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-failure.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-happy.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-manual-qa.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-scheduler-no-full-hpo.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-worktree-and-job.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-context.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-git-status.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-manifest-ls.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-monitor-processes-after-interrupt.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-monitor-processes-before-interrupt.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-submission.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-a1-decision.json",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-a1-decision.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-hygiene.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-no-full-hpo.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-result-inspection.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-validator.txt",
+        "status": "??"
+      },
+      {
+        "path": ".omo/notepad/fkmad-a1-campaign-plan-20260619.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/notepad/fkmad-a1-concrete-campaign-20260619.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/plans/fkmad-a1-concrete-campaign-20260619.md",
+        "status": "??"
+      },
+      {
+        "path": ".omo/start-work/ledger.jsonl",
+        "status": "??"
+      },
+      {
+        "path": "\"deep-research-report _offshoredl.md\"",
+        "status": "??"
+      },
+      {
+        "path": "fkmad_improvement.md",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad-improvement-20260608T145000Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad-improvement-20260608T145000Z_smoke_submission_20260608T155000Z.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085154-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085222-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260617T085523-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260618T022659-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_mase_repair.diff",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T131145-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T145739Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_volve_retry_20260611T204417-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_initial_queue.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_submission_ready.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_initial_queue.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_initial_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012548Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012651Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012810Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/forecast_preproc_test_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_3w_fkmad-improvement-20260608T145000Z_31554_0.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_3w_fkmad-improvement-20260608T145000Z_31554_0.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_3w_fkmad-improvement-20260608T145000Z_31555_0.err",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_3w_fkmad-improvement-20260608T145000Z_31555_0.out",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/fkmad_confirm_fkmad-a0-confirm-dryrun_seeds.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_mase_repair_smoke_campaign.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_mase_repair_smoke_manifest.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_mase_repair_smoke_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_preproc_smoke_campaign.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_preproc_smoke_manifest.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_preproc_smoke_retry_manifest.txt",
+        "status": "??"
+      },
+      {
+        "path": "logs/latest_forecast_preproc_smoke_submission.txt",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/baseline_inventory.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/baseline_inventory.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/feature_family_variants.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/feature_family_variants.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_aggressive_research.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_aggressive_research.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_ensemble_evaluation.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_ensemble_evaluation.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_feature_pre_fix_diagnostics.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_feature_pre_fix_diagnostics.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_hpo_refinement_plan.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_hpo_refinement_plan.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_improvement_evidence_report.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/fkmad_improvement_evidence_report.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/hpc_full_validation_results_status.json",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/hpc_full_validation_results_status.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/hpc_full_validation_submission_status.md",
+        "status": "??"
+      },
+      {
+        "path": "reports/fkmad_improvement/hpc_smoke_submission_status.md",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_104/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_137/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_41/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_42/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_73/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a0-confirm-smoke-20260611T011305Z/seed_42/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/optuna/3w_fkmad_fkmad-a1-norm-gate-smoke-20260619.db",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/summary.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/optuna/3w_fkmad_fkmad-improvement-20260608T145000Z.db",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/fkmad.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/optuna/3w_fkmad_fkmad-improvement-20260608T145000Z_robust_clip_scale.db",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/summary.json",
+        "status": "??"
+      },
+      {
+        "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/summary.json",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_3w_diagnostics.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_3w_inventory.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_aggressive_research.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_ensemble_evaluation.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_feature_family_variants.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_hpo_refinement.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/analysis/fkmad_improvement_evidence_report.py",
+        "status": "??"
+      },
+      {
+        "path": "src/offshore_dl/data/classification_transforms.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_classification_profile_integration.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_classification_transforms.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_fkmad_3w_diagnostics.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_fkmad_3w_inventory.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_fkmad_aggressive_research.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_fkmad_ensemble_evaluation.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_fkmad_feature_family_variants.py",
+        "status": "??"
+      },
+      {
+        "path": "tests/test_fkmad_improvement_evidence_report.py",
+        "status": "??"
+      }
+    ],
+    "fromReadinessDoneclaim": {
+      "approved_campaign_hpc_slurm_status_outputs_not_part_of_this_repair_commit": [
+        "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_gpu.txt"
+      ],
+      "pre_existing_baseline_hpc_slurm_status_modified": [
+        "scripts/aggregate_forecasting_results.py",
+        "scripts/singularity_run.sh",
+        "scripts/slurm_forecasting_mase_postprocess.sh",
+        "scripts/slurm_forecasting_mase_rerun_array.sh",
+        "scripts/slurm_hpo_3w_array.sh",
+        "scripts/submit_hpo_3w_array.sh"
+      ],
+      "pre_existing_baseline_hpc_slurm_status_untracked": [
+        "logs/fkmad-improvement-20260608T145000Z_manifest.tsv",
+        "logs/fkmad-improvement-20260608T145000Z_smoke_submission_20260608T155000Z.txt",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.err",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.out",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.err",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.out",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.err",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.out",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.err",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.out",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.err",
+        "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.out",
+        "logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.err",
+        "logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.out",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085154-0300_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085222-0300_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260617T085523-0300_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260618T022659-0300_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_manifest.tsv",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_mase_repair.diff",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T131145-0300_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T145739Z_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_submission.txt",
+        "logs/forecast_mase_repair_smoke_20260610T144402Z_volve_retry_20260611T204417-0300_submission.txt",
+        "logs/forecast_preproc_smoke_20260602T225445Z_initial_queue.txt",
+        "logs/forecast_preproc_smoke_20260602T225445Z_manifest.tsv",
+        "logs/forecast_preproc_smoke_20260602T225445Z_submission.txt",
+        "logs/forecast_preproc_smoke_20260602T225445Z_submission_ready.txt",
+        "logs/forecast_preproc_smoke_20260606T001001Z_initial_queue.txt",
+        "logs/forecast_preproc_smoke_20260606T001001Z_initial_submission.txt",
+        "logs/forecast_preproc_smoke_20260606T001001Z_manifest.tsv",
+        "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012548Z_manifest.tsv",
+        "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012651Z_submission.txt",
+        "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012810Z_submission.txt",
+        "logs/forecast_preproc_smoke_20260606T001001Z_submission.txt",
+        "logs/forecast_preproc_test_manifest.tsv",
+        "logs/hpo_manifests/fkmad_confirm_fkmad-a0-confirm-dryrun_seeds.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_cpu.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_gpu.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_cpu.txt",
+        "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_gpu.txt",
+        "logs/latest_forecast_mase_repair_smoke_campaign.txt",
+        "logs/latest_forecast_mase_repair_smoke_manifest.txt",
+        "logs/latest_forecast_mase_repair_smoke_submission.txt",
+        "logs/latest_forecast_preproc_smoke_campaign.txt",
+        "logs/latest_forecast_preproc_smoke_manifest.txt",
+        "logs/latest_forecast_preproc_smoke_retry_manifest.txt",
+        "logs/latest_forecast_preproc_smoke_submission.txt",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.json",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.md",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.json",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.md",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json",
+        "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md",
+        "reports/fkmad_improvement/hpc_full_validation_results_status.json",
+        "reports/fkmad_improvement/hpc_full_validation_results_status.md",
+        "reports/fkmad_improvement/hpc_full_validation_submission_status.md",
+        "reports/fkmad_improvement/hpc_smoke_submission_status.md"
+      ],
+      "pre_existing_baseline_modified_not_global_repair": [
+        "scripts/aggregate_forecasting_results.py",
+        "scripts/singularity_run.sh",
+        "scripts/slurm_forecasting_mase_postprocess.sh",
+        "scripts/slurm_forecasting_mase_rerun_array.sh",
+        "scripts/slurm_hpo_3w_array.sh",
+        "scripts/submit_hpo_3w_array.sh",
+        "src/offshore_dl/evaluation/metrics.py",
+        "src/offshore_dl/run_experiment.py",
+        "src/offshore_dl/training/experiment.py",
+        "src/offshore_dl/training/optuna_utils.py",
+        "tests/test_aggregate_forecasting_results.py",
+        "tests/test_metrics.py",
+        "tests/test_optuna_lr_routing.py",
+        "tests/test_training.py",
+        "tests/test_wavelet.py"
+      ]
+    },
+    "rule": "Any current modified/untracked path not listed in forceAddPlan.mustForceAdd, mustNormalAddRuntimeRepair, mustNormalAddReadinessArtifacts, or mustNormalAddThisVerifierArtifacts is outside this repair commit and must remain unstaged/uncommitted unless a separate owner explicitly broadens scope."
+  },
+  "nonBlockingObservations": [
+    "scripts/run_fkmad_fixed_params_eval.py is exactly 250 pure LOC; this is disclosed and future edits must split before adding behavior.",
+    "Existing dict[str, Any] JSON surfaces remain in the reviewed scope; the slop review discloses this as a remaining risk, not a readiness blocker for this no-behavior-change follow-up.",
+    "global-code-quality-repair-adversarial-verify-compileall.txt is zero-byte because compileall emitted no stdout; paired .status file records rc=0 and global-code-quality-repair-compileall-final.txt records compileall_rc=0."
+  ],
+  "originalIntent": "Independently verify that the readiness follow-up closed the prior global code-quality repair commit-readiness blockers: ignored critical fixed-param evaluator script, insufficient no-HPC-drift attribution, and missing repair-specific code-review/slop coverage.",
+  "recommendation": "APPROVE",
+  "requiredArtifactChecks": {
+    "adversarial_no_excuse": {
+      "bytes": 27,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-no-excuse.txt"
+    },
+    "adversarial_pytest": {
+      "bytes": 639,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-pytest.txt"
+    },
+    "adversarial_ruff": {
+      "bytes": 19,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-ruff.txt"
+    },
+    "code_review_slop": {
+      "bytes": 7670,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json"
+    },
+    "code_review_slop_md": {
+      "bytes": 5863,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md"
+    },
+    "force_add_plan": {
+      "bytes": 6060,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json"
+    },
+    "git_tracking_ignore_scan": {
+      "bytes": 15441,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt"
+    },
+    "hpc_drift_attribution": {
+      "bytes": 17730,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json"
+    },
+    "manual_qa": {
+      "bytes": 9193,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-manual-qa.txt"
+    },
+    "readiness_doneclaim": {
+      "bytes": 16639,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json"
+    },
+    "readiness_final_check": {
+      "bytes": 2164,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt"
+    },
+    "readiness_verification": {
+      "bytes": 952,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt"
+    },
+    "targeted_pytest_final": {
+      "bytes": 805,
+      "exists": true,
+      "nonempty": true,
+      "path": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-targeted-pytest-final.txt"
+    }
+  },
+  "schema": "omo.finalGateReadinessVerify.v1",
+  "status": "confirmed",
+  "task": "global-code-quality-repair-readiness-verify",
+  "userOutcomeReview": "The readiness follow-up now supplies parseable, substantive JSON artifacts for all three rejected blockers. The fixed-params evaluator remains ignored by .gitignore:73, but the force-add plan explicitly stages it with git add -f and normal-adds the other untracked repair files. HPC/slurm/status drift is attributed to pre-existing Todo1 baseline or approved A1 dry-run scope with zero blocker paths and no Todo8/Todo9/HPC job submission. The repair-specific code-review/slop artifact covers remove-ai-slops/programming plus overfit, tautology, deletion-only, implementation-mirroring, extraction, typed-boundary, false-confidence, and ignored-file criteria with disclosed risks rather than a rubber stamp."
+}

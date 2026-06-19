@@ -84,6 +84,38 @@ def test_fixed_param_eval_dry_run_does_not_train(tmp_path: Path) -> None:
     ]
 
 
+def test_fixed_param_eval_dry_run_rejects_a1_source_missing_input_norm_mode(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "source.json"
+    source = source_result(source_path)
+    del source["hpo"]["best_params"]["input_norm_mode"]
+    source_path.write_text(json.dumps(source))
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "scripts/run_fkmad_fixed_params_eval.py",
+            "--source-result",
+            str(source_path),
+            "--campaign-id",
+            "dry",
+            "--output-dir",
+            str(tmp_path / "hpo"),
+            "--seeds",
+            "42",
+            "--dry-run",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+
+    assert proc.returncode != 0
+    assert "missing_hpo.best_params.input_norm_mode" in proc.stderr
+
+
 def test_submit_fkmad_fixed_params_seeds_dry_run(tmp_path: Path) -> None:
     source_path = tmp_path / "source.json"
     source_result(source_path)

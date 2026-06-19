@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Final, TypeAlias
 
 PREFERRED_NORMAL_HYDRATE_TARGET: Final = 407
+A1_MIN_CV_F1_MACRO_MEAN: Final = 0.951673
+A1_MAX_CV_F1_MACRO_STD: Final = 0.020000
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -95,6 +97,8 @@ def thresholds(a0: A0Status) -> JsonObject:
         "a0_f1_median": a0.f1_median,
         "a0_auc_pr_mean": a0.auc_pr_mean,
         "a0_normal_hydrate_mean": a0.normal_hydrate_mean,
+        "a1_min_cv_f1_macro_mean": A1_MIN_CV_F1_MACRO_MEAN,
+        "a1_max_cv_f1_macro_std": A1_MAX_CV_F1_MACRO_STD,
         "preferred_normal_hydrate_target": PREFERRED_NORMAL_HYDRATE_TARGET,
     }
 

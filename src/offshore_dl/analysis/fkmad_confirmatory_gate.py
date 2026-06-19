@@ -48,8 +48,18 @@ def validate_seed_result(
     hpo = data.get("hpo")
     if not nonempty_mapping(hpo):
         reasons.append("missing_hpo")
-    elif hpo.get("best_params") != source_best_params:
-        reasons.append("hpo.best_params_mismatch")
+    else:
+        best_params = hpo.get("best_params")
+        if not nonempty_mapping(best_params):
+            reasons.append("missing_hpo.best_params")
+        else:
+            if (
+                source_best_params.get("input_norm_mode") is not None
+                and best_params.get("input_norm_mode") is None
+            ):
+                reasons.append("missing_hpo.best_params.input_norm_mode")
+            if best_params != source_best_params:
+                reasons.append("hpo.best_params_mismatch")
 
     fixed = data.get("fixed_param_evaluation")
     if not nonempty_mapping(fixed):
@@ -117,8 +127,10 @@ def promotion_decision(
     if passes:
         decision = "promote_candidate"
         reason = "multi_seed_gate_passed"
-    elif stats["mean"] is not None and stats["median"] is not None and (
-        stats["mean"] < baseline_f1 and stats["median"] < baseline_f1
+    elif (
+        stats["mean"] is not None
+        and stats["median"] is not None
+        and (stats["mean"] < baseline_f1 and stats["median"] < baseline_f1)
     ):
         decision = "reject_candidate"
         reason = "mean_and_median_below_baseline"

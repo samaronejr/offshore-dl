@@ -63,7 +63,11 @@ def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
             "confusion_matrix": _confusion(nh),
             "class_labels": list(range(10)),
         },
-        "cv_aggregate": {"f1_macro_valid_count": 5},
+        "cv_aggregate": {
+            "f1_macro_mean": 0.952,
+            "f1_macro_std": 0.013,
+            "f1_macro_valid_count": 5,
+        },
     }
 
 
@@ -87,9 +91,11 @@ def _confirm_payload(
             "auc_pr": {"mean": auc_mean, "count": len(f1_values)},
         },
         "normal_hydrate_errors": {"mean": nh_mean, "median": nh_mean},
+        "source_hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
         "seeds": [
             {
                 "seed": seed,
+                "hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
                 "test_metrics": {"f1_macro": f1},
                 "normal_hydrate_errors": {"bidirectional_errors": int(nh_mean)},
             }

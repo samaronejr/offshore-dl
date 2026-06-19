@@ -45,6 +45,9 @@ def build_confirmatory_report(
     if not source_best_params:
         msg = f"Source result has no hpo.best_params: {source_result}"
         raise ValueError(msg)
+    if source_best_params.get("input_norm_mode") in (None, ""):
+        msg = f"Source result lacks hpo.best_params.input_norm_mode: {source_result}"
+        raise ValueError(msg)
     baseline = trusted_fkmad_baseline(baseline_report)
     gate = gate or PromotionGate()
 
@@ -81,7 +84,10 @@ def build_confirmatory_report(
                 "reasons": reasons,
                 "test_metrics": test_metrics,
                 "cv_aggregate": cv_aggregate,
-                "split_metadata": split_metadata(data) if isinstance(data, dict) else {},
+                "hpo": data.get("hpo", {}) if isinstance(data, dict) else {},
+                "split_metadata": split_metadata(data)
+                if isinstance(data, dict)
+                else {},
                 "per_class": per_class_from_confusion(test_metrics),
                 "normal_hydrate_errors": normal_hydrate_errors(test_metrics),
             }
@@ -162,7 +168,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f1=_metric(source_metrics.get("f1_macro")),
                 acc=_metric(source_metrics.get("accuracy")),
                 auc=_metric(source_metrics.get("auc_pr")),
-                n=_metric(report.get("source_split_metadata", {}).get("n_test"), digits=0),
+                n=_metric(
+                    report.get("source_split_metadata", {}).get("n_test"), digits=0
+                ),
             )
         ),
         "",
@@ -236,6 +244,8 @@ def write_confirmatory_report(
     out.mkdir(parents=True, exist_ok=True)
     json_path = out / f"{stem}.json"
     md_path = out / f"{stem}.md"
-    json_path.write_text(json.dumps(make_serializable(report), indent=2, sort_keys=True))
+    json_path.write_text(
+        json.dumps(make_serializable(report), indent=2, sort_keys=True)
+    )
     md_path.write_text(render_markdown(report))
     return {"json": str(json_path), "markdown": str(md_path)}
