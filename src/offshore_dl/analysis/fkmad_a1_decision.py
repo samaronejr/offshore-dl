@@ -48,7 +48,8 @@ class A0Status:
 
 def _load_json(path: str | Path) -> dict[str, Any]:
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict): raise DecisionInputError(f"expected JSON object: {path}")
+    if not isinstance(data, dict):
+        raise DecisionInputError(f"expected JSON object: {path}")
     return data
 
 
@@ -85,11 +86,13 @@ def _source_nh_errors(data: dict[str, Any]) -> float | None:
     direct = data.get("normal_hydrate_errors")
     if isinstance(direct, dict):
         value = direct.get("bidirectional_errors", direct.get("mean"))
-        if isinstance(value, int | float): return float(value)
+        if isinstance(value, int | float):
+            return float(value)
     metrics = data.get("test_metrics")
     if isinstance(metrics, dict):
         derived = normal_hydrate_errors(metrics).get("bidirectional_errors")
-        if isinstance(derived, int | float): return float(derived)
+        if isinstance(derived, int | float):
+            return float(derived)
     return None
 
 
@@ -127,8 +130,7 @@ def _smoke_decision(
     validator_log: str | Path | None,
 ) -> dict[str, Any]:
     reasons = ["smoke_mode_never_submits_full_hpo_or_promotes"]
-    status = source.get("status")
-    if status == "error":
+    if source.get("status") == "error":
         reasons.append("smoke_status_error")
     metrics = source.get("test_metrics") if isinstance(source.get("test_metrics"), dict) else {}
     f1 = _metric(metrics, "f1_macro")
@@ -257,10 +259,9 @@ def decide(
     a0_final_status: str | Path,
     validator_log: str | Path | None = None,
 ) -> dict[str, Any]:
-    parsed_mode = _parse_mode(mode)
     a0 = load_a0_status(a0_final_status)
     source = _load_json(source_result)
-    match parsed_mode:
+    match _parse_mode(mode):
         case Mode.SMOKE_REJECTION:
             return _smoke_decision(source, a0, validator_log)
         case Mode.HPO_QUALIFICATION:

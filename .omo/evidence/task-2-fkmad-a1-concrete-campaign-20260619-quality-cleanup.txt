@@ -1,0 +1,5 @@
+Cleanup receipt for .omo/tmp/task-2-quality*
+Before cleanup:
+.omo/tmp/task-2-quality-manual
+After cleanup:
+Cleanup status: PASS
