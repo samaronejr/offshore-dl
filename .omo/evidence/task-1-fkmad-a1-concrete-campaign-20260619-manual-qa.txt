@@ -1,0 +1,13 @@
+PASS_TODO1_MANUAL_QA
+scenario=CLI/data-surface proof
+baseline_git_sha=99f1c1bb590eb9bae4ae3ad7b4958ed00a2488c0
+branch=fkmad-improvement
+stale_state=PASS compared ledger against plan-grounding and A0 final-status JSON
+dirty_worktree=PASS staged_empty=True new_entries_confined_to_todo1 count=9
+misleading_success_output=PASS parsed report JSON/MD and failure artifact directly
+malformed_input=PASS failure artifact contains missing_cv_aggregate
+long_commands=PASS validator completed within normal local command duration
+prompt_injection=not_applicable_no_untrusted_external_text
+cancel_resume=not_applicable_short_local_task
+flaky_tests=not_applicable_no_flake_observed
+repeated_interruptions=not_applicable

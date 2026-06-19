@@ -1,0 +1,17 @@
+model             status   best_value   test_f1    trials  path/reasons
+----------------------------------------------------------------------------------------------------
+fkmad             ok       0.9540754417189706 0.9592357181735356      30  results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json
+
+Summary written: results/hpo/3w/fkmad-improvement-20260608T145000Z/summary.json
+{
+  "a0_confirmatory_mean_f1_macro": 0.9595834640566182,
+  "a1_confirmatory_min_mean_f1_macro": 0.961364081316809,
+  "baseline_git_sha": "99f1c1bb590eb9bae4ae3ad7b4958ed00a2488c0",
+  "campaign_id": "fkmad-a1-norm-gate-20260619",
+  "confirm_campaign_id": "fkmad-a1-norm-gate-confirm-20260619",
+  "full_campaign_id": "fkmad-a1-norm-gate-full-20260619",
+  "hpc_results_count": 3,
+  "raw_results_available": true,
+  "robust_clip_scale_rejected": true,
+  "smoke_campaign_id": "fkmad-a1-norm-gate-smoke-20260619"
+}
