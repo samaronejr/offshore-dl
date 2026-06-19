@@ -1,0 +1,3 @@
+model             status   best_value   test_f1    trials  path/reasons
+----------------------------------------------------------------------------------------------------
+fkmad             invalid         0.1       0.1       1  missing_cv_aggregate
