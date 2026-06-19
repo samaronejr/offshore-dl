@@ -1,0 +1,2 @@
+Removed .omo/tmp/task-2-gate-fix* resources
+CLEANUP_STATUS passed_no_task_2_gate_fix_tmp_resources

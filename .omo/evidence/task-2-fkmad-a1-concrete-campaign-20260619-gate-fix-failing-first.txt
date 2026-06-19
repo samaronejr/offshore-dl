@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.11, pytest-8.3.5, pluggy-1.5.0
+rootdir: /home/samarone/Documents/final_msc_prh
+configfile: pyproject.toml
+plugins: zarr-3.2.0, typeguard-4.5.1, anyio-4.12.1, hydra-core-1.3.2, cov-7.0.0
+collected 1 item
+
+tests/test_fkmad_a1_decision.py F                                        [100%]
+
+=================================== FAILURES ===================================
+_ test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_strong_metrics _
+tests/test_fkmad_a1_decision.py:216: in test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_strong_metrics
+    assert result["decision"] == "unstable_candidate"
+E   AssertionError: assert 'promote_candidate' == 'unstable_candidate'
+E     
+E     - unstable_candidate
+E     + promote_candidate
+----------------------------- Captured stdout call -----------------------------
+{"decision": "promote_candidate", "output": "/tmp/pytest-of-samarone/pytest-26/test_confirmatory_promotion_is0/decision.json"}
+=========================== short test summary info ============================
+FAILED tests/test_fkmad_a1_decision.py::test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_strong_metrics
+============================== 1 failed in 1.35s ===============================

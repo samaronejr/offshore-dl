@@ -1,0 +1,13 @@
+Pure LOC (nonblank, non-comment) after gate fix
+237 src/offshore_dl/analysis/fkmad_a1_decision.py
+196 tests/test_fkmad_a1_decision.py
+44 src/offshore_dl/analysis/fkmad_confirmatory_evidence.py
+116 src/offshore_dl/analysis/fkmad_confirmatory_gate.py
+100 src/offshore_dl/analysis/fkmad_confirmatory_metrics.py
+48 src/offshore_dl/analysis/fkmad_confirmatory_paths.py
+225 src/offshore_dl/analysis/fkmad_confirmatory_report.py
+96 tests/test_fkmad_confirmatory_cli.py
+183 tests/test_fkmad_confirmatory_evidence.py
+15 tests/test_fkmad_confirmatory_metrics.py
+110 tests/fkmad_confirmatory_fixtures.py
+LOC_STATUS passed_all_files_le_250
