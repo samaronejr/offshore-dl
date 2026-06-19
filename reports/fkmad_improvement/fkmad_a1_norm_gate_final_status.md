@@ -13,12 +13,8 @@
 This report freezes only the A1 normalization-gate campaign decision. No model-improvement claim is made, no README/dissertation update is authorized, and no full HPO or dual-branch confirmation campaign was submitted.
 
 ## Smoke evidence paths
-- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json`
-- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-happy.txt`
-- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-validation-failure.txt`
-- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-result-inspection.txt`
-- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-result-inspection.txt`
-- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-verify-no-full-hpo.txt`
+- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-status.json`
+- `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-monitor.txt`
 - `logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt`
 
 ## Normal↔Hydrate diagnostics

@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, assert_never
+from typing import assert_never
 
 from offshore_dl.analysis.fkmad_a1_common import (
     A0Status,
     DecisionInputError,
+    JsonObject,
+    JsonValue,
     Mode,
     is_missing_a1_best_param,
+    load_json_object,
     result_payload,
 )
 from offshore_dl.analysis.fkmad_a1_confirmatory import (
@@ -23,17 +27,10 @@ from offshore_dl.analysis.fkmad_a1_report import (
 )
 
 
-def _load_json(path: str | Path) -> dict[str, Any]:
-    data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict):
-        raise DecisionInputError(f"expected JSON object: {path}")
-    return data
-
-
-def _number_at(data: dict[str, Any], keys: tuple[str, ...]) -> float:
-    current: Any = data
+def _number_at(data: JsonObject, keys: tuple[str, ...]) -> float:
+    current: JsonValue = data
     for key in keys:
-        if not isinstance(current, dict) or key not in current:
+        if not isinstance(current, Mapping) or key not in current:
             raise DecisionInputError(f"missing required A0 key: {'.'.join(keys)}")
         current = current[key]
     if not isinstance(current, int | float):
@@ -44,7 +41,7 @@ def _number_at(data: dict[str, Any], keys: tuple[str, ...]) -> float:
 
 
 def load_a0_status(path: str | Path) -> A0Status:
-    data = _load_json(path)
+    data = load_json_object(path)
     return A0Status(
         f1_mean=_number_at(data, ("aggregate", "f1_macro", "mean")),
         f1_std=_number_at(data, ("aggregate", "f1_macro", "std")),
@@ -64,12 +61,12 @@ def _validator_failed(validator_log: str | Path | None) -> bool:
 
 
 def _smoke_decision(
-    source: dict[str, Any],
+    source: JsonObject,
     a0: A0Status,
     validator_log: str | Path | None,
     source_result: str | Path,
     a0_final_status: str | Path,
-) -> dict[str, Any]:
+) -> JsonObject:
     reasons = ["smoke_mode_never_submits_full_hpo_or_promotes"]
     if is_missing_a1_best_param(source):
         reasons.append("missing hpo.best_params.input_norm_mode")
@@ -108,9 +105,9 @@ def decide(
     source_result: str | Path,
     a0_final_status: str | Path,
     validator_log: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     a0 = load_a0_status(a0_final_status)
-    source = _load_json(source_result)
+    source = load_json_object(source_result)
     match _parse_mode(mode):
         case Mode.SMOKE_REJECTION:
             return _smoke_decision(

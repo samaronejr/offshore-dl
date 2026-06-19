@@ -1,0 +1,2 @@
+### ruff format check scoped final
+6 files already formatted

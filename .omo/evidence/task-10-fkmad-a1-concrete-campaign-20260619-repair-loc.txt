@@ -1,0 +1,5 @@
+### LOC scoped touched product modules final
+src/offshore_dl/analysis/fkmad_a1_common.py 97
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py 184
+src/offshore_dl/analysis/fkmad_a1_decision.py 149
+src/offshore_dl/analysis/fkmad_a1_report.py 197

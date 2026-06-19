@@ -1,0 +1,112 @@
+### Failing-first pytest: provenance must fail closed without task7 artifacts
+============================= test session starts ==============================
+platform linux -- Python 3.13.11, pytest-8.3.5, pluggy-1.5.0
+rootdir: /home/samarone/Documents/final_msc_prh
+configfile: pyproject.toml
+plugins: zarr-3.2.0, typeguard-4.5.1, anyio-4.12.1, hydra-core-1.3.2, cov-7.0.0
+collected 1 item
+
+tests/test_fkmad_a1_report.py F                                          [100%]
+
+=================================== FAILURES ===================================
+_ test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing _
+tests/test_fkmad_a1_report.py:82: in test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing
+    source = _write_json(
+tests/test_fkmad_a1_report.py:24: in _write_json
+    path.write_text(json.dumps(payload))
+../../miniconda3/lib/python3.13/pathlib/_local.py:555: in write_text
+    return PathBase.write_text(self, data, encoding, errors, newline)
+../../miniconda3/lib/python3.13/pathlib/_abc.py:651: in write_text
+    with self.open(mode='w', encoding=encoding, errors=errors, newline=newline) as f:
+../../miniconda3/lib/python3.13/pathlib/_local.py:537: in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+E   FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-samarone/pytest-67/test_smoke_rejection_provenanc0/fkmad-a1-norm-gate-smoke-20260619/fkmad.json'
+=========================== short test summary info ============================
+FAILED tests/test_fkmad_a1_report.py::test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing
+============================== 1 failed in 0.61s ===============================
+
+### Failing-first static scan: product modules must not expose typing.Any/dict[str, Any] boundaries
+src/offshore_dl/analysis/fkmad_a1_report.py:6:from typing import Any
+src/offshore_dl/analysis/fkmad_a1_report.py:18:def _load_json(path: Path) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:23:def _metric(data: dict[str, Any], key: str) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_report.py:32:def _json_or_empty(path: Path) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:48:def smoke_metrics(source: dict[str, Any]) -> dict[str, float | None]:
+src/offshore_dl/analysis/fkmad_a1_report.py:62:def smoke_diagnostics(source: dict[str, Any]) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:80:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:104:    result: dict[str, Any],
+src/offshore_dl/analysis/fkmad_a1_report.py:105:    source: dict[str, Any],
+src/offshore_dl/analysis/fkmad_a1_report.py:109:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:132:def write_markdown(result: dict[str, Any], output: Path) -> Path:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:4:from typing import Any
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:21:def _source_nh_errors(data: dict[str, Any]) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:35:def hpo_decision(source: dict[str, Any], a0: A0Status) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:66:def _seed_f1_values(report: dict[str, Any]) -> list[float]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:83:def _existing_gate_failures(report: dict[str, Any]) -> list[str]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:95:def _invalid_seed_failures(report: dict[str, Any]) -> list[str]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:107:def _aggregate_metric(report: dict[str, Any], metric_name: str) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:116:def _report_nh_mean(report: dict[str, Any]) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:136:def confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_decision.py:6:from typing import Any, assert_never
+src/offshore_dl/analysis/fkmad_a1_decision.py:26:def _load_json(path: str | Path) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_decision.py:33:def _number_at(data: dict[str, Any], keys: tuple[str, ...]) -> float:
+src/offshore_dl/analysis/fkmad_a1_decision.py:34:    current: Any = data
+src/offshore_dl/analysis/fkmad_a1_decision.py:67:    source: dict[str, Any],
+src/offshore_dl/analysis/fkmad_a1_decision.py:72:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_decision.py:111:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_common.py:6:from typing import Any
+src/offshore_dl/analysis/fkmad_a1_common.py:47:def metric(data: dict[str, Any], key: str) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_common.py:82:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_common.py:83:    out: dict[str, Any] = {
+STATIC_SCAN_FAILED_AS_EXPECTED: untyped Any/raw dict usage present before repair
+### Failing-first pytest rerun after fixture directory fix: provenance must fail closed without task7 artifacts
+============================= test session starts ==============================
+platform linux -- Python 3.13.11, pytest-8.3.5, pluggy-1.5.0
+rootdir: /home/samarone/Documents/final_msc_prh
+configfile: pyproject.toml
+plugins: zarr-3.2.0, typeguard-4.5.1, anyio-4.12.1, hydra-core-1.3.2, cov-7.0.0
+collected 1 item
+
+tests/test_fkmad_a1_report.py F                                          [100%]
+
+=================================== FAILURES ===================================
+_ test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing _
+/home/samarone/Documents/final_msc_prh/tests/test_fkmad_a1_report.py:97: in test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing
+    assert provenance["job_id"] is None
+E   AssertionError: assert '6546' is None
+=========================== short test summary info ============================
+FAILED tests/test_fkmad_a1_report.py::test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing
+============================== 1 failed in 0.61s ===============================
+
+### Failing-first static scan: product modules must not expose typing.Any/dict[str, Any] boundaries
+src/offshore_dl/analysis/fkmad_a1_decision.py:6:from typing import Any, assert_never
+src/offshore_dl/analysis/fkmad_a1_decision.py:26:def _load_json(path: str | Path) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_decision.py:33:def _number_at(data: dict[str, Any], keys: tuple[str, ...]) -> float:
+src/offshore_dl/analysis/fkmad_a1_decision.py:34:    current: Any = data
+src/offshore_dl/analysis/fkmad_a1_decision.py:67:    source: dict[str, Any],
+src/offshore_dl/analysis/fkmad_a1_decision.py:72:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_decision.py:111:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:6:from typing import Any
+src/offshore_dl/analysis/fkmad_a1_report.py:18:def _load_json(path: Path) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:23:def _metric(data: dict[str, Any], key: str) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_report.py:32:def _json_or_empty(path: Path) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:48:def smoke_metrics(source: dict[str, Any]) -> dict[str, float | None]:
+src/offshore_dl/analysis/fkmad_a1_report.py:62:def smoke_diagnostics(source: dict[str, Any]) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:80:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:104:    result: dict[str, Any],
+src/offshore_dl/analysis/fkmad_a1_report.py:105:    source: dict[str, Any],
+src/offshore_dl/analysis/fkmad_a1_report.py:109:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_report.py:132:def write_markdown(result: dict[str, Any], output: Path) -> Path:
+src/offshore_dl/analysis/fkmad_a1_common.py:6:from typing import Any
+src/offshore_dl/analysis/fkmad_a1_common.py:47:def metric(data: dict[str, Any], key: str) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_common.py:82:) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_common.py:83:    out: dict[str, Any] = {
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:4:from typing import Any
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:21:def _source_nh_errors(data: dict[str, Any]) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:35:def hpo_decision(source: dict[str, Any], a0: A0Status) -> dict[str, Any]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:66:def _seed_f1_values(report: dict[str, Any]) -> list[float]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:83:def _existing_gate_failures(report: dict[str, Any]) -> list[str]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:95:def _invalid_seed_failures(report: dict[str, Any]) -> list[str]:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:107:def _aggregate_metric(report: dict[str, Any], metric_name: str) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:116:def _report_nh_mean(report: dict[str, Any]) -> float | None:
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py:136:def confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, Any]:
+STATIC_SCAN_FAILED_AS_EXPECTED: untyped Any/raw dict usage present before repair
