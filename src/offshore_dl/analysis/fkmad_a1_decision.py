@@ -8,10 +8,8 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any, assert_never
 
-from offshore_dl.analysis.fkmad_confirmatory_evidence import (
-    PromotionGate,
-    normal_hydrate_errors,
-)
+from offshore_dl.analysis.fkmad_confirmatory_evidence import normal_hydrate_errors
+from offshore_dl.analysis.fkmad_confirmatory_gate import PromotionGate, promotion_decision
 
 PREFERRED_NORMAL_HYDRATE_TARGET = 407
 CLAIM_BOUNDARY = {"scope": "3W FK-MAD A1 decision evidence only", "readme_dissertation_claims": "blocked", "training_or_submission": "not_performed"}
@@ -97,38 +95,17 @@ def _source_nh_errors(data: dict[str, Any]) -> float | None:
 
 
 def _thresholds(a0: A0Status) -> dict[str, float | int]:
-    return {
-        "a1_min_mean_f1_macro": a0.a1_min_mean_f1_macro,
-        "a0_f1_mean": a0.f1_mean,
-        "a0_f1_std": a0.f1_std,
-        "a0_f1_median": a0.f1_median,
-        "a0_auc_pr_mean": a0.auc_pr_mean,
-        "a0_normal_hydrate_mean": a0.normal_hydrate_mean,
-        "preferred_normal_hydrate_target": PREFERRED_NORMAL_HYDRATE_TARGET,
-    }
+    return {"a1_min_mean_f1_macro": a0.a1_min_mean_f1_macro, "a0_f1_mean": a0.f1_mean, "a0_f1_std": a0.f1_std, "a0_f1_median": a0.f1_median, "a0_auc_pr_mean": a0.auc_pr_mean, "a0_normal_hydrate_mean": a0.normal_hydrate_mean, "preferred_normal_hydrate_target": PREFERRED_NORMAL_HYDRATE_TARGET}
 
 
-
-def _result(
-    *,
-    mode: Mode,
-    decision: str,
-    failed: list[str],
-    observed: dict[str, float | None],
-    a0: A0Status,
-    checks: dict[str, int] | None = None,
-) -> dict[str, Any]:
+def _result(*, mode: Mode, decision: str, failed: list[str], observed: dict[str, float | None], a0: A0Status, checks: dict[str, int] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"mode": mode.value, "decision": decision, "failed_thresholds": failed, "observed": observed, "thresholds": _thresholds(a0), "claim_boundary": CLAIM_BOUNDARY}
     if checks is not None:
         out["checks"] = checks
     return out
 
 
-def _smoke_decision(
-    source: dict[str, Any],
-    a0: A0Status,
-    validator_log: str | Path | None,
-) -> dict[str, Any]:
+def _smoke_decision(source: dict[str, Any], a0: A0Status, validator_log: str | Path | None) -> dict[str, Any]:
     reasons = ["smoke_mode_never_submits_full_hpo_or_promotes"]
     if source.get("status") == "error":
         reasons.append("smoke_status_error")
@@ -166,11 +143,34 @@ def _seed_f1_values(report: dict[str, Any]) -> list[float]:
     if not isinstance(seeds, list):
         return values
     for row in seeds:
-        if isinstance(row, dict) and isinstance(row.get("test_metrics"), dict):
+        if isinstance(row, dict) and row.get("status") != "invalid" and isinstance(row.get("test_metrics"), dict):
             f1 = _metric(row["test_metrics"], "f1_macro")
             if f1 is not None:
                 values.append(f1)
     return values
+
+
+def _existing_gate_failures(report: dict[str, Any]) -> list[str]:
+    gate = report.get("gate")
+    if not isinstance(gate, dict):
+        return ["missing_existing_confirmatory_gate"]
+    failures: list[str] = []
+    if gate.get("passes_gate") is False:
+        failures.append("existing_confirmatory_gate_failed")
+    if gate.get("decision") != "promote_candidate":
+        failures.append("existing_confirmatory_gate_not_promotable")
+    return failures
+
+
+def _invalid_seed_failures(report: dict[str, Any]) -> list[str]:
+    seeds = report.get("seeds")
+    if not isinstance(seeds, list):
+        return ["missing_confirmatory_seed_rows"]
+    return [
+        "invalid_confirmatory_seed_present"
+        for row in seeds
+        if isinstance(row, dict) and (row.get("status") == "invalid" or bool(row.get("reasons")))
+    ][:1]
 
 
 def _aggregate_metric(report: dict[str, Any], metric: str) -> float | None:
@@ -194,15 +194,8 @@ def _report_nh_mean(report: dict[str, Any]) -> float | None:
 
 
 def _prefixed_gate_passes(f1_values: list[float], a0: A0Status) -> bool:
-    gate = PromotionGate()
-    deltas = [value - a0.baseline_test_f1_macro for value in f1_values]
-    return (
-        len(f1_values) >= gate.minimum_seeds
-        and mean(f1_values) > a0.baseline_test_f1_macro
-        and median(f1_values) > a0.baseline_test_f1_macro
-        and sum(value > a0.baseline_test_f1_macro for value in f1_values) >= gate.required_wins
-        and min(deltas) >= gate.allowed_negative_outlier
-    )
+    decision = promotion_decision(f1_values=f1_values, baseline_f1=a0.baseline_test_f1_macro, gate=PromotionGate())
+    return decision["passes_gate"] is True
 
 
 def _confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, Any]:
@@ -214,7 +207,7 @@ def _confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, An
     auc = _aggregate_metric(report, "auc_pr")
     nh_mean = _report_nh_mean(report)
     wins = sum(value > a0.f1_mean for value in f1_values)
-    failed: list[str] = []
+    failed = _existing_gate_failures(report) + _invalid_seed_failures(report)
     if len(f1_values) < 5:
         failed.append("fewer_than_five_confirmatory_seeds")
     if f1_mean is None or f1_mean < a0.a1_min_mean_f1_macro:
@@ -233,7 +226,10 @@ def _confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, An
         failed.append("missing_required_normal_hydrate_errors")
     elif nh_mean > a0.normal_hydrate_mean:
         failed.append("normal_hydrate_errors_above_a0_mean")
-    if f1_mean is not None and f1_median is not None and f1_mean < a0.f1_mean and f1_median < a0.f1_median:
+    gate = report.get("gate")
+    if isinstance(gate, dict) and gate.get("decision") == "reject_candidate":
+        decision = "reject_candidate"
+    elif f1_mean is not None and f1_median is not None and f1_mean < a0.f1_mean and f1_median < a0.f1_median:
         failed.append("mean_and_median_below_a0_confirmatory")
         decision = "reject_candidate"
     elif failed:
@@ -252,13 +248,7 @@ def _parse_mode(value: str | Mode) -> Mode:
         raise DecisionInputError(f"invalid mode: {value}") from exc
 
 
-def decide(
-    *,
-    mode: str | Mode,
-    source_result: str | Path,
-    a0_final_status: str | Path,
-    validator_log: str | Path | None = None,
-) -> dict[str, Any]:
+def decide(*, mode: str | Mode, source_result: str | Path, a0_final_status: str | Path, validator_log: str | Path | None = None) -> dict[str, Any]:
     a0 = load_a0_status(a0_final_status)
     source = _load_json(source_result)
     match _parse_mode(mode):

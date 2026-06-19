@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, TypedDict
 
 import pytest
 
@@ -13,7 +14,30 @@ ROOT = Path(__file__).resolve().parents[1]
 A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
 
 
-def _write_json(path: Path, payload: dict) -> Path:
+class HpoPayload(TypedDict):
+    hpo: dict[str, Any]
+    test_metrics: dict[str, Any]
+    cv_aggregate: dict[str, Any]
+
+
+class ConfirmatoryPayload(TypedDict):
+    gate: dict[str, Any]
+    baseline: dict[str, Any]
+    aggregate: dict[str, Any]
+    normal_hydrate_errors: dict[str, Any]
+    seeds: list[dict[str, Any]]
+
+
+class DecisionPayload(TypedDict, total=False):
+    mode: str
+    decision: str
+    failed_thresholds: list[str]
+    claim_boundary: dict[str, Any]
+    checks: dict[str, Any]
+    thresholds: dict[str, Any]
+
+
+def _write_json(path: Path, payload: HpoPayload | ConfirmatoryPayload) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload))
     return path
@@ -27,7 +51,7 @@ def _confusion(normal_as_hydrate: int) -> list[list[int]]:
     return matrix
 
 
-def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> dict:
+def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
     return {
         "hpo": {"best_params": {"d_model": 256}, "n_trials": 30},
         "test_metrics": {
@@ -45,11 +69,11 @@ def _confirm_payload(
     f1_values: list[float],
     auc_mean: float = 0.956,
     nh_mean: float = 390.0,
-) -> dict:
+) -> ConfirmatoryPayload:
     mean_f1 = sum(f1_values) / len(f1_values)
     median_f1 = sorted(f1_values)[len(f1_values) // 2]
     return {
-        "gate": {"decision": "promote_candidate", "reason": "multi_seed_gate_passed"},
+        "gate": {"decision": "promote_candidate", "passes_gate": True, "reason": "multi_seed_gate_passed"},
         "baseline": {"test_f1_macro": 0.9522824665859513},
         "aggregate": {
             "f1_macro": {"mean": mean_f1, "median": median_f1, "count": len(f1_values)},
@@ -63,7 +87,7 @@ def _confirm_payload(
     }
 
 
-def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict:
+def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
     output = tmp_path / "decision.json"
     subprocess.run(
         [
@@ -170,6 +194,29 @@ def test_confirmatory_promotion_promotes_when_five_seeds_clear_a1_a0_auc_and_nh_
     assert result["decision"] == "promote_candidate"
     assert result["checks"]["seeds_above_a0_mean"] == 5
     assert result["checks"]["preferred_normal_hydrate_target"] == 407
+
+
+def test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_strong_metrics(
+    tmp_path: Path,
+) -> None:
+    payload = _confirm_payload(f1_values=[0.9622, 0.9622, 0.9622, 0.9622, 0.9622])
+    payload["gate"] = {
+        "decision": "unstable_candidate",
+        "passes_gate": False,
+        "reason": "multi_seed_gate_failed_or_insufficient_seeds",
+    }
+    payload["aggregate"]["f1_macro"]["count"] = 4
+    payload["aggregate"]["auc_pr"]["count"] = 4
+    payload["seeds"][-1]["status"] = "invalid"
+    payload["seeds"][-1]["reasons"] = ["hpo.best_params_mismatch"]
+    source = _write_json(tmp_path / "confirm.json", payload)
+
+    result = _run_cli(tmp_path, mode="confirmatory-promotion", source=source)
+
+    assert result["decision"] == "unstable_candidate"
+    assert result["decision"] != "promote_candidate"
+    assert "existing_confirmatory_gate_failed" in result["failed_thresholds"]
+    assert "invalid_confirmatory_seed_present" in result["failed_thresholds"]
 
 
 def test_confirmatory_promotion_rejects_when_mean_and_median_trail_a0(tmp_path: Path) -> None:
