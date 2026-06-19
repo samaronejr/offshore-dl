@@ -15,6 +15,7 @@ def source_result(path: Path) -> dict[str, Any]:
                 "d_state": 32,
                 "dropout": 0.1,
                 "lr": 0.001,
+                "input_norm_mode": "gated",
             },
             "best_value": 0.954,
             "n_trials": 30,
@@ -113,7 +114,7 @@ def seed_result(
                     "n_cv_folds": 5,
                 },
                 "baseline_kwargs": {},
-                "best_kwargs": {},
+                "best_kwargs": {"input_norm_mode": source["hpo"]["best_params"]["input_norm_mode"]},
             }
         )
     )

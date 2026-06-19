@@ -1,0 +1,63 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.11, pytest-8.3.5, pluggy-1.5.0
+rootdir: /home/samarone/Documents/final_msc_prh
+configfile: pyproject.toml
+plugins: zarr-3.2.0, typeguard-4.5.1, anyio-4.12.1, hydra-core-1.3.2, cov-7.0.0
+collected 18 items
+
+tests/test_fkmad_hpo_refinement.py F.....                                [ 33%]
+tests/test_fkmad_a1_decision.py ......F.....                             [100%]
+
+=================================== FAILURES ===================================
+_____ test_fkmad_hpo_search_includes_stability_and_regularization_controls _____
+tests/test_fkmad_hpo_refinement.py:38: in test_fkmad_hpo_search_includes_stability_and_regularization_controls
+    assert key in search, f"{Path(path).name} missing {key}"
+E   AssertionError: fkmad.yaml missing input_norm_mode
+E   assert 'input_norm_mode' in {'d_model': {'type': 'categorical', 'choices': [64, 128, 256]}, 'd_state': {'type': 'categorical', 'choices': [8, 16, ..._val': {'type': 'categorical', 'choices': [0.5, 1.0, 2.0]}, 'gamma_z_init': {'type': 'float', 'low': 0.1, 'high': 5.0}}
+_____ test_hpo_qualification_rejects_a1_candidate_missing_input_norm_mode ______
+tests/test_fkmad_a1_decision.py:198: in test_hpo_qualification_rejects_a1_candidate_missing_input_norm_mode
+    assert result["decision"] == "reject_after_hpo"
+E   AssertionError: assert 'qualify_for_confirmation' == 'reject_after_hpo'
+E     
+E     - reject_after_hpo
+E     + qualify_for_confirmation
+----------------------------- Captured stdout call -----------------------------
+{"decision": "qualify_for_confirmation", "output": "/tmp/pytest-of-samarone/pytest-31/test_hpo_qualification_rejects2/decision.json"}
+=============================== warnings summary ===============================
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/selective_scan_interface.py:163
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/selective_scan_interface.py:163: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+    @custom_fwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/selective_scan_interface.py:239
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/selective_scan_interface.py:239: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+    @custom_bwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/layer_norm.py:985
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/layer_norm.py:985: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+    @custom_fwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/layer_norm.py:1044
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/layer_norm.py:1044: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+    @custom_bwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/distributed/tensor_parallel.py:25
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/distributed/tensor_parallel.py:25: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+    @custom_fwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/distributed/tensor_parallel.py:61
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/distributed/tensor_parallel.py:61: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+    @custom_bwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/ssd_combined.py:757
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/ssd_combined.py:757: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+    @custom_fwd
+
+../../miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/ssd_combined.py:835
+  /home/samarone/miniconda3/lib/python3.13/site-packages/mamba_ssm/ops/triton/ssd_combined.py:835: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+    @custom_bwd
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_fkmad_hpo_refinement.py::test_fkmad_hpo_search_includes_stability_and_regularization_controls
+FAILED tests/test_fkmad_a1_decision.py::test_hpo_qualification_rejects_a1_candidate_missing_input_norm_mode
+=================== 2 failed, 16 passed, 8 warnings in 9.03s ===================

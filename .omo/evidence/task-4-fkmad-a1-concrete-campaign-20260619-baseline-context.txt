@@ -1,0 +1,1027 @@
+## git status before edits
+ M configs/models/fkmad.yaml
+ M configs/models/fkmad_hpo.yaml
+ M scripts/aggregate_forecasting_results.py
+ M scripts/run_optuna_hpo.py
+ M scripts/singularity_run.sh
+ M scripts/slurm_forecasting_mase_postprocess.sh
+ M scripts/slurm_forecasting_mase_rerun_array.sh
+ M scripts/slurm_hpo_3w_array.sh
+ M scripts/submit_hpo_3w_array.sh
+ M scripts/validate_hpo_3w_results.py
+ M src/offshore_dl/evaluation/metrics.py
+ M src/offshore_dl/run_experiment.py
+ M src/offshore_dl/training/experiment.py
+ M src/offshore_dl/training/optuna_utils.py
+ M tests/test_aggregate_forecasting_results.py
+ M tests/test_metrics.py
+ M tests/test_optuna_lr_routing.py
+ M tests/test_results_utils.py
+ M tests/test_training.py
+ M tests/test_wavelet.py
+?? .omo/boulder.json
+?? .omo/drafts/
+?? .omo/evidence/codex-cli-review-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/codex-cli-review2-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review2-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/codex-cli-review3-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review3-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/codex-cli-review4-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review4-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/codex-cli-review5-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review5-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/codex-cli-review6-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review6-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/codex-cli-review7-fkmad-a1-concrete-campaign-20260619.events.txt
+?? .omo/evidence/codex-cli-review7-fkmad-a1-concrete-campaign-20260619.txt
+?? .omo/evidence/fresh-stop-verification-fkmad-a1-concrete-campaign-20260619.json
+?? .omo/evidence/plan-grounding-fkmad-a1-concrete-campaign-20260619.json
+?? .omo/evidence/task-2-final-verify-inputs/
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-cleanup.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-doneclaim.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-help.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-loc.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-manual-qa.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-pytest.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-a1-decision-scope.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-adversarial-verify-confirmed.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-adversarial-verify-final.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-hygiene.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-invalid-confirmatory.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-loc.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-no-excuse.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-pytest.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-report-stem.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-ruff.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-final-verify-weak-hpo.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-gate-fix-doneclaim.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-gate-review.md
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-integration-doneclaim.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-integration-scope.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-quality-doneclaim.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-baseline-characterization.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-cleanup.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-dirty-worktree.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-doneclaim.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-failing-first.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-help.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-manual-cli-output.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-manual-qa.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-report-stem-pytest.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-adversarial.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-hygiene.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-invalid-seed-out.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-invalid-seed-report.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-loc.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-manual.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-no-excuse.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-pytest-rerun.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-pytest.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-ruff.txt
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-weak-hpo-out.json
+?? .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-reverify-weak-hpo.json
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-adversarial-verify-final.json
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-adversarial-verify.json
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-gate-review.md
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-dirty-scope.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-loc.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-manual.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-no-excuse.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-pytest.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-final-verify-ruff.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-gate-review.md
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-dirty-scope.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-manual.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-programming-no-excuse.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-pytest.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-verify-ruff.txt
+?? .omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-baseline-context.txt
+?? .omo/notepad/
+?? .omo/plans/
+?? .omo/start-work/
+?? "deep-research-report _offshoredl.md"
+?? fkmad_improvement.md
+?? logs/fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad.txt
+?? logs/fkmad-improvement-20260608T145000Z_manifest.tsv
+?? logs/fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad.txt
+?? logs/fkmad-improvement-20260608T145000Z_smoke_submission_20260608T155000Z.txt
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.out
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085154-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085222-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260617T085523-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260618T022659-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_manifest.tsv
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_mase_repair.diff
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T131145-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T145739Z_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_volve_retry_20260611T204417-0300_submission.txt
+?? logs/forecast_preproc_smoke_20260602T225445Z_initial_queue.txt
+?? logs/forecast_preproc_smoke_20260602T225445Z_manifest.tsv
+?? logs/forecast_preproc_smoke_20260602T225445Z_submission.txt
+?? logs/forecast_preproc_smoke_20260602T225445Z_submission_ready.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_initial_queue.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_initial_submission.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_manifest.tsv
+?? logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012548Z_manifest.tsv
+?? logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012651Z_submission.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012810Z_submission.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_submission.txt
+?? logs/forecast_preproc_test_manifest.tsv
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31554_0.err
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31554_0.out
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31555_0.err
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31555_0.out
+?? logs/hpo_manifests/
+?? logs/latest_fkmad_improvement_hpc_manifest.txt
+?? logs/latest_forecast_mase_repair_smoke_campaign.txt
+?? logs/latest_forecast_mase_repair_smoke_manifest.txt
+?? logs/latest_forecast_mase_repair_smoke_submission.txt
+?? logs/latest_forecast_preproc_smoke_campaign.txt
+?? logs/latest_forecast_preproc_smoke_manifest.txt
+?? logs/latest_forecast_preproc_smoke_retry_manifest.txt
+?? logs/latest_forecast_preproc_smoke_submission.txt
+?? reports/fkmad_improvement/baseline_inventory.json
+?? reports/fkmad_improvement/baseline_inventory.md
+?? reports/fkmad_improvement/feature_family_variants.json
+?? reports/fkmad_improvement/feature_family_variants.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md
+?? reports/fkmad_improvement/fkmad_aggressive_research.json
+?? reports/fkmad_improvement/fkmad_aggressive_research.md
+?? reports/fkmad_improvement/fkmad_ensemble_evaluation.json
+?? reports/fkmad_improvement/fkmad_ensemble_evaluation.md
+?? reports/fkmad_improvement/fkmad_feature_pre_fix_diagnostics.json
+?? reports/fkmad_improvement/fkmad_feature_pre_fix_diagnostics.md
+?? reports/fkmad_improvement/fkmad_hpc_campaign.json
+?? reports/fkmad_improvement/fkmad_hpc_campaign.md
+?? reports/fkmad_improvement/fkmad_hpo_refinement_plan.json
+?? reports/fkmad_improvement/fkmad_hpo_refinement_plan.md
+?? reports/fkmad_improvement/fkmad_improvement_evidence_report.json
+?? reports/fkmad_improvement/fkmad_improvement_evidence_report.md
+?? reports/fkmad_improvement/hpc_full_validation_results_status.json
+?? reports/fkmad_improvement/hpc_full_validation_results_status.md
+?? reports/fkmad_improvement/hpc_full_validation_submission_status.md
+?? reports/fkmad_improvement/hpc_smoke_submission_status.md
+?? results/hpo/
+?? src/offshore_dl/analysis/fkmad_3w_diagnostics.py
+?? src/offshore_dl/analysis/fkmad_3w_inventory.py
+?? src/offshore_dl/analysis/fkmad_aggressive_research.py
+?? src/offshore_dl/analysis/fkmad_ensemble_evaluation.py
+?? src/offshore_dl/analysis/fkmad_feature_family_variants.py
+?? src/offshore_dl/analysis/fkmad_hpc_campaign.py
+?? src/offshore_dl/analysis/fkmad_hpo_refinement.py
+?? src/offshore_dl/analysis/fkmad_improvement_evidence_report.py
+?? src/offshore_dl/data/classification_transforms.py
+?? tests/test_classification_profile_integration.py
+?? tests/test_classification_transforms.py
+?? tests/test_fkmad_3w_diagnostics.py
+?? tests/test_fkmad_3w_inventory.py
+?? tests/test_fkmad_aggressive_research.py
+?? tests/test_fkmad_ensemble_evaluation.py
+?? tests/test_fkmad_feature_family_variants.py
+?? tests/test_fkmad_hpc_campaign.py
+?? tests/test_fkmad_hpo_refinement.py
+?? tests/test_fkmad_improvement_evidence_report.py
+
+## plan todo context
+# fkmad-a1-concrete-campaign-20260619 - Work Plan
+
+## TL;DR (For humans)
+
+**What you'll get:** A concrete FK-MAD A1 campaign that tests one model-side idea: whether FK-MAD improves when it can keep, remove, or learn a scalar blend around its current input normalization. It ends with separate smoke and full HPO runs, then a five-seed confirmation decision before any performance claim is made.
+
+**Why this approach:** A0 is already validated, while the previous robust-scaling-only run performed much worse. The most executable next bet is therefore a normalization-gate ablation: it is small, keeps the same classification protocol, and targets a plausible FK-MAD limitation without introducing a forecasting fork, raw-window reroute, or new dependency.
+
+**What it will NOT do:** It will not rerun the failed robust-only profile as the main candidate. It will not change the 3W task, split protocol, metric, or claim boundary. It will not update README/dissertation claims in this campaign, even if A1 promotes; any public-claim update needs a separate evidence-update plan.
+
+**Effort:** Large
+**Risk:** Medium - the code change is bounded, but the campaign depends on GPU/HPC execution and must beat an already-validated A0 mean, not just the older baseline.
+**Decisions to sanity-check:** A1 promotion requires a confirmatory mean macro-F1 of at least `0.961364` and AUC/Normal↔Hydrate tradeoffs must be disclosed.
+
+Your next move: run this plan with a worker/ralph-style execution loop; do not execute product code from plan mode. Full execution detail follows below.
+
+---
+
+> TL;DR (machine): Large/medium-risk FK-MAD A1 normalization-gate campaign; implement bounded model/config/validator support, run targeted tests, smoke/full HPO under distinct campaign ids, five-seed confirmation, then promote/unstable/reject from evidence.
+
+## Scope
+### Must have
+- Work on branch `fkmad-improvement` unless the executor finds a conflicting active branch; if so, create a child branch named `fkmad-a1-norm-gate` from the current branch and record it in `.omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619.txt`.
+- Use distinct campaign IDs to avoid `--skip-existing` blocking full HPO after a valid smoke JSON:
+  - base/report campaign: `fkmad-a1-norm-gate-20260619`
+  - smoke HPO campaign: `fkmad-a1-norm-gate-smoke-20260619`
+  - full HPO campaign: `fkmad-a1-norm-gate-full-20260619`
+  - fixed-parameter confirmation campaign: `fkmad-a1-norm-gate-confirm-20260619`
+- Preserve the 3W FK-MAD **classification-only** scope: FK-MAD rejects non-classification tasks in `src/offshore_dl/models/fkmad.py:219-225`, and this campaign must not add forecasting/anomaly support.
+- Preserve the validated 3W protocol: `scripts/run_optuna_hpo.py:780-839` uses 3W config, `checkpoint_metric=f1_macro`, `primary_metric=f1_macro`, stratified-group holdout/CV, and optional classification preprocessing profile routing.
+- Implement exactly one A1 candidate family: FK-MAD `input_norm_mode` with values `instance` (default/A0-compatible), `off`, and `gated`.
+- Define `gated` precisely: add scalar `self.input_norm_gate_logit = nn.Parameter(torch.tensor(2.944439))`; in forward compute `alpha = torch.sigmoid(self.input_norm_gate_logit)` and `x = alpha * instance_normalize(x) + (1 - alpha) * x`. This initializes `alpha≈0.95`, starts near current `instance` behavior, is bounded in `[0,1]`, is one scalar per model (not per channel/time), and preserves input/output shape.
+- Keep the current A0 behavior in default config: omitted `input_norm_mode` and explicit `input_norm_mode="instance"` must produce deterministic-equivalent outputs in eval mode from the same state dict and input.
+- Add HPO search support for `input_norm_mode` in `configs/models/fkmad.yaml` and `configs/models/fkmad_hpo.yaml`, while keeping CE loss and macro-F1 selection from `reports/fkmad_improvement/fkmad_hpo_refinement_plan.md:4-21`.
+- Add A1 decision/reporting logic with three explicit modes:
+  - `smoke-rejection`: checks failed/unsafe smoke evidence and returns `reject_after_smoke`; it never submits full HPO and never promotes.
+  - `hpo-qualification`: checks a full HPO source JSON only and returns `qualify_for_confirmation` or `reject_after_hpo`; it never returns `promote_candidate`. Borderline/unstable full-HPO outcomes are reported as `reject_after_hpo` with explicit failed-threshold reasons, not a separate final decision state.
+  - `confirmatory-promotion`: checks the five-seed confirmatory report and returns `promote_candidate`, `unstable_candidate`, or `reject_candidate`.
+- Parse these exact A0 final-status keys: `aggregate.f1_macro.mean`, `aggregate.f1_macro.std`, `aggregate.f1_macro.median`, `aggregate.auc_pr.mean`, `normal_hydrate_errors.mean`, `normal_hydrate_errors.median`, and `baseline.test_f1_macro` from `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json`.
+- Compare A1 against **A0 confirmatory** metrics, not only the older pre-fix baseline:
+  - A0 HPO source: held-out f1_macro `0.959236`, CV f1_macro mean `0.951673`, CV std `0.013385` from `reports/fkmad_improvement/hpc_full_validation_results_status.json` and `.omo/evidence/plan-grounding-fkmad-a1-concrete-campaign-20260619.json`.
+  - A0 confirmatory: `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md:9-25` with mean macro-F1 `0.959583`, std `0.000890`, AUC-PR mean `0.954331`, Normal↔Hydrate mean `415.2`, and disclosure requirement.
+  - A1 confirmatory promotion threshold: mean macro-F1 `>= 0.961364` (`A0 mean + 2*A0 std`), at least `4/5` seeds above A0 confirmatory mean, no seed below A0 mean by more than `0.005`, existing pre-fix `PromotionGate` also passes, AUC-PR mean `>= 0.954331`, and Normal↔Hydrate mean `<= 415.2` with preferred target `<= 407`.
+- Baseline ledger must be executable even if untracked `results/hpo/...` artifacts are missing: read raw JSONs and run validators when present; otherwise read committed/synced report JSONs (`reports/fkmad_improvement/hpc_full_validation_results_status.json`, A0 confirmatory reports, `.omo/evidence/plan-grounding-fkmad-a1-concrete-campaign-20260619.json`) and record `raw_results_available=false`.
+- Produce durable evidence artifacts under `reports/fkmad_improvement/` and command logs under `logs/`, with plan/run evidence copied or summarized under `.omo/evidence/` for the worker handoff.
+
+### Must NOT have (guardrails, anti-slop, scope boundaries)
+- Do **not** run or claim a forecasting/regression/anomaly FK-MAD fork; `reports/fkmad_improvement/fkmad_aggressive_research.md:29-34` explicitly rejects forecasting/regression for this path.
+- Do **not** rerun `robust_clip_scale` as the primary A1 candidate: prior full HPO already produced held-out f1_macro `0.875739` and CV f1_macro mean `0.867287` in `reports/fkmad_improvement/hpc_full_validation_results_status.json`.
+- Do **not** submit `delta_rolling` / `robust_delta_rolling` through the current feature-matrix HPO path unless a separate raw-window route is implemented and reviewed: HPO loads `ThreeWFeatureDataset` in `scripts/run_optuna_hpo.py:83-94`, while current delta/rolling transforms reject short feature matrices in `src/offshore_dl/data/classification_transforms.py:210-214`.
+- Do **not** change 3W holdout ratio, stratified-group grouping, primary metric, seed list, class count, task definition, or dataset split rules.
+- Do **not** make focal loss the default; the existing HPO refinement guard rejects focal-as-default in `reports/fkmad_improvement/fkmad_hpo_refinement_plan.md:12-21` and `src/offshore_dl/analysis/fkmad_aggressive_research.py:193-199`.
+- Do **not** update README, dissertation text, or headline claims in this campaign. Promotion may authorize a later evidence-update plan, not an automatic docs edit here.
+- Do **not** overwrite unrelated dirty worktree changes. The current tree already has many modified/untracked files from previous campaign/doc work; every task must stage/commit only the files listed in its Commit line.
+
+## Verification strategy
+> Zero human intervention - all verification is agent-executed.
+- Test decision: TDD for new gate/model behavior, then tests-after for SLURM/report plumbing. Use pytest plus command-level dry-runs and real validator commands.
+- Evidence: `.omo/evidence/task-<N>-fkmad-a1-concrete-campaign-20260619.<ext>` for each todo, plus final evidence under `.omo/evidence/final-fkmad-a1-concrete-campaign-20260619/`.
+- Minimum local test set before any HPC submission:
+  - `PYTHONPATH=src pytest tests/test_fkmad.py tests/test_fkmad_hpc_campaign.py tests/test_fkmad_confirmatory_evidence.py -q`
+  - `PYTHONPATH=src pytest tests/test_classification_profile_integration.py tests/test_classification_transforms.py -q`
+  - `python -m compileall src/offshore_dl scripts`
+- HPO result acceptance is exactly the validator contract in `scripts/validate_hpo_3w_results.py:56-90`: non-empty HPO best params/value/trials, held-out `test_metrics.f1_macro`, non-empty `cv_aggregate`, split metadata, and no `status=error`.
+- Confirmatory result acceptance is exactly the seed validator in `src/offshore_dl/analysis/fkmad_confirmatory_evidence.py:167-218`, plus A1-specific requirements for per-seed `test_metrics.auc_pr`, `test_metrics.confusion_matrix`, `test_metrics.class_labels`, and `hpo.best_params.input_norm_mode`.
+
+## Execution strategy
+### Parallel execution waves
+- Wave 0 (Todos 1-2): lock evidence and add the A1-vs-A0 decision gate. These can start together only after the executor snapshots the dirty worktree.
+- Wave 1 (Todos 3-4): implement FK-MAD input normalization modes and wire config/HPO metadata. Todo 4 depends on Todo 3's parameter contract.
+- Wave 2 (Todos 5-6): add campaign preflight/report plumbing and run local/dry-run validation. Todo 6 depends on Todos 2-5.
+- Wave 3 (Todos 7-8): submit smoke HPO, validate; submit full HPO under a separate campaign ID only if smoke passes.
+- Wave 4 (Todos 9-10): select candidate, run fixed-parameter confirmation if qualified, and write the final evidence/rejection package.
+
+### Dependency matrix
+| Todo | Depends on | Blocks | Can parallelize with |
+| --- | --- | --- | --- |
+| 1 | none | 2, 6, 10 | 2 after branch/dirty snapshot |
+| 2 | 1 evidence keys | 8, 9, 10 | 3 after A1 constants are fixed |
+| 3 | 1 | 4, 5, 7 | 2 |
+| 4 | 3 | 5, 7, 8 | none |
+| 5 | 2, 4 | 6, 7 | none |
+| 6 | 5 | 7 | none |
+| 7 | 6 | 8 | none |
+| 8 | 7 | 9 or 10 rejection path | none |
+| 9 | 8 qualified | 10 | none |
+| 10 | 8 rejection path or 9 confirmation | final verification | none |
+
+## Todos
+> Implementation + Test = ONE todo. Never separate.
+<!-- APPEND TASK BATCHES BELOW THIS LINE WITH edit/apply_patch - never rewrite the headers above. -->
+- [x] 1. Freeze A1 baseline/comparator ledger before editing
+  What to do / Must NOT do: Record current branch, current baseline commit SHA (`git rev-parse HEAD`), current dirty worktree baseline (`git status --short --untracked-files=all` and `git ls-files --others --exclude-standard`), A0 HPO source metrics, A0 confirmatory metrics, raw-result availability, and the failed robust-only result in `reports/fkmad_improvement/fkmad_a1_norm_gate_campaign_plan.json` and `.md`. Must NOT stage unrelated modified files or relabel robust-only as inconclusive; it is a rejected prior candidate for this campaign.
+  Parallelization: Wave 0 | Blocked by: none | Blocks: Todos 2, 6, 10
+  References (executor has NO interview context - be exhaustive): `reports/fkmad_improvement/hpc_full_validation_results_status.json`; `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md:9-25`; `reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md:20-38`; optional raw JSONs `results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json` and `results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/fkmad.json`; `.omo/evidence/plan-grounding-fkmad-a1-concrete-campaign-20260619.json`.
+  Acceptance criteria (agent-executable): `.omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-baseline-sha.txt`, `.omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-dirty-status-before.txt`, and `.omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-untracked-before.txt` exist; both `reports/fkmad_improvement/fkmad_a1_norm_gate_campaign_plan.json` and `reports/fkmad_improvement/fkmad_a1_norm_gate_campaign_plan.md` exist; the ledger contains `baseline_git_sha`, `a0_confirmatory_mean_f1_macro`, `a1_confirmatory_min_mean_f1_macro`, `robust_clip_scale_rejected`, `raw_results_available`, and all four campaign IDs (`fkmad-a1-norm-gate-20260619`, `fkmad-a1-norm-gate-smoke-20260619`, `fkmad-a1-norm-gate-full-20260619`, `fkmad-a1-norm-gate-confirm-20260619`), and the Markdown ledger contains the campaign ID plus A1 confirmatory threshold. If raw A0 JSON exists, `PYTHONPATH=src python scripts/validate_hpo_3w_results.py --campaign-id fkmad-improvement-20260608T145000Z --output-dir results/hpo --models fkmad --write-summary` exits 0; if absent, the ledger records the absence and the report-derived metrics.
+  QA scenarios (name the exact tool + invocation): happy: `mkdir -p .omo/evidence && git rev-parse HEAD | tee .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-baseline-sha.txt && git status --short --untracked-files=all | tee .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-dirty-status-before.txt && git ls-files --others --exclude-standard | tee .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-untracked-before.txt && PYTHONPATH=src python - <<'PY' | tee .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-happy.txt
+import json, subprocess
+from pathlib import Path
+status = json.loads(Path('reports/fkmad_improvement/hpc_full_validation_results_status.json').read_text())
+a0 = json.loads(Path('reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json').read_text())
+raw = Path('results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json').exists()
+ledger = {'baseline_git_sha': Path('.omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-baseline-sha.txt').read_text().strip(),'campaign_id':'fkmad-a1-norm-gate-20260619','smoke_campaign_id':'fkmad-a1-norm-gate-smoke-20260619','full_campaign_id':'fkmad-a1-norm-gate-full-20260619','confirm_campaign_id':'fkmad-a1-norm-gate-confirm-20260619','raw_results_available': raw,'a0_confirmatory_mean_f1_macro': a0['aggregate']['f1_macro']['mean'],'a1_confirmatory_min_mean_f1_macro': 0.961364081316809,'robust_clip_scale_rejected': True,'hpc_results_count': len(status['results'])}
+Path('reports/fkmad_improvement').mkdir(parents=True, exist_ok=True)
+Path('reports/fkmad_improvement/fkmad_a1_norm_gate_campaign_plan.json').write_text(json.dumps(ledger, indent=2, sort_keys=True))
+md = "# FK-MAD A1 normalization-gate campaign plan\n\n" + "\n".join([
+    f"- Base campaign: `{ledger['campaign_id']}`",
+    f"- Smoke campaign: `{ledger['smoke_campaign_id']}`",
+    f"- Full campaign: `{ledger['full_campaign_id']}`",
+    f"- Confirm campaign: `{ledger['confirm_campaign_id']}`",
+    f"- A1 confirmatory minimum mean macro-F1: `{ledger['a1_confirmatory_min_mean_f1_macro']:.6f}`",
+    f"- Robust clip scale rejected: `{ledger['robust_clip_scale_rejected']}`",
+    f"- Raw results available: `{ledger['raw_results_available']}`",
+])
+Path('reports/fkmad_improvement/fkmad_a1_norm_gate_campaign_plan.md').write_text(md + "\n")
+print(json.dumps(ledger, indent=2, sort_keys=True))
+if raw:
+    subprocess.check_call(['python','scripts/validate_hpo_3w_results.py','--campaign-id','fkmad-improvement-20260608T145000Z','--output-dir','results/hpo','--models','fkmad','--write-summary'])
+PY`; failure: `mkdir -p .omo/tmp/task-1-bad/3w/bad && python - <<'PY'
+from pathlib import Path
+Path('.omo/tmp/task-1-bad/3w/bad/fkmad.json').write_text('{"hpo":{"best_params":{"d_model":256},"best_value":0.1,"n_trials":1},"test_metrics":{"f1_macro":0.1},"split_metadata":{"n_train":1,"n_test":1,"n_cv_folds":1}}')
+PY
+if PYTHONPATH=src python scripts/validate_hpo_3w_results.py --campaign-id bad --output-dir .omo/tmp/task-1-bad --models fkmad > .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-failure.txt 2>&1; then echo 'expected failure' >> .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-failure.txt; exit 1; else grep -q missing_cv_aggregate .omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-failure.txt; fi`.
+  Commit: Y | `docs(fkmad): freeze A1 normalization-gate campaign baseline`
+
+- [x] 2. Add an A1-vs-A0 decision gate with tests
+  What to do / Must NOT do: Add `src/offshore_dl/analysis/fkmad_a1_decision.py` with three modes: `smoke-rejection` for failed/unsafe smoke evidence, `hpo-qualification` for full-HPO source qualification, and `confirmatory-promotion` for final seed reports. Also extend `write_confirmatory_report` / `scripts/validate_fkmad_confirmatory_results.py` with optional `--report-stem` (default `fkmad_a0_confirmatory_multiseed`) so A1 confirmation writes `fkmad_a1_norm_gate_multiseed.json/.md` without overwriting A0 reports. Must NOT weaken the existing pre-fix `PromotionGate`; the new gate is an additional A1 comparator.
+  Parallelization: Wave 0 | Blocked by: Todo 1 evidence keys | Blocks: Todos 8, 9, 10
+  References (executor has NO interview context - be exhaustive): existing promotion defaults `src/offshore_dl/analysis/fkmad_confirmatory_evidence.py:28-34`; seed artifact validation `src/offshore_dl/analysis/fkmad_confirmatory_evidence.py:167-218`; current promotion logic `src/offshore_dl/analysis/fkmad_confirmatory_evidence.py:241-290`; A0 key shape `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json`; existing gate tests `tests/test_fkmad_confirmatory_evidence.py:144-201` and `tests/test_fkmad_confirmatory_evidence.py:204-262`.
+  Acceptance criteria (agent-executable): New `tests/test_fkmad_a1_decision.py` covers at least seven cases: parses exact A0 nested keys; smoke-rejection writes `reject_after_smoke` from a weak smoke result or validator failure log; HPO qualifies without promoting; HPO returns `reject_after_hpo` with failed-threshold reasons when f1 is `0.9600`; confirmatory promotes when five seeds clear A0 mean+2std plus AUC/NH floors; confirmatory rejects when mean+median trail A0; invalid when required AUC or Normal↔Hydrate evidence is absent. Existing/new confirmatory tests prove `--report-stem fkmad_a1_norm_gate_multiseed` writes `reports/fkmad_improvement/fkmad_a1_norm_gate_multiseed.json` and `.md` while default stem remains A0-compatible. `PYTHONPATH=src pytest tests/test_fkmad_confirmatory_evidence.py tests/test_fkmad_a1_decision.py -q` passes.
+  QA scenarios (name the exact tool + invocation): happy: `PYTHONPATH=src pytest tests/test_fkmad_a1_decision.py -q | tee .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `mkdir -p .omo/tmp/task-2 && python - <<'PY'
+import json
+from pathlib import Path
+Path('.omo/tmp/task-2/unstable_hpo.json').write_text(json.dumps({'hpo':{'best_params':{'d_model':256,'input_norm_mode':'gated'},'best_value':0.9600,'n_trials':30},'test_metrics':{'f1_macro':0.9600,'accuracy':0.965,'auc_pr':0.955},'cv_aggregate':{'f1_macro_mean':0.952,'f1_macro_std':0.010},'split_metadata':{'n_train':167458,'n_test':41515,'n_cv_folds':5}}))
+PY
+PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode hpo-qualification --source-result .omo/tmp/task-2/unstable_hpo.json --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output .omo/tmp/task-2/out.json | tee .omo/evidence/task-2-fkmad-a1-concrete-campaign-20260619-failure.txt
+python - <<'PY'
+import json
+from pathlib import Path
+assert json.loads(Path('.omo/tmp/task-2/out.json').read_text())['decision'] == 'reject_after_hpo'
+PY`.
+  Commit: Y | `feat(fkmad): add A1 comparator gate against confirmed A0`
+
+- [x] 3. Implement FK-MAD input normalization modes with default parity
+  What to do / Must NOT do: Extend `FKMADModel` with `input_norm_mode: Literal["instance", "off", "gated"] = "instance"`. `instance` must keep current behavior. `off` must pass the already fold-normalized input through unchanged. `gated` must use scalar parameter `input_norm_gate_logit` initialized to `2.944439` and formula `sigmoid(logit) * instance_normalize(x) + (1 - sigmoid(logit)) * x`. Must NOT change output shape `(B, n_classes)` or task restrictions.
+  Parallelization: Wave 1 | Blocked by: Todo 1 | Blocks: Todos 4, 5, 7
+  References (executor has NO interview context - be exhaustive): model task restriction and constructor `src/offshore_dl/models/fkmad.py:195-225`; current forward normalization and projection `src/offshore_dl/models/fkmad.py:296-308`; normalization gate rationale `src/offshore_dl/analysis/fkmad_aggressive_research.py:99-116`; existing model config `configs/models/fkmad.yaml:7-27`.
+  Acceptance criteria (agent-executable): Add/extend `tests/test_fkmad.py` so omitted `input_norm_mode` and explicit `"instance"` produce deterministic-equivalent eval outputs from the same state dict and input; `"off"` runs without applying instance normalization; `"gated"` registers `input_norm_gate_logit`, has initial sigmoid value within `[0.94, 0.96]`, and preserves output shape; invalid mode raises `ValueError`. `PYTHONPATH=src pytest tests/test_fkmad.py -q` passes on available environment; if CUDA/mamba is unavailable, tests must use the existing repo pattern for mocking/skipping rather than weakening assertions.
+  QA scenarios (name the exact tool + invocation): happy: `PYTHONPATH=src pytest tests/test_fkmad.py -q | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `PYTHONPATH=src pytest tests/test_fkmad.py::test_fkmad_rejects_invalid_input_norm_mode -q | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-failure.txt`.
+  Commit: Y | `feat(fkmad): add input normalization gate modes`
+
+- [ ] 4. Wire `input_norm_mode` through config, HPO, result metadata, and apply-best-params path
+  What to do / Must NOT do: Add `input_norm_mode` to `configs/models/fkmad.yaml` and `configs/models/fkmad_hpo.yaml` with default `instance` and Optuna choices `instance`, `off`, `gated`. Ensure `_apply_best_params_to_final_eval` and fixed-parameter confirmation carry the selected value into `best_kwargs` and result JSON metadata. Must NOT add focal loss, new dependencies, or protocol changes.
+  Parallelization: Wave 1 | Blocked by: Todo 3 | Blocks: Todos 5, 7, 8
+  References (executor has NO interview context - be exhaustive): config search space `configs/models/fkmad.yaml:27-69`; HPO setup and best-param application around `scripts/run_optuna_hpo.py:753-839` and `scripts/run_optuna_hpo.py:845-878`; fixed-param best-params application `scripts/run_fkmad_fixed_params_eval.py:68-119`; HPO completeness requirements `scripts/run_optuna_hpo.py:200-225`; refinement guard `reports/fkmad_improvement/fkmad_hpo_refinement_plan.md:4-21`.
+  Acceptance criteria (agent-executable): `PYTHONPATH=src pytest tests/test_fkmad_hpo_refinement.py tests/test_fkmad_confirmatory_evidence.py tests/test_fkmad_a1_decision.py -q` passes; a test proves `input_norm_mode` appears in both `hpo.best_params` and final/fixed `best_kwargs`; another test proves missing `input_norm_mode` in an A1 candidate produces `missing_a1_candidate_param`; `python -m compileall scripts src/offshore_dl` exits 0.
+  QA scenarios (name the exact tool + invocation): happy: `PYTHONPATH=src pytest tests/test_fkmad_hpo_refinement.py tests/test_fkmad_confirmatory_evidence.py tests/test_fkmad_a1_decision.py -q | tee .omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `mkdir -p .omo/tmp/task-4 && python - <<'PY'
+import json
+from pathlib import Path
+Path('.omo/tmp/task-4/missing_mode.json').write_text(json.dumps({'hpo':{'best_params':{'d_model':256},'best_value':0.970,'n_trials':30},'test_metrics':{'f1_macro':0.970,'accuracy':0.970,'auc_pr':0.960},'cv_aggregate':{'f1_macro_mean':0.960,'f1_macro_std':0.010},'split_metadata':{'n_train':167458,'n_test':41515,'n_cv_folds':5}}))
+PY
+if PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode hpo-qualification --source-result .omo/tmp/task-4/missing_mode.json --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output .omo/tmp/task-4/out.json > .omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-failure.txt 2>&1; then grep -q missing_a1_candidate_param .omo/tmp/task-4/out.json; else grep -q missing_a1_candidate_param .omo/evidence/task-4-fkmad-a1-concrete-campaign-20260619-failure.txt; fi`.
+  Commit: Y | `feat(fkmad): route normalization mode through HPO metadata`
+
+- [ ] 5. Generate an A1 normalization-gate HPC campaign manifest and tests
+  What to do / Must NOT do: Extend `src/offshore_dl/analysis/fkmad_hpc_campaign.py` so its CLI can emit this exact campaign with separate smoke/full IDs: `--campaign-id fkmad-a1-norm-gate-20260619`, `--smoke-campaign-id fkmad-a1-norm-gate-smoke-20260619`, `--full-campaign-id fkmad-a1-norm-gate-full-20260619`, `--confirm-campaign-id fkmad-a1-norm-gate-confirm-20260619`, `--model fkmad`, `--profiles A0_current_baseline`, `--smoke-trials 2`, `--full-trials 30`, `--smoke-final-eval 1`, and an A1 label/note explaining that the HPO search, not preprocessing profile, controls `input_norm_mode`. Must NOT submit to SLURM from the generator.
+  Parallelization: Wave 2 | Blocked by: Todos 2, 4 | Blocks: Todo 6, 7
+  References (executor has NO interview context - be exhaustive): generator dry-run-only contract `src/offshore_dl/analysis/fkmad_hpc_campaign.py:1-6`; current task builder `src/offshore_dl/analysis/fkmad_hpc_campaign.py:48-106`; current CLI only has three flags and must be extended at `src/offshore_dl/analysis/fkmad_hpc_campaign.py:188-196`; current tests `tests/test_fkmad_hpc_campaign.py:12-44`; submit script dry-run and post-validation command `scripts/submit_hpo_3w_array.sh:137-164`.
+  Acceptance criteria (agent-executable): `PYTHONPATH=src pytest tests/test_fkmad_hpc_campaign.py -q` passes; tests cover every new CLI flag listed above; running the generator writes JSON, Markdown, TSV, latest pointer, and separate manifests for smoke/full with `logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt` and `logs/fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad.txt` each containing exactly `fkmad`.
+  QA scenarios (name the exact tool + invocation): happy: `PYTHONPATH=src python -m offshore_dl.analysis.fkmad_hpc_campaign --campaign-id fkmad-a1-norm-gate-20260619 --smoke-campaign-id fkmad-a1-norm-gate-smoke-20260619 --full-campaign-id fkmad-a1-norm-gate-full-20260619 --confirm-campaign-id fkmad-a1-norm-gate-confirm-20260619 --model fkmad --profiles A0_current_baseline --smoke-trials 2 --full-trials 30 --smoke-final-eval 1 --output-dir reports/fkmad_improvement --log-dir logs | tee .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `if PYTHONPATH=src python -m offshore_dl.analysis.fkmad_hpc_campaign --campaign-id fkmad-a1-norm-gate-20260619-bad --profiles robust_clip_scale --output-dir .omo/tmp/task-5-reports --log-dir .omo/tmp/task-5-logs > .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-failure.txt 2>&1; then grep -q rejected_prior_candidate .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-failure.txt; else grep -E 'rejected_prior_candidate|robust_clip_scale' .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-failure.txt; fi`.
+  Commit: Y | `feat(fkmad): prepare A1 normalization-gate campaign manifest`
+
+- [ ] 6. Run local quality gate and dry-run submission preflight
+  What to do / Must NOT do: Run the minimum local test set and dry-run the exact smoke/full submit commands from the generated manifest. Must NOT contact SLURM, require credentials, or run GPU training in this todo.
+  Parallelization: Wave 2 | Blocked by: Todo 5 | Blocks: Todo 7
+  References (executor has NO interview context - be exhaustive): local tests listed in this plan's Verification strategy; submit dry-run behavior `scripts/submit_hpo_3w_array.sh:93-111`; SLURM array command construction `scripts/slurm_hpo_3w_array.sh:63-93`; validator contract `scripts/validate_hpo_3w_results.py:56-90`.
+  Acceptance criteria (agent-executable): targeted pytest commands and compileall pass; smoke dry-run prints an `sbatch` command with `CAMPAIGN_ID=fkmad-a1-norm-gate-smoke-20260619` and array concurrency `%1`; full dry-run prints an `sbatch` command with `CAMPAIGN_ID=fkmad-a1-norm-gate-full-20260619` and array concurrency `%1`; neither submits.
+  QA scenarios (name the exact tool + invocation): happy: `bash -lc 'set -euo pipefail; PYTHONPATH=src pytest tests/test_fkmad.py tests/test_fkmad_hpc_campaign.py tests/test_fkmad_confirmatory_evidence.py tests/test_fkmad_hpo_refinement.py tests/test_fkmad_a1_decision.py -q; python -m compileall src/offshore_dl scripts; DRY_RUN=1 CAMPAIGN_ID=fkmad-a1-norm-gate-smoke-20260619 MAX_PARALLEL=1 N_TRIALS=2 TRIAL_FOLDS=2 FINAL_EVAL=1 MANIFEST=logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt bash scripts/submit_hpo_3w_array.sh; DRY_RUN=1 CAMPAIGN_ID=fkmad-a1-norm-gate-full-20260619 MAX_PARALLEL=1 N_TRIALS=30 TRIAL_FOLDS=5 FINAL_EVAL=1 MANIFEST=logs/fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad.txt bash scripts/submit_hpo_3w_array.sh' | tee .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-happy.txt; grep -q '%1' .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `if DRY_RUN=1 CAMPAIGN_ID=fkmad-a1-norm-gate-smoke-20260619 MAX_PARALLEL=1 N_TRIALS=2 TRIAL_FOLDS=2 FINAL_EVAL=1 MANIFEST=.omo/tmp/missing_manifest.txt bash scripts/submit_hpo_3w_array.sh > .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-failure.txt 2>&1; then echo 'expected failure' >> .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-failure.txt; exit 1; else grep -E 'No such file|no active models|ERROR' .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-failure.txt; fi`.
+  Commit: N | verification-only after previous implementation commits
+
+- [ ] 7. Submit and validate the A1 smoke HPO run
+  What to do / Must NOT do: Submit the smoke HPO only after Todo 6 is green. Use `N_TRIALS=2`, `TRIAL_FOLDS=2`, `FINAL_EVAL=1`, `MAX_PARALLEL=1`, `DEVICE=cuda`, and campaign `fkmad-a1-norm-gate-smoke-20260619`. Must NOT proceed to full HPO if smoke has runtime errors, invalid metadata, missing final metrics, missing `input_norm_mode`, or f1_macro below `0.9546` (A0 confirm mean minus `0.005`).
+  Parallelization: Wave 3 | Blocked by: Todo 6 | Blocks: Todo 8 or Todo 10 smoke-rejection path
+  References (executor has NO interview context - be exhaustive): submit script envs `scripts/submit_hpo_3w_array.sh:11-32`; sbatch export/command printing `scripts/submit_hpo_3w_array.sh:68-111`; array runtime command `scripts/slurm_hpo_3w_array.sh:63-93`; validation result path `scripts/validate_hpo_3w_results.py:93-136`.
+  Acceptance criteria (agent-executable): submission command records job id/output in `.omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-submission.txt` and contains array concurrency `%1`; after SLURM completion, validator exits 0; smoke result JSON at `results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/fkmad.json` has `hpo.best_params.input_norm_mode` set to one of `instance/off/gated` and `test_metrics.f1_macro >= 0.9546`, or the campaign skips Todos 8-9 and Todo 10 writes final status `decision=reject_after_smoke` with the smoke validator/result evidence path.
+  QA scenarios (name the exact tool + invocation): happy submission: `CAMPAIGN_ID=fkmad-a1-norm-gate-smoke-20260619 N_TRIALS=2 TRIAL_FOLDS=2 FINAL_EVAL=1 MAX_PARALLEL=1 MANIFEST=logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt bash scripts/submit_hpo_3w_array.sh | tee .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-submission.txt && grep -q '%1' .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-submission.txt`; happy validation after job completion: `PYTHONPATH=src python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-smoke-20260619 --output-dir results/hpo --models fkmad --write-summary | tee .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `if PYTHONPATH=src python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-smoke-20260619-missing --output-dir results/hpo --models fkmad > .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-failure.txt 2>&1; then echo 'expected failure' >> .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-failure.txt; exit 1; else grep -q missing_or_invalid_json .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-failure.txt; fi`.
+  Commit: N | external run/evidence only
+
+- [ ] 8. Submit and validate the full A1 HPO run
+  What to do / Must NOT do: Submit full HPO only if Todo 7 passes. Use `N_TRIALS=30`, `TRIAL_FOLDS=5`, `FINAL_EVAL=1`, `MAX_PARALLEL=1`, same base plan but campaign `fkmad-a1-norm-gate-full-20260619`. Must NOT use `--force` unless intentionally replacing a failed/incomplete full artifact after recording the reason; do not reuse the smoke campaign path.
+  Parallelization: Wave 3 | Blocked by: Todo 7 | Blocks: Todo 9 or Todo 10 rejection path
+  References (executor has NO interview context - be exhaustive): HPO budget from existing campaign generator `src/offshore_dl/analysis/fkmad_hpc_campaign.py:48-63`; HPO result completeness `scripts/run_optuna_hpo.py:200-225`; `--skip-existing` behavior to avoid by separate campaign IDs `scripts/slurm_hpo_3w_array.sh:63-74`; full evaluation path `scripts/run_optuna_hpo.py:845-890`; HPO validator summary writing `scripts/validate_hpo_3w_results.py:189-203`.
+  Acceptance criteria (agent-executable): submission command records job id/output in `.omo/evidence/task-8-fkmad-a1-concrete-campaign-20260619-submission.txt` and contains array concurrency `%1`; Full validator exits 0 and writes `results/hpo/3w/fkmad-a1-norm-gate-full-20260619/summary.json`; candidate source JSON at `results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json` has `hpo.best_params.input_norm_mode`, `test_metrics.f1_macro >= 0.961364` to qualify for confirmation, `test_metrics.auc_pr >= 0.954331`, `cv_aggregate.f1_macro_mean >= 0.951673`, and `cv_aggregate.f1_macro_std <= 0.020000`. If the candidate misses any HPO qualification threshold, skip Todo 9 only and run Todo 10 in HPO-rejection mode with `decision=reject_after_hpo` and explicit failed-threshold reasons.
+  QA scenarios (name the exact tool + invocation): happy submission: `CAMPAIGN_ID=fkmad-a1-norm-gate-full-20260619 N_TRIALS=30 TRIAL_FOLDS=5 FINAL_EVAL=1 MAX_PARALLEL=1 MANIFEST=logs/fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad.txt bash scripts/submit_hpo_3w_array.sh | tee .omo/evidence/task-8-fkmad-a1-concrete-campaign-20260619-submission.txt && grep -q '%1' .omo/evidence/task-8-fkmad-a1-concrete-campaign-20260619-submission.txt`; happy validation after job completion: `PYTHONPATH=src python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-full-20260619 --output-dir results/hpo --models fkmad --write-summary | tee .omo/evidence/task-8-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `mkdir -p .omo/tmp/task-8 && python - <<'PY'
+import json
+from pathlib import Path
+Path('.omo/tmp/task-8/weak_hpo.json').write_text(json.dumps({'hpo':{'best_params':{'d_model':256,'input_norm_mode':'gated'},'best_value':0.9600,'n_trials':30},'test_metrics':{'f1_macro':0.9600,'accuracy':0.965,'auc_pr':0.955},'cv_aggregate':{'f1_macro_mean':0.952,'f1_macro_std':0.010},'split_metadata':{'n_train':167458,'n_test':41515,'n_cv_folds':5}}))
+PY
+PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode hpo-qualification --source-result .omo/tmp/task-8/weak_hpo.json --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output .omo/tmp/task-8/out.json | tee .omo/evidence/task-8-fkmad-a1-concrete-campaign-20260619-failure.txt
+python - <<'PY'
+import json
+from pathlib import Path
+assert json.loads(Path('.omo/tmp/task-8/out.json').read_text())['decision'] == 'reject_after_hpo'
+PY`.
+  Commit: N | external run/evidence only
+
+- [ ] 9. Run five-seed fixed-parameter confirmation for the selected A1 source
+  What to do / Must NOT do: If and only if Todo 8 selects `results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json`, first run the fixed-params evaluator dry-run to print planned seed outputs, then submit the real seed array with `MAX_PARALLEL=1`, seeds `41 42 73 104 137`, and source label exactly matching the source result path. Must NOT run confirmation on a smoke-only or validator-invalid result; must NOT count the submit wrapper's sbatch-only dry-run as proof of planned outputs.
+  Parallelization: Wave 4 | Blocked by: Todo 8 qualification | Blocks: Todo 10
+  References (executor has NO interview context - be exhaustive): source validator `scripts/run_fkmad_fixed_params_eval.py:42-53`; fixed eval split/config/best kwargs `scripts/run_fkmad_fixed_params_eval.py:68-119`; seed execution metadata `scripts/run_fkmad_fixed_params_eval.py:122-165`; dry-run planned outputs `scripts/run_fkmad_fixed_params_eval.py:248-274`; seed-array submit defaults and validation command `scripts/submit_fkmad_fixed_params_seeds.sh:12-25` and `scripts/submit_fkmad_fixed_params_seeds.sh:91-125`.
+  Acceptance criteria (agent-executable): Fixed-params evaluator dry-run prints planned outputs for all five seeds; submission evidence exists at `.omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-submission.txt`, records job id/output, and contains `%1`; real seed-array completes all tasks exit `0:0`; `PYTHONPATH=src python scripts/validate_fkmad_confirmatory_results.py --campaign-id fkmad-a1-norm-gate-confirm-20260619 --output-dir results/hpo --source-result results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --seeds 41 42 73 104 137 --report-stem fkmad_a1_norm_gate_multiseed --write-report` exits 0 and writes exactly `reports/fkmad_improvement/fkmad_a1_norm_gate_multiseed.json` plus `.md`; every seed is `status=ok`; every seed has `hpo.best_params.input_norm_mode` matching the source, numeric `test_metrics.auc_pr`, `test_metrics.confusion_matrix`, and `test_metrics.class_labels` containing Normal label `0` and Hydrate label `8`.
+  QA scenarios (name the exact tool + invocation): happy dry-run: `PYTHONPATH=src python scripts/run_fkmad_fixed_params_eval.py --source-result results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --source-result-label results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --campaign-id fkmad-a1-norm-gate-confirm-20260619 --output-dir results/hpo --device cuda --seeds 41 42 73 104 137 --dry-run --no-mlflow | tee .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-dry-run.txt && grep -q 'planned_outputs' .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-dry-run.txt && grep -q 'seed_137/fkmad.json' .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-dry-run.txt`; happy submission: `MAX_PARALLEL=1 CAMPAIGN_ID=fkmad-a1-norm-gate-confirm-20260619 SOURCE_RESULT=results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json SOURCE_RESULT_LABEL=results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json SEEDS='41 42 73 104 137' bash scripts/submit_fkmad_fixed_params_seeds.sh | tee .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-submission.txt && grep -q '%1' .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-submission.txt`; happy validation after job completion: `PYTHONPATH=src python scripts/validate_fkmad_confirmatory_results.py --campaign-id fkmad-a1-norm-gate-confirm-20260619 --output-dir results/hpo --source-result results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --seeds 41 42 73 104 137 --report-stem fkmad_a1_norm_gate_multiseed --write-report | tee .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-happy.txt`; failure: `if PYTHONPATH=src python scripts/validate_fkmad_confirmatory_results.py --campaign-id fkmad-a1-norm-gate-confirm-20260619-missing --output-dir .omo/tmp/task-9-missing --source-result results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --seeds 41 42 73 104 137 --report-stem fkmad_a1_norm_gate_multiseed --write-report > .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-failure.txt 2>&1; then grep -E 'unstable_candidate|missing_or_invalid_json|no_valid_seed_metrics' .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-failure.txt; else grep -E 'missing|invalid|Source result' .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-failure.txt; fi`.
+  Commit: N | external run/evidence only
+
+- [ ] 10. Freeze final A1 decision report and claim boundary
+  What to do / Must NOT do: Combine smoke rejection evidence, full HPO summary when available, optional confirmatory report, A1-vs-A0 decision, per-class/Normal↔Hydrate diagnostics, and command provenance into `reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json` and `.md`. Must NOT update README or make model improvement claims. If Todo 7 smoke fails, run this in smoke-rejection mode and skip Todos 8-9; if Todo 8 fails threshold, run this in HPO-rejection mode and skip Todo 9 only.
+  Parallelization: Wave 4 | Blocked by: Todo 7 smoke-rejection path, Todo 8 HPO-rejection path, or Todo 9 confirmation | Blocks: final verification
+  References (executor has NO interview context - be exhaustive): final A0 status shape `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md:1-25`; multi-seed report metric table `reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md:20-38`; evidence report writer `src/offshore_dl/analysis/fkmad_improvement_evidence_report.py`; diagnostics helper `src/offshore_dl/analysis/fkmad_3w_diagnostics.py`; ensemble claim boundary `reports/fkmad_improvement/fkmad_ensemble_evaluation.md:3-19`.
+  Acceptance criteria (agent-executable): Final report states exactly one decision: `promote_candidate`, `unstable_candidate`, `reject_candidate`, `reject_after_hpo`, or `reject_after_smoke`; it includes macro-F1 mean/std/median/min/max when confirmatory exists, smoke rejection reason when full HPO is skipped, HPO macro-F1/CV mean/std when confirmation is skipped, accuracy, AUC-PR, weighted-F1 if present, Normal↔Hydrate mean/median/per-seed when available, seed list, source result SHA256 when available, job ids/log paths, and a paragraph named `Claim boundary`. If decision is not promote, report may include a non-actionable `Future work` note pointing back to `reports/fkmad_improvement/fkmad_aggressive_research.md`, but must not create/submit a dual-branch campaign.
+  QA scenarios (name the exact tool + invocation): happy smoke-rejection mode with result JSON: `PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode smoke-rejection --smoke-result results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/fkmad.json --smoke-validator-log .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-happy.txt --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json --write-report | tee .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-smoke-rejection.txt`; happy smoke-rejection mode without result JSON: `PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode smoke-rejection --smoke-validator-log .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-failure.txt --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json --write-report | tee .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-smoke-rejection-missing-json.txt`; happy confirmatory mode: `PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode confirmatory-promotion --source-result results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --confirmatory-report reports/fkmad_improvement/fkmad_a1_norm_gate_multiseed.json --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json --write-report | tee .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-happy.txt`; happy HPO-rejection mode (`decision=reject_after_hpo`, including failed F1/AUC/CV threshold reasons): `PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a1_decision --mode hpo-qualification --source-result results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json --write-report | tee .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-hpo-rejection.txt`; failure: `mkdir -p .omo/tmp/task-10 && python - <<'PY'
+
+## input_norm_mode grep
+src/offshore_dl/models/fkmad_gating.py:31:def apply_input_norm_mode(
+src/offshore_dl/models/fkmad.py:32:    apply_input_norm_mode,
+src/offshore_dl/models/fkmad.py:186:        input_norm_mode: InputNormMode = "instance",
+src/offshore_dl/models/fkmad.py:196:        if input_norm_mode not in INPUT_NORM_MODES:
+src/offshore_dl/models/fkmad.py:198:                "FKMADModel input_norm_mode must be one of "
+src/offshore_dl/models/fkmad.py:199:                f"{INPUT_NORM_MODES}, got {input_norm_mode!r}."
+src/offshore_dl/models/fkmad.py:227:        self.input_norm_mode = input_norm_mode
+src/offshore_dl/models/fkmad.py:229:        register_input_norm_gate(self, self.input_norm_mode)
+src/offshore_dl/models/fkmad.py:285:        x = apply_input_norm_mode(
+src/offshore_dl/models/fkmad.py:287:            self.input_norm_mode,
+tests/test_fkmad.py:167:        instance_model = _small_fkmad_model(input_norm_mode="instance")
+tests/test_fkmad.py:176:        assert default_model.input_norm_mode == "instance"
+tests/test_fkmad.py:177:        assert instance_model.input_norm_mode == "instance"
+tests/test_fkmad.py:182:        model = _small_fkmad_model(input_norm_mode="off")
+tests/test_fkmad.py:193:        model = _small_fkmad_model(input_norm_mode="instance")
+tests/test_fkmad.py:204:        model = _small_fkmad_model(input_norm_mode="gated")
+tests/test_fkmad.py:222:def test_fkmad_rejects_invalid_input_norm_mode():
+tests/test_fkmad.py:223:    with pytest.raises(ValueError, match="input_norm_mode"):
+tests/test_fkmad.py:229:            input_norm_mode="bad-mode",
+
+## best_kwargs grep
+scripts/run_optuna_hpo.py:207:    if not _has_nonempty_mapping(hpo.get("best_params")):
+scripts/run_optuna_hpo.py:376:def _apply_best_params_to_final_eval(
+scripts/run_optuna_hpo.py:378:    best_params: dict,
+scripts/run_optuna_hpo.py:392:    for param_name, value in best_params.items():
+scripts/run_optuna_hpo.py:842:                hpo_result["best_params"], hpo_result["best_value"],
+scripts/run_optuna_hpo.py:846:    best_kwargs = dict(entry["kwargs"])
+scripts/run_optuna_hpo.py:855:    best_kwargs = _apply_best_params_to_final_eval(
+scripts/run_optuna_hpo.py:856:        best_params=hpo_result["best_params"],
+scripts/run_optuna_hpo.py:857:        base_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:876:            model_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:895:            "best_params": hpo_result["best_params"],
+scripts/run_optuna_hpo.py:907:        "best_kwargs": best_kwargs,
+scripts/run_optuna_hpo.py:1063:    best_params = study.best_trial.params
+scripts/run_optuna_hpo.py:1067:                best_params, best_value, n_completed)
+scripts/run_optuna_hpo.py:1071:    final_kwargs.update(best_params)
+scripts/run_optuna_hpo.py:1082:                "best_params": best_params,
+scripts/run_optuna_hpo.py:1093:            "best_kwargs": final_kwargs,
+scripts/run_optuna_hpo.py:1108:        mlflow.log_params({k: str(v) for k, v in best_params.items()})
+scripts/run_optuna_hpo.py:1162:            "best_params": best_params,
+scripts/run_optuna_hpo.py:1173:        "best_kwargs": final_kwargs,
+scripts/run_optuna_hpo.py:1264:    logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
+scripts/run_optuna_hpo.py:1267:    best_kwargs = dict(model_kwargs)
+scripts/run_optuna_hpo.py:1274:    best_kwargs = _apply_best_params_to_final_eval(
+scripts/run_optuna_hpo.py:1275:        best_params=hpo_result["best_params"],
+scripts/run_optuna_hpo.py:1276:        base_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:1286:        model_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:1297:            "best_params": hpo_result["best_params"],
+scripts/run_optuna_hpo.py:1314:        "best_kwargs": best_kwargs,
+scripts/run_optuna_hpo.py:1405:    logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
+scripts/run_optuna_hpo.py:1408:    best_kwargs = dict(model_kwargs)
+scripts/run_optuna_hpo.py:1415:    best_kwargs = _apply_best_params_to_final_eval(
+scripts/run_optuna_hpo.py:1416:        best_params=hpo_result["best_params"],
+scripts/run_optuna_hpo.py:1417:        base_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:1427:        model_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:1438:            "best_params": hpo_result["best_params"],
+scripts/run_optuna_hpo.py:1455:        "best_kwargs": best_kwargs,
+scripts/run_optuna_hpo.py:1546:    logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
+scripts/run_optuna_hpo.py:1549:    best_kwargs = dict(model_kwargs)
+scripts/run_optuna_hpo.py:1556:    best_kwargs = _apply_best_params_to_final_eval(
+scripts/run_optuna_hpo.py:1557:        best_params=hpo_result["best_params"],
+scripts/run_optuna_hpo.py:1558:        base_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:1568:        model_kwargs=best_kwargs,
+scripts/run_optuna_hpo.py:1579:            "best_params": hpo_result["best_params"],
+scripts/run_optuna_hpo.py:1596:        "best_kwargs": best_kwargs,
+scripts/run_optuna_hpo.py:1647:            "best_params": data.get("hpo", {}).get("best_params", {}),
+scripts/run_optuna_hpo.py:1894:                "best_params": data.get("hpo", {}).get("best_params", {}),
+scripts/run_optuna_hpo.py:1985:                "best_params": result["hpo"]["best_params"],
+scripts/run_fkmad_fixed_params_eval.py:5:``hpo.best_params`` from a source result JSON and runs final nested 3W
+scripts/run_fkmad_fixed_params_eval.py:29:    _apply_best_params_to_final_eval,
+scripts/run_fkmad_fixed_params_eval.py:50:    if not data.get("hpo", {}).get("best_params"):
+scripts/run_fkmad_fixed_params_eval.py:51:        msg = f"Source result lacks hpo.best_params: {source_path}"
+scripts/run_fkmad_fixed_params_eval.py:99:    best_kwargs = _apply_best_params_to_final_eval(
+scripts/run_fkmad_fixed_params_eval.py:100:        best_params=source_result["hpo"]["best_params"],
+scripts/run_fkmad_fixed_params_eval.py:113:        "best_kwargs": best_kwargs,
+scripts/run_fkmad_fixed_params_eval.py:146:        model_kwargs=dict(prepared["best_kwargs"]),
+scripts/run_fkmad_fixed_params_eval.py:157:            "best_params": source_result["hpo"]["best_params"],
+scripts/run_fkmad_fixed_params_eval.py:181:        "best_kwargs": prepared["best_kwargs"],
+scripts/run_fkmad_fixed_params_eval.py:268:                    "best_params": source["hpo"]["best_params"],
+tests/test_fkmad_confirmatory_evidence.py:48:def test_confirmatory_report_rejects_mismatched_best_params(tmp_path: Path) -> None:
+tests/test_fkmad_confirmatory_evidence.py:62:    data["hpo"]["best_params"]["d_model"] = 128
+tests/test_fkmad_confirmatory_evidence.py:74:    assert "hpo.best_params_mismatch" in report["seeds"][0]["reasons"]
+tests/test_fkmad_a1_decision.py:56:        "hpo": {"best_params": {"d_model": 256}, "n_trials": 30},
+tests/test_fkmad_a1_decision.py:211:    payload["seeds"][-1]["reasons"] = ["hpo.best_params_mismatch"]
+tests/test_fkmad_confirmatory_cli.py:81:    assert payload["best_params"]["d_model"] == 256
+tests/fkmad_confirmatory_fixtures.py:13:            "best_params": {
+tests/fkmad_confirmatory_fixtures.py:116:                "best_kwargs": {},
+
+## targeted file context
+# ─── FKM-AD Model Configuration ───
+# Fourier-KAN → Mamba → GatedSharpening → AttentionPooling
+# Wang et al. (2025, arXiv:2511.15083) adapted for 3W classification
+# CUDA required (mamba_ssm)
+# HPO-optimal params applied from trial 25 (accuracy=0.9459)
+
+model:
+  name: "fkmad"
+  architecture:
+    d_model: 256
+    d_state: 32
+    d_conv: 4
+    expand: 2
+    n_fourier_freqs: 15
+    fourier_rank: 32
+    fourier_scale: 1.0
+    gamma_z_init: 2.6634386107304193
+    n_mamba_layers: 2
+    dropout: 0.39228800977342004
+
+  training:
+    lr: 0.0015538462556350264
+    weight_decay: 0.0001
+    scheduler: "cosine"
+    warmup_epochs: 5
+
+  optuna_search_space:
+    d_model:
+      type: "categorical"
+      choices: [64, 128, 256]
+    d_state:
+      type: "categorical"
+      choices: [8, 16, 32]
+    n_fourier_freqs:
+      type: "int"
+      low: 4
+      high: 16
+    fourier_rank:
+      type: "categorical"
+      choices: [16, 32, 64]
+    n_mamba_layers:
+      type: "int"
+      low: 1
+      high: 4
+    dropout:
+      type: "float"
+      low: 0.05
+      high: 0.4
+    lr:
+      type: "float"
+      low: 0.00001
+      high: 0.005
+      log: true
+    weight_decay:
+      type: "float"
+      low: 0.000001
+      high: 0.001
+      log: true
+    label_smoothing:
+      type: "float"
+      low: 0.0
+      high: 0.1
+    gradient_clip_val:
+      type: "categorical"
+      choices: [0.5, 1.0, 2.0]
+    gamma_z_init:
+      type: "float"
+      low: 0.1
+      high: 5.0
+--- fkmad_hpo ---
+# ─── FKM-AD Model Configuration ───
+# Fourier-KAN → Mamba → GatedSharpening → AttentionPooling
+# Wang et al. (2025, arXiv:2511.15083) adapted for 3W classification
+# CUDA required (mamba_ssm)
+# HPO-optimal params applied from trial 25 (accuracy=0.9459)
+
+model:
+  name: "fkmad"
+  architecture:
+    d_model: 256
+    d_state: 32
+    d_conv: 4
+    expand: 2
+    n_fourier_freqs: 15
+    fourier_rank: 32
+    fourier_scale: 1.0
+    gamma_z_init: 2.6634386107304193
+    n_mamba_layers: 2
+    dropout: 0.39228800977342004
+
+  training:
+    lr: 0.0015538462556350264
+    weight_decay: 0.0001
+    scheduler: "cosine"
+    warmup_epochs: 5
+
+  optuna_search_space:
+    d_model:
+      type: "categorical"
+      choices: [64, 128, 256]
+    d_state:
+      type: "categorical"
+      choices: [8, 16, 32]
+    n_fourier_freqs:
+      type: "int"
+      low: 4
+      high: 16
+    fourier_rank:
+      type: "categorical"
+      choices: [16, 32, 64]
+    n_mamba_layers:
+      type: "int"
+      low: 1
+      high: 4
+    dropout:
+      type: "float"
+      low: 0.05
+      high: 0.4
+    lr:
+      type: "float"
+      low: 0.00001
+      high: 0.005
+      log: true
+    weight_decay:
+      type: "float"
+      low: 0.000001
+      high: 0.001
+      log: true
+    label_smoothing:
+      type: "float"
+      low: 0.0
+      high: 0.1
+    gradient_clip_val:
+      type: "categorical"
+      choices: [0.5, 1.0, 2.0]
+    gamma_z_init:
+      type: "float"
+      low: 0.1
+      high: 5.0
+--- run_optuna_hpo 180-235 ---
+    *,
+    campaign_id: str | None = None,
+    preprocessing_profile: str | None = None,
+    evaluation_track: str | None = None,
+) -> str:
+    """Build an Optuna study/storage key scoped to campaign/profile/track."""
+    parts = [dataset, model_name]
+    if horizon:
+        parts.append(horizon)
+    for value in (campaign_id, preprocessing_profile, evaluation_track):
+        safe = _storage_safe(value)
+        if safe:
+            parts.append(safe)
+    return "_".join(parts)
+
+
+def _has_nonempty_mapping(value: object) -> bool:
+    return isinstance(value, dict) and bool(value)
+
+
+def _is_complete_hpo_result(data: dict, dataset: str = "3w") -> bool:
+    """Return True only for final, benchmark-usable HPO JSON artifacts."""
+    if not isinstance(data, dict):
+        return False
+    hpo = data.get("hpo")
+    if not _has_nonempty_mapping(hpo):
+        return False
+    if not _has_nonempty_mapping(hpo.get("best_params")):
+        return False
+    if hpo.get("best_value") is None or hpo.get("n_trials") is None:
+        return False
+
+    test_metrics = data.get("test_metrics")
+    cv_aggregate = data.get("cv_aggregate")
+    if not _has_nonempty_mapping(test_metrics) or not _has_nonempty_mapping(cv_aggregate):
+        return False
+    required_metric = "f1_macro" if dataset == "3w" else None
+    if required_metric and test_metrics.get(required_metric) is None:
+        return False
+
+    split_meta = data.get("split_metadata", {})
+    if not _has_nonempty_mapping(split_meta):
+        split_meta = {
+            k: data.get(k)
+            for k in ("n_train", "n_test", "n_cv_folds")
+            if data.get(k) is not None
+        }
+    return all(split_meta.get(k) is not None for k in ("n_train", "n_test", "n_cv_folds"))
+
+
+def _load_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+--- run_optuna_hpo 730-890 ---
+            },
+        },
+        "tcn": {
+            "class": deps["TCNModel"],
+            "config": "configs/models/tcn.yaml",
+            "kwargs": {
+                "task": "forecasting",
+                "n_vars": 73,
+                "window_size": 90,
+                "n_channels": 128,
+                "n_layers": 6,
+                "kernel_size": 3,
+                "dropout": 0.2,
+            },
+        },
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 3W CLASSIFICATION
+# ═══════════════════════════════════════════════════════════════════
+
+
+def run_3w_hpo(
+    model_name: str,
+    n_trials: int,
+    device: str,
+    *,
+    campaign_id: str | None = None,
+    storage_dir: str | Path | None = None,
+    resume: bool = False,
+    force: bool = False,
+    trial_folds: int | None = None,
+    final_eval: bool = True,
+    preprocessing_profile: str | None = None,
+) -> dict:
+    """Run HPO for a 3W model."""
+    from offshore_dl.training.experiment import ExperimentRunner
+    from offshore_dl.training.optuna_utils import run_hpo
+
+    set_global_seed(42)
+
+    THREE_W_MODELS = _get_3w_models()
+    entry = THREE_W_MODELS[model_name]
+    model_cfg = OmegaConf.load(entry["config"])
+    search_space = OmegaConf.to_container(
+        model_cfg.model.optuna_search_space, resolve=True
+    )
+    logger.info("  Search space: %s", list(search_space.keys()))
+
+    cfg = load_merged_config("configs/base.yaml", "configs/data/3w.yaml", entry["config"])
+    cfg.training.max_epochs = 50  # shorter per trial for HPO
+    cfg.training.batch_size = 64
+    cfg.device = device
+    cfg.training.scheduler = "cosine"
+    cfg.training.checkpoint_metric = "f1_macro"
+    cfg.training.checkpoint_mode = "max"
+    study_name = _campaign_study_name(
+        "3w",
+        model_name,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
+    _configure_optuna_storage(
+        cfg,
+        storage_dir,
+        study_name,
+        resume=resume,
+        force=force,
+    )
+
+    dataset = _load_3w_feature_dataset_for_hpo()
+    logger.info("  3W loaded: %d samples", len(dataset))
+
+    # Holdout split for final evaluation
+    labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
+    groups = np.array([dataset[i][2].get("instance_id", i) for i in range(len(dataset))])
+    holdout = HoldoutSplitter(
+        test_ratio=0.2, mode="stratified_group",
+        labels=labels, groups=groups,
+    )
+    train_pool, test_indices = holdout.split(len(dataset))
+    logger.info("  Holdout: train=%d, test=%d", len(train_pool), len(test_indices))
+
+    # Inner CV for HPO trials — needs labels/groups for stratified split
+    pool_labels = labels[train_pool]
+    pool_groups = groups[train_pool]
+
+    from torch.utils.data import Subset
+    train_dataset = Subset(dataset, train_pool.tolist())
+
+    n_trial_folds = trial_folds or 5
+    cv = StratifiedGroupKFoldSKLearn(
+        n_folds=n_trial_folds, labels=pool_labels, groups=pool_groups, seed=42,
+    )
+
+    hpo_result = run_hpo(
+        model_class=entry["class"],
+        dataset=train_dataset,
+        cv_strategy=cv,
+        cfg=cfg,
+        model_kwargs=entry["kwargs"],
+        primary_metric="f1_macro",
+        search_space=search_space,
+        n_trials=n_trials,
+        study_name=study_name,
+        direction="maximize",
+        resume=resume,
+        classification_preprocessing_profile=preprocessing_profile,
+    )
+
+    logger.info("  Best params: %s (value=%.4f, trials=%d)",
+                hpo_result["best_params"], hpo_result["best_value"],
+                hpo_result["n_trials_completed"])
+
+    # ── Final evaluation with best params ──
+    best_kwargs = dict(entry["kwargs"])
+    best_cfg = load_merged_config("configs/base.yaml", "configs/data/3w.yaml", entry["config"])
+    best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
+    best_cfg.training.batch_size = 64
+    best_cfg.device = device
+    best_cfg.training.scheduler = "cosine"
+    best_cfg.training.checkpoint_metric = "f1_macro"
+    best_cfg.training.checkpoint_mode = "max"
+
+    best_kwargs = _apply_best_params_to_final_eval(
+        best_params=hpo_result["best_params"],
+        base_kwargs=best_kwargs,
+        cfg=best_cfg,
+    )
+
+    split_metadata = _split_metadata(
+        n_train=len(train_pool),
+        n_test=len(test_indices),
+        n_cv_folds=5,
+        n_trial_folds=n_trial_folds,
+    )
+    if final_eval:
+        final_cv = StratifiedGroupKFoldSKLearn(
+            n_folds=5, labels=pool_labels, groups=pool_groups, seed=42,
+        )
+        runner = ExperimentRunner(
+            model_class=entry["class"],
+            dataset=dataset,
+            cv_strategy=final_cv,
+            cfg=best_cfg,
+            model_kwargs=best_kwargs,
+            classification_preprocessing_profile=preprocessing_profile,
+        )
+        nested_result = runner.run_nested(
+            train_pool=train_pool,
+            test_indices=test_indices,
+            use_mlflow=True,
+        )
+        test_metrics = nested_result["test_metrics"]
+        cv_aggregate = nested_result["cv_aggregate"]
+        retrain_history = nested_result.get("retrain_history", {})
+    else:
+        logger.warning("  Final evaluation disabled; artifact will not validate as complete")
+        test_metrics = {}
+        cv_aggregate = {}
+--- fixed params 1-150 ---
+#!/usr/bin/env python3
+"""Run FK-MAD fixed-parameter confirmation for one or more training seeds.
+
+This script confirms an already validated FK-MAD A0 HPO candidate.  It reads
+``hpo.best_params`` from a source result JSON and runs final nested 3W
+classification evaluation directly; it does not create or run an Optuna study.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
+from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.utils.config import load_merged_config
+from offshore_dl.utils.reproducibility import set_global_seed
+from offshore_dl.utils.serialization import make_serializable
+
+from run_optuna_hpo import (  # noqa: E402
+    _apply_best_params_to_final_eval,
+    _get_3w_models,
+    _load_3w_feature_dataset_for_hpo,
+    _split_metadata,
+)
+from validate_hpo_3w_results import validate_result  # noqa: E402
+
+
+LOGGER = logging.getLogger(__name__)
+DEFAULT_OUTPUT_DIR = Path("results/hpo")
+DEFAULT_SEEDS = [41, 42, 73, 104, 137]
+
+
+def load_source_result(path: str | Path) -> dict[str, Any]:
+    """Load and validate a source HPO result JSON."""
+    source_path = Path(path)
+    data = json.loads(source_path.read_text())
+    valid, reasons = validate_result(data)
+    if not valid:
+        msg = f"Source result is not validator-acceptable: {source_path} ({reasons})"
+        raise ValueError(msg)
+    if not data.get("hpo", {}).get("best_params"):
+        msg = f"Source result lacks hpo.best_params: {source_path}"
+        raise ValueError(msg)
+    return data
+
+
+def result_path(output_dir: str | Path, campaign_id: str, seed: int) -> Path:
+    """Return the canonical output path for one fixed-param seed."""
+    return Path(output_dir) / "3w" / campaign_id / f"seed_{int(seed)}" / "fkmad.json"
+
+
+def _source_profile(source: dict[str, Any]) -> str | None:
+    profile = source.get("preprocessing_profile")
+    if profile in (None, "", "A0_current_baseline"):
+        return None
+    return str(profile)
+
+
+def _prepare_fixed_eval(
+    *,
+    source_result: dict[str, Any],
+    device: str,
+    split_seed: int,
+) -> dict[str, Any]:
+    """Prepare shared dataset/split/config objects for all seed evaluations."""
+    models = _get_3w_models()
+    entry = models["fkmad"]
+    dataset = _load_3w_feature_dataset_for_hpo()
+    labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
+    groups = np.array([dataset[i][2].get("instance_id", i) for i in range(len(dataset))])
+    holdout = HoldoutSplitter(
+        test_ratio=0.2,
+        mode="stratified_group",
+        labels=labels,
+        groups=groups,
+        seed=split_seed,
+    )
+    train_pool, test_indices = holdout.split(len(dataset))
+    pool_labels = labels[train_pool]
+    pool_groups = groups[train_pool]
+
+    cfg = load_merged_config("configs/base.yaml", "configs/data/3w.yaml", entry["config"])
+    cfg.training.max_epochs = 50
+    cfg.training.batch_size = 64
+    cfg.device = device
+    cfg.training.scheduler = "cosine"
+    cfg.training.checkpoint_metric = "f1_macro"
+    cfg.training.checkpoint_mode = "max"
+
+    best_kwargs = _apply_best_params_to_final_eval(
+        best_params=source_result["hpo"]["best_params"],
+        base_kwargs=dict(entry["kwargs"]),
+        cfg=cfg,
+    )
+    return {
+        "entry": entry,
+        "dataset": dataset,
+        "pool_labels": pool_labels,
+        "pool_groups": pool_groups,
+        "train_pool": train_pool,
+        "test_indices": test_indices,
+        "cfg": cfg,
+        "baseline_kwargs": entry["kwargs"],
+        "best_kwargs": best_kwargs,
+        "split_metadata": _split_metadata(
+            n_train=len(train_pool),
+            n_test=len(test_indices),
+            n_cv_folds=5,
+        ),
+    }
+
+
+def run_one_seed(
+    *,
+    prepared: dict[str, Any],
+    source_result: dict[str, Any],
+    source_result_label: str,
+    campaign_id: str,
+    seed: int,
+    split_seed: int,
+    output_dir: str | Path,
+    use_mlflow: bool,
+) -> dict[str, Any]:
+    """Run one fixed-parameter confirmation seed and write its result JSON."""
+    set_global_seed(seed)
+    cv = StratifiedGroupKFoldSKLearn(
+        n_folds=5,
+        labels=prepared["pool_labels"],
+        groups=prepared["pool_groups"],
+        seed=split_seed,
+    )
+    runner = ExperimentRunner(
+        model_class=prepared["entry"]["class"],
+        dataset=prepared["dataset"],
+        cv_strategy=cv,
+        cfg=prepared["cfg"],
+        model_kwargs=dict(prepared["best_kwargs"]),
+        classification_preprocessing_profile=_source_profile(source_result),
+    )
+    nested = runner.run_nested(
+        train_pool=prepared["train_pool"],

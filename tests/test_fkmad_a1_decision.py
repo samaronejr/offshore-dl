@@ -53,7 +53,10 @@ def _confusion(normal_as_hydrate: int) -> list[list[int]]:
 
 def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
     return {
-        "hpo": {"best_params": {"d_model": 256}, "n_trials": 30},
+        "hpo": {
+            "best_params": {"d_model": 256, "input_norm_mode": "gated"},
+            "n_trials": 30,
+        },
         "test_metrics": {
             "f1_macro": f1,
             "auc_pr": auc,
@@ -181,6 +184,19 @@ def test_hpo_qualification_rejects_when_normal_hydrate_evidence_is_absent(tmp_pa
 
     assert result["decision"] == "reject_after_hpo"
     assert "missing_required_normal_hydrate_errors" in result["failed_thresholds"]
+
+
+def test_hpo_qualification_rejects_a1_candidate_missing_input_norm_mode(
+    tmp_path: Path,
+) -> None:
+    payload = _hpo_payload(f1=0.962, auc=0.956, nh=390)
+    del payload["hpo"]["best_params"]["input_norm_mode"]
+    source = _write_json(tmp_path / "hpo.json", payload)
+
+    result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
+
+    assert result["decision"] == "reject_after_hpo"
+    assert "missing_a1_candidate_param" in result["failed_thresholds"]
 
 
 def test_confirmatory_promotion_promotes_when_five_seeds_clear_a1_a0_auc_and_nh_gates(tmp_path: Path) -> None:

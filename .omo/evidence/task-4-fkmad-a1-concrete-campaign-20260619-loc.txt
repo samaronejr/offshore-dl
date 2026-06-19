@@ -1,0 +1,6 @@
+file,pure_loc,status
+scripts/run_optuna_hpo.py,1786,EXCEEDS_INHERITED_MONOLITH_WITH_SIZE_OK_SUPPRESSION
+src/offshore_dl/analysis/fkmad_a1_decision.py,248,OK
+tests/test_fkmad_hpo_refinement.py,100,OK
+tests/test_fkmad_a1_decision.py,208,OK
+tests/fkmad_confirmatory_fixtures.py,111,OK
