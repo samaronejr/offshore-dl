@@ -1,0 +1,5 @@
+gated_alpha=0.950000
+default_instance_max_abs_diff=0
+output_shapes default=(2, 4) off=(2, 4) gated=(2, 4)
+invalid_mode_rejected=True
+PASS_TODO3_LOC_REPAIR_MANUAL_QA

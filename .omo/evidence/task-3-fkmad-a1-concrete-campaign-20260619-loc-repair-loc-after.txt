@@ -1,0 +1,3 @@
+src/offshore_dl/models/fkmad.py	239
+tests/test_fkmad.py	242
+src/offshore_dl/models/fkmad_gating.py	48

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Final, Literal, assert_never
 
 import torch
 import torch.nn as nn
@@ -25,13 +24,16 @@ try:
 except ImportError:
     from mamba_ssm.modules.mamba_simple import Mamba  # older mamba_ssm
 
-from offshore_dl.models.base import BaseModel, instance_normalize
+from offshore_dl.models.base import BaseModel
+from offshore_dl.models.fkmad_gating import (
+    INPUT_NORM_MODES,
+    GatedSharpeningTemperature,
+    InputNormMode,
+    apply_input_norm_mode,
+    register_input_norm_gate,
+)
 
 logger = logging.getLogger(__name__)
-InputNormMode = Literal["instance", "off", "gated"]
-INPUT_NORM_MODES: Final = ("instance", "off", "gated")
-
-
 # ---------------------------------------------------------------------------
 # Sub-module 1: FourierKAN Projection
 # ---------------------------------------------------------------------------
@@ -115,42 +117,6 @@ class FourierKANProjection(nn.Module):
         h_fourier = self.rank_to_model(self.fourier_to_rank(fourier_feat))
 
         return h_linear + h_fourier
-
-
-# ---------------------------------------------------------------------------
-# Sub-module 2: Gated Sharpening Temperature
-# ---------------------------------------------------------------------------
-
-
-class GatedSharpeningTemperature(nn.Module):
-    """Element-wise gating that sharpens temporal contrast (Wang et al. Eq. 7).
-
-    Computes a deviation signal from the temporal mean (with stop-gradient)
-    and uses it to gate the input, amplifying timesteps that deviate from
-    the sequence average.
-
-    Args:
-        d_model: Feature dimension.
-        gamma_z_init: Initial value of the learnable sharpening coefficient.
-    """
-
-    def __init__(self, d_model: int, gamma_z_init: float = 1.0) -> None:
-        super().__init__()
-        self.gamma_z = nn.Parameter(torch.tensor(gamma_z_init))
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply gated sharpening.
-
-        Args:
-            x: ``(B, L, d_model)``
-
-        Returns:
-            ``(B, L, d_model)`` — sharpened output.
-        """
-        # Stop-gradient on temporal mean (paper Eq. 7)
-        mean_t = x.mean(dim=1, keepdim=True).detach()
-        z_prime = self.gamma_z * (x - mean_t)
-        return x * torch.sigmoid(z_prime)
 
 
 # ---------------------------------------------------------------------------
@@ -260,13 +226,7 @@ class FKMADModel(BaseModel):
         self.weight_decay = weight_decay
         self.input_norm_mode = input_norm_mode
 
-        match self.input_norm_mode:
-            case "gated":
-                self.input_norm_gate_logit = nn.Parameter(torch.tensor(2.944439))
-            case "instance" | "off":
-                pass
-            case unreachable:
-                assert_never(unreachable)
+        register_input_norm_gate(self, self.input_norm_mode)
 
         # ── Input projection ──
         self.projection = FourierKANProjection(
@@ -296,7 +256,8 @@ class FKMADModel(BaseModel):
 
         # ── Gated sharpening ──
         self.sharpening = GatedSharpeningTemperature(
-            d_model=d_model, gamma_z_init=gamma_z_init,
+            d_model=d_model,
+            gamma_z_init=gamma_z_init,
         )
         self.pre_pool_norm = nn.LayerNorm(d_model)
 
@@ -321,16 +282,11 @@ class FKMADModel(BaseModel):
         Returns:
             ``(B, n_classes)`` classification logits.
         """
-        match self.input_norm_mode:
-            case "instance":
-                x = instance_normalize(x)
-            case "off":
-                pass
-            case "gated":
-                alpha = torch.sigmoid(self.input_norm_gate_logit)
-                x = alpha * instance_normalize(x) + (1 - alpha) * x
-            case unreachable:
-                assert_never(unreachable)
+        x = apply_input_norm_mode(
+            x,
+            self.input_norm_mode,
+            getattr(self, "input_norm_gate_logit", None),
+        )
 
         # Input projection (linear + Fourier)
         h = self.projection(x)  # (B, L, d_model)
@@ -351,7 +307,8 @@ class FKMADModel(BaseModel):
         attn_scores = self.attn_w(h).squeeze(-1)  # (B, L)
         attn_weights = torch.softmax(attn_scores, dim=-1)  # (B, L)
         pooled = torch.bmm(
-            attn_weights.unsqueeze(1), h,
+            attn_weights.unsqueeze(1),
+            h,
         ).squeeze(1)  # (B, d_model)
         pooled = self.dropout(pooled)
 
