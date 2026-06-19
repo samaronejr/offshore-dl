@@ -39,7 +39,7 @@
       "observable": "All checks passed!"
     }
   },
-  "commit": "PENDING_AMEND",
+  "commit": "18281e6",
   "dirty_scope": {
     "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-dirty-scope.txt",
     "note": "Shared worktree has unrelated dirty files; this repair stages only scoped model files and loc-repair evidence artifacts."
@@ -97,7 +97,7 @@
     ],
     "status": "CLEAN"
   },
-  "status": "PASS_PENDING_COMMIT_HASH",
+  "status": "PASS",
   "task": "Implement FK-MAD input normalization modes with default parity - LOC repair",
   "todo": 3
 }
