@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from statistics import mean, median
-from typing import Any
 
 from offshore_dl.analysis.fkmad_a1_common import (
     A0Status,
+    JsonMapping,
+    JsonObject,
+    JsonValue,
     Mode,
     PREFERRED_NORMAL_HYDRATE_TARGET,
     is_missing_a1_best_param,
@@ -18,26 +21,26 @@ from offshore_dl.analysis.fkmad_confirmatory_gate import (
 )
 
 
-def _source_nh_errors(data: dict[str, Any]) -> float | None:
+def _as_mapping(value: JsonValue | None) -> JsonMapping | None:
+    return value if isinstance(value, Mapping) else None
+
+
+def _source_nh_errors(data: JsonMapping) -> float | None:
     direct = data.get("normal_hydrate_errors")
-    if isinstance(direct, dict):
+    if isinstance(direct, Mapping):
         value = direct.get("bidirectional_errors", direct.get("mean"))
         if isinstance(value, int | float):
             return float(value)
-    metrics = data.get("test_metrics")
-    if isinstance(metrics, dict):
-        derived = normal_hydrate_errors(metrics).get("bidirectional_errors")
+    metrics = _as_mapping(data.get("test_metrics"))
+    if metrics is not None:
+        derived = normal_hydrate_errors(dict(metrics)).get("bidirectional_errors")
         if isinstance(derived, int | float):
             return float(derived)
     return None
 
 
-def hpo_decision(source: dict[str, Any], a0: A0Status) -> dict[str, Any]:
-    metrics = (
-        source.get("test_metrics")
-        if isinstance(source.get("test_metrics"), dict)
-        else {}
-    )
+def hpo_decision(source: JsonMapping, a0: A0Status) -> JsonObject:
+    metrics = _as_mapping(source.get("test_metrics")) or {}
     f1 = metric(metrics, "f1_macro")
     auc = metric(metrics, "auc_pr")
     nh = _source_nh_errors(source)
@@ -63,26 +66,27 @@ def hpo_decision(source: dict[str, Any], a0: A0Status) -> dict[str, Any]:
     )
 
 
-def _seed_f1_values(report: dict[str, Any]) -> list[float]:
+def _seed_f1_values(report: JsonMapping) -> list[float]:
     values: list[float] = []
     seeds = report.get("seeds")
     if not isinstance(seeds, list):
         return values
     for row in seeds:
+        row_mapping = _as_mapping(row)
         if (
-            isinstance(row, dict)
-            and row.get("status") != "invalid"
-            and isinstance(row.get("test_metrics"), dict)
+            row_mapping is not None
+            and row_mapping.get("status") != "invalid"
+            and (metrics := _as_mapping(row_mapping.get("test_metrics"))) is not None
         ):
-            f1 = metric(row["test_metrics"], "f1_macro")
+            f1 = metric(metrics, "f1_macro")
             if f1 is not None:
                 values.append(f1)
     return values
 
 
-def _existing_gate_failures(report: dict[str, Any]) -> list[str]:
+def _existing_gate_failures(report: JsonMapping) -> list[str]:
     gate = report.get("gate")
-    if not isinstance(gate, dict):
+    if not isinstance(gate, Mapping):
         return ["missing_existing_confirmatory_gate"]
     failures: list[str] = []
     if gate.get("passes_gate") is False:
@@ -92,35 +96,42 @@ def _existing_gate_failures(report: dict[str, Any]) -> list[str]:
     return failures
 
 
-def _invalid_seed_failures(report: dict[str, Any]) -> list[str]:
+def _invalid_seed_failures(report: JsonMapping) -> list[str]:
     seeds = report.get("seeds")
     if not isinstance(seeds, list):
         return ["missing_confirmatory_seed_rows"]
     return [
         "invalid_confirmatory_seed_present"
         for row in seeds
-        if isinstance(row, dict)
-        and (row.get("status") == "invalid" or bool(row.get("reasons")))
+        if (row_mapping := _as_mapping(row)) is not None
+        and (row_mapping.get("status") == "invalid" or bool(row_mapping.get("reasons")))
     ][:1]
 
 
-def _aggregate_metric(report: dict[str, Any], metric_name: str) -> float | None:
-    aggregate = report.get("aggregate")
-    if not isinstance(aggregate, dict) or not isinstance(
-        aggregate.get(metric_name), dict
-    ):
+def _aggregate_metric(report: JsonMapping, metric_name: str) -> float | None:
+    aggregate = _as_mapping(report.get("aggregate"))
+    metric_values = (
+        _as_mapping(aggregate.get(metric_name)) if aggregate is not None else None
+    )
+    if metric_values is None:
         return None
-    return metric(aggregate[metric_name], "mean")
+    return metric(metric_values, "mean")
 
 
-def _report_nh_mean(report: dict[str, Any]) -> float | None:
+def _report_nh_mean(report: JsonMapping) -> float | None:
     nh = report.get("normal_hydrate_errors")
-    if isinstance(nh, dict) and isinstance(nh.get("mean"), int | float):
+    if isinstance(nh, Mapping) and isinstance(nh.get("mean"), int | float):
         return float(nh["mean"])
     seed_values = []
-    for row in report.get("seeds", []):
-        if isinstance(row, dict) and isinstance(row.get("normal_hydrate_errors"), dict):
-            value = row["normal_hydrate_errors"].get("bidirectional_errors")
+    seeds = report.get("seeds")
+    for row in seeds if isinstance(seeds, list) else []:
+        row_mapping = _as_mapping(row)
+        if (
+            row_mapping is not None
+            and (nh_errors := _as_mapping(row_mapping.get("normal_hydrate_errors")))
+            is not None
+        ):
+            value = nh_errors.get("bidirectional_errors")
             if isinstance(value, int | float):
                 seed_values.append(float(value))
     return mean(seed_values) if seed_values else None
@@ -133,7 +144,7 @@ def _prefixed_gate_passes(f1_values: list[float], a0: A0Status) -> bool:
     return decision["passes_gate"] is True
 
 
-def confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, Any]:
+def confirmatory_decision(report: JsonMapping, a0: A0Status) -> JsonObject:
     f1_values = _seed_f1_values(report)
     f1_mean = _aggregate_metric(report, "f1_macro")
     if f1_mean is None and f1_values:
@@ -162,7 +173,7 @@ def confirmatory_decision(report: dict[str, Any], a0: A0Status) -> dict[str, Any
     elif nh_mean > a0.normal_hydrate_mean:
         failed.append("normal_hydrate_errors_above_a0_mean")
     gate = report.get("gate")
-    if isinstance(gate, dict) and gate.get("decision") == "reject_candidate":
+    if isinstance(gate, Mapping) and gate.get("decision") == "reject_candidate":
         decision = "reject_candidate"
     elif (
         f1_mean is not None

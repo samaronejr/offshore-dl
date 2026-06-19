@@ -1,18 +1,24 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from pathlib import Path
+from typing import Final, TypeAlias
 
-PREFERRED_NORMAL_HYDRATE_TARGET = 407
-CLAIM_BOUNDARY = {
+PREFERRED_NORMAL_HYDRATE_TARGET: Final = 407
+
+JsonScalar: TypeAlias = str | int | float | bool | None
+JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
+JsonObject: TypeAlias = dict[str, JsonValue]
+JsonMapping: TypeAlias = Mapping[str, JsonValue]
+
+CLAIM_BOUNDARY: Final[JsonObject] = {
     "scope": "3W FK-MAD A1 decision evidence only",
     "readme_dissertation_claims": "blocked",
     "training_or_submission": "not_performed",
 }
-A1_BEST_PARAM_VALUE = str | int | float | bool | None
-A1_HPO_VALUE = A1_BEST_PARAM_VALUE | Mapping[str, A1_BEST_PARAM_VALUE]
 
 
 class Mode(StrEnum):
@@ -27,6 +33,28 @@ class DecisionInputError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+def _is_json_value(value: JsonValue) -> bool:
+    if value is None or isinstance(value, str | int | float | bool):
+        return True
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(key, str) and _is_json_value(item) for key, item in value.items()
+        )
+    return False
+
+
+def load_json_object(path: str | Path) -> JsonObject:
+    try:
+        data = json.loads(Path(path).read_text())
+    except json.JSONDecodeError as exc:
+        raise DecisionInputError(f"invalid JSON object: {path}") from exc
+    if not isinstance(data, dict) or not _is_json_value(data):
+        raise DecisionInputError(f"expected JSON object: {path}")
+    return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,12 +72,12 @@ class A0Status:
         return self.f1_mean + 2 * self.f1_std
 
 
-def metric(data: dict[str, Any], key: str) -> float | None:
+def metric(data: JsonMapping, key: str) -> float | None:
     value = data.get(key)
     return float(value) if isinstance(value, int | float) else None
 
 
-def is_missing_a1_best_param(source: Mapping[str, A1_HPO_VALUE]) -> bool:
+def is_missing_a1_best_param(source: JsonMapping) -> bool:
     hpo = source.get("hpo")
     if not isinstance(hpo, Mapping):
         return True
@@ -59,7 +87,7 @@ def is_missing_a1_best_param(source: Mapping[str, A1_HPO_VALUE]) -> bool:
     return best_params.get("input_norm_mode") in (None, "")
 
 
-def thresholds(a0: A0Status) -> dict[str, float | int]:
+def thresholds(a0: A0Status) -> JsonObject:
     return {
         "a1_min_mean_f1_macro": a0.a1_min_mean_f1_macro,
         "a0_f1_mean": a0.f1_mean,
@@ -76,11 +104,11 @@ def result_payload(
     mode: Mode,
     decision: str,
     failed: list[str],
-    observed: dict[str, float | None],
+    observed: JsonObject,
     a0: A0Status,
-    checks: dict[str, int] | None = None,
-) -> dict[str, Any]:
-    out: dict[str, Any] = {
+    checks: JsonObject | None = None,
+) -> JsonObject:
+    out: JsonObject = {
         "mode": mode.value,
         "decision": decision,
         "failed_thresholds": failed,

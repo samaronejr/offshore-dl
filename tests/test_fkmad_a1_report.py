@@ -8,6 +8,8 @@ from typing import Any, TypedDict
 
 import pytest
 
+from offshore_dl.analysis.fkmad_a1_decision import decide
+
 ROOT = Path(__file__).resolve().parents[1]
 A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
 
@@ -19,6 +21,7 @@ class HpoPayload(TypedDict):
 
 
 def _write_json(path: Path, payload: HpoPayload) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload))
     return path
 
@@ -71,3 +74,27 @@ def test_smoke_rejection_cli_alias_writes_json_and_md_report(tmp_path: Path) -> 
     assert result["metrics"]["f1_macro"] == pytest.approx(0.957994623083556)
     assert "missing hpo.best_params.input_norm_mode" in report
     assert "No model-improvement claim" in report
+
+
+def test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _write_json(
+        tmp_path / "fkmad-a1-norm-gate-smoke-20260619" / "fkmad.json",
+        _hpo_payload(),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = decide(
+        mode="smoke-rejection",
+        source_result=source,
+        a0_final_status=A0_STATUS,
+        validator_log=None,
+    )
+
+    provenance = result["provenance"]
+    assert provenance["job_id"] is None
+    assert provenance["array_task"] is None
+    assert provenance["evidence_paths"] == []
+    assert provenance["log_paths"] == []

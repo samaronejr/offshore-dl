@@ -1,0 +1,2 @@
+### typed boundary static scan final
+STATIC_SCAN_PASS: no typing.Any/dict[str, Any] in flagged product modules

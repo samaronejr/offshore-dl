@@ -1,0 +1,35 @@
+### repair hygiene / forbidden scope checks final
+## scoped git status relevant paths
+ M reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json
+ M reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.md
+ M src/offshore_dl/analysis/fkmad_a1_common.py
+ M src/offshore_dl/analysis/fkmad_a1_confirmatory.py
+ M src/offshore_dl/analysis/fkmad_a1_decision.py
+ M src/offshore_dl/analysis/fkmad_a1_report.py
+ M tests/test_fkmad_a1_report.py
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-compileall.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-failing-first.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-hygiene.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-inspection.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-json-report-checks.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-loc.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-no-excuse.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-pytest.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-report-command.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-ruff-format.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-ruff.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-smoke-rejection.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-repair-typed-boundary-scan.txt
+## intended repair diff paths
+reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json
+reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.md
+src/offshore_dl/analysis/fkmad_a1_common.py
+src/offshore_dl/analysis/fkmad_a1_confirmatory.py
+src/offshore_dl/analysis/fkmad_a1_decision.py
+src/offshore_dl/analysis/fkmad_a1_report.py
+tests/test_fkmad_a1_report.py
+FORBIDDEN_SCOPE_PASS
+## no hardcoded task7 fallback ids/evidence list in product report source
+HARDCODED_PROVENANCE_SOURCE_PASS
+## static typed-boundary scan repeat
+TYPED_BOUNDARY_PASS

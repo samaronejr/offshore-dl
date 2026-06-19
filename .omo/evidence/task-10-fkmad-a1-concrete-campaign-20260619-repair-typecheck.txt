@@ -1,0 +1,2 @@
+### typecheck availability
+TYPECHECK_NA: basedpyright/pyright not installed in PATH; covered by ruff/no-excuse/pytest/compileall for this slice.
