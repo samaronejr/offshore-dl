@@ -11,10 +11,39 @@ from offshore_dl.models.fkmad import (
     FourierKANProjection,
     GatedSharpeningTemperature,
 )
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import instance_normalize, model_summary
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA required for mamba_ssm")
+
+
+def _small_fkmad_model(**kwargs):
+    return FKMADModel(
+        task="classification",
+        n_vars=3,
+        d_model=16,
+        d_state=8,
+        n_classes=4,
+        n_mamba_layers=1,
+        window_size=6,
+        **kwargs,
+    ).cuda()
+
+
+def _capture_projection_input(model, x):
+    captured = []
+
+    def capture(module, inputs):
+        del module
+        captured.append(inputs[0].detach().clone())
+
+    hook = model.projection.register_forward_pre_hook(capture)
+    try:
+        output = model(x)
+    finally:
+        hook.remove()
+
+    return output, captured[0]
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -123,6 +152,82 @@ class TestFKMADClassificationFeatures:
         x, _, _ = batch
         out = model(x)
         assert torch.isfinite(out).all(), "Output contains NaN or Inf"
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Input normalization mode tests
+# ═══════════════════════════════════════════════════════════════════
+
+
+@CUDA_SKIP
+class TestFKMADInputNormModes:
+    def test_default_mode_matches_explicit_instance_from_same_state(self):
+        torch.manual_seed(1001)
+        default_model = _small_fkmad_model()
+        instance_model = _small_fkmad_model(input_norm_mode="instance")
+        instance_model.load_state_dict(default_model.state_dict())
+        default_model.eval()
+        instance_model.eval()
+        x = torch.randn(2, 6, 3, device="cuda")
+
+        default_output = default_model(x)
+        instance_output = instance_model(x)
+
+        assert default_model.input_norm_mode == "instance"
+        assert instance_model.input_norm_mode == "instance"
+        torch.testing.assert_close(default_output, instance_output)
+
+    def test_off_mode_passes_fold_normalized_input_to_projection(self):
+        torch.manual_seed(1002)
+        model = _small_fkmad_model(input_norm_mode="off")
+        model.eval()
+        x = torch.randn(2, 6, 3, device="cuda")
+
+        output, projection_input = _capture_projection_input(model, x)
+
+        assert output.shape == (2, 4)
+        torch.testing.assert_close(projection_input, x)
+
+    def test_instance_mode_passes_instance_normalized_input_to_projection(self):
+        torch.manual_seed(1003)
+        model = _small_fkmad_model(input_norm_mode="instance")
+        model.eval()
+        x = torch.randn(2, 6, 3, device="cuda")
+
+        output, projection_input = _capture_projection_input(model, x)
+
+        assert output.shape == (2, 4)
+        torch.testing.assert_close(projection_input, instance_normalize(x))
+
+    def test_gated_mode_registers_scalar_gate_and_blends_inputs(self):
+        torch.manual_seed(1004)
+        model = _small_fkmad_model(input_norm_mode="gated")
+        model.eval()
+        x = torch.randn(2, 6, 3, device="cuda")
+
+        output, projection_input = _capture_projection_input(model, x)
+
+        assert output.shape == (2, 4)
+        assert model.input_norm_gate_logit.shape == torch.Size([])
+        torch.testing.assert_close(
+            model.input_norm_gate_logit.detach().cpu(),
+            torch.tensor(2.944439),
+        )
+        alpha = torch.sigmoid(model.input_norm_gate_logit)
+        assert 0.94 <= alpha.item() <= 0.96
+        expected = alpha * instance_normalize(x) + (1 - alpha) * x
+        torch.testing.assert_close(projection_input, expected)
+
+
+def test_fkmad_rejects_invalid_input_norm_mode():
+    with pytest.raises(ValueError, match="input_norm_mode"):
+        FKMADModel(
+            task="classification",
+            n_vars=3,
+            d_model=16,
+            n_classes=4,
+            input_norm_mode="bad-mode",
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════

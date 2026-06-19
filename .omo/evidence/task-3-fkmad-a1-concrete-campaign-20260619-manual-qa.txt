@@ -1,0 +1,4 @@
+gate_alpha=0.950000
+shapes=instance/off/gated:(2,4)
+default_instance_parity=max_abs_diff=0.0
+PASS_TODO3_MANUAL_QA

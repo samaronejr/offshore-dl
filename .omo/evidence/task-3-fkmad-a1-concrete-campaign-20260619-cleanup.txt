@@ -1,0 +1,1 @@
+No .omo/tmp/task-3* resources found; nothing to remove.

@@ -1,0 +1,39 @@
+# Todo 3 adversarial QA
+
+## malformed_input
+- Scenario: invalid input_norm_mode.
+- Invocation: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider tests/test_fkmad.py::test_fkmad_rejects_invalid_input_norm_mode -q
+- Observable: pytest passed because FKMADModel raised ValueError matching input_norm_mode.
+- Artifact: .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-failure.txt
+
+## dirty_worktree
+- Scoped files changed by this task: src/offshore_dl/models/fkmad.py, tests/test_fkmad.py, .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-*
+- Current scoped status:
+ M src/offshore_dl/models/fkmad.py
+ M tests/test_fkmad.py
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-adversarial.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-baseline.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-failing-first.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-failure.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-happy.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-manual-qa.txt
+?? .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-ruff.txt
+- Unrelated pre-existing dirty files remain unstaged and untouched.
+
+## misleading_success_output
+- Tests assert tensor equality/shape/gate value directly; manual QA uses Python assertions before printing PASS_TODO3_MANUAL_QA.
+- Artifacts: happy, failure, ruff, manual-qa logs under .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-*
+
+## flaky_tests
+- Determinism: torch.manual_seed is set in new mode tests/manual QA; default/instance parity loads one state_dict and uses eval mode.
+- Re-run evidence: baseline before edits and happy after edits both ran tests/test_fkmad.py -q.
+
+## stale_state_generated_artifacts
+- PYTHONDONTWRITEBYTECODE=1 and pytest -p no:cacheprovider used for required pytest runs.
+- No config/HPO/result metadata modified; Todo 4 scope was not touched.
+
+## long_commands
+- Longest focused pytest runs completed in under 4 seconds in captured logs; no timeout or background process remained.
+
+## prompt_injection_cancel_resume_repeated_interruptions
+- Not applicable: task used local source/tests only; no untrusted external instructions were executed.
