@@ -1,0 +1,191 @@
+# Global code quality repair git tracking/ignore scan
+2026-06-19T18:05:17Z
+
+## target file existence
+-rwxrwxr-x 1 samarone samarone 9322 Jun 19 14:48 scripts/run_fkmad_fixed_params_eval.py
+-rw-rw-r-- 1 samarone samarone 1930 Jun 19 14:48 src/offshore_dl/analysis/fkmad_fixed_params_outputs.py
+-rw-rw-r-- 1 samarone samarone 5201 Jun 19 14:47 tests/test_fkmad_a1_code_quality_repair.py
+
+## git ls-files --stage required repair paths
+100644 18597e65daf360f2b3eb9ef9eefb8e7af060e11a 0	src/offshore_dl/analysis/fkmad_a1_common.py
+100644 5988d5d7964cb12a32c155971d4d418b042d88e5 0	src/offshore_dl/analysis/fkmad_a1_confirmatory.py
+100644 105a85517c5913ee96432c303e1ca4a92fc69957 0	src/offshore_dl/analysis/fkmad_confirmatory_gate.py
+100644 f109ed643d376d2b214e209e2a93721a08cc5fb8 0	src/offshore_dl/analysis/fkmad_confirmatory_report.py
+100644 792dced1964959c2c78358fb96f008fb5db756cc 0	tests/test_fkmad_a1_decision.py
+100644 d49a5015f43a4bbb4b7098b717bcd9be66f5fa49 0	tests/test_fkmad_confirmatory_cli.py
+
+## git check-ignore -v required repair paths
+.gitignore:73:scripts/	scripts/run_fkmad_fixed_params_eval.py
+
+## git status --short --ignored required repair paths
+ M src/offshore_dl/analysis/fkmad_a1_common.py
+ M src/offshore_dl/analysis/fkmad_a1_confirmatory.py
+ M src/offshore_dl/analysis/fkmad_confirmatory_gate.py
+ M src/offshore_dl/analysis/fkmad_confirmatory_report.py
+ M tests/test_fkmad_a1_decision.py
+ M tests/test_fkmad_confirmatory_cli.py
+?? src/offshore_dl/analysis/fkmad_fixed_params_outputs.py
+?? tests/test_fkmad_a1_code_quality_repair.py
+!! scripts/run_fkmad_fixed_params_eval.py
+
+## git status --porcelain=v1 -uall hpc/slurm/status grep
+ M scripts/aggregate_forecasting_results.py
+ M scripts/singularity_run.sh
+ M scripts/slurm_forecasting_mase_postprocess.sh
+ M scripts/slurm_forecasting_mase_rerun_array.sh
+ M scripts/slurm_hpo_3w_array.sh
+ M scripts/submit_hpo_3w_array.sh
+ M src/offshore_dl/analysis/fkmad_confirmatory_gate.py
+ M src/offshore_dl/analysis/fkmad_confirmatory_report.py
+ M tests/test_aggregate_forecasting_results.py
+ M tests/test_fkmad_confirmatory_cli.py
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-command.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/git-status-final.txt
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-compileall.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-diff-check.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-format.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/bad_cv_hpo_rerun.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/confirm_missing_metadata_rerun.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/final_campaign_decision.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/missing_mode_fixed_dryrun.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_fixed_dryrun.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-inputs/valid_hpo_rerun.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-no-excuse.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-pytest.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-adversarial-verify-ruff.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-worktree-status.txt
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-confirmatory-metadata-probe.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-fixed-source-probe.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-hpo-cv-threshold-probe.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-no-excuse.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-pytest.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-code-quality-ruff.status
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-run/isolated-report-generator/fkmad_a1_norm_gate_final_status.generated.json
+?? .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-review-qa-run/isolated-report-generator/fkmad_a1_norm_gate_final_status.generated.md
+?? .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/logs/fkmad-a1-norm-gate-20260619_manifest.tsv
+?? .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/logs/latest_fkmad_improvement_hpc_manifest.txt
+?? .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/reports/fkmad_hpc_campaign.json
+?? .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-final-verify-happy-output/reports/fkmad_hpc_campaign.md
+?? .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-manifest-check.txt
+?? .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_cpu.txt
+?? .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_gpu.txt
+?? .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_cpu.txt
+?? .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_gpu.txt
+?? .omo/evidence/task-6-fkmad-a1-concrete-campaign-20260619-verify-dryrun-cache/missing-manifest.out
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fifth-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-fourth-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-interrupt-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-manifest.txt
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-resume-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-second-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-sixth-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote-third-status.json
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-git-status.txt
+?? .omo/evidence/task-7-fkmad-a1-concrete-campaign-20260619-remote/local-manifest-ls.txt
+?? logs/fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad.txt
+?? logs/fkmad-improvement-20260608T145000Z_manifest.tsv
+?? logs/fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad.txt
+?? logs/fkmad-improvement-20260608T145000Z_smoke_submission_20260608T155000Z.txt
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.out
+?? logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.err
+?? logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.out
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085154-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085222-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260617T085523-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260618T022659-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_manifest.tsv
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_mase_repair.diff
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T131145-0300_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T145739Z_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_submission.txt
+?? logs/forecast_mase_repair_smoke_20260610T144402Z_volve_retry_20260611T204417-0300_submission.txt
+?? logs/forecast_preproc_smoke_20260602T225445Z_initial_queue.txt
+?? logs/forecast_preproc_smoke_20260602T225445Z_manifest.tsv
+?? logs/forecast_preproc_smoke_20260602T225445Z_submission.txt
+?? logs/forecast_preproc_smoke_20260602T225445Z_submission_ready.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_initial_queue.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_initial_submission.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_manifest.tsv
+?? logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012548Z_manifest.tsv
+?? logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012651Z_submission.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012810Z_submission.txt
+?? logs/forecast_preproc_smoke_20260606T001001Z_submission.txt
+?? logs/forecast_preproc_test_manifest.tsv
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31554_0.err
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31554_0.out
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31555_0.err
+?? logs/hpo_3w_fkmad-improvement-20260608T145000Z_31555_0.out
+?? logs/hpo_manifests/fkmad_confirm_fkmad-a0-confirm-dryrun_seeds.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_cpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_gpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_cpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_gpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_cpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_gpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_cpu.txt
+?? logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_gpu.txt
+?? logs/latest_forecast_mase_repair_smoke_campaign.txt
+?? logs/latest_forecast_mase_repair_smoke_manifest.txt
+?? logs/latest_forecast_mase_repair_smoke_submission.txt
+?? logs/latest_forecast_preproc_smoke_campaign.txt
+?? logs/latest_forecast_preproc_smoke_manifest.txt
+?? logs/latest_forecast_preproc_smoke_retry_manifest.txt
+?? logs/latest_forecast_preproc_smoke_submission.txt
+?? reports/fkmad_improvement/baseline_inventory.json
+?? reports/fkmad_improvement/baseline_inventory.md
+?? reports/fkmad_improvement/feature_family_variants.json
+?? reports/fkmad_improvement/feature_family_variants.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json
+?? reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md
+?? reports/fkmad_improvement/fkmad_aggressive_research.json
+?? reports/fkmad_improvement/fkmad_aggressive_research.md
+?? reports/fkmad_improvement/fkmad_ensemble_evaluation.json
+?? reports/fkmad_improvement/fkmad_ensemble_evaluation.md
+?? reports/fkmad_improvement/fkmad_feature_pre_fix_diagnostics.json
+?? reports/fkmad_improvement/fkmad_feature_pre_fix_diagnostics.md
+?? reports/fkmad_improvement/fkmad_hpo_refinement_plan.json
+?? reports/fkmad_improvement/fkmad_hpo_refinement_plan.md
+?? reports/fkmad_improvement/fkmad_improvement_evidence_report.json
+?? reports/fkmad_improvement/fkmad_improvement_evidence_report.md
+?? reports/fkmad_improvement/hpc_full_validation_results_status.json
+?? reports/fkmad_improvement/hpc_full_validation_results_status.md
+?? reports/fkmad_improvement/hpc_full_validation_submission_status.md
+?? reports/fkmad_improvement/hpc_smoke_submission_status.md
+?? results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_104/fkmad.json
+?? results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_137/fkmad.json
+?? results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_41/fkmad.json
+?? results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_42/fkmad.json
+?? results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_73/fkmad.json
+?? results/hpo/3w/fkmad-a0-confirm-smoke-20260611T011305Z/seed_42/fkmad.json
+?? results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/fkmad.json
+?? results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/optuna/3w_fkmad_fkmad-a1-norm-gate-smoke-20260619.db
+?? results/hpo/3w/fkmad-a1-norm-gate-smoke-20260619/summary.json
+?? results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json
+?? results/hpo/3w/fkmad-improvement-20260608T145000Z/optuna/3w_fkmad_fkmad-improvement-20260608T145000Z.db
+?? results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/fkmad.json
+?? results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/optuna/3w_fkmad_fkmad-improvement-20260608T145000Z_robust_clip_scale.db
+?? results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/summary.json
+?? results/hpo/3w/fkmad-improvement-20260608T145000Z/summary.json
+
+## git status --short --ignored target ignored
+!! scripts/run_fkmad_fixed_params_eval.py

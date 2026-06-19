@@ -1,0 +1,71 @@
+{
+  "blocker_addressed": "BLOCKER-001 ignored runtime repair file",
+  "commands_for_git_master": [
+    "git add -f -- scripts/run_fkmad_fixed_params_eval.py",
+    "git add -- src/offshore_dl/analysis/fkmad_fixed_params_outputs.py src/offshore_dl/analysis/fkmad_a1_common.py src/offshore_dl/analysis/fkmad_a1_confirmatory.py src/offshore_dl/analysis/fkmad_confirmatory_gate.py src/offshore_dl/analysis/fkmad_confirmatory_report.py tests/test_fkmad_a1_decision.py tests/test_fkmad_a1_code_quality_repair.py tests/test_fkmad_confirmatory_cli.py",
+    "git add -- .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt",
+    "git status --short --ignored -- scripts/run_fkmad_fixed_params_eval.py src/offshore_dl/analysis/fkmad_fixed_params_outputs.py tests/test_fkmad_a1_code_quality_repair.py"
+  ],
+  "do_not_use_as_only_staging_command": "git add -A (omits ignored scripts/run_fkmad_fixed_params_eval.py unless paired with git add -f)",
+  "established_pattern": {
+    "gitignore_rule": ".gitignore:73:scripts/",
+    "rationale": "The repository already tracks selected files below scripts/ despite a broad scripts/ ignore rule; changing ignore policy would broaden scope. The smallest safe commit path is an explicit force-add for the new ignored script.",
+    "tracked_scripts_exist": true
+  },
+  "generated_at": "2026-06-19T18:09:43.544344Z",
+  "must_force_add": [
+    "scripts/run_fkmad_fixed_params_eval.py"
+  ],
+  "must_normal_add_readiness_artifacts": [
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json",
+    ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt"
+  ],
+  "must_normal_add_runtime_repair": [
+    "src/offshore_dl/analysis/fkmad_fixed_params_outputs.py",
+    "src/offshore_dl/analysis/fkmad_a1_common.py",
+    "src/offshore_dl/analysis/fkmad_a1_confirmatory.py",
+    "src/offshore_dl/analysis/fkmad_confirmatory_gate.py",
+    "src/offshore_dl/analysis/fkmad_confirmatory_report.py",
+    "tests/test_fkmad_a1_decision.py",
+    "tests/test_fkmad_a1_code_quality_repair.py",
+    "tests/test_fkmad_confirmatory_cli.py"
+  ],
+  "schema": "omo.gitReadiness.forceAddPlan.v1",
+  "temporary_staging_performed_by_this_task": false,
+  "tracking_observations": {
+    "force_add_dry_run": "add 'scripts/run_fkmad_fixed_params_eval.py'",
+    "git_check_ignore_v": [
+      ".gitignore:73:scripts/\tscripts/run_fkmad_fixed_params_eval.py"
+    ],
+    "git_ls_files_stage": [
+      "100644 18597e65daf360f2b3eb9ef9eefb8e7af060e11a 0\tsrc/offshore_dl/analysis/fkmad_a1_common.py",
+      "100644 5988d5d7964cb12a32c155971d4d418b042d88e5 0\tsrc/offshore_dl/analysis/fkmad_a1_confirmatory.py",
+      "100644 105a85517c5913ee96432c303e1ca4a92fc69957 0\tsrc/offshore_dl/analysis/fkmad_confirmatory_gate.py",
+      "100644 f109ed643d376d2b214e209e2a93721a08cc5fb8 0\tsrc/offshore_dl/analysis/fkmad_confirmatory_report.py",
+      "100644 792dced1964959c2c78358fb96f008fb5db756cc 0\ttests/test_fkmad_a1_decision.py",
+      "100644 d49a5015f43a4bbb4b7098b717bcd9be66f5fa49 0\ttests/test_fkmad_confirmatory_cli.py"
+    ],
+    "git_status_short_ignored": [
+      " M src/offshore_dl/analysis/fkmad_a1_common.py",
+      " M src/offshore_dl/analysis/fkmad_a1_confirmatory.py",
+      " M src/offshore_dl/analysis/fkmad_confirmatory_gate.py",
+      " M src/offshore_dl/analysis/fkmad_confirmatory_report.py",
+      " M tests/test_fkmad_a1_decision.py",
+      " M tests/test_fkmad_confirmatory_cli.py",
+      "?? src/offshore_dl/analysis/fkmad_fixed_params_outputs.py",
+      "?? tests/test_fkmad_a1_code_quality_repair.py",
+      "!! scripts/run_fkmad_fixed_params_eval.py"
+    ],
+    "normal_add_ignored_dry_run": "The following paths are ignored by one of your .gitignore files:\nscripts\nhint: Use -f if you really want to add them.\nhint: Turn this message off by running\nhint: \"git config advice.addIgnoredFile false\"",
+    "normal_add_untracked_helper_test_dry_run": "add 'src/offshore_dl/analysis/fkmad_fixed_params_outputs.py'\nadd 'tests/test_fkmad_a1_code_quality_repair.py'"
+  },
+  "verdict": "FORCE_ADD_REQUIRED"
+}

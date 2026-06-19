@@ -1,0 +1,378 @@
+{
+  "blocker_addressed": "BLOCKER-002 no-HPC-drift attribution gap",
+  "classification_counts": {
+    "approved_campaign_scope": 4,
+    "blocker": 0,
+    "pre_existing_baseline": 66
+  },
+  "classified_paths": {
+    "approved_campaign_scope": [
+      {
+        "basis": "allowed by final F4 scope-fidelity allowlist/review for A1 norm-gate dry-run/smoke artifacts",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "allowed by final F4 scope-fidelity allowlist/review for A1 norm-gate dry-run/smoke artifacts",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-full-20260619_fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "allowed by final F4 scope-fidelity allowlist/review for A1 norm-gate dry-run/smoke artifacts",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "allowed by final F4 scope-fidelity allowlist/review for A1 norm-gate dry-run/smoke artifacts",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-a1-norm-gate-smoke-20260619_fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      }
+    ],
+    "blocker": [],
+    "pre_existing_baseline": [
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad-improvement-20260608T145000Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad-improvement-20260608T145000Z_smoke_submission_20260608T155000Z.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.err",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_0.out",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.err",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_1.out",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.err",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_2.out",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.err",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_3.out",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.err",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-20260611T050343Z_31692_4.out",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.err",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/fkmad_confirm_fkmad-a0-confirm-smoke-20260611T011305Z_31687_0.out",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085154-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_20260617T085222-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260617T085523-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_ganymede_a1_retry_guarded_20260618T022659-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_mase_repair.diff",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T131145-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_retry_20260610T145739Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_mase_repair_smoke_20260610T144402Z_volve_retry_20260611T204417-0300_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_initial_queue.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260602T225445Z_submission_ready.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_initial_queue.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_initial_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012548Z_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012651Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_retry_ganymede_a1_20260608T012810Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_smoke_20260606T001001Z_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/forecast_preproc_test_manifest.tsv",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/hpo_manifests/fkmad_confirm_fkmad-a0-confirm-dryrun_seeds.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_A0_current_baseline_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_cpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/hpo_manifests/hpo_3w_fkmad-improvement-20260608T145000Z_fkmad-improvement-20260608T145000Z_robust_clip_scale_fkmad_gpu.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_mase_repair_smoke_campaign.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_mase_repair_smoke_manifest.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_mase_repair_smoke_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_preproc_smoke_campaign.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_preproc_smoke_manifest.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_preproc_smoke_retry_manifest.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "logs/latest_forecast_preproc_smoke_submission.txt",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.json",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_full_submission_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.json",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_implementation_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/hpc_full_validation_results_status.json",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/hpc_full_validation_results_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/hpc_full_validation_submission_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "reports/fkmad_improvement/hpc_smoke_submission_status.md",
+        "status": "??"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "scripts/aggregate_forecasting_results.py",
+        "status": " M"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "scripts/singularity_run.sh",
+        "status": " M"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "scripts/slurm_forecasting_mase_postprocess.sh",
+        "status": " M"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "scripts/slurm_forecasting_mase_rerun_array.sh",
+        "status": " M"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "scripts/slurm_hpo_3w_array.sh",
+        "status": " M"
+      },
+      {
+        "basis": "present in Todo1 baseline dirty/untracked snapshot before this readiness repair",
+        "path": "scripts/submit_hpo_3w_array.sh",
+        "status": " M"
+      }
+    ]
+  },
+  "generated_at": "2026-06-19T18:09:43.544344Z",
+  "no_hpc_jobs_submitted_by_this_task": true,
+  "schema": "omo.hpcDriftAttribution.v1",
+  "source_artifacts": {
+    "f4_allowlist_review": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-allowlist-plan-update-review.json",
+    "f4_scope_fidelity_rerun": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/f4-scope-fidelity-r2.json",
+    "todo1_dirty_baseline": ".omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-dirty-status-before.txt",
+    "todo1_untracked_baseline": ".omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-untracked-before.txt",
+    "tracking_scan": ".omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt"
+  },
+  "summary": "Current modified/untracked HPC/slurm/status product paths are either pre-existing Todo1 baseline dirt or approved A1 campaign dry-run/smoke scope; no new blocker path is attributable to this global code-quality readiness repair.",
+  "todo8_todo9_not_run_by_this_task": true,
+  "verdict": "NO_REAL_HPC_DRIFT_BLOCKER"
+}

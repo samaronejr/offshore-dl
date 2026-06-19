@@ -1,0 +1,32 @@
+# Force-add/staging plan for global code-quality repair
+generated_at=2026-06-19T18:09:43.544344Z
+
+Verdict: FORCE_ADD_REQUIRED for scripts/run_fkmad_fixed_params_eval.py.
+Reason: .gitignore line 73 ignores scripts/, and git ls-files has no stage entry for the new runtime repair script.
+Established repo pattern: scripts/ is broadly ignored while selected scripts are already tracked; do not broaden ignore rules for this narrow repair.
+
+Git-master commands:
+- git add -f -- scripts/run_fkmad_fixed_params_eval.py
+- git add -- src/offshore_dl/analysis/fkmad_fixed_params_outputs.py src/offshore_dl/analysis/fkmad_a1_common.py src/offshore_dl/analysis/fkmad_a1_confirmatory.py src/offshore_dl/analysis/fkmad_confirmatory_gate.py src/offshore_dl/analysis/fkmad_confirmatory_report.py tests/test_fkmad_a1_decision.py tests/test_fkmad_a1_code_quality_repair.py tests/test_fkmad_confirmatory_cli.py
+- git add -- .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-git-tracking-ignore-scan.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-force-add-plan.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-hpc-drift-attribution.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.json .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-code-review-slop.md .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-verification.txt .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-doneclaim.json
+- git status --short --ignored -- scripts/run_fkmad_fixed_params_eval.py src/offshore_dl/analysis/fkmad_fixed_params_outputs.py tests/test_fkmad_a1_code_quality_repair.py
+
+Do not rely on git add -A alone; it will not stage the ignored script.
+This task did not stage anything.
+
+Observed git check-ignore:
+  .gitignore:73:scripts/	scripts/run_fkmad_fixed_params_eval.py
+
+Observed required-path status:
+   M src/offshore_dl/analysis/fkmad_a1_common.py
+   M src/offshore_dl/analysis/fkmad_a1_confirmatory.py
+   M src/offshore_dl/analysis/fkmad_confirmatory_gate.py
+   M src/offshore_dl/analysis/fkmad_confirmatory_report.py
+   M tests/test_fkmad_a1_decision.py
+   M tests/test_fkmad_confirmatory_cli.py
+  ?? src/offshore_dl/analysis/fkmad_fixed_params_outputs.py
+  ?? tests/test_fkmad_a1_code_quality_repair.py
+  !! scripts/run_fkmad_fixed_params_eval.py
+
+Final check artifact to stage as readiness evidence:
+- .omo/evidence/final-fkmad-a1-concrete-campaign-20260619/global-code-quality-repair-readiness-final-check.txt
