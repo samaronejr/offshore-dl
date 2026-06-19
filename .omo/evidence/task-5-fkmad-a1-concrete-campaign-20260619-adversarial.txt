@@ -1,0 +1,38 @@
+Todo 5 adversarial QA - A1 normalization-gate manifest generator
+
+malformed_input (robust profile): PASS
+- Invocation artifact: .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-failure.txt
+- Observable: CLI exits non-zero via argparse SystemExit and stderr contains both rejected_prior_candidate and robust_clip_scale.
+
+stale_state/latest pointer: PASS
+- Invocation artifact: .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-manual-qa.txt
+- Observable: logs/latest_fkmad_improvement_hpc_manifest.txt exactly equals logs/fkmad-a1-norm-gate-20260619_manifest.tsv; JSON/Markdown/TSV all inspected after the latest generator run.
+
+dirty_worktree (scoped staged files): PASS
+- The worktree had unrelated modified/untracked files before this task. This task only edits/stages scoped files: src/offshore_dl/analysis/fkmad_hpc_campaign.py, tests/test_fkmad_hpc_campaign.py, required reports/logs, and task-5 evidence artifacts.
+- No unrelated scripts, model/config files, results, or previous Todo 2/3/4 artifacts are modified by this task.
+
+generated/cached artifacts (report/log outputs): PASS
+- Required generated artifacts are intentionally retained, not cleaned: reports/fkmad_improvement/fkmad_hpc_campaign.json, reports/fkmad_improvement/fkmad_hpc_campaign.md, logs/fkmad-a1-norm-gate-20260619_manifest.tsv, logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt, logs/fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad.txt, logs/latest_fkmad_improvement_hpc_manifest.txt.
+- Pytest was run with PYTHONDONTWRITEBYTECODE=1 and -p no:cacheprovider in the required post-edit verification to avoid relying on cache artifacts.
+
+long_commands: PASS
+- Exact happy CLI was run and captured at .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-happy.txt.
+- Manual QA independently parsed JSON/TSV and checked both manifest contents rather than trusting printed CLI success.
+
+flaky_tests: PASS
+- Baseline targeted pytest: .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-baseline-pytest.txt (3 passed before edits).
+- Post-edit targeted pytest: .omo/evidence/task-5-fkmad-a1-concrete-campaign-20260619-pytest-after.txt (5 passed with bytecode/cache disabled).
+- Tests use tmp_path and deterministic file assertions; no sleeps, clocks, network, SLURM, or random state.
+
+misleading_success_output: PASS
+- The CLI prints only written artifact paths. Completion was verified by manual QA checking file existence, non-empty contents, exact campaign IDs, DRY_RUN=1 commands, no sbatch literal in generator commands, TSV rows, latest pointer, and exact smoke/full manifest content.
+
+prompt injection: N/A
+- Inputs are local CLI flags and local file paths; no untrusted external document content is executed or interpreted as instructions.
+
+cancel/resume: N/A
+- No cancellation occurred during this task. Required evidence artifacts make the task resumable from the last completed phase.
+
+repeated interruptions: N/A
+- No repeated interruptions occurred; evidence files are phase-specific and idempotent to rerun.

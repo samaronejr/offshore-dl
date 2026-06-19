@@ -1,0 +1,44 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.11, pytest-8.3.5, pluggy-1.5.0
+rootdir: /home/samarone/Documents/final_msc_prh
+configfile: pyproject.toml
+plugins: zarr-3.2.0, typeguard-4.5.1, anyio-4.12.1, hydra-core-1.3.2, cov-7.0.0
+collected 5 items
+
+tests/test_fkmad_hpc_campaign.py FF.FF                                   [100%]
+
+=================================== FAILURES ===================================
+__________ test_a1_campaign_cli_writes_exact_smoke_and_full_manifests __________
+tests/test_fkmad_hpc_campaign.py:42: in test_a1_campaign_cli_writes_exact_smoke_and_full_manifests
+    main([*A1_ARGS, "--output-dir", str(output_dir), "--log-dir", str(log_dir)])
+src/offshore_dl/analysis/fkmad_hpc_campaign.py:193: in main
+    args = parser.parse_args(argv)
+../../miniconda3/lib/python3.13/argparse.py:1902: in parse_args
+    self.error(msg)
+../../miniconda3/lib/python3.13/argparse.py:2658: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+../../miniconda3/lib/python3.13/argparse.py:2645: in exit
+    _sys.exit(status)
+E   SystemExit: 2
+----------------------------- Captured stderr call -----------------------------
+usage: pytest [-h] [--campaign-id CAMPAIGN_ID] [--output-dir OUTPUT_DIR]
+              [--log-dir LOG_DIR]
+pytest: error: unrecognized arguments: --smoke-campaign-id fkmad-a1-norm-gate-smoke-20260619 --full-campaign-id fkmad-a1-norm-gate-full-20260619 --confirm-campaign-id fkmad-a1-norm-gate-confirm-20260619 --model fkmad --profiles A0_current_baseline --smoke-trials 2 --full-trials 30 --smoke-final-eval 1
+_________________ test_a1_campaign_builds_separate_stage_tasks _________________
+tests/test_fkmad_hpc_campaign.py:71: in test_a1_campaign_builds_separate_stage_tasks
+    campaign = build_campaign(
+E   TypeError: build_campaign() got an unexpected keyword argument 'smoke_campaign_id'
+_______________ test_hpc_campaign_writes_tsv_and_model_manifests _______________
+tests/test_fkmad_hpc_campaign.py:109: in test_hpc_campaign_writes_tsv_and_model_manifests
+    campaign = build_campaign(
+E   TypeError: build_campaign() got an unexpected keyword argument 'smoke_campaign_id'
+_____ test_hpc_campaign_markdown_records_a1_note_and_no_remote_submission ______
+tests/test_fkmad_hpc_campaign.py:135: in test_hpc_campaign_markdown_records_a1_note_and_no_remote_submission
+    assert "input_norm_mode" in markdown
+E   AssertionError: assert 'input_norm_mode' in '# FK-MAD improvement HPC campaign preflight\n\n- Campaign: `campaign`\n- Remote submission: `not_performed`\n- Reason...paign-id campaign --output-dir results/hpo --models fkmad --preprocessing-profile robust_clip_scale --write-summary`\n'
+=========================== short test summary info ============================
+FAILED tests/test_fkmad_hpc_campaign.py::test_a1_campaign_cli_writes_exact_smoke_and_full_manifests
+FAILED tests/test_fkmad_hpc_campaign.py::test_a1_campaign_builds_separate_stage_tasks
+FAILED tests/test_fkmad_hpc_campaign.py::test_hpc_campaign_writes_tsv_and_model_manifests
+FAILED tests/test_fkmad_hpc_campaign.py::test_hpc_campaign_markdown_records_a1_note_and_no_remote_submission
+========================= 4 failed, 1 passed in 0.06s ==========================
