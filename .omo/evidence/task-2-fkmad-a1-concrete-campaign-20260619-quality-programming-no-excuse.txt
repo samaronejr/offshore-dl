@@ -1,0 +1,2 @@
+no violations in 10 file(s)
+NO_EXCUSE_EXIT:0
