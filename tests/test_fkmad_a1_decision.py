@@ -76,7 +76,11 @@ def _confirm_payload(
     mean_f1 = sum(f1_values) / len(f1_values)
     median_f1 = sorted(f1_values)[len(f1_values) // 2]
     return {
-        "gate": {"decision": "promote_candidate", "passes_gate": True, "reason": "multi_seed_gate_passed"},
+        "gate": {
+            "decision": "promote_candidate",
+            "passes_gate": True,
+            "reason": "multi_seed_gate_passed",
+        },
         "baseline": {"test_f1_macro": 0.9522824665859513},
         "aggregate": {
             "f1_macro": {"mean": mean_f1, "median": median_f1, "count": len(f1_values)},
@@ -84,7 +88,11 @@ def _confirm_payload(
         },
         "normal_hydrate_errors": {"mean": nh_mean, "median": nh_mean},
         "seeds": [
-            {"seed": seed, "test_metrics": {"f1_macro": f1}, "normal_hydrate_errors": {"bidirectional_errors": int(nh_mean)}}
+            {
+                "seed": seed,
+                "test_metrics": {"f1_macro": f1},
+                "normal_hydrate_errors": {"bidirectional_errors": int(nh_mean)},
+            }
             for seed, f1 in zip([41, 42, 73, 104, 137], f1_values, strict=True)
         ],
     }
@@ -128,7 +136,10 @@ def test_parses_exact_a0_nested_final_status_keys() -> None:
 
 @pytest.mark.parametrize(
     ("payload", "log_text"),
-    [(_hpo_payload(f1=0.955), None), (_hpo_payload(f1=0.970), "validator failed\nTraceback")],
+    [
+        (_hpo_payload(f1=0.955), None),
+        (_hpo_payload(f1=0.970), "validator failed\nTraceback"),
+    ],
 )
 def test_smoke_rejection_writes_reject_after_smoke(
     tmp_path: Path,
@@ -151,11 +162,16 @@ def test_smoke_rejection_writes_reject_after_smoke(
     assert result["decision"] == "reject_after_smoke"
     assert result["mode"] == "smoke-rejection"
     assert result["claim_boundary"]["readme_dissertation_claims"] == "blocked"
-    assert any(reason in result["failed_thresholds"] for reason in ["smoke_f1_below_a0_mean", "validator_failure_log_present"])
+    assert any(
+        reason in result["failed_thresholds"]
+        for reason in ["smoke_f1_below_a0_mean", "validator_failure_log_present"]
+    )
 
 
 def test_hpo_qualification_qualifies_without_promoting(tmp_path: Path) -> None:
-    source = _write_json(tmp_path / "hpo.json", _hpo_payload(f1=0.962, auc=0.956, nh=390))
+    source = _write_json(
+        tmp_path / "hpo.json", _hpo_payload(f1=0.962, auc=0.956, nh=390)
+    )
 
     result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
 
@@ -164,17 +180,25 @@ def test_hpo_qualification_qualifies_without_promoting(tmp_path: Path) -> None:
     assert result["failed_thresholds"] == []
 
 
-def test_hpo_qualification_rejects_borderline_f1_with_failed_threshold_reason(tmp_path: Path) -> None:
-    source = _write_json(tmp_path / "hpo.json", _hpo_payload(f1=0.9600, auc=0.956, nh=390))
+def test_hpo_qualification_rejects_borderline_f1_with_failed_threshold_reason(
+    tmp_path: Path,
+) -> None:
+    source = _write_json(
+        tmp_path / "hpo.json", _hpo_payload(f1=0.9600, auc=0.956, nh=390)
+    )
 
     result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
 
     assert result["decision"] == "reject_after_hpo"
     assert "f1_macro_below_a1_confirmation_floor" in result["failed_thresholds"]
-    assert result["thresholds"]["a1_min_mean_f1_macro"] == pytest.approx(0.9613640813168095)
+    assert result["thresholds"]["a1_min_mean_f1_macro"] == pytest.approx(
+        0.9613640813168095
+    )
 
 
-def test_hpo_qualification_rejects_when_normal_hydrate_evidence_is_absent(tmp_path: Path) -> None:
+def test_hpo_qualification_rejects_when_normal_hydrate_evidence_is_absent(
+    tmp_path: Path,
+) -> None:
     payload = _hpo_payload(f1=0.9600, auc=0.956, nh=390)
     del payload["test_metrics"]["confusion_matrix"]
     del payload["test_metrics"]["class_labels"]
@@ -199,7 +223,9 @@ def test_hpo_qualification_rejects_a1_candidate_missing_input_norm_mode(
     assert "missing_a1_candidate_param" in result["failed_thresholds"]
 
 
-def test_confirmatory_promotion_promotes_when_five_seeds_clear_a1_a0_auc_and_nh_gates(tmp_path: Path) -> None:
+def test_confirmatory_promotion_promotes_when_five_seeds_clear_a1_a0_auc_and_nh_gates(
+    tmp_path: Path,
+) -> None:
     source = _write_json(
         tmp_path / "confirm.json",
         _confirm_payload(f1_values=[0.9620, 0.9621, 0.9619, 0.9622, 0.9623]),
@@ -235,7 +261,9 @@ def test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_str
     assert "invalid_confirmatory_seed_present" in result["failed_thresholds"]
 
 
-def test_confirmatory_promotion_rejects_when_mean_and_median_trail_a0(tmp_path: Path) -> None:
+def test_confirmatory_promotion_rejects_when_mean_and_median_trail_a0(
+    tmp_path: Path,
+) -> None:
     source = _write_json(
         tmp_path / "confirm.json",
         _confirm_payload(f1_values=[0.9580, 0.9585, 0.9590, 0.9591, 0.9592]),

@@ -1,0 +1,38 @@
+## git status relevant scope
+ M src/offshore_dl/analysis/fkmad_a1_decision.py
+ M tests/test_fkmad_a1_decision.py
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-adversarial.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-baseline.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-compileall.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-failing-first.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-failure.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-hygiene.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-json-parse.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-loc.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-manual-qa.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-no-excuse.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-pytest.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-ruff-format-apply.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-ruff-format.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-ruff.txt
+?? .omo/evidence/task-10-fkmad-a1-concrete-campaign-20260619-smoke-rejection.txt
+?? reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json
+?? reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.md
+?? src/offshore_dl/analysis/fkmad_a1_common.py
+?? src/offshore_dl/analysis/fkmad_a1_confirmatory.py
+?? src/offshore_dl/analysis/fkmad_a1_report.py
+?? tests/test_fkmad_a1_report.py
+
+## no README/dissertation touched in Todo 10 staged scope
+
+## no full HPO / confirm submission artifacts
+ABSENT .omo/evidence/task-8-fkmad-a1-concrete-campaign-20260619-submission.txt
+ABSENT .omo/evidence/task-9-fkmad-a1-concrete-campaign-20260619-submission.txt
+ABSENT results/hpo/3w/fkmad-a1-norm-gate-full-20260619/fkmad.json
+ABSENT results/hpo/3w/fkmad-a1-norm-gate-full-20260619/summary.json
+ABSENT reports/fkmad_improvement/fkmad_a1_norm_gate_multiseed.json
+ABSENT reports/fkmad_improvement/fkmad_a1_norm_gate_multiseed.md
+
+## no untracked task10 temp except expected malformed fixtures
+.omo/tmp/task-10/missing_auc_report.json
+.omo/tmp/task-10/out.json
