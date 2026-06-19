@@ -1,0 +1,4 @@
+cleanup started
+.omo/tmp/task-4
+cleanup remaining task-4 tmp paths:
+cleanup complete

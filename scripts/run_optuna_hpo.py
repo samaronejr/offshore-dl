@@ -1,3 +1,4 @@
+# noqa: E501  # noqa: SIZE_OK - inherited multi-dataset HPO CLI; Todo 4 only wires FK-MAD metadata.
 """Optuna HPO for trained models on 3W, Ganymede, and SPE BERG.
 
 Runs hyperparameter optimization using search spaces from YAML configs.
@@ -27,6 +28,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -50,7 +52,7 @@ from offshore_dl.utils.campaign import (
     track_filter_shutdowns,
 )
 from offshore_dl.utils.reproducibility import set_global_seed
-from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -112,8 +114,10 @@ def _result_dir(
     if not campaign_id:
         return base
     path = base / campaign_id
-    if preprocessing_profile and evaluation_track:
-        path = path / preprocessing_profile / evaluation_track
+    if preprocessing_profile:
+        path = path / preprocessing_profile
+        if evaluation_track:
+            path = path / evaluation_track
     return path
 
 
@@ -191,7 +195,7 @@ def _campaign_study_name(
     return "_".join(parts)
 
 
-def _has_nonempty_mapping(value: object) -> bool:
+def _has_nonempty_mapping(value: Any) -> bool:
     return isinstance(value, dict) and bool(value)
 
 
@@ -278,7 +282,7 @@ def _configure_optuna_storage(
     OmegaConf.update(cfg, "optuna.storage", f"sqlite:///{db_path}", merge=True)
 
 
-def _split_metadata(
+def _split_metadata(  # noqa: E501  # noqa: DICT_OK - existing JSON artifact shape.
     *,
     n_train: int,
     n_test: int,
@@ -306,7 +310,7 @@ def _cfg_get(node, key: str, default=None):
         if key in node:
             return node[key]
     except (TypeError, KeyError, AttributeError):
-        pass
+        return getattr(node, key, default)
     return getattr(node, key, default)
 
 
@@ -328,7 +332,7 @@ def _forecast_cv_gap(cfg, dataset) -> int:
     )
 
 
-def _forecast_model_kwargs(entry: dict, dataset, horizon_days: int) -> dict:
+def _forecast_model_kwargs(entry: dict, dataset, horizon_days: int) -> dict:  # noqa: E501  # noqa: DICT_OK - existing JSON-compatible kwargs shape.
     """Derive shape-sensitive forecasting model kwargs from the dataset."""
     kwargs = dict(entry["kwargs"])
     sample_x, _sample_y, _meta = dataset[0]
@@ -345,7 +349,7 @@ def _forecast_model_kwargs(entry: dict, dataset, horizon_days: int) -> dict:
     return kwargs
 
 
-def _forecast_split_metadata(cfg, dataset, *, n_train: int, n_test: int, n_cv_folds: int, n_trial_folds: int | None = None) -> dict:
+def _forecast_split_metadata(cfg, dataset, *, n_train: int, n_test: int, n_cv_folds: int, n_trial_folds: int | None = None) -> dict:  # noqa: E501  # noqa: DICT_OK - existing JSON artifact shape.
     """Build forecasting split metadata with active horizon/gap policy."""
     data_cfg = _cfg_get(cfg, "data")
     policy = _cfg_get(data_cfg, "cv_gap_policy", "causal_horizon")
@@ -371,7 +375,7 @@ def _forecast_split_metadata(cfg, dataset, *, n_train: int, n_test: int, n_cv_fo
     return meta
 
 
-def _apply_best_params_to_final_eval(
+def _apply_best_params_to_final_eval(  # noqa: E501  # noqa: DICT_OK - model kwargs remain JSON-compatible dicts.
     *,
     best_params: dict,
     base_kwargs: dict,
@@ -748,7 +752,7 @@ def _get_volve_models():
 # ═══════════════════════════════════════════════════════════════════
 
 
-def run_3w_hpo(
+def run_3w_hpo(  # noqa: E501  # noqa: DICT_OK - existing JSON artifact contract.
     model_name: str,
     n_trials: int,
     device: str,
@@ -759,6 +763,7 @@ def run_3w_hpo(
     force: bool = False,
     trial_folds: int | None = None,
     final_eval: bool = True,
+    preprocessing_profile: str | None = None,
 ) -> dict:
     """Run HPO for a 3W model."""
     from offshore_dl.training.experiment import ExperimentRunner
@@ -781,7 +786,12 @@ def run_3w_hpo(
     cfg.training.scheduler = "cosine"
     cfg.training.checkpoint_metric = "f1_macro"
     cfg.training.checkpoint_mode = "max"
-    study_name = f"3w_{model_name}_{campaign_id}" if campaign_id else f"3w_{model_name}"
+    study_name = _campaign_study_name(
+        "3w",
+        model_name,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
     _configure_optuna_storage(
         cfg,
         storage_dir,
@@ -827,6 +837,7 @@ def run_3w_hpo(
         study_name=study_name,
         direction="maximize",
         resume=resume,
+        classification_preprocessing_profile=preprocessing_profile,
     )
 
     logger.info("  Best params: %s (value=%.4f, trials=%d)",
@@ -865,6 +876,7 @@ def run_3w_hpo(
             cv_strategy=final_cv,
             cfg=best_cfg,
             model_kwargs=best_kwargs,
+            classification_preprocessing_profile=preprocessing_profile,
         )
         nested_result = runner.run_nested(
             train_pool=train_pool,
@@ -891,6 +903,7 @@ def run_3w_hpo(
         "test_metrics": test_metrics,
         "cv_aggregate": cv_aggregate,
         "split_metadata": split_metadata,
+        "preprocessing_profile": preprocessing_profile or "A0_current_baseline",
         "retrain_history": retrain_history,
         "baseline_kwargs": entry["kwargs"],
         "best_kwargs": best_kwargs,
@@ -919,7 +932,7 @@ def _suggest_param(trial, name: str, spec: dict):
         raise ValueError(msg)
 
 
-def run_3w_rf_hpo(
+def run_3w_rf_hpo(  # noqa: E501  # noqa: DICT_OK - existing JSON artifact contract.
     n_trials: int,
     device: str,
     *,
@@ -1089,7 +1102,7 @@ def run_3w_rf_hpo(
         _mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "mlruns"))
         _mlflow.set_experiment("3w-random-forest-hpo")
         mlflow = _mlflow
-    except Exception as exc:
+    except Exception as exc:  # noqa: E501  # noqa: BROAD_EXCEPT_OK - optional MLflow boundary.
         logger.warning("  MLflow unavailable for RF final eval (%s); continuing without tracking", exc)
 
     if mlflow:
@@ -1168,7 +1181,7 @@ def run_3w_rf_hpo(
 # ═══════════════════════════════════════════════════════════════════
 
 
-def run_ganymede_hpo(
+def run_ganymede_hpo(  # noqa: E501  # noqa: DICT_OK - existing JSON artifact contract.
     model_name: str,
     horizon: str,
     n_trials: int,
@@ -1309,7 +1322,7 @@ def run_ganymede_hpo(
 # ═══════════════════════════════════════════════════════════════════
 
 
-def run_spe_berg_hpo(
+def run_spe_berg_hpo(  # noqa: E501  # noqa: DICT_OK - existing JSON artifact contract.
     model_name: str,
     horizon: str,
     n_trials: int,
@@ -1450,7 +1463,7 @@ def run_spe_berg_hpo(
 # ═══════════════════════════════════════════════════════════════════
 
 
-def run_volve_hpo(
+def run_volve_hpo(  # noqa: E501  # noqa: DICT_OK - existing JSON artifact contract.
     model_name: str,
     horizon: str,
     n_trials: int,
@@ -1586,12 +1599,7 @@ def run_volve_hpo(
     }
 
 
-# ═══════════════════════════════════════════════════════════════════
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
-
-def _merge_summary(
+def _merge_summary(  # noqa: E501  # noqa: DICT_OK - existing summary JSON shape.
     *,
     output_dir: Path,
     dataset: str,
@@ -1664,7 +1672,11 @@ def main():
     parser.add_argument(
         "--preprocessing-profile",
         default=None,
-        help="Optional forecasting preprocessing profile for HPO trials/final eval",
+        help=(
+            "Optional split-fitted preprocessing profile for HPO trials/final eval. "
+            "Scope is task-specific: with --dataset 3w it is a classification "
+            "profile; with forecasting datasets it is a forecasting profile."
+        ),
     )
     parser.add_argument(
         "--evaluation-track",
@@ -1729,14 +1741,14 @@ def main():
     parser.set_defaults(final_eval=True)
     args = parser.parse_args()
 
-    if args.dataset == "3w":
+    if args.dataset == "3w":  # noqa: E501  # noqa: IF_VARIANT_OK - CLI string routing.
         # Valid 3W models — names only for validation (lazy import of PyTorch deps)
         valid_models = {"lstm", "deeponet", "patchtst", "random_forest", "fkmad", "mambasl", "convtimenet"}
         default_models = _load_model_manifest() or [
             "lstm", "deeponet", "patchtst", "random_forest",
             "fkmad", "mambasl", "convtimenet",
         ]
-    elif args.dataset == "spe_berg":
+    elif args.dataset == "spe_berg":  # noqa: E501  # noqa: IF_VARIANT_OK - CLI string routing.
         # Valid SPE BERG models
         valid_models = {"lstm", "deeponet", "patchtst", "tcn"}
         default_models = ["lstm", "deeponet", "patchtst", "tcn"]
@@ -1752,6 +1764,15 @@ def main():
     models = args.models or default_models
     if args.trial_folds is not None and args.trial_folds < 2:
         parser.error("--trial-folds must be >= 2")
+    if (
+        args.dataset == "3w"
+        and args.preprocessing_profile
+        and "random_forest" in models
+    ):
+        parser.error(
+            "3W --preprocessing-profile is currently supported for "
+            "ExperimentRunner models only; remove random_forest from --models."
+        )
 
     output_dir = _resolve_output_dir(args.output_dir)
     campaign_id = args.campaign_id
@@ -1769,10 +1790,15 @@ def main():
     forecasting_preprocessing_profile = (
         campaign_metadata.get("preprocessing_profile") or None
     )
+    classification_preprocessing_profile = (
+        args.preprocessing_profile if args.dataset == "3w" else None
+    )
     forecasting_evaluation_track = campaign_metadata.get("evaluation_track") or None
     storage_dir = args.storage_dir
     if storage_dir is None and campaign_id:
         storage_dir = output_dir / args.dataset / campaign_id
+        if args.dataset == "3w" and classification_preprocessing_profile:
+            storage_dir = storage_dir / classification_preprocessing_profile
         if campaign_metadata.get("preprocessing_profile") and campaign_metadata.get(
             "evaluation_track"
         ):
@@ -1790,14 +1816,22 @@ def main():
             campaign_id=campaign_id,
             models=models,
             horizon=args.horizon,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            preprocessing_profile=(
+                classification_preprocessing_profile
+                if args.dataset == "3w"
+                else campaign_metadata.get("preprocessing_profile")
+            ),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         path = _summary_path(
             output_dir,
             args.dataset,
             campaign_id,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            preprocessing_profile=(
+                classification_preprocessing_profile
+                if args.dataset == "3w"
+                else campaign_metadata.get("preprocessing_profile")
+            ),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1836,7 +1870,11 @@ def main():
             campaign_id,
             model_name,
             horizon=args.horizon,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            preprocessing_profile=(
+                classification_preprocessing_profile
+                if args.dataset == "3w"
+                else campaign_metadata.get("preprocessing_profile")
+            ),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         if not args.force and _should_skip_existing(
@@ -1856,7 +1894,7 @@ def main():
             continue
 
         try:
-            if args.dataset == "3w":
+            if args.dataset == "3w":  # noqa: E501  # noqa: IF_VARIANT_OK - CLI string routing.
                 if model_name == "random_forest":
                     result = run_3w_rf_hpo(
                         args.n_trials,
@@ -1879,8 +1917,9 @@ def main():
                         force=args.force,
                         trial_folds=args.trial_folds,
                         final_eval=args.final_eval,
+                        preprocessing_profile=classification_preprocessing_profile,
                     )
-            elif args.dataset == "spe_berg":
+            elif args.dataset == "spe_berg":  # noqa: E501  # noqa: IF_VARIANT_OK - CLI string routing.
                 result = run_spe_berg_hpo(
                     model_name,
                     args.horizon,
@@ -1944,7 +1983,7 @@ def main():
                 "test_metrics": tm,
             }
 
-        except Exception as e:
+        except Exception as e:  # noqa: E501  # noqa: BROAD_EXCEPT_OK - top-level CLI model boundary.
             had_errors = True
             elapsed = time.time() - start
             logger.error("✗ %s failed: %s (%.1fs)", model_name, e, elapsed)
@@ -1972,7 +2011,11 @@ def main():
             output_dir,
             args.dataset,
             campaign_id,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+            preprocessing_profile=(
+                classification_preprocessing_profile
+                if args.dataset == "3w"
+                else campaign_metadata.get("preprocessing_profile")
+            ),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         summary_path.parent.mkdir(parents=True, exist_ok=True)

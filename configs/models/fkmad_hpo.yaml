@@ -17,6 +17,7 @@ model:
     gamma_z_init: 2.6634386107304193
     n_mamba_layers: 2
     dropout: 0.39228800977342004
+    input_norm_mode: "instance"
 
   training:
     lr: 0.0015538462556350264
@@ -51,6 +52,21 @@ model:
       low: 0.00001
       high: 0.005
       log: true
+    weight_decay:
+      type: "float"
+      low: 0.000001
+      high: 0.001
+      log: true
+    label_smoothing:
+      type: "float"
+      low: 0.0
+      high: 0.1
+    gradient_clip_val:
+      type: "categorical"
+      choices: [0.5, 1.0, 2.0]
+    input_norm_mode:
+      type: "categorical"
+      choices: ["instance", "off", "gated"]
     gamma_z_init:
       type: "float"
       low: 0.1

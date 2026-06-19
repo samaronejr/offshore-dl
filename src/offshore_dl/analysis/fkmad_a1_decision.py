@@ -13,6 +13,7 @@ from offshore_dl.analysis.fkmad_confirmatory_gate import PromotionGate, promotio
 
 PREFERRED_NORMAL_HYDRATE_TARGET = 407
 CLAIM_BOUNDARY = {"scope": "3W FK-MAD A1 decision evidence only", "readme_dissertation_claims": "blocked", "training_or_submission": "not_performed"}
+A1_REQUIRED_BEST_PARAMS = ("input_norm_mode",)
 
 
 class Mode(StrEnum):
@@ -94,6 +95,16 @@ def _source_nh_errors(data: dict[str, Any]) -> float | None:
     return None
 
 
+def _is_missing_a1_best_param(source: dict[str, Any]) -> bool:
+    hpo = source.get("hpo")
+    if not isinstance(hpo, dict):
+        return True
+    best_params = hpo.get("best_params")
+    if not isinstance(best_params, dict):
+        return True
+    return any(best_params.get(param_name) in (None, "") for param_name in A1_REQUIRED_BEST_PARAMS)
+
+
 def _thresholds(a0: A0Status) -> dict[str, float | int]:
     return {"a1_min_mean_f1_macro": a0.a1_min_mean_f1_macro, "a0_f1_mean": a0.f1_mean, "a0_f1_std": a0.f1_std, "a0_f1_median": a0.f1_median, "a0_auc_pr_mean": a0.auc_pr_mean, "a0_normal_hydrate_mean": a0.normal_hydrate_mean, "preferred_normal_hydrate_target": PREFERRED_NORMAL_HYDRATE_TARGET}
 
@@ -124,6 +135,8 @@ def _hpo_decision(source: dict[str, Any], a0: A0Status) -> dict[str, Any]:
     auc = _metric(metrics, "auc_pr")
     nh = _source_nh_errors(source)
     failed: list[str] = []
+    if _is_missing_a1_best_param(source):
+        failed.append("missing_a1_candidate_param")
     if f1 is None or f1 < a0.a1_min_mean_f1_macro:
         failed.append("f1_macro_below_a1_confirmation_floor")
     if auc is None:
