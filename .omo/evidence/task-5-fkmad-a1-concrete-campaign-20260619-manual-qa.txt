@@ -1,0 +1,7 @@
+json reports/fkmad_improvement/fkmad_hpc_campaign.json
+markdown reports/fkmad_improvement/fkmad_hpc_campaign.md
+tsv logs/fkmad-a1-norm-gate-20260619_manifest.tsv
+latest_pointer_value logs/fkmad-a1-norm-gate-20260619_manifest.tsv
+smoke_manifest_value fkmad
+full_manifest_value fkmad
+PASS_TODO5_MANUAL_QA

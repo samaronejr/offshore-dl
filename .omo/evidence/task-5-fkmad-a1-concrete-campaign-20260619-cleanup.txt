@@ -1,0 +1,4 @@
+cleanup_scope=.omo/tmp/task-5*
+removed_task5_tmp=false
+reason=no .omo/tmp/task-5* resources present
+required_reports_and_logs_retained=true
