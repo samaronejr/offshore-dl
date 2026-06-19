@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
+from typing import Final, Literal, assert_never
 
 import torch
 import torch.nn as nn
@@ -27,6 +28,8 @@ except ImportError:
 from offshore_dl.models.base import BaseModel, instance_normalize
 
 logger = logging.getLogger(__name__)
+InputNormMode = Literal["instance", "off", "gated"]
+INPUT_NORM_MODES: Final = ("instance", "off", "gated")
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +217,7 @@ class FKMADModel(BaseModel):
         focal_gamma: float = 2.0,
         label_smoothing: float = 0.0,
         class_weights: torch.Tensor | None = None,
+        input_norm_mode: InputNormMode = "instance",
         **_kwargs,
     ) -> None:
         if task != "classification":
@@ -221,6 +225,12 @@ class FKMADModel(BaseModel):
                 f"FKMADModel supports classification only, got task={task!r}. "
                 "The Mamba+AttentionPooling pipeline is designed for sequence "
                 "classification — forecasting and anomaly tasks are not supported."
+            )
+            raise ValueError(msg)
+        if input_norm_mode not in INPUT_NORM_MODES:
+            msg = (
+                "FKMADModel input_norm_mode must be one of "
+                f"{INPUT_NORM_MODES}, got {input_norm_mode!r}."
             )
             raise ValueError(msg)
 
@@ -248,6 +258,15 @@ class FKMADModel(BaseModel):
         self.window_size = window_size
         self.lr = lr
         self.weight_decay = weight_decay
+        self.input_norm_mode = input_norm_mode
+
+        match self.input_norm_mode:
+            case "gated":
+                self.input_norm_gate_logit = nn.Parameter(torch.tensor(2.944439))
+            case "instance" | "off":
+                pass
+            case unreachable:
+                assert_never(unreachable)
 
         # ── Input projection ──
         self.projection = FourierKANProjection(
@@ -302,7 +321,16 @@ class FKMADModel(BaseModel):
         Returns:
             ``(B, n_classes)`` classification logits.
         """
-        x = instance_normalize(x)
+        match self.input_norm_mode:
+            case "instance":
+                x = instance_normalize(x)
+            case "off":
+                pass
+            case "gated":
+                alpha = torch.sigmoid(self.input_norm_gate_logit)
+                x = alpha * instance_normalize(x) + (1 - alpha) * x
+            case unreachable:
+                assert_never(unreachable)
 
         # Input projection (linear + Fourier)
         h = self.projection(x)  # (B, L, d_model)
@@ -329,4 +357,3 @@ class FKMADModel(BaseModel):
 
         # Classification head
         return self.head(pooled)  # (B, n_classes)
-
