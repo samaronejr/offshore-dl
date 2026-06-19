@@ -1,0 +1,103 @@
+{
+  "changed_files": [
+    "src/offshore_dl/models/fkmad.py",
+    "src/offshore_dl/models/fkmad_gating.py"
+  ],
+  "cleanup": {
+    "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-cleanup.txt",
+    "observable": "No .omo/tmp/task-3-loc-repair* resources remain"
+  },
+  "command_results": {
+    "baseline_pytest": {
+      "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-baseline-pytest.txt",
+      "invocation": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider tests/test_fkmad.py -q | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-baseline-pytest.txt",
+      "observable": "24 passed, 8 warnings"
+    },
+    "diff_check": {
+      "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-diff-check.txt",
+      "invocation": "git diff --check -- src/offshore_dl/models/fkmad.py src/offshore_dl/models/fkmad_gating.py tests/test_fkmad.py | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-diff-check.txt",
+      "observable": "PASS_DIFF_CHECK"
+    },
+    "manual_qa": {
+      "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-manual-qa.txt",
+      "invocation": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python - <<'PY' | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-manual-qa.txt",
+      "observable": "PASS_TODO3_LOC_REPAIR_MANUAL_QA; gated_alpha=0.950000; default_instance_max_abs_diff=0; output_shapes default=(2, 4) off=(2, 4) gated=(2, 4); invalid_mode_rejected=True"
+    },
+    "no_excuse": {
+      "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-no-excuse.txt",
+      "invocation": "python /home/samarone/.codex/plugins/cache/sisyphuslabs/omo/4.11.0/skills/programming/scripts/python/check-no-excuse-rules.py src/offshore_dl/models/fkmad.py tests/test_fkmad.py src/offshore_dl/models/fkmad_gating.py | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-no-excuse.txt",
+      "observable": "no violations in 3 file(s)"
+    },
+    "pytest_after": {
+      "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-pytest-after.txt",
+      "invocation": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider tests/test_fkmad.py -q | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-pytest-after.txt",
+      "observable": "24 passed, 8 warnings"
+    },
+    "ruff_after": {
+      "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-ruff-after.txt",
+      "invocation": "python -m ruff check --no-cache src/offshore_dl/models/fkmad.py tests/test_fkmad.py src/offshore_dl/models/fkmad_gating.py | tee .omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-ruff-after.txt",
+      "observable": "All checks passed!"
+    }
+  },
+  "commit": "PENDING_AMEND",
+  "dirty_scope": {
+    "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-dirty-scope.txt",
+    "note": "Shared worktree has unrelated dirty files; this repair stages only scoped model files and loc-repair evidence artifacts."
+  },
+  "evidence_artifacts": {
+    "baseline_pytest": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-baseline-pytest.txt",
+    "cleanup": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-cleanup.txt",
+    "diff_check": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-diff-check.txt",
+    "dirty_scope": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-dirty-scope.txt",
+    "loc_after": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-loc-after.txt",
+    "loc_before": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-loc-before.txt",
+    "manual_qa": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-manual-qa.txt",
+    "no_excuse": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-no-excuse.txt",
+    "plan": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-plan.md",
+    "pytest_after": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-pytest-after.txt",
+    "ruff_after": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-ruff-after.txt",
+    "slop_review": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-slop-review.md"
+  },
+  "loc_status": {
+    "after": [
+      "src/offshore_dl/models/fkmad.py\t239",
+      "tests/test_fkmad.py\t242",
+      "src/offshore_dl/models/fkmad_gating.py\t48"
+    ],
+    "before": [
+      "src/offshore_dl/models/fkmad.py\t266",
+      "tests/test_fkmad.py\t242"
+    ],
+    "ceiling": "<=250 pure LOC for every touched/new Python file",
+    "pass": true
+  },
+  "manual_qa": {
+    "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-manual-qa.txt",
+    "pass_marker": "PASS_TODO3_LOC_REPAIR_MANUAL_QA"
+  },
+  "risks": [
+    "mamba_ssm emits external FutureWarning messages during CUDA tests; tests still pass.",
+    "Shared worktree contains unrelated Todo 2/other dirty files not touched by this repair."
+  ],
+  "slop_review": {
+    "artifact": ".omo/evidence/task-3-fkmad-a1-concrete-campaign-20260619-loc-repair-slop-review.md",
+    "categories": [
+      "oversized module",
+      "excessive complexity",
+      "needless abstraction",
+      "dead code",
+      "duplication",
+      "behavior coverage",
+      "malformed_input",
+      "dirty_worktree",
+      "misleading_success_output",
+      "flaky_tests",
+      "stale_state/generated artifacts",
+      "long_commands"
+    ],
+    "status": "CLEAN"
+  },
+  "status": "PASS_PENDING_COMMIT_HASH",
+  "task": "Implement FK-MAD input normalization modes with default parity - LOC repair",
+  "todo": 3
+}
