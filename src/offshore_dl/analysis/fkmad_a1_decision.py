@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -13,7 +14,8 @@ from offshore_dl.analysis.fkmad_confirmatory_gate import PromotionGate, promotio
 
 PREFERRED_NORMAL_HYDRATE_TARGET = 407
 CLAIM_BOUNDARY = {"scope": "3W FK-MAD A1 decision evidence only", "readme_dissertation_claims": "blocked", "training_or_submission": "not_performed"}
-A1_REQUIRED_BEST_PARAMS = ("input_norm_mode",)
+A1_BEST_PARAM_VALUE = str | int | float | bool | None
+A1_HPO_VALUE = A1_BEST_PARAM_VALUE | Mapping[str, A1_BEST_PARAM_VALUE]
 
 
 class Mode(StrEnum):
@@ -95,14 +97,14 @@ def _source_nh_errors(data: dict[str, Any]) -> float | None:
     return None
 
 
-def _is_missing_a1_best_param(source: dict[str, Any]) -> bool:
+def _is_missing_a1_best_param(source: Mapping[str, A1_HPO_VALUE]) -> bool:
     hpo = source.get("hpo")
-    if not isinstance(hpo, dict):
+    if not isinstance(hpo, Mapping):
         return True
     best_params = hpo.get("best_params")
-    if not isinstance(best_params, dict):
+    if not isinstance(best_params, Mapping):
         return True
-    return any(best_params.get(param_name) in (None, "") for param_name in A1_REQUIRED_BEST_PARAMS)
+    return best_params.get("input_norm_mode") in (None, "")
 
 
 def _thresholds(a0: A0Status) -> dict[str, float | int]:

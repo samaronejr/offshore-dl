@@ -1,0 +1,8 @@
+configs/models/fkmad.yaml architecture.input_norm_mode= instance
+configs/models/fkmad.yaml hpo.input_norm_mode.choices= ['instance', 'off', 'gated']
+configs/models/fkmad_hpo.yaml architecture.input_norm_mode= instance
+configs/models/fkmad_hpo.yaml hpo.input_norm_mode.choices= ['instance', 'off', 'gated']
+final_eval_best_kwargs.input_norm_mode= gated
+run_3w_hpo_result_metadata_preserves_best_params_and_best_kwargs=True
+fixed_param_best_kwargs.input_norm_mode= off
+PASS_TODO4_REPAIR_MANUAL_QA
