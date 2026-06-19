@@ -26,5 +26,5 @@
 
 ## Validation commands
 
-- `python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-smoke-20260619 --output-dir results/hpo --models fkmad --write-summary`
-- `python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-full-20260619 --output-dir results/hpo --models fkmad --write-summary`
+- `python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-smoke-20260619 --output-dir results/hpo --models fkmad --require-best-param input_norm_mode --write-summary`
+- `python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-full-20260619 --output-dir results/hpo --models fkmad --require-best-param input_norm_mode --write-summary`

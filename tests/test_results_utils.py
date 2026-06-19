@@ -26,7 +26,9 @@ def test_explicit_results_dir_has_priority(monkeypatch, tmp_path) -> None:
     assert resolve_results_dir(explicit, for_write=True) == explicit
 
 
-def test_read_results_prefers_nonempty_post_fix_then_pre_fix(monkeypatch, tmp_path) -> None:
+def test_read_results_prefers_nonempty_post_fix_then_pre_fix(
+    monkeypatch, tmp_path
+) -> None:
     monkeypatch.delenv("OFFSHORE_DL_RESULTS_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "results" / "post_fix").mkdir(parents=True)
@@ -54,3 +56,101 @@ def test_hpo_validator_default_stays_results_hpo(monkeypatch, tmp_path) -> None:
 
     validator = importlib.reload(validator)
     assert validator.DEFAULT_OUTPUT_DIR == Path("results/hpo")
+
+
+def test_hpo_validator_result_path_accepts_preprocessing_profile() -> None:
+    import scripts.validate_hpo_3w_results as validator
+
+    path = validator.result_path(
+        Path("results/hpo"),
+        "campaign",
+        "fkmad",
+        preprocessing_profile="robust_clip_scale",
+    )
+
+    assert path == Path("results/hpo/3w/campaign/robust_clip_scale/fkmad.json")
+
+
+def test_hpo_validator_build_summary_reads_profile_scoped_result(tmp_path) -> None:
+    import json
+    import scripts.validate_hpo_3w_results as validator
+
+    output_dir = tmp_path / "results" / "hpo"
+    result = validator.result_path(
+        output_dir,
+        "campaign",
+        "fkmad",
+        preprocessing_profile="robust_clip_scale",
+    )
+    result.parent.mkdir(parents=True)
+    result.write_text(
+        json.dumps(
+            {
+                "hpo": {
+                    "best_params": {"lr": 0.001},
+                    "best_value": 0.95,
+                    "n_trials": 2,
+                },
+                "test_metrics": {"f1_macro": 0.96, "accuracy": 0.97},
+                "cv_aggregate": {"f1_macro_mean": 0.95},
+                "split_metadata": {"n_train": 10, "n_test": 4, "n_cv_folds": 2},
+            }
+        )
+    )
+
+    summary, all_valid = validator.build_summary(
+        output_dir=output_dir,
+        campaign_id="campaign",
+        models=["fkmad"],
+        allow_incomplete=False,
+        preprocessing_profile="robust_clip_scale",
+    )
+
+    assert all_valid is True
+    assert summary["fkmad"]["status"] == "ok"
+    assert summary["fkmad"]["test_f1_macro"] == 0.96
+
+
+def test_hpo_validator_requires_named_best_param_only_when_requested(tmp_path) -> None:
+    import json
+    import scripts.validate_hpo_3w_results as validator
+
+    output_dir = tmp_path / "results" / "hpo"
+    result = validator.result_path(output_dir, "campaign", "fkmad")
+    result.parent.mkdir(parents=True)
+    result.write_text(
+        json.dumps(
+            {
+                "hpo": {
+                    "best_params": {"d_model": 256},
+                    "best_value": 0.962,
+                    "n_trials": 30,
+                },
+                "test_metrics": {"f1_macro": 0.962, "accuracy": 0.965},
+                "cv_aggregate": {"f1_macro_mean": 0.953},
+                "split_metadata": {"n_train": 167458, "n_test": 41515, "n_cv_folds": 5},
+            }
+        )
+    )
+
+    generic_summary, generic_valid = validator.build_summary(
+        output_dir=output_dir,
+        campaign_id="campaign",
+        models=["fkmad"],
+        allow_incomplete=False,
+    )
+    strict_summary, strict_valid = validator.build_summary(
+        output_dir=output_dir,
+        campaign_id="campaign",
+        models=["fkmad"],
+        allow_incomplete=False,
+        required_best_params=("input_norm_mode",),
+    )
+
+    assert generic_valid is True
+    assert generic_summary["fkmad"]["status"] == "ok"
+    assert strict_valid is False
+    assert strict_summary["fkmad"]["status"] == "invalid"
+    assert strict_summary["fkmad"]["reasons"] == [
+        "missing_hpo.best_params.input_norm_mode"
+    ]

@@ -12,8 +12,7 @@ from typing import Final
 
 Scalar = str | int | bool
 Task = dict[str, Scalar]
-Policy = dict[str, str]
-CampaignValue = str | list[str] | Policy | list[Task]
+CampaignValue = str | list[str] | dict[str, str] | list[Task]
 Campaign = dict[str, CampaignValue]
 Paths = dict[str, str]
 
@@ -30,20 +29,7 @@ REJECTED_PROFILES: Final = {
         "and is not the A1 normalization-gate candidate."
     ),
 }
-TASK_FIELDNAMES: Final = (
-    "stage",
-    "campaign_id",
-    "model",
-    "preprocessing_profile",
-    "n_trials",
-    "trial_folds",
-    "final_eval",
-    "expected_result",
-    "manifest_path",
-    "dry_run_command",
-    "validation_command",
-    "notes",
-)
+TASK_FIELDNAMES: Final = "stage campaign_id model preprocessing_profile n_trials trial_folds final_eval expected_result manifest_path dry_run_command validation_command notes".split()
 
 
 class RejectedProfileError(Exception):
@@ -62,7 +48,9 @@ def _manifest_file_name(campaign_id: str, profile: str, model: str) -> str:
 
 
 def _normalize_profiles(profiles: tuple[str, ...]) -> tuple[str, ...]:
-    normalized = [profile for value in profiles for profile in value.split(",") if profile]
+    normalized = [
+        profile for value in profiles for profile in value.split(",") if profile
+    ]
     return tuple(normalized or (DEFAULT_PROFILE,))
 
 
@@ -83,7 +71,9 @@ def _stage_task(
     final_eval: bool,
 ) -> Task:
     manifest_path = f"logs/{_manifest_file_name(campaign_id, profile, model)}"
-    profile_env = "" if profile == DEFAULT_PROFILE else f" PREPROCESSING_PROFILE={profile}"
+    profile_env = (
+        "" if profile == DEFAULT_PROFILE else f" PREPROCESSING_PROFILE={profile}"
+    )
     return {
         "stage": stage,
         "campaign_id": campaign_id,
@@ -103,7 +93,7 @@ def _stage_task(
         "validation_command": (
             "python scripts/validate_hpo_3w_results.py "
             f"--campaign-id {campaign_id} --output-dir results/hpo --models {model}"
-            f"{'' if profile == DEFAULT_PROFILE else f' --preprocessing-profile {profile}'} --write-summary"
+            f"{'' if profile == DEFAULT_PROFILE else f' --preprocessing-profile {profile}'} --require-best-param input_norm_mode --write-summary"
         ),
         "notes": A1_NOTE,
     }
@@ -192,7 +182,9 @@ def write_campaign_files(
         profile = str(task["preprocessing_profile"])
         stage = str(task["stage"])
         model = str(task["model"])
-        manifest_path = logs / _manifest_file_name(str(task["campaign_id"]), profile, model)
+        manifest_path = logs / _manifest_file_name(
+            str(task["campaign_id"]), profile, model
+        )
         manifest_path.write_text(f"{model}\n")
         paths[f"manifest_{stage}_{profile}"] = str(manifest_path)
     latest_path = logs / "latest_fkmad_improvement_hpc_manifest.txt"
@@ -244,7 +236,12 @@ def render_markdown(campaign: Campaign) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("--campaign-id", "--smoke-campaign-id", "--full-campaign-id", "--confirm-campaign-id"):
+    for flag in (
+        "--campaign-id",
+        "--smoke-campaign-id",
+        "--full-campaign-id",
+        "--confirm-campaign-id",
+    ):
         parser.add_argument(flag, default=None)
     parser.add_argument("--model", default="fkmad")
     parser.add_argument("--profiles", nargs="+", default=[DEFAULT_PROFILE])
@@ -268,7 +265,9 @@ def main(argv: list[str] | None = None) -> None:
         )
     except RejectedProfileError as exc:
         parser.error(str(exc))
-    paths = write_campaign_files(campaign, output_dir=args.output_dir, log_dir=args.log_dir)
+    paths = write_campaign_files(
+        campaign, output_dir=args.output_dir, log_dir=args.log_dir
+    )
     print(json.dumps(paths, indent=2, sort_keys=True))
 
 

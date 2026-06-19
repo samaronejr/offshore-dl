@@ -28,7 +28,7 @@
       "preprocessing_profile": "A0_current_baseline",
       "stage": "smoke",
       "trial_folds": 2,
-      "validation_command": "python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-smoke-20260619 --output-dir results/hpo --models fkmad --write-summary"
+      "validation_command": "python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-smoke-20260619 --output-dir results/hpo --models fkmad --require-best-param input_norm_mode --write-summary"
     },
     {
       "campaign_id": "fkmad-a1-norm-gate-full-20260619",
@@ -42,7 +42,7 @@
       "preprocessing_profile": "A0_current_baseline",
       "stage": "full_validation",
       "trial_folds": 5,
-      "validation_command": "python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-full-20260619 --output-dir results/hpo --models fkmad --write-summary"
+      "validation_command": "python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a1-norm-gate-full-20260619 --output-dir results/hpo --models fkmad --require-best-param input_norm_mode --write-summary"
     }
   ]
 }

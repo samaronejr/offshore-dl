@@ -53,7 +53,10 @@ def split_metadata(data: dict[str, Any]) -> dict[str, Any]:
     return {k: data.get(k) for k in REQUIRED_SPLIT_KEYS if data.get(k) is not None}
 
 
-def validate_result(data: dict[str, Any] | None) -> tuple[bool, list[str]]:
+def validate_result(
+    data: dict[str, Any] | None,
+    required_best_params: tuple[str, ...] = (),
+) -> tuple[bool, list[str]]:
     """Return (valid, reasons)."""
     reasons: list[str] = []
     if data is None:
@@ -63,8 +66,13 @@ def validate_result(data: dict[str, Any] | None) -> tuple[bool, list[str]]:
     if not nonempty_mapping(hpo):
         reasons.append("missing_hpo")
     else:
-        if not nonempty_mapping(hpo.get("best_params")):
+        best_params = hpo.get("best_params")
+        if not nonempty_mapping(best_params):
             reasons.append("missing_hpo.best_params")
+        else:
+            for param in required_best_params:
+                if best_params.get(param) is None:
+                    reasons.append(f"missing_hpo.best_params.{param}")
         if hpo.get("best_value") is None:
             reasons.append("missing_hpo.best_value")
         if hpo.get("n_trials") is None:
@@ -90,8 +98,16 @@ def validate_result(data: dict[str, Any] | None) -> tuple[bool, list[str]]:
     return not reasons, reasons
 
 
-def result_path(output_dir: Path, campaign_id: str, model: str) -> Path:
-    return output_dir / "3w" / campaign_id / f"{model}.json"
+def result_path(
+    output_dir: Path,
+    campaign_id: str,
+    model: str,
+    preprocessing_profile: str | None = None,
+) -> Path:
+    path = output_dir / "3w" / campaign_id
+    if preprocessing_profile:
+        path = path / preprocessing_profile
+    return path / f"{model}.json"
 
 
 def build_summary(
@@ -100,13 +116,17 @@ def build_summary(
     campaign_id: str,
     models: list[str],
     allow_incomplete: bool,
+    preprocessing_profile: str | None = None,
+    required_best_params: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], bool]:
     summary: dict[str, Any] = {}
     all_valid = True
     for model in models:
-        path = result_path(output_dir, campaign_id, model)
+        path = result_path(output_dir, campaign_id, model, preprocessing_profile)
         data = load_json(path)
-        valid, reasons = validate_result(data)
+        valid, reasons = validate_result(
+            data, required_best_params=required_best_params
+        )
         if not valid and not allow_incomplete:
             all_valid = False
         hpo = data.get("hpo", {}) if isinstance(data, dict) else {}
@@ -121,7 +141,9 @@ def build_summary(
             "test_accuracy": test_metrics.get("accuracy"),
             "hpo": hpo,
             "test_metrics": test_metrics,
-            "cv_aggregate": data.get("cv_aggregate", {}) if isinstance(data, dict) else {},
+            "cv_aggregate": data.get("cv_aggregate", {})
+            if isinstance(data, dict)
+            else {},
             "split_metadata": split_metadata(data) if isinstance(data, dict) else {},
         }
     return summary, all_valid
@@ -145,11 +167,34 @@ def print_table(summary: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--campaign-id", required=True, help="Campaign id under results/hpo/3w/")
-    parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="HPO output root")
-    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="Model manifest path")
-    parser.add_argument("--models", nargs="+", default=None, help="Validate only these models")
-    parser.add_argument("--write-summary", action="store_true", help="Write summary.json if validation passes")
+    parser.add_argument(
+        "--campaign-id", required=True, help="Campaign id under results/hpo/3w/"
+    )
+    parser.add_argument(
+        "--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="HPO output root"
+    )
+    parser.add_argument(
+        "--manifest", default=str(DEFAULT_MANIFEST), help="Model manifest path"
+    )
+    parser.add_argument(
+        "--models", nargs="+", default=None, help="Validate only these models"
+    )
+    parser.add_argument(
+        "--preprocessing-profile",
+        default=None,
+        help="Optional 3W classification preprocessing profile path segment",
+    )
+    parser.add_argument(
+        "--require-best-param",
+        action="append",
+        default=[],
+        help="Require hpo.best_params.<name> before accepting a result; repeat for multiple keys",
+    )
+    parser.add_argument(
+        "--write-summary",
+        action="store_true",
+        help="Write summary.json if validation passes",
+    )
     parser.add_argument(
         "--allow-incomplete",
         action="store_true",
@@ -168,14 +213,21 @@ def main() -> int:
         campaign_id=args.campaign_id,
         models=models,
         allow_incomplete=args.allow_incomplete,
+        preprocessing_profile=args.preprocessing_profile,
+        required_best_params=tuple(args.require_best_param),
     )
     print_table(summary)
 
     if args.write_summary:
         if not all_valid and not args.allow_incomplete:
-            print("\nRefusing to write final summary: validation failed", file=sys.stderr)
+            print(
+                "\nRefusing to write final summary: validation failed", file=sys.stderr
+            )
         else:
-            summary_path = output_dir / "3w" / args.campaign_id / "summary.json"
+            summary_dir = output_dir / "3w" / args.campaign_id
+            if args.preprocessing_profile:
+                summary_dir = summary_dir / args.preprocessing_profile
+            summary_path = summary_dir / "summary.json"
             summary_path.parent.mkdir(parents=True, exist_ok=True)
             summary_path.write_text(json.dumps(make_serializable(summary), indent=2))
             print(f"\nSummary written: {summary_path}")
