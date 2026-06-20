@@ -76,6 +76,25 @@ def test_smoke_rejection_cli_alias_writes_json_and_md_report(tmp_path: Path) -> 
     assert "No model-improvement claim" in report
 
 
+def test_smoke_rejection_reason_prefers_f1_after_metadata_is_present(
+    tmp_path: Path,
+) -> None:
+    payload = _hpo_payload()
+    payload["hpo"]["best_params"]["input_norm_mode"] = "instance"
+    source = _write_json(tmp_path / "smoke.json", payload)
+
+    result = decide(
+        mode="smoke-rejection",
+        source_result=source,
+        a0_final_status=A0_STATUS,
+        validator_log=None,
+    )
+
+    assert result["decision"] == "reject_after_smoke"
+    assert result["smoke_rejection_reason"] == "smoke_f1_below_a0_mean"
+    assert "missing hpo.best_params.input_norm_mode" not in result["failed_thresholds"]
+
+
 def test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

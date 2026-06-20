@@ -32,6 +32,8 @@ echo "Node: $(hostname), Date: $(date)"
 echo "Campaign: ${CAMPAIGN_ID}"
 echo "Campaign results dir in container: ${CONTAINER_RESULTS_DIR}"
 
+export SINGULARITYENV_PYTHONPATH="/app/scripts:/app/src${SINGULARITYENV_PYTHONPATH:+:${SINGULARITYENV_PYTHONPATH}}"
+
 singularity exec \
     --no-home \
     --bind "${PROJECT}/data:/app/data" \

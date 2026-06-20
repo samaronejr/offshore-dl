@@ -15,7 +15,6 @@ import logging
 from pathlib import Path
 
 import numpy as np
-import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
@@ -383,6 +382,24 @@ def _sanitize_patchtst_short_window(model_kwargs: dict) -> dict:
     return adjustments
 
 
+def task_scoped_preprocessing_profiles(
+    task: str,
+    preprocessing_profile: str | None,
+) -> tuple[str | None, str | None]:
+    """Route the shared CLI preprocessing flag to exactly one task family.
+
+    The public ``--preprocessing-profile`` flag is intentionally shared for
+    backward compatibility, but the underlying ExperimentRunner knobs are
+    task-scoped.  This helper prevents classification profiles from being
+    interpreted as forecasting profiles, or vice versa.
+    """
+    if task == "forecasting":
+        return preprocessing_profile, None
+    if task == "classification":
+        return None, preprocessing_profile
+    return None, None
+
+
 def build_experiment(
     model_name: str,
     dataset_name: str,
@@ -472,6 +489,11 @@ def build_experiment(
         if patchtst_adjustments:
             runtime_adjustments["patchtst_short_window"] = patchtst_adjustments
 
+    forecasting_profile, classification_profile = task_scoped_preprocessing_profiles(
+        cfg.data.task,
+        preprocessing_profile,
+    )
+
     runner = ExperimentRunner(
         model_class=model_class,
         dataset=dataset,
@@ -479,7 +501,8 @@ def build_experiment(
         cfg=cfg,
         model_kwargs=model_kwargs,
         runtime_adjustments=runtime_adjustments,
-        forecasting_preprocessing_profile=preprocessing_profile,
+        forecasting_preprocessing_profile=forecasting_profile,
+        classification_preprocessing_profile=classification_profile,
     )
 
     return runner, cfg
@@ -647,7 +670,11 @@ def main() -> None:
     parser.add_argument(
         "--preprocessing-profile",
         default=None,
-        help="Optional forecasting preprocessing profile",
+        help=(
+            "Optional split-fitted preprocessing profile. Scope is task-specific: "
+            "forecasting profiles apply only to forecasting datasets; "
+            "classification profiles apply only to classification datasets."
+        ),
     )
     parser.add_argument(
         "--evaluation-track",

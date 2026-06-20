@@ -30,10 +30,19 @@
   "decision": "reject_after_smoke",
   "failed_thresholds": [
     "smoke_mode_never_submits_full_hpo_or_promotes",
-    "missing hpo.best_params.input_norm_mode",
     "smoke_f1_below_a0_mean"
   ],
   "future_work": "Non-actionable research context remains in reports/fkmad_improvement/fkmad_aggressive_research.md.",
+  "hpo_metadata_repair": {
+    "authoritative_status_artifact": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json",
+    "current_failed_thresholds": [
+      "smoke_mode_never_submits_full_hpo_or_promotes",
+      "smoke_f1_below_a0_mean"
+    ],
+    "current_smoke_result": "results/hpo/3w/fkmad-a1-norm-gate-smoke-metadata-repair-20260619/fkmad.json",
+    "full_hpc_campaign_submitted": false
+  },
+  "metadata_repair_note": "This legacy final-status sidecar is superseded by the metadata repair smoke status; the current rejection reason is smoke F1 below A0 mean, not missing normalization metadata.",
   "metrics": {
     "accuracy": 0.9636757798386125,
     "auc_pr": 0.9524691776248948,
@@ -143,14 +152,16 @@
       }
     ]
   },
-  "smoke_rejection_reason": "missing hpo.best_params.input_norm_mode",
+  "smoke_rejection_reason": "smoke_f1_below_a0_mean",
   "smoke_result_sha256": "6f583aa7d146d5dd0c0502f627369359410210a6f979d0e3d1a00364a4f6c530",
+  "source_status_artifact": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json",
   "split_metadata": {
     "n_cv_folds": 5,
     "n_test": 41515,
     "n_train": 167458,
     "n_trial_folds": 2
   },
+  "status_superseded_by": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json",
   "thresholds": {
     "a0_auc_pr_mean": 0.9543307710305725,
     "a0_f1_mean": 0.9595834640566182,

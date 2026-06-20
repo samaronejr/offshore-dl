@@ -1,0 +1,159 @@
+{
+  "claim_boundary": {
+    "readme_dissertation_claims": "blocked",
+    "scope": "3W FK-MAD A1 decision evidence only",
+    "training_or_submission": "not_performed"
+  },
+  "claim_boundary_paragraph": "This report freezes only the A1 normalization-gate campaign decision. No model-improvement claim is made, no README/dissertation update is authorized, and no full HPO or dual-branch confirmation campaign was submitted.",
+  "cv_aggregate": {
+    "accuracy_invalid_count": 0,
+    "accuracy_mean": 0.9620930852900035,
+    "accuracy_std": 0.011479061881010628,
+    "accuracy_valid_count": 5,
+    "auc_pr_invalid_count": 0,
+    "auc_pr_mean": 0.9649840686569403,
+    "auc_pr_std": 0.014244191416989018,
+    "auc_pr_valid_count": 5,
+    "edr_invalid_count": 0,
+    "edr_mean": 0.9931322309204772,
+    "edr_std": 0.0044441260347777446,
+    "edr_valid_count": 5,
+    "f1_macro_invalid_count": 0,
+    "f1_macro_mean": 0.946577007167777,
+    "f1_macro_std": 0.01253966625945434,
+    "f1_macro_valid_count": 5,
+    "f1_weighted_invalid_count": 0,
+    "f1_weighted_mean": 0.9620196940675323,
+    "f1_weighted_std": 0.011459957433738966,
+    "f1_weighted_valid_count": 5
+  },
+  "decision": "reject_after_smoke",
+  "failed_thresholds": [
+    "smoke_mode_never_submits_full_hpo_or_promotes",
+    "smoke_f1_below_a0_mean"
+  ],
+  "future_work": "Non-actionable research context remains in reports/fkmad_improvement/fkmad_aggressive_research.md.",
+  "metrics": {
+    "accuracy": 0.9636757798386125,
+    "auc_pr": 0.9524691776248948,
+    "f1_macro": 0.957994623083556,
+    "f1_weighted": 0.9638208656430058
+  },
+  "mode": "smoke-rejection",
+  "observed": {
+    "f1_macro": 0.957994623083556
+  },
+  "provenance": {
+    "a0_final_status": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+    "array_task": null,
+    "evidence_paths": [],
+    "job_id": null,
+    "log_paths": [],
+    "smoke_result": "results/hpo/3w/fkmad-a1-norm-gate-smoke-metadata-repair-20260619/fkmad.json",
+    "smoke_validator_log": null
+  },
+  "smoke_diagnostics": {
+    "normal_hydrate_errors": {
+      "bidirectional_errors": 400,
+      "hydrate_as_normal": 4,
+      "hydrate_label": 8,
+      "hydrate_support": 3731,
+      "hydrate_to_normal_rate": 0.0010720986330742428,
+      "normal_as_hydrate": 396,
+      "normal_label": 0,
+      "normal_support": 6559,
+      "normal_to_hydrate_rate": 0.060375057173349594
+    },
+    "per_class": [
+      {
+        "class_id": 0,
+        "f1": 0.9196442032262928,
+        "precision": 0.9094975398837036,
+        "recall": 0.9300198200945266,
+        "support": 6559
+      },
+      {
+        "class_id": 1,
+        "f1": 0.9555671719811814,
+        "precision": 0.9830070983007099,
+        "recall": 0.9296175752644427,
+        "support": 4916
+      },
+      {
+        "class_id": 2,
+        "f1": 0.9144316730523627,
+        "precision": 0.9298701298701298,
+        "recall": 0.8994974874371859,
+        "support": 398
+      },
+      {
+        "class_id": 3,
+        "f1": 0.985899814471243,
+        "precision": 0.9862657757980697,
+        "recall": 0.9855341246290801,
+        "support": 2696
+      },
+      {
+        "class_id": 4,
+        "f1": 0.9294956429891735,
+        "precision": 0.9396689802455953,
+        "recall": 0.9195402298850575,
+        "support": 1914
+      },
+      {
+        "class_id": 5,
+        "f1": 0.9954382084600497,
+        "precision": 0.9991674760649368,
+        "recall": 0.9917366753890648,
+        "support": 7261
+      },
+      {
+        "class_id": 6,
+        "f1": 0.991056017574141,
+        "precision": 0.9825762289981331,
+        "recall": 0.9996834441278886,
+        "support": 3159
+      },
+      {
+        "class_id": 7,
+        "f1": 0.9733333333333333,
+        "precision": 0.9948434622467771,
+        "recall": 0.9527336860670194,
+        "support": 5670
+      },
+      {
+        "class_id": 8,
+        "f1": 0.9286359530261968,
+        "precision": 0.8954703832752613,
+        "recall": 0.9643527204502814,
+        "support": 3731
+      },
+      {
+        "class_id": 9,
+        "f1": 0.986444212721585,
+        "precision": 0.9747096290745597,
+        "recall": 0.9984647860295529,
+        "support": 5211
+      }
+    ]
+  },
+  "smoke_rejection_reason": "smoke_f1_below_a0_mean",
+  "smoke_result_sha256": "43af4a29b6c4f1d1ee6768b4700bb8181eea436e32ce9cf3145d10706146dc7d",
+  "split_metadata": {
+    "n_cv_folds": 5,
+    "n_test": 41515,
+    "n_train": 167458,
+    "n_trial_folds": 2
+  },
+  "thresholds": {
+    "a0_auc_pr_mean": 0.9543307710305725,
+    "a0_f1_mean": 0.9595834640566182,
+    "a0_f1_median": 0.9597761497328084,
+    "a0_f1_std": 0.0008903086300956167,
+    "a0_normal_hydrate_mean": 415.2,
+    "a1_max_cv_f1_macro_std": 0.02,
+    "a1_min_cv_f1_macro_mean": 0.951673,
+    "a1_min_mean_f1_macro": 0.9613640813168094,
+    "preferred_normal_hydrate_target": 407
+  }
+}

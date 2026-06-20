@@ -71,7 +71,7 @@ def validate_result(
             reasons.append("missing_hpo.best_params")
         else:
             for param in required_best_params:
-                if best_params.get(param) is None:
+                if best_params.get(param) in (None, ""):
                     reasons.append(f"missing_hpo.best_params.{param}")
         if hpo.get("best_value") is None:
             reasons.append("missing_hpo.best_value")

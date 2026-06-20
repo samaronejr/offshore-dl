@@ -16,6 +16,10 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset, Subset
 
+from offshore_dl.data.classification_transforms import (
+    fit_classification_window_transform,
+    normalize_classification_profile,
+)
 from offshore_dl.data.forecasting_transforms import (
     fit_forecasting_window_transform,
     normalize_window_profile,
@@ -281,6 +285,7 @@ class ExperimentRunner:
         model_kwargs: dict | None = None,
         runtime_adjustments: dict | None = None,
         forecasting_preprocessing_profile: str | None = None,
+        classification_preprocessing_profile: str | None = None,
     ) -> None:
         self.model_class = model_class
         self.dataset = dataset
@@ -296,11 +301,29 @@ class ExperimentRunner:
         self.forecasting_preprocessing_profile = (
             None if normalized_profile == "A0_current_baseline" else normalized_profile
         )
+        normalized_classification_profile = (
+            normalize_classification_profile(classification_preprocessing_profile)
+            if classification_preprocessing_profile
+            else None
+        )
+        self.classification_preprocessing_profile = (
+            None
+            if normalized_classification_profile == "A0_current_baseline"
+            else normalized_classification_profile
+        )
         if self.forecasting_preprocessing_profile:
             self.runtime_adjustments.setdefault("forecasting_preprocessing", {})
             self.runtime_adjustments["forecasting_preprocessing"].update(
                 {
                     "preprocessing_profile": self.forecasting_preprocessing_profile,
+                    "transform_fit_scope": "train_only",
+                }
+            )
+        if self.classification_preprocessing_profile:
+            self.runtime_adjustments.setdefault("classification_preprocessing", {})
+            self.runtime_adjustments["classification_preprocessing"].update(
+                {
+                    "preprocessing_profile": self.classification_preprocessing_profile,
                     "transform_fit_scope": "train_only",
                 }
             )
@@ -350,14 +373,43 @@ class ExperimentRunner:
         }
 
     def _fit_feature_transform(self, indices: list[int], task: str):
-        """Fit an optional forecasting transform from train indices only."""
-        if task != "forecasting" or not self.forecasting_preprocessing_profile:
+        """Fit an optional task-specific transform from train indices only."""
+        if task == "forecasting" and self.forecasting_preprocessing_profile:
+            return fit_forecasting_window_transform(
+                self.dataset,
+                indices,
+                profile=self.forecasting_preprocessing_profile,
+            )
+        if task == "classification" and self.classification_preprocessing_profile:
+            return fit_classification_window_transform(
+                self.dataset,
+                indices,
+                profile=self.classification_preprocessing_profile,
+                sensor_columns=self._classification_sensor_columns(),
+            )
+        return None
+
+    def _classification_sensor_columns(self) -> list[str] | None:
+        """Return configured 3W sensor columns for continuous/state policy."""
+        if not hasattr(self.cfg, "data") or not hasattr(self.cfg.data, "sensor_columns"):
             return None
-        return fit_forecasting_window_transform(
-            self.dataset,
-            indices,
-            profile=self.forecasting_preprocessing_profile,
-        )
+        columns = OmegaConf.to_container(self.cfg.data.sensor_columns, resolve=True)
+        if not isinstance(columns, list) or not all(
+            isinstance(col, str) for col in columns
+        ):
+            return None
+        return list(columns)
+
+    def _model_kwargs_for_feature_transform(
+        self,
+        feature_transform: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return model kwargs adjusted for shape-changing feature transforms."""
+        kwargs = dict(self.model_kwargs)
+        output_n_vars = getattr(feature_transform, "output_n_vars", None)
+        if output_n_vars is not None and "n_vars" in kwargs:
+            kwargs["n_vars"] = int(output_n_vars)
+        return kwargs
 
     def _feature_stats(
         self,
@@ -370,6 +422,10 @@ class ExperimentRunner:
         ):
             sample_features, _target, _metadata = self.dataset[indices[0]]
             sample_features = feature_transform.transform_tensor(sample_features)
+            if sample_features.ndim >= 2 and sample_features.shape[0] <= 30:
+                mean = torch.zeros_like(sample_features)
+                std = torch.ones_like(sample_features)
+                return mean, std
             n_vars = sample_features.shape[-1]
             mean = torch.zeros(n_vars, dtype=sample_features.dtype)
             std = torch.ones(n_vars, dtype=sample_features.dtype)
@@ -388,14 +444,29 @@ class ExperimentRunner:
         sample_features, _target, _metadata = self.dataset[0]
         if feature_transform is not None:
             sample_features = feature_transform.transform_tensor(sample_features)
+        effective_kwargs = self._model_kwargs_for_feature_transform(feature_transform)
         return {
-            "n_vars": int(self.model_kwargs.get("n_vars", sample_features.shape[-1])),
-            "input_n_vars": int(getattr(feature_transform, "input_n_vars", sample_features.shape[-1])),
+            "n_vars": int(effective_kwargs.get("n_vars", sample_features.shape[-1])),
+            "input_n_vars": int(
+                getattr(feature_transform, "input_n_vars", sample_features.shape[-1])
+            ),
             "output_n_vars": int(sample_features.shape[-1]),
-            "window_size": int(self.model_kwargs.get("window_size", sample_features.shape[0])),
-            "horizon": int(self.model_kwargs.get("horizon", 0) or 0),
-            "target_channel": self.model_kwargs.get("target_channel"),
+            "window_size": int(
+                effective_kwargs.get("window_size", sample_features.shape[0])
+            ),
+            "horizon": int(effective_kwargs.get("horizon", 0) or 0),
+            "target_channel": effective_kwargs.get("target_channel"),
         }
+
+    @staticmethod
+    def _classification_augmentation_enabled(task: str, mean: torch.Tensor) -> bool:
+        """Enable augmentation only for raw classification windows.
+
+        Feature-matrix datasets use 2-D normalization stats ``(features,
+        channels)``; stochastic jitter/dropout would mutate engineered FK-MAD
+        feature rows and become a hidden protocol change.
+        """
+        return task == "classification" and mean.dim() == 1
 
     def run(
         self,
@@ -631,7 +702,7 @@ class ExperimentRunner:
             retrain_train_idx,
             retrain_feature_transform,
         )
-        use_augment = task == "classification" and mean.dim() == 1
+        use_augment = self._classification_augmentation_enabled(task, mean)
 
         target_mean, target_std = None, None
         if task == "forecasting":
@@ -679,7 +750,9 @@ class ExperimentRunner:
             pin_memory=True,
         )
 
-        model = self.model_class(**self.model_kwargs)
+        model = self.model_class(
+            **self._model_kwargs_for_feature_transform(retrain_feature_transform)
+        )
         if task == "classification":
             n_classes = self.model_kwargs.get("n_classes", None)
             class_weights = self._compute_class_weights(
@@ -840,11 +913,7 @@ class ExperimentRunner:
                     y_train_for_mase,
                     y_train_groups_for_mase,
                     y_train_order_for_mase,
-                ) = self._collect_forecasting_mase_context(
-                    train_pool,
-                    target_mean=target_mean,
-                    target_std=target_std,
-                )
+                ) = self._collect_forecasting_mase_context(train_pool)
             except (IndexError, TypeError, AttributeError) as exc:
                 logger.warning(
                     "Could not collect deterministic y_train for MASE denominator: %s; MASE will be marked unavailable if metadata is insufficient.",
@@ -946,8 +1015,8 @@ class ExperimentRunner:
         feature_transform = self._fit_feature_transform(train_indices, task)
         mean, std = self._feature_stats(train_indices, feature_transform)
         # Disable augmentation for feature-based datasets (short sequences)
-        # — jitter on statistical features would corrupt the signal
-        use_augment = task == "classification" and mean.dim() == 1
+        # — jitter on statistical features would corrupt the signal.
+        use_augment = self._classification_augmentation_enabled(task, mean)
 
         # ── Target normalization for forecasting ──
         target_mean, target_std = None, None
@@ -1001,7 +1070,9 @@ class ExperimentRunner:
         )
 
         # Create model
-        model = self.model_class(**self.model_kwargs)
+        model = self.model_class(
+            **self._model_kwargs_for_feature_transform(feature_transform)
+        )
 
         # ── Class weights for imbalanced classification ──
         if task == "classification":
@@ -1150,11 +1221,7 @@ class ExperimentRunner:
                         y_train_for_mase,
                         y_train_groups_for_mase,
                         y_train_order_for_mase,
-                    ) = self._collect_forecasting_mase_context(
-                        train_idx,
-                        target_mean=target_mean,
-                        target_std=target_std,
-                    )
+                    ) = self._collect_forecasting_mase_context(train_idx)
                 except (IndexError, TypeError, AttributeError) as exc:
                     logger.warning(
                         "Could not collect deterministic y_train for MASE: %s; MASE will be marked unavailable if metadata is insufficient.",
@@ -1280,15 +1347,17 @@ class ExperimentRunner:
     def _collect_forecasting_mase_context(
         self,
         indices: np.ndarray | list[int],
-        *,
-        target_mean: float | None = None,
-        target_std: float | None = None,
     ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
         """Collect deterministic ordered training targets for MASE.
 
         Previous code used a random subsample.  Benchmark artifacts now derive
         the denominator from the exact split's training indices in dataset order
         so repeated runs produce the same MASE provenance.
+
+        The dataset returns raw targets.  Do not apply the retraining
+        ``target_mean``/``target_std`` here: validation/test predictions are
+        denormalized before metrics, and denormalizing raw training targets a
+        second time corrupts the MASE denominator.
         """
         train_targets = []
         train_groups = []
@@ -1310,12 +1379,6 @@ class ExperimentRunner:
             return None, None, None
 
         y_train = np.asarray(train_targets)
-        if target_mean is not None and target_std is not None:
-            y_train = NormalizedSubset.denormalize_targets(
-                y_train,
-                target_mean,
-                target_std,
-            )
 
         y_train_groups = (
             np.asarray(train_groups, dtype=object)

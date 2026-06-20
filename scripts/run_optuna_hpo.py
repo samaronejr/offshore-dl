@@ -27,6 +27,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -50,7 +51,7 @@ from offshore_dl.utils.campaign import (
     track_filter_shutdowns,
 )
 from offshore_dl.utils.reproducibility import set_global_seed
-from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,6 +61,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_HPO_OUTPUT_DIR = Path("results/hpo")
 STAGE1_3W_MANIFEST = Path("scripts/hpo_3w_models.txt")
+A1_REQUIRED_RESULT_PARAMS: Final[dict[str, tuple[str, ...]]] = {
+    "fkmad": ("input_norm_mode",),
+}
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -310,6 +314,32 @@ def _cfg_get(node, key: str, default=None):
     return getattr(node, key, default)
 
 
+def _cfg_architecture_default(cfg, param_name: str):
+    model_cfg = _cfg_get(cfg, "model")
+    architecture = _cfg_get(model_cfg, "architecture")
+    return _cfg_get(architecture, param_name, None)
+
+
+def _is_missing_required_result_param(value) -> bool:
+    return value in (None, "")
+
+
+def _best_params_for_result(
+    *,
+    best_params: dict,
+    best_kwargs: dict,
+    required_params: tuple[str, ...] = (),
+) -> dict:
+    result_params = dict(best_params)
+    for param_name in required_params:
+        if not _is_missing_required_result_param(result_params.get(param_name)):
+            continue
+        value = best_kwargs.get(param_name)
+        if not _is_missing_required_result_param(value):
+            result_params[param_name] = value
+    return result_params
+
+
 def _forecast_cv_gap(cfg, dataset) -> int:
     """Resolve forecasting HPO embargo from the active dataset horizon."""
     data_cfg = _cfg_get(cfg, "data")
@@ -408,6 +438,11 @@ def _apply_best_params_to_final_eval(
     if "branch_width" in final_kwargs:
         width = final_kwargs.pop("branch_width")
         final_kwargs["branch_hidden"] = [width, width]
+
+    input_norm_mode = _cfg_architecture_default(cfg, "input_norm_mode")
+    if _is_missing_required_result_param(final_kwargs.get("input_norm_mode")):
+        if not _is_missing_required_result_param(input_norm_mode):
+            final_kwargs["input_norm_mode"] = input_norm_mode
 
     return final_kwargs
 
@@ -848,6 +883,12 @@ def run_3w_hpo(
         base_kwargs=best_kwargs,
         cfg=best_cfg,
     )
+    required_result_params = A1_REQUIRED_RESULT_PARAMS.get(model_name, ())
+    result_best_params = _best_params_for_result(
+        best_params=hpo_result["best_params"],
+        best_kwargs=best_kwargs,
+        required_params=required_result_params,
+    )
 
     split_metadata = _split_metadata(
         n_train=len(train_pool),
@@ -882,7 +923,7 @@ def run_3w_hpo(
 
     return {
         "hpo": {
-            "best_params": hpo_result["best_params"],
+            "best_params": result_best_params,
             "best_value": hpo_result["best_value"],
             "n_trials": hpo_result["n_trials_completed"],
         },
@@ -1584,11 +1625,6 @@ def run_volve_hpo(
         "baseline_kwargs": model_kwargs,
         "best_kwargs": best_kwargs,
     }
-
-
-# ═══════════════════════════════════════════════════════════════════
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 
 def _merge_summary(

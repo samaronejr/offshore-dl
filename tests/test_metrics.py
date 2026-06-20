@@ -223,10 +223,16 @@ class TestForecastingMetrics:
         assert "mase" in metrics_with_train
         assert np.isfinite(metrics_with_train["mase"])
         assert metrics_with_train["mase_denominator_source"] == "train_flat"
+        assert metrics_with_train["mase_naive_mae"] == pytest.approx(7.0)
+        assert metrics_with_train["mase_scale_n"] == 10
+        assert metrics_with_train["mase_uses_y_train"] is True
         assert metrics_with_small_train["mase"] == pytest.approx(float("inf"))
+        assert metrics_with_small_train["mase_naive_mae"] == pytest.approx(0.0)
+        assert metrics_with_small_train["mase_scale_n"] == 3
         assert np.isnan(metrics_without_train["mase"])
         assert metrics_without_train["mase_aggregation"] == "unavailable"
         assert metrics_without_train["mase_denominator_source"] == "missing_order"
+        assert metrics_without_train["mase_uses_y_train"] is False
 
     def test_mase_train_flat_without_order_is_unavailable(self) -> None:
         """Train MASE must not use arbitrary y_train append order."""
@@ -269,6 +275,11 @@ class TestForecastingMetrics:
         assert results["mase"] == pytest.approx(results["mase_group_weighted"])
         assert results["mase_aggregation"] == "group_weighted"
         assert results["mase_denominator_source"] == "grouped_train"
+        assert results["mase_naive_mae"] == pytest.approx(1.5)
+        assert results["mase_group_macro_naive_mae"] == pytest.approx(1.5)
+        assert results["mase_group_weighted_naive_mae"] == pytest.approx(1.5)
+        assert results["mase_scale_n"] == 8
+        assert results["mase_uses_y_train"] is True
 
     def test_mase_flat_fallback_marks_provenance(self) -> None:
         results = MetricRegistry.compute(

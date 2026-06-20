@@ -1,0 +1,401 @@
+{
+  "report": "fkmad_feature_family_variants",
+  "results_root": "results/pre_fix",
+  "stage_policy": {
+    "feature_family_followups": "Wavelet, physics, multiscale, RF, and DeepONet variants are Stage-2/follow-up evidence unless split metadata and protocol compatibility are explicitly proven.",
+    "fk_mad_alone_claims": "Only FK-MAD-alone artifacts or validated FK-MAD preprocessing ablations may support FK-MAD-alone claims.",
+    "headline_claim_guard": "No performance-lift claim before held-out validation."
+  },
+  "variants": [
+    {
+      "claim_scope": "fk_mad_alone",
+      "config": {
+        "cache_in_memory": true,
+        "config_path": "configs/data/3w.yaml",
+        "data_name": "3w",
+        "feature_scales": [],
+        "n_classes": 10,
+        "n_features": 14,
+        "n_sensor_columns": 27,
+        "n_vars": 27,
+        "task": "classification",
+        "wavelet_scales": [],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w.yaml",
+      "family": "statistical_features",
+      "fk_mad_alone_promotable": true,
+      "name": "fkmad",
+      "notes": "Current trusted local FK-MAD baseline from G002/G003.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": true,
+        "cv_aggregate": {
+          "accuracy_mean": 0.9550573905934181,
+          "accuracy_std": 0.019268866090905508,
+          "auc_pr_mean": 0.972755694554596,
+          "auc_pr_std": 0.008504412048017423,
+          "f1_macro_mean": 0.9341956598032268,
+          "f1_macro_std": 0.021145412785730015
+        },
+        "has_predictions": true,
+        "has_probabilities": true,
+        "has_split_metadata": false,
+        "has_test_indices": true,
+        "n_cv_folds": 5,
+        "n_test": 41515,
+        "n_train": 167458,
+        "path": "results/pre_fix/fkmad/3w.json",
+        "test_metrics": {
+          "accuracy": 0.9638203059135252,
+          "auc_pr": 0.9645107823604903,
+          "edr": 0.9938271604938271,
+          "f1_macro": 0.9522824665859513,
+          "f1_weighted": 0.9641033166223358
+        }
+      },
+      "result_relative_path": "fkmad/3w.json",
+      "same_n_test_as_fk_mad_baseline": true,
+      "stage_label": "stage1_fk_mad_baseline"
+    },
+    {
+      "claim_scope": "reference_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": true,
+        "config_path": "configs/data/3w.yaml",
+        "data_name": "3w",
+        "feature_scales": [],
+        "n_classes": 10,
+        "n_features": 14,
+        "n_sensor_columns": 27,
+        "n_vars": 27,
+        "task": "classification",
+        "wavelet_scales": [],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w.yaml",
+      "family": "statistical_features_reference",
+      "fk_mad_alone_promotable": false,
+      "name": "random_forest",
+      "notes": "Classical statistical-feature reference for plateau context.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": true,
+        "cv_aggregate": {
+          "accuracy_mean": 0.9784756148383446,
+          "accuracy_std": 0.016615189266285194,
+          "auc_pr_mean": 0.9884278054322271,
+          "auc_pr_std": 0.00533406409662454,
+          "f1_macro_mean": 0.9637806182872609,
+          "f1_macro_std": 0.015154644341109753
+        },
+        "has_predictions": true,
+        "has_probabilities": true,
+        "has_split_metadata": false,
+        "has_test_indices": false,
+        "n_cv_folds": 5,
+        "n_test": 41515,
+        "n_train": 167458,
+        "path": "results/pre_fix/random_forest/3w.json",
+        "test_metrics": {
+          "accuracy": 0.9660604600746718,
+          "auc_pr": 0.9854791890502306,
+          "edr": 1.0,
+          "f1_macro": 0.9640396872983548,
+          "f1_weighted": 0.966363520554901
+        }
+      },
+      "result_relative_path": "random_forest/3w.json",
+      "same_n_test_as_fk_mad_baseline": true,
+      "stage_label": "stage2_reference_model"
+    },
+    {
+      "claim_scope": "wavelet_feature_family_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": false,
+        "config_path": "configs/data/3w_wavelet.yaml",
+        "data_name": "3w_wavelet",
+        "feature_scales": [],
+        "n_classes": 10,
+        "n_features": 18,
+        "n_sensor_columns": 27,
+        "n_vars": 27,
+        "task": "classification",
+        "wavelet_scales": [
+          30,
+          90,
+          180,
+          360
+        ],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w_wavelet.yaml",
+      "family": "wavelet_features",
+      "fk_mad_alone_promotable": false,
+      "name": "wavelet_rf",
+      "notes": "RF on statistical + wavelet-energy feature rows.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": true,
+        "cv_aggregate": {
+          "accuracy_mean": 0.9793035347192787,
+          "accuracy_std": 0.016209775529815056,
+          "auc_pr_mean": 0.9894217346585951,
+          "auc_pr_std": 0.004741615148436459,
+          "f1_macro_mean": 0.9668183287649834,
+          "f1_macro_std": 0.013778382549299627
+        },
+        "has_predictions": true,
+        "has_probabilities": true,
+        "has_split_metadata": false,
+        "has_test_indices": false,
+        "n_cv_folds": 5,
+        "n_test": 41515,
+        "n_train": 167458,
+        "path": "results/pre_fix/wavelet_rf/3w.json",
+        "test_metrics": {
+          "accuracy": 0.9663495122244972,
+          "auc_pr": 0.9838504498399256,
+          "edr": 1.0,
+          "f1_macro": 0.9645727842311091,
+          "f1_weighted": 0.9666442135974538
+        }
+      },
+      "result_relative_path": "wavelet_rf/3w.json",
+      "same_n_test_as_fk_mad_baseline": true,
+      "stage_label": "stage2_feature_family_followup"
+    },
+    {
+      "claim_scope": "wavelet_feature_family_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": false,
+        "config_path": "configs/data/3w_wavelet.yaml",
+        "data_name": "3w_wavelet",
+        "feature_scales": [],
+        "n_classes": 10,
+        "n_features": 18,
+        "n_sensor_columns": 27,
+        "n_vars": 27,
+        "task": "classification",
+        "wavelet_scales": [
+          30,
+          90,
+          180,
+          360
+        ],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w_wavelet.yaml",
+      "family": "wavelet_features",
+      "fk_mad_alone_promotable": false,
+      "name": "wavelet_deeponet",
+      "notes": "DeepONet on statistical + wavelet-energy feature rows.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": true,
+        "cv_aggregate": {
+          "accuracy_mean": 0.9651028038949316,
+          "accuracy_std": 0.015040874924506625,
+          "auc_pr_mean": 0.9696423933875019,
+          "auc_pr_std": 0.0222051482619182,
+          "f1_macro_mean": 0.9435190103985939,
+          "f1_macro_std": 0.019609863479543365
+        },
+        "has_predictions": true,
+        "has_probabilities": true,
+        "has_split_metadata": false,
+        "has_test_indices": true,
+        "n_cv_folds": 5,
+        "n_test": 41515,
+        "n_train": 167458,
+        "path": "results/pre_fix/wavelet_deeponet/3w.json",
+        "test_metrics": {
+          "accuracy": 0.9678670360110804,
+          "auc_pr": 0.9667639398343937,
+          "edr": 0.9938271604938271,
+          "f1_macro": 0.9612519956075551,
+          "f1_weighted": 0.9680464497791612
+        }
+      },
+      "result_relative_path": "wavelet_deeponet/3w.json",
+      "same_n_test_as_fk_mad_baseline": true,
+      "stage_label": "stage2_feature_family_followup"
+    },
+    {
+      "claim_scope": "physics_feature_family_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": true,
+        "config_path": "configs/data/3w_physics.yaml",
+        "data_name": "3w_physics",
+        "feature_scales": [],
+        "n_classes": 10,
+        "n_features": 14,
+        "n_sensor_columns": 27,
+        "n_vars": 31,
+        "task": "classification",
+        "wavelet_scales": [],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w_physics.yaml",
+      "family": "physics_features",
+      "fk_mad_alone_promotable": false,
+      "name": "physics_rf",
+      "notes": "RF on statistical + physics-informed feature columns.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": true,
+        "cv_aggregate": {
+          "accuracy_mean": 0.9773339266703733,
+          "accuracy_std": 0.01652583172823039,
+          "auc_pr_mean": 0.9880353358785209,
+          "auc_pr_std": 0.005515735777010466,
+          "f1_macro_mean": 0.9647468008544335,
+          "f1_macro_std": 0.015457194501106131
+        },
+        "has_predictions": true,
+        "has_probabilities": true,
+        "has_split_metadata": false,
+        "has_test_indices": false,
+        "n_cv_folds": 5,
+        "n_test": 41515,
+        "n_train": 167458,
+        "path": "results/pre_fix/physics_rf/3w.json",
+        "test_metrics": {
+          "accuracy": 0.9660604600746718,
+          "auc_pr": 0.9864498948009078,
+          "edr": 1.0,
+          "f1_macro": 0.9640697878603344,
+          "f1_weighted": 0.966374959260471
+        }
+      },
+      "result_relative_path": "physics_rf/3w.json",
+      "same_n_test_as_fk_mad_baseline": true,
+      "stage_label": "stage2_feature_family_followup"
+    },
+    {
+      "claim_scope": "physics_feature_family_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": true,
+        "config_path": "configs/data/3w_physics.yaml",
+        "data_name": "3w_physics",
+        "feature_scales": [],
+        "n_classes": 10,
+        "n_features": 14,
+        "n_sensor_columns": 27,
+        "n_vars": 31,
+        "task": "classification",
+        "wavelet_scales": [],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w_physics.yaml",
+      "family": "physics_features",
+      "fk_mad_alone_promotable": false,
+      "name": "physics_deeponet",
+      "notes": "DeepONet on statistical + physics-informed feature columns.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": true,
+        "cv_aggregate": {
+          "accuracy_mean": 0.9553015277681467,
+          "accuracy_std": 0.013296989449559277,
+          "auc_pr_mean": 0.9727252542085869,
+          "auc_pr_std": 0.0074005941897789555,
+          "f1_macro_mean": 0.9288171588431442,
+          "f1_macro_std": 0.01933814102605056
+        },
+        "has_predictions": true,
+        "has_probabilities": true,
+        "has_split_metadata": false,
+        "has_test_indices": true,
+        "n_cv_folds": 5,
+        "n_test": 41515,
+        "n_train": 167458,
+        "path": "results/pre_fix/physics_deeponet/3w.json",
+        "test_metrics": {
+          "accuracy": 0.961652414789835,
+          "auc_pr": 0.9585705515536054,
+          "edr": 0.9907407407407407,
+          "f1_macro": 0.952286348164758,
+          "f1_weighted": 0.9619009231258331
+        }
+      },
+      "result_relative_path": "physics_deeponet/3w.json",
+      "same_n_test_as_fk_mad_baseline": true,
+      "stage_label": "stage2_feature_family_followup"
+    },
+    {
+      "claim_scope": "multiscale_feature_family_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": false,
+        "config_path": "configs/data/3w_multiscale.yaml",
+        "data_name": "3w_multiscale",
+        "feature_scales": [
+          360,
+          720
+        ],
+        "n_classes": 10,
+        "n_features": 28,
+        "n_sensor_columns": 27,
+        "n_vars": 27,
+        "task": "classification",
+        "wavelet_scales": [],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w_multiscale.yaml",
+      "family": "multiscale_features",
+      "fk_mad_alone_promotable": false,
+      "name": "multiscale_rf",
+      "notes": "Registered Stage-2 multiscale RF path; local result may be absent.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": false,
+        "path": "results/pre_fix/multiscale_rf/3w.json",
+        "reason": "missing_result_json"
+      },
+      "result_relative_path": "multiscale_rf/3w.json",
+      "same_n_test_as_fk_mad_baseline": null,
+      "stage_label": "planned_feature_family_followup"
+    },
+    {
+      "claim_scope": "multiscale_feature_family_not_fk_mad_alone",
+      "config": {
+        "cache_in_memory": false,
+        "config_path": "configs/data/3w_multiscale.yaml",
+        "data_name": "3w_multiscale",
+        "feature_scales": [
+          360,
+          720
+        ],
+        "n_classes": 10,
+        "n_features": 28,
+        "n_sensor_columns": 27,
+        "n_vars": 27,
+        "task": "classification",
+        "wavelet_scales": [],
+        "window_size": 720,
+        "window_stride": 360
+      },
+      "dataset_config": "configs/data/3w_multiscale.yaml",
+      "family": "multiscale_features",
+      "fk_mad_alone_promotable": false,
+      "name": "multiscale_deeponet",
+      "notes": "Registered Stage-2 multiscale DeepONet path; local result may be absent.",
+      "protocol_compatibility": "not_proven_without_split_metadata",
+      "result": {
+        "available": false,
+        "path": "results/pre_fix/multiscale_deeponet/3w.json",
+        "reason": "missing_result_json"
+      },
+      "result_relative_path": "multiscale_deeponet/3w.json",
+      "same_n_test_as_fk_mad_baseline": null,
+      "stage_label": "planned_feature_family_followup"
+    }
+  ]
+}

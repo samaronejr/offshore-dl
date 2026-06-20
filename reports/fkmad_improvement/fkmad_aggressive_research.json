@@ -1,0 +1,148 @@
+{
+  "candidates": [
+    {
+      "category": "architecture_adapter",
+      "dependencies": "none",
+      "gate": "Proceed only if a synthetic forward-shape test and held-out JSON metadata remain split-safe.",
+      "minimal_slice": "Add a second input projection for transformed continuous-channel views, concatenate pooled embeddings, train with CE + existing macro-F1 checkpointing.",
+      "name": "dual_branch_fk_mad_raw_plus_preprocessed",
+      "rank": 1,
+      "recommended_first": true,
+      "risk": "medium",
+      "source_ids": [
+        "fkmad"
+      ],
+      "why": "Local ensemble evidence indicates complementary statistical/wavelet views help. A dual branch can keep raw FK-MAD levels while adding G004 robust/delta views without changing the split protocol."
+    },
+    {
+      "category": "normalization",
+      "dependencies": "none",
+      "gate": "Promote only if minority/boundary class F1 improves without broad class regressions.",
+      "minimal_slice": "Expose `instance_norm_mode={on,off,gated}` for FK-MAD classification and validate no regression in existing forward tests.",
+      "name": "normalization_gate_ablation",
+      "rank": 2,
+      "recommended_first": false,
+      "risk": "low_medium",
+      "source_ids": [
+        "fkmad"
+      ],
+      "why": "FK-MAD instance normalization may suppress absolute-level cues. A learnable or config-gated blend between raw, fold-normalized, and instance-normalized inputs is cheaper than a full rewrite."
+    },
+    {
+      "category": "loss_auxiliary",
+      "dependencies": "none",
+      "gate": "Reject if batch composition lacks at least two samples per positive class or training becomes unstable.",
+      "minimal_slice": "Return pooled FK-MAD embeddings, add optional SupCon loss weighted 0.05-0.2 alongside CE, and keep CE as the primary/default loss.",
+      "name": "supcon_auxiliary_embedding_loss",
+      "rank": 3,
+      "recommended_first": false,
+      "risk": "medium",
+      "source_ids": [
+        "supcon",
+        "rankscl"
+      ],
+      "why": "Supervised contrastive learning can shape class clusters before the CE head; for 3W this targets high-confidence boundary errors."
+    },
+    {
+      "category": "architecture_ablation",
+      "dependencies": "none",
+      "gate": "Keep only variants that preserve output shape and improve worst-class F1.",
+      "minimal_slice": "Compare attention, mean+attention concat, and class-token pooling.",
+      "name": "pooling_and_sharpening_grid",
+      "rank": 4,
+      "recommended_first": false,
+      "risk": "low_medium",
+      "source_ids": [
+        "fkmad"
+      ],
+      "why": "G006 already tunes `gamma_z_init`; a bounded grid over attention pooling variants and sharpening temperature can test whether the current pooling loses rare transient evidence."
+    },
+    {
+      "category": "representation_pretraining",
+      "dependencies": "optional_external_or_local_reimplementation",
+      "gate": "Adopt external code only after license, maintenance, and reproducibility review.",
+      "minimal_slice": "No dependency adoption first: write an interface spike and compare frozen embeddings on a tiny synthetic protocol.",
+      "name": "ts2vec_or_ts_tcc_pretraining",
+      "rank": 5,
+      "recommended_first": false,
+      "risk": "high",
+      "source_ids": [
+        "ts2vec",
+        "tstcc"
+      ],
+      "why": "TS2Vec/TS-TCC-style representation learning is source-backed for time-series classification, but it adds pretraining complexity and dependency/license review."
+    },
+    {
+      "category": "teacher_or_reference",
+      "dependencies": "none_if_using_existing_inception_time_path",
+      "gate": "Requires explicit ensemble/distillation labeling and held-out validation.",
+      "minimal_slice": "Use aligned probabilities as a distillation target; do not call it FK-MAD-alone.",
+      "name": "inceptiontime_reference_distillation",
+      "rank": 6,
+      "recommended_first": false,
+      "risk": "medium_high",
+      "source_ids": [
+        "inceptiontime"
+      ],
+      "why": "InceptionTime is a strong TSC reference and already appears as a raw 3W model family; use it as a teacher/reference only after FK-MAD-alone slices are exhausted."
+    }
+  ],
+  "local_trigger": {
+    "ensemble_delta_vs_fkmad": 0.01673875915676959,
+    "fk_mad_alone_macro_f1": 0.9522824665859513,
+    "fk_mad_normal_hydrate_errors": 407,
+    "interpretation": "FK-MAD-alone remains below the strongest local FK-MAD-containing ensemble, so aggressive FK-MAD-alone research is justified if the target is to internalize complementary feature-family signal.",
+    "top_ensemble_normal_hydrate_delta": -5,
+    "top_fk_mad_containing_ensemble_macro_f1": 0.9690212257427209
+  },
+  "next_action": "If G009/HPC resources are available, start with dual-branch FK-MAD or normalization-gate smoke tests before TS2Vec/SupCon dependency work.",
+  "rejected_defaults": [
+    {
+      "name": "focal_loss_as_default",
+      "reason": "G006 keeps CE as default; focal loss can over-focus noisy/hard classes and should not be the default plateau-breaking move."
+    },
+    {
+      "name": "forecasting_or_regression_fork",
+      "reason": "User constraint: no forecasting fork and no protocol changes."
+    }
+  ],
+  "report": "fkmad_aggressive_classification_research",
+  "sources": [
+    {
+      "id": "fkmad",
+      "relevance": "Base architecture family: Fourier/KAN projection plus Mamba-style sequence modeling.",
+      "title": "Fourier-KAN-Mamba: A Novel State-Space Equation Approach for Time-Series Anomaly Detection",
+      "url": "https://arxiv.org/abs/2511.15083"
+    },
+    {
+      "id": "supcon",
+      "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings.",
+      "title": "Supervised Contrastive Learning",
+      "url": "https://arxiv.org/abs/2004.11362"
+    },
+    {
+      "id": "ts2vec",
+      "relevance": "Hierarchical contrastive time-series representations for classification/forecasting/anomaly tasks.",
+      "title": "TS2Vec: Towards Universal Representation of Time Series",
+      "url": "https://arxiv.org/abs/2106.10466"
+    },
+    {
+      "id": "tstcc",
+      "relevance": "Temporal/contextual contrastive learning for time-series classification.",
+      "title": "Self-supervised Contrastive Representation Learning for Semi-supervised Time-Series Classification",
+      "url": "https://arxiv.org/abs/2208.06616"
+    },
+    {
+      "id": "rankscl",
+      "relevance": "Recent supervised contrastive adaptation specifically for time-series classification.",
+      "title": "Rank Supervised Contrastive Learning for Time Series Classification",
+      "url": "https://arxiv.org/abs/2401.18057"
+    },
+    {
+      "id": "inceptiontime",
+      "relevance": "Strong time-series classification ensemble baseline/architecture reference.",
+      "title": "InceptionTime: Finding AlexNet for Time Series Classification",
+      "url": "https://arxiv.org/abs/1909.04939"
+    }
+  ]
+}
