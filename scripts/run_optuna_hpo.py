@@ -71,6 +71,8 @@ A1_REQUIRED_RESULT_PARAMS: Final[dict[str, tuple[str, ...]]] = {
 }
 A2_DUAL_BRANCH_PROFILE: Final = "a2_dual_branch_raw_plus_preprocessed"
 A2_BRANCH_MODE: Final = "raw_plus_preprocessed"
+A3_SINGLE_BRANCH_CAMPAIGN_PREFIX: Final = "fkmad-a3-single-branch"
+A3_BRANCH_MODE: Final = "single"
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -337,6 +339,28 @@ def _is_missing_required_result_param(value) -> bool:
     return value in (None, "")
 
 
+def _is_a3_single_branch_campaign(campaign_id: str | None) -> bool:
+    return bool(campaign_id) and str(campaign_id).startswith(
+        A3_SINGLE_BRANCH_CAMPAIGN_PREFIX
+    )
+
+
+def _reject_forbidden_a3_preprocessing(
+    *,
+    campaign_id: str | None,
+    preprocessing_profile: str | None,
+) -> None:
+    if (
+        _is_a3_single_branch_campaign(campaign_id)
+        and preprocessing_profile == A2_DUAL_BRANCH_PROFILE
+    ):
+        msg = (
+            "A3 single-branch HPO forbids "
+            f"PREPROCESSING_PROFILE={A2_DUAL_BRANCH_PROFILE}"
+        )
+        raise ValueError(msg)
+
+
 def _best_params_for_result(
     *,
     best_params: dict,
@@ -356,10 +380,13 @@ def _best_params_for_result(
 def _required_result_params(
     model_name: str,
     *,
+    campaign_id: str | None = None,
     preprocessing_profile: str | None = None,
 ) -> tuple[str, ...]:
     required = list(A1_REQUIRED_RESULT_PARAMS.get(model_name, ()))
     if model_name == "fkmad" and preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
+        required.append("branch_mode")
+    elif model_name == "fkmad" and _is_a3_single_branch_campaign(campaign_id):
         required.append("branch_mode")
     return tuple(required)
 
@@ -843,6 +870,10 @@ def run_3w_hpo(
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
+    _reject_forbidden_a3_preprocessing(
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
     set_global_seed(42)
 
     THREE_W_MODELS = _get_3w_models()
@@ -948,10 +979,14 @@ def run_3w_hpo(
         base_kwargs=best_kwargs,
         cfg=best_cfg,
     )
-    if model_name == "fkmad" and preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
-        best_kwargs.setdefault("branch_mode", A2_BRANCH_MODE)
+    if model_name == "fkmad":
+        if preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
+            best_kwargs.setdefault("branch_mode", A2_BRANCH_MODE)
+        elif _is_a3_single_branch_campaign(campaign_id):
+            best_kwargs.setdefault("branch_mode", A3_BRANCH_MODE)
     required_result_params = _required_result_params(
         model_name,
+        campaign_id=campaign_id,
         preprocessing_profile=preprocessing_profile,
     )
     result_best_params = _best_params_for_result(
@@ -989,6 +1024,19 @@ def run_3w_hpo(
         test_metrics = nested_result["test_metrics"]
         cv_aggregate = nested_result["cv_aggregate"]
         retrain_history = nested_result.get("retrain_history", {})
+        preprocessing_metadata = nested_result.get("preprocessing_metadata")
+        model_shape_metadata = nested_result.get("model_shape_metadata")
+        if model_shape_metadata is not None:
+            for model_kwarg_key in (
+                "branch_mode",
+                "n_vars",
+                "raw_n_vars",
+                "profile_n_vars",
+                "profile_name",
+            ):
+                metadata_value = model_shape_metadata.get(model_kwarg_key)
+                if metadata_value is not None:
+                    best_kwargs[model_kwarg_key] = metadata_value
     else:
         logger.warning(
             "  Final evaluation disabled; artifact will not validate as complete"
@@ -996,6 +1044,8 @@ def run_3w_hpo(
         test_metrics = {}
         cv_aggregate = {}
         retrain_history = {}
+        preprocessing_metadata = None
+        model_shape_metadata = None
 
     return {
         "hpo": {
@@ -1009,6 +1059,8 @@ def run_3w_hpo(
         "cv_aggregate": cv_aggregate,
         "split_metadata": split_metadata,
         "retrain_history": retrain_history,
+        "preprocessing_metadata": preprocessing_metadata,
+        "model_shape_metadata": model_shape_metadata,
         "preprocessing_profile": preprocessing_profile or "A0_current_baseline",
         "baseline_kwargs": entry["kwargs"],
         "best_kwargs": best_kwargs,
@@ -1049,6 +1101,7 @@ def run_3w_rf_hpo(
     force: bool = False,
     trial_folds: int | None = None,
     final_eval: bool = True,
+    preprocessing_profile: str | None = None,
 ) -> dict:
     """Run sklearn Random Forest HPO for 3W classification.
 
@@ -1059,6 +1112,10 @@ def run_3w_rf_hpo(
     """
     from sklearn.ensemble import RandomForestClassifier
 
+    _reject_forbidden_a3_preprocessing(
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
     set_global_seed(42)
 
     model_cfg = OmegaConf.load("configs/models/random_forest.yaml")
@@ -2091,6 +2148,7 @@ def main():
                         force=args.force,
                         trial_folds=args.trial_folds,
                         final_eval=args.final_eval,
+                        preprocessing_profile=args.preprocessing_profile,
                     )
             elif args.dataset == "spe_berg":
                 result = run_spe_berg_hpo(

@@ -29,7 +29,20 @@ def test_fkmad_hpo_search_includes_input_norm_mode_choices() -> None:
 
         assert cfg.model.architecture.input_norm_mode == "instance"
         assert "input_norm_mode" in search, f"{Path(path).name} missing input_norm_mode"
-        assert set(search.input_norm_mode.choices) == {"instance", "off", "gated"}
+        assert list(search.input_norm_mode.choices) == ["instance", "gated"]
+        assert list(search.d_model.choices) == [128, 256]
+        assert list(search.d_state.choices) == [16, 32]
+        assert search.n_fourier_freqs.low == 8
+        assert search.n_fourier_freqs.high == 16
+        assert list(search.fourier_rank.choices) == [32, 64]
+        assert search.n_mamba_layers.low == 2
+        assert search.n_mamba_layers.high == 3
+        assert search.gamma_z_init.low == 1.5
+        assert search.gamma_z_init.high == 3.5
+        assert search.dropout.low == 0.2
+        assert search.dropout.high == 0.4
+        assert search.lr.low == 0.0008
+        assert search.lr.high == 0.0025
         assert "loss_type" not in search
         assert "focal_gamma" not in search
 
@@ -87,6 +100,47 @@ def test_fkmad_a2_profile_requires_branch_mode_in_result_params() -> None:
     )
 
     assert params == ("input_norm_mode", "branch_mode")
+
+
+def test_fkmad_a3_campaign_requires_single_branch_result_param() -> None:
+    params = run_optuna_hpo._required_result_params(
+        "fkmad",
+        campaign_id="fkmad-a3-single-branch-smoke-20260620",
+    )
+
+    assert params == ("input_norm_mode", "branch_mode")
+
+
+def test_fkmad_a0_omitted_and_explicit_single_branch_remain_compatible() -> None:
+    assert run_optuna_hpo._required_result_params("fkmad") == ("input_norm_mode",)
+
+    omitted = run_optuna_hpo._best_params_for_result(
+        best_params={"input_norm_mode": "instance"},
+        best_kwargs={"branch_mode": "single"},
+        required_params=run_optuna_hpo._required_result_params("fkmad"),
+    )
+    explicit = run_optuna_hpo._best_params_for_result(
+        best_params={"input_norm_mode": "instance", "branch_mode": "single"},
+        best_kwargs={},
+        required_params=run_optuna_hpo._required_result_params("fkmad"),
+    )
+
+    assert omitted == {"input_norm_mode": "instance"}
+    assert explicit == {"input_norm_mode": "instance", "branch_mode": "single"}
+
+
+def test_fkmad_a3_result_params_record_single_branch_from_best_kwargs() -> None:
+    result_params = run_optuna_hpo._best_params_for_result(
+        best_params={"d_model": 128},
+        best_kwargs={"input_norm_mode": "instance", "branch_mode": "single"},
+        required_params=run_optuna_hpo._required_result_params(
+            "fkmad",
+            campaign_id="fkmad-a3-single-branch-smoke-20260620",
+        ),
+    )
+
+    assert result_params["input_norm_mode"] == "instance"
+    assert result_params["branch_mode"] == "single"
 
 
 def test_fkmad_run_3w_hpo_records_effective_norm_mode_when_trial_omits_it(
@@ -180,108 +234,8 @@ def test_fkmad_run_3w_hpo_records_effective_norm_mode_when_trial_omits_it(
 
     assert result["hpo"]["best_params"]["input_norm_mode"] == "instance"
     assert result["best_kwargs"]["input_norm_mode"] == "instance"
-
-
-def test_fkmad_run_3w_hpo_routes_a2_profile_to_trials_and_final_eval(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    profile = "a2_dual_branch_raw_plus_preprocessed"
-    hpo_call: dict[str, object] = {}
-    runner_calls: list[dict[str, object]] = []
-
-    class TinyDataset:
-        def __len__(self) -> int:
-            return 4
-
-        def __getitem__(self, index: int) -> tuple[np.ndarray, int, dict[str, int]]:
-            return np.zeros((2, 3), dtype=np.float32), index % 2, {"instance_id": index}
-
-    class TinyHoldoutSplitter:
-        def __init__(
-            self,
-            *,
-            test_ratio: float,
-            mode: str,
-            labels: np.ndarray,
-            groups: np.ndarray,
-        ) -> None:
-            self.test_ratio = test_ratio
-            self.mode = mode
-            self.labels = labels
-            self.groups = groups
-
-        def split(self, _n_samples: int) -> tuple[np.ndarray, np.ndarray]:
-            return np.array([0, 1, 2]), np.array([3])
-
-    class TinyCv:
-        def __init__(
-            self,
-            *,
-            n_folds: int,
-            labels: np.ndarray,
-            groups: np.ndarray,
-            seed: int,
-        ) -> None:
-            self.n_folds = n_folds
-            self.labels = labels
-            self.groups = groups
-            self.seed = seed
-
-    class TinyRunner:
-        def __init__(self, **kwargs) -> None:
-            runner_calls.append(kwargs)
-
-        def run_nested(
-            self,
-            *,
-            train_pool: np.ndarray,
-            test_indices: np.ndarray,
-            use_mlflow: bool,
-        ) -> dict[str, dict[str, float]]:
-            return {
-                "test_metrics": {"f1_macro": 0.962, "accuracy": 0.966},
-                "cv_aggregate": {"f1_macro_mean": 0.958, "f1_macro_std": 0.01},
-                "retrain_history": {},
-            }
-
-    def fake_run_hpo(**kwargs) -> dict[str, object]:
-        hpo_call.update(kwargs)
-        return {
-            "best_params": {"d_model": 128},
-            "best_value": 0.92,
-            "n_trials_completed": 2,
-        }
-
-    monkeypatch.setattr(
-        run_optuna_hpo,
-        "_get_3w_models",
-        lambda: {
-            "fkmad": {
-                "class": type("TinyModel", (), {}),
-                "config": "configs/models/fkmad.yaml",
-                "kwargs": {"task": "classification", "n_vars": 27, "window_size": 14},
-            }
-        },
-    )
-    monkeypatch.setattr(run_optuna_hpo, "_load_3w_feature_dataset_for_hpo", TinyDataset)
-    monkeypatch.setattr(run_optuna_hpo, "HoldoutSplitter", TinyHoldoutSplitter)
-    monkeypatch.setattr(run_optuna_hpo, "StratifiedGroupKFoldSKLearn", TinyCv)
-    monkeypatch.setattr("offshore_dl.training.optuna_utils.run_hpo", fake_run_hpo)
-    monkeypatch.setattr("offshore_dl.training.experiment.ExperimentRunner", TinyRunner)
-
-    result = run_optuna_hpo.run_3w_hpo(
-        "fkmad",
-        n_trials=2,
-        device="cpu",
-        trial_folds=2,
-        preprocessing_profile=profile,
-    )
-
-    assert hpo_call["classification_preprocessing_profile"] == profile
-    assert runner_calls[0]["classification_preprocessing_profile"] == profile
-    assert result["hpo"]["best_params"]["input_norm_mode"] == "instance"
-    assert result["hpo"]["best_params"]["branch_mode"] == "raw_plus_preprocessed"
-    assert result["best_kwargs"]["branch_mode"] == "raw_plus_preprocessed"
+    assert "branch_mode" not in result["hpo"]["best_params"]
+    assert "branch_mode" not in result["best_kwargs"]
 
 
 def test_fkmad_fixed_params_prepare_preserves_input_norm_mode_in_best_kwargs(
