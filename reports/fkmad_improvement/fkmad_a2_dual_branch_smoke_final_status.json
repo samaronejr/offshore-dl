@@ -1,0 +1,113 @@
+{
+  "campaign_id": "fkmad-a2-dual-branch-smoke-strict-20260620T160127Z",
+  "claim_boundary": {
+    "comparator_only": true,
+    "forecasting_or_protocol_claims": "blocked",
+    "readme_dissertation_claims": "blocked",
+    "scope": "3W FK-MAD classification A2 smoke decision only",
+    "successor_plan": ".omo/plans/fkmad-a3-single-branch-error-slice-campaign-20260620.md"
+  },
+  "cv_aggregate": {
+    "accuracy_invalid_count": 0,
+    "accuracy_mean": 0.8259450195026092,
+    "accuracy_std": 0.013050111273478632,
+    "accuracy_valid_count": 5,
+    "auc_pr_invalid_count": 0,
+    "auc_pr_mean": 0.7407487418081604,
+    "auc_pr_std": 0.02239940968882033,
+    "auc_pr_valid_count": 5,
+    "edr_invalid_count": 0,
+    "edr_mean": 0.8640896871536018,
+    "edr_std": 0.016581170481081133,
+    "edr_valid_count": 5,
+    "f1_macro_invalid_count": 0,
+    "f1_macro_mean": 0.7224626541593441,
+    "f1_macro_std": 0.01729019455169956,
+    "f1_macro_valid_count": 5,
+    "f1_weighted_invalid_count": 0,
+    "f1_weighted_mean": 0.8167568485417457,
+    "f1_weighted_std": 0.014659308923236964,
+    "f1_weighted_valid_count": 5
+  },
+  "decision": "reject_after_smoke",
+  "decision_reason": "A2 dual-branch smoke passed strict metadata validation but failed primary macro-F1 and AUC-PR comparators against confirmed A0; full A2 HPO is not submitted.",
+  "failed_thresholds": [
+    "smoke_f1_below_a0_confirmatory_mean",
+    "smoke_auc_pr_below_a0_confirmatory_mean",
+    "cv_f1_macro_mean_below_a0_confirmatory_mean",
+    "cv_auc_pr_mean_below_a0_confirmatory_mean"
+  ],
+  "full_hpo_submitted": false,
+  "metadata_checks": {
+    "best_kwargs_subset": {
+      "branch_mode": "raw_plus_preprocessed",
+      "input_norm_mode": "instance",
+      "n_vars": 54,
+      "profile_n_vars": 27,
+      "profile_name": "robust_clip_scale",
+      "raw_n_vars": 27
+    },
+    "hpo_best_params": {
+      "branch_mode": "raw_plus_preprocessed",
+      "d_model": 128,
+      "d_state": 8,
+      "dropout": 0.389468448256698,
+      "fourier_rank": 16,
+      "gamma_z_init": 1.590786990501735,
+      "input_norm_mode": "instance",
+      "lr": 0.001764971584817572,
+      "n_fourier_freqs": 4,
+      "n_mamba_layers": 1
+    },
+    "model_shape_metadata": {
+      "branch_mode": "raw_plus_preprocessed",
+      "input_n_vars": 27,
+      "n_vars": 54,
+      "output_n_vars": 54,
+      "profile_n_vars": 27,
+      "profile_name": "robust_clip_scale",
+      "raw_n_vars": 27,
+      "window_size": 14
+    },
+    "preprocessing_profile": "a2_dual_branch_raw_plus_preprocessed"
+  },
+  "metrics": {
+    "accuracy": 0.8240876791521137,
+    "auc_pr": 0.7528517543576061,
+    "edr": 0.8518518518518519,
+    "f1_macro": 0.7395421604356155,
+    "f1_weighted": 0.8130707253961023
+  },
+  "normal_hydrate_errors": {
+    "bidirectional_errors": 396,
+    "hydrate_as_normal": 0,
+    "hydrate_label": 8,
+    "hydrate_support": 3731,
+    "hydrate_to_normal_rate": 0.0,
+    "normal_as_hydrate": 396,
+    "normal_label": 0,
+    "normal_support": 6559,
+    "normal_to_hydrate_rate": 0.060375057173349594
+  },
+  "source_paths": {
+    "a0_final_status": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+    "a1_smoke_status": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json",
+    "a2_final_status": "reports/fkmad_improvement/fkmad_a2_dual_branch_smoke_final_status.json",
+    "a2_result": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/fkmad.json",
+    "a2_summary": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/summary.json",
+    "work_plan": ".omo/plans/fkmad-a3-single-branch-error-slice-campaign-20260620.md"
+  },
+  "source_result": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/fkmad.json",
+  "strict_validator_reasons": [],
+  "strict_validator_status": "ok",
+  "summary_result": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/summary.json",
+  "thresholds": {
+    "a0_confirmatory_accuracy_mean": 0.9648994339395399,
+    "a0_confirmatory_auc_pr_mean": 0.9543307710305725,
+    "a0_confirmatory_f1_macro_mean": 0.9595834640566182,
+    "a0_confirmatory_f1_macro_median": 0.9597761497328084,
+    "a0_confirmatory_f1_macro_std": 0.0008903086300956167,
+    "a0_confirmatory_normal_hydrate_mean": 415.2,
+    "a3_promotion_f1_macro_floor": 0.9613640813168094
+  }
+}
