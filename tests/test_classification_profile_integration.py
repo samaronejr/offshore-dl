@@ -56,9 +56,7 @@ def _window(level: float) -> np.ndarray:
 
 
 def _runner(profile: str | None) -> ExperimentRunner:
-    dataset = TinyClassificationDataset(
-        [_window(0.0), _window(2.0), _window(1000.0)]
-    )
+    dataset = TinyClassificationDataset([_window(0.0), _window(2.0), _window(1000.0)])
     cfg = OmegaConf.create(
         {
             "data": {
@@ -168,6 +166,41 @@ def test_delta_rolling_profile_updates_model_n_vars_for_shape_change() -> None:
     assert shape_metadata["n_vars"] == 9
 
 
+def test_a2_dual_branch_profile_records_split_safe_branch_metadata() -> None:
+    runner = _feature_matrix_runner("a2_dual_branch_raw_plus_preprocessed")
+
+    transform = runner._fit_feature_transform([0, 1], task="classification")
+    assert transform is not None
+    features, _target, _metadata = runner.dataset[2]
+    transformed = transform.transform_tensor(features)
+    model_kwargs = runner._model_kwargs_for_feature_transform(transform)
+    shape_metadata = runner._model_shape_metadata(transform)
+    metadata = transform.metadata()
+
+    assert transformed.shape == (14, 6)
+    torch.testing.assert_close(transformed[:, :3], features)
+    assert transform.input_n_vars == 3
+    assert transform.output_n_vars == 6
+    assert transform.raw_n_vars == 3
+    assert transform.profile_n_vars == 3
+    assert transform.profile_name == "robust_clip_scale"
+    assert transform.branch_mode == "raw_plus_preprocessed"
+    assert metadata["raw_n_vars"] == 3
+    assert metadata["profile_n_vars"] == 3
+    assert metadata["profile_name"] == "robust_clip_scale"
+    assert metadata["branch_mode"] == "raw_plus_preprocessed"
+    assert model_kwargs["n_vars"] == 6
+    assert model_kwargs["raw_n_vars"] == 3
+    assert model_kwargs["profile_n_vars"] == 3
+    assert model_kwargs["profile_name"] == "robust_clip_scale"
+    assert model_kwargs["branch_mode"] == "raw_plus_preprocessed"
+    assert shape_metadata["n_vars"] == 6
+    assert shape_metadata["raw_n_vars"] == 3
+    assert shape_metadata["profile_n_vars"] == 3
+    assert shape_metadata["profile_name"] == "robust_clip_scale"
+    assert shape_metadata["branch_mode"] == "raw_plus_preprocessed"
+
+
 def test_robust_profile_feature_matrices_do_not_enable_augmentation() -> None:
     runner = _feature_matrix_runner("robust_clip_scale")
 
@@ -180,7 +213,9 @@ def test_robust_profile_feature_matrices_do_not_enable_augmentation() -> None:
 
 
 def test_shared_preprocessing_flag_routes_to_exactly_one_task_family() -> None:
-    assert task_scoped_preprocessing_profiles("classification", "robust_clip_scale") == (
+    assert task_scoped_preprocessing_profiles(
+        "classification", "robust_clip_scale"
+    ) == (
         None,
         "robust_clip_scale",
     )

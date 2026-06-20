@@ -8,11 +8,15 @@ never inspect validation/test samples during ``transform_tensor``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict
+from typing import Final, TypedDict
 
 import numpy as np
 import torch
 
+from offshore_dl.data.classification_profile_names import (
+    ClassificationProfile,
+    normalize_classification_profile,
+)
 from offshore_dl.data.classification_window_ops import (
     RobustStatsMetadata,
     RobustWindowStats,
@@ -22,18 +26,6 @@ from offshore_dl.data.classification_window_ops import (
     fit_robust_stats,
 )
 
-ClassificationProfile = Literal[
-    "A0_current_baseline",
-    "robust_clip_scale",
-    "delta_rolling",
-    "robust_delta_rolling",
-]
-BASELINE_PROFILE_NAMES: Final = {"", "none", "current", "baseline", "A0_current_baseline"}
-SUPPORTED_CLASSIFICATION_PROFILES: Final = BASELINE_PROFILE_NAMES | {
-    "robust_clip_scale",
-    "delta_rolling",
-    "robust_delta_rolling",
-}
 STATE_PREFIX: Final = "ESTADO-"
 
 
@@ -54,6 +46,10 @@ class TransformMetadata(TypedDict):
     append_rolling: bool
     rolling_window: int
     handles_feature_scaling: bool
+    raw_n_vars: int | None
+    profile_n_vars: int | None
+    profile_name: str | None
+    branch_mode: str
     channel_policy: ChannelPolicyMetadata
     robust_stats: RobustStatsMetadata | None
 
@@ -104,6 +100,10 @@ class FittedClassificationWindowTransform:
     fit_indices_count: int = 0
     transform_fit_scope: str = "train_only"
     handles_feature_scaling: bool = False
+    raw_n_vars: int | None = None
+    profile_n_vars: int | None = None
+    profile_name: str | None = None
+    branch_mode: str = "single"
 
     def transform_tensor(self, features: torch.Tensor) -> torch.Tensor:
         dtype = features.dtype
@@ -117,6 +117,10 @@ class FittedClassificationWindowTransform:
 
         arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
         base = self._apply_robust(arr) if self.robust_stats is not None else arr
+        if self.branch_mode == "raw_plus_preprocessed":
+            out = np.concatenate([arr, base], axis=1).astype(np.float32, copy=False)
+            np.nan_to_num(out, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+            return torch.as_tensor(out, dtype=dtype)
         blocks = [base]
         continuous = base[:, self.channel_policy.continuous_indices]
         if self.append_delta:
@@ -152,26 +156,13 @@ class FittedClassificationWindowTransform:
             "append_rolling": self.append_rolling,
             "rolling_window": self.rolling_window,
             "handles_feature_scaling": self.handles_feature_scaling,
+            "raw_n_vars": self.raw_n_vars,
+            "profile_n_vars": self.profile_n_vars,
+            "profile_name": self.profile_name,
+            "branch_mode": self.branch_mode,
             "channel_policy": self.channel_policy.metadata(),
             "robust_stats": self.robust_stats.metadata() if self.robust_stats else None,
         }
-
-
-def normalize_classification_profile(profile: str | None) -> ClassificationProfile:
-    value = "" if profile is None else str(profile)
-    if value not in SUPPORTED_CLASSIFICATION_PROFILES:
-        msg = (
-            f"Unsupported classification preprocessing profile {value!r}. "
-            f"Supported profiles: {sorted(SUPPORTED_CLASSIFICATION_PROFILES)}"
-        )
-        raise ValueError(msg)
-    if value in BASELINE_PROFILE_NAMES:
-        return "A0_current_baseline"
-    if value == "robust_clip_scale":
-        return "robust_clip_scale"
-    if value == "delta_rolling":
-        return "delta_rolling"
-    return "robust_delta_rolling"
 
 
 def infer_channel_policy(
@@ -205,7 +196,9 @@ def fit_classification_window_transform(
 
     selected = np.asarray(indices, dtype=np.int64)
     if selected.size == 0:
-        msg = "Cannot fit classification preprocessing transform with zero train indices."
+        msg = (
+            "Cannot fit classification preprocessing transform with zero train indices."
+        )
         raise ValueError(msg)
     if selected.size > max_samples:
         rng = np.random.RandomState(42)
@@ -214,7 +207,11 @@ def fit_classification_window_transform(
     windows = []
     for idx in selected:
         features, _target, _metadata = dataset[int(idx)]
-        tensor = features.detach().cpu() if isinstance(features, torch.Tensor) else torch.as_tensor(features)
+        tensor = (
+            features.detach().cpu()
+            if isinstance(features, torch.Tensor)
+            else torch.as_tensor(features)
+        )
         windows.append(tensor.to(torch.float32).numpy())
     stacked = np.stack(windows).astype(np.float64, copy=False)
     if stacked.ndim != 3:
@@ -230,7 +227,11 @@ def fit_classification_window_transform(
     channel_policy = infer_channel_policy(n_vars, sensor_columns)
     robust_stats = None
     handles_feature_scaling = False
-    if canonical in {"robust_clip_scale", "robust_delta_rolling"}:
+    if canonical in {
+        "robust_clip_scale",
+        "robust_delta_rolling",
+        "a2_dual_branch_raw_plus_preprocessed",
+    }:
         robust_stats = fit_robust_stats(
             stacked,
             channel_policy,
@@ -243,6 +244,16 @@ def fit_classification_window_transform(
         output_n_vars += len(channel_policy.continuous_indices)
     if append_rolling:
         output_n_vars += 2 * len(channel_policy.continuous_indices)
+    raw_n_vars = None
+    profile_n_vars = None
+    profile_name = None
+    branch_mode = "single"
+    if canonical == "a2_dual_branch_raw_plus_preprocessed":
+        raw_n_vars = n_vars
+        profile_n_vars = n_vars
+        profile_name = "robust_clip_scale"
+        branch_mode = "raw_plus_preprocessed"
+        output_n_vars = raw_n_vars + profile_n_vars
 
     return FittedClassificationWindowTransform(
         profile=canonical,
@@ -255,4 +266,8 @@ def fit_classification_window_transform(
         output_n_vars=output_n_vars,
         fit_indices_count=int(selected.size),
         handles_feature_scaling=handles_feature_scaling,
+        raw_n_vars=raw_n_vars,
+        profile_n_vars=profile_n_vars,
+        profile_name=profile_name,
+        branch_mode=branch_mode,
     )
