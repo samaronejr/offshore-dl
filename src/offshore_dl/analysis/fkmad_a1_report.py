@@ -30,6 +30,13 @@ FUTURE_WORK: Final = (
     "reports/fkmad_improvement/fkmad_aggressive_research.md."
 )
 SMOKE_REJECTION_REASON: Final = "missing hpo.best_params.input_norm_mode"
+SMOKE_REASON_PRIORITY: Final = (
+    SMOKE_REJECTION_REASON,
+    "validator_failure_log_present",
+    "smoke_status_error",
+    "smoke_f1_below_a0_mean",
+    "smoke_mode_never_submits_full_hpo_or_promotes",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +144,16 @@ def smoke_provenance(
     }
 
 
+def _smoke_rejection_reason(result: JsonMapping) -> str:
+    failures = result.get("failed_thresholds")
+    if isinstance(failures, list):
+        failure_set = {item for item in failures if isinstance(item, str)}
+        for reason in SMOKE_REASON_PRIORITY:
+            if reason in failure_set:
+                return reason
+    return "smoke_rejection"
+
+
 def enrich_smoke_result(
     result: JsonObject,
     source: JsonMapping,
@@ -156,7 +173,7 @@ def enrich_smoke_result(
             "provenance": smoke_provenance(
                 source_result, validator_log, a0_final_status
             ),
-            "smoke_rejection_reason": SMOKE_REJECTION_REASON,
+            "smoke_rejection_reason": _smoke_rejection_reason(result),
             "smoke_result_sha256": _sha256(source_result),
             "split_metadata": source.get("split_metadata")
             if isinstance(source.get("split_metadata"), dict)

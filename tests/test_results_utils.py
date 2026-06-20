@@ -154,3 +154,38 @@ def test_hpo_validator_requires_named_best_param_only_when_requested(tmp_path) -
     assert strict_summary["fkmad"]["reasons"] == [
         "missing_hpo.best_params.input_norm_mode"
     ]
+
+
+def test_hpo_validator_rejects_empty_required_best_param(tmp_path) -> None:
+    import json
+    import scripts.validate_hpo_3w_results as validator
+
+    output_dir = tmp_path / "results" / "hpo"
+    result = validator.result_path(output_dir, "campaign", "fkmad")
+    result.parent.mkdir(parents=True)
+    result.write_text(
+        json.dumps(
+            {
+                "hpo": {
+                    "best_params": {"input_norm_mode": ""},
+                    "best_value": 0.962,
+                    "n_trials": 30,
+                },
+                "test_metrics": {"f1_macro": 0.962, "accuracy": 0.965},
+                "cv_aggregate": {"f1_macro_mean": 0.953},
+                "split_metadata": {"n_train": 167458, "n_test": 41515, "n_cv_folds": 5},
+            }
+        )
+    )
+
+    summary, all_valid = validator.build_summary(
+        output_dir=output_dir,
+        campaign_id="campaign",
+        models=["fkmad"],
+        allow_incomplete=False,
+        required_best_params=("input_norm_mode",),
+    )
+
+    assert all_valid is False
+    assert summary["fkmad"]["status"] == "invalid"
+    assert summary["fkmad"]["reasons"] == ["missing_hpo.best_params.input_norm_mode"]

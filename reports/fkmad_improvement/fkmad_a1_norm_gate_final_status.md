@@ -1,7 +1,9 @@
 # FK-MAD A1 normalization-gate final status
 
 - Decision: `reject_after_smoke`
-- Smoke rejection reason: missing hpo.best_params.input_norm_mode
+- Smoke rejection reason: smoke_f1_below_a0_mean
+- Authoritative repaired status artifact: `reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json`
+- Metadata repair note: this legacy sidecar is superseded by the repaired smoke status; the current rejection reason is smoke F1 below A0 mean, not missing normalization metadata.
 - Smoke result SHA256: `6f583aa7d146d5dd0c0502f627369359410210a6f979d0e3d1a00364a4f6c530`
 - F1-macro: `0.957994623083556`
 - Accuracy: `0.9636757798386125`

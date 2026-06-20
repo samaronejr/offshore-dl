@@ -548,6 +548,24 @@ class TestExperimentRunner:
         assert metrics["mase_aggregation"] == "group_weighted"
         assert metrics["mase_denominator_source"] == "grouped_train"
 
+    def test_forecasting_mase_context_uses_raw_dataset_targets(self) -> None:
+        ds = _GroupedForecastDataset()
+        runner = ExperimentRunner(
+            model_class=DummyModel,
+            dataset=ds,
+            cv_strategy=TemporalSplitCV(train_ratio=0.7),
+            cfg=OmegaConf.create({"training": {"batch_size": 4, "max_epochs": 1}}),
+            model_kwargs={"task": "forecasting", "n_vars": 2, "horizon": 1},
+        )
+
+        y_train, y_train_groups, y_train_order = runner._collect_forecasting_mase_context(
+            [0, 1, 2]
+        )
+
+        np.testing.assert_allclose(y_train.reshape(-1), np.array([0.0, 1.0, 2.0]))
+        np.testing.assert_array_equal(y_train_groups, np.array(["a", "a", "a"], dtype=object))
+        np.testing.assert_array_equal(y_train_order, np.array([0, 1, 2], dtype=object))
+
     def test_forecasting_experiment_marks_mase_unavailable_when_order_missing(self) -> None:
         ds = _GroupedForecastDataset(include_order=False)
         cv = TemporalSplitCV(train_ratio=0.7)
@@ -1109,4 +1127,4 @@ class TestNaNLossHandling:
         assert history["epochs_run"] == 2
         # At least some batches should have produced finite losses
         assert len(history["train_loss"]) == 2
-        assert all(np.isfinite(l) for l in history["train_loss"])
+        assert all(np.isfinite(loss_value) for loss_value in history["train_loss"])

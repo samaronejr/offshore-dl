@@ -13,7 +13,12 @@ PROJECT="${PROJECT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 MANIFEST="${MANIFEST:-${PROJECT}/scripts/hpo_3w_models.txt}"
 CAMPAIGN_ID="${CAMPAIGN_ID:-3w-hpo-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT}/results/hpo}"
-STORAGE_DIR="${STORAGE_DIR:-${OUTPUT_DIR}/3w/${CAMPAIGN_ID}/optuna}"
+PREPROCESSING_PROFILE="${PREPROCESSING_PROFILE:-}"
+PROFILE_PATH_SUFFIX=""
+if [[ -n "${PREPROCESSING_PROFILE}" ]]; then
+    PROFILE_PATH_SUFFIX="/${PREPROCESSING_PROFILE}"
+fi
+STORAGE_DIR="${STORAGE_DIR:-${OUTPUT_DIR}/3w/${CAMPAIGN_ID}${PROFILE_PATH_SUFFIX}/optuna}"
 LOG_DIR="${LOG_DIR:-${PROJECT}/logs}"
 PARTITION="${PARTITION:-gpu}"
 CPU_PARTITION="${CPU_PARTITION:-cpu}"
@@ -61,7 +66,8 @@ submit_one() {
     fi
 
     local array_spec="0-$((n_models - 1))%${MAX_PARALLEL}"
-    local export_vars="ALL,PROJECT=${PROJECT},MANIFEST=${manifest_path},CAMPAIGN_ID=${CAMPAIGN_ID},OUTPUT_DIR=${OUTPUT_DIR},STORAGE_DIR=${STORAGE_DIR},LOG_DIR=${LOG_DIR},N_TRIALS=${N_TRIALS},DEVICE=${device},SIF=${SIF:-${SIF_IMAGE:-}},USE_CONTAINER=${USE_CONTAINER:-1},CONTAINER_OUTPUT_DIR=${CONTAINER_OUTPUT_DIR:-/app/results/hpo},CONTAINER_STORAGE_DIR=${CONTAINER_STORAGE_DIR:-/app/results/hpo/3w/${CAMPAIGN_ID}/optuna},TRIAL_FOLDS=${TRIAL_FOLDS:-},FINAL_EVAL=${FINAL_EVAL:-1},RESUME=${RESUME:-0},FORCE=${FORCE:-0},RUN_RF_ON_CPU=${RUN_RF_ON_CPU:-0},MLFLOW_TRACKING_URI=${RUN_MLFLOW_TRACKING_URI}"
+    local container_storage_default="/app/results/hpo/3w/${CAMPAIGN_ID}${PROFILE_PATH_SUFFIX}/optuna"
+    local export_vars="ALL,PROJECT=${PROJECT},MANIFEST=${manifest_path},CAMPAIGN_ID=${CAMPAIGN_ID},PREPROCESSING_PROFILE=${PREPROCESSING_PROFILE},OUTPUT_DIR=${OUTPUT_DIR},STORAGE_DIR=${STORAGE_DIR},LOG_DIR=${LOG_DIR},N_TRIALS=${N_TRIALS},DEVICE=${device},SIF=${SIF:-${SIF_IMAGE:-}},USE_CONTAINER=${USE_CONTAINER:-1},CONTAINER_OUTPUT_DIR=${CONTAINER_OUTPUT_DIR:-/app/results/hpo},CONTAINER_STORAGE_DIR=${CONTAINER_STORAGE_DIR:-${container_storage_default}},TRIAL_FOLDS=${TRIAL_FOLDS:-},FINAL_EVAL=${FINAL_EVAL:-1},RESUME=${RESUME:-0},FORCE=${FORCE:-0},RUN_RF_ON_CPU=${RUN_RF_ON_CPU:-0},MLFLOW_TRACKING_URI=${RUN_MLFLOW_TRACKING_URI}"
 
     local args=(
         --array="${array_spec}"
@@ -132,6 +138,7 @@ cat <<EOF
 =================================================================
 3W HPO Stage 1 submission
   campaign:     ${CAMPAIGN_ID}
+  profile:      ${PREPROCESSING_PROFILE:-A0_current_baseline}
   project:      ${PROJECT}
   output:       ${OUTPUT_DIR}/3w/${CAMPAIGN_ID}
   storage:      ${STORAGE_DIR}
@@ -149,7 +156,7 @@ fi
 cat <<EOF
 
 Post-array validation command:
-  python scripts/validate_hpo_3w_results.py --campaign-id ${CAMPAIGN_ID} --output-dir ${OUTPUT_DIR} --write-summary
+  python scripts/validate_hpo_3w_results.py --campaign-id ${CAMPAIGN_ID} --output-dir ${OUTPUT_DIR}${PREPROCESSING_PROFILE:+ --preprocessing-profile ${PREPROCESSING_PROFILE}} --write-summary
 
 Monitor examples:
   squeue -u "${USER:-unknown}"

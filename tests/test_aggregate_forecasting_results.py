@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 import scripts.aggregate_forecasting_results as aggregate
 from offshore_dl.analysis import forecasting_audit as audit
 
@@ -20,6 +18,9 @@ def _write_result(path: Path, *, mae: float, campaign: dict | None = None) -> No
             "r2_prod": 0.2,
             "mase": mae / 10,
             "mase_denominator_source": "grouped_train",
+            "mase_naive_mae": 10.0,
+            "mase_scale_n": 25,
+            "mase_uses_y_train": True,
         },
     }
     if campaign:
@@ -47,6 +48,10 @@ def test_collect_rows_handles_mixed_legacy_and_campaign_roots(tmp_path: Path) ->
     assert len(agg_rows) == 2
     assert len(audit_rows) == 2
     assert set(agg_rows["file_path"]) == set(audit_rows["file_path"])
+    assert "mase_naive_mae" in agg_rows.columns
+    assert agg_rows["mase_denominator_source"].eq("grouped_train").all()
+    assert agg_rows["mase_naive_mae"].eq(10.0).all()
+    assert agg_rows["mase_uses_y_train"].eq(True).all()
 
     legacy_row = agg_rows[agg_rows["model"].eq("lstm")].iloc[0]
     assert legacy_row["campaign_id"] == ""

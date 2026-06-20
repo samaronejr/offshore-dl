@@ -1,0 +1,70 @@
+{
+  "aggregate": {
+    "accuracy": {
+      "count": 5,
+      "max": 0.9670962302782127,
+      "mean": 0.9648994339395399,
+      "median": 0.9643743225340239,
+      "min": 0.9641334457425027,
+      "std": 0.0012366390206826803
+    },
+    "auc_pr": {
+      "count": 5,
+      "max": 0.9596564004247817,
+      "mean": 0.9543307710305725,
+      "median": 0.9530566480239276,
+      "min": 0.9519193876972853,
+      "std": 0.0030869485702005053
+    },
+    "f1_macro": {
+      "count": 5,
+      "max": 0.9605349557649184,
+      "mean": 0.9595834640566182,
+      "median": 0.9597761497328084,
+      "min": 0.9586091775179533,
+      "std": 0.0008903086300956167
+    }
+  },
+  "artifacts": {
+    "local_results_dir": "results/hpo/3w/fkmad-a0-confirm-20260611T050343Z",
+    "validated_report_json": "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json",
+    "validated_report_md": "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md"
+  },
+  "baseline": {
+    "artifact": "results/pre_fix/fkmad/3w.json",
+    "cv_f1_macro_mean": 0.9341956598032268,
+    "cv_f1_macro_std": 0.021145412785730015,
+    "n_test": 41515,
+    "test_accuracy": 0.9638203059135252,
+    "test_auc_pr": 0.9645107823604903,
+    "test_f1_macro": 0.9522824665859513
+  },
+  "campaign_id": "fkmad-a0-confirm-20260611T050343Z",
+  "decision": "promote_candidate",
+  "deltas_vs_trusted_pre_fix": {
+    "mean_accuracy": 0.0010791280260147307,
+    "mean_auc_pr": -0.010180011329917749,
+    "mean_f1_macro": 0.007300997470666926,
+    "mean_normal_hydrate_errors": 8.199999999999989,
+    "median_f1_macro": 0.007493683146857166,
+    "median_normal_hydrate_errors": -10
+  },
+  "gate_reason": "multi_seed_gate_passed",
+  "job_id": "31692",
+  "normal_hydrate_errors": {
+    "max": 456,
+    "mean": 415.2,
+    "median": 397,
+    "min": 397,
+    "per_seed": {
+      "104": 397,
+      "137": 456,
+      "41": 429,
+      "42": 397,
+      "73": 397
+    }
+  },
+  "report": "fkmad_a0_confirmatory_final_status",
+  "slurm_status": "all_tasks_COMPLETED_0:0",
+  "written_at": "2026-06-15T13:54:20.481921+00:00"
+}

@@ -1,0 +1,28 @@
+{
+  "full": {
+    "campaign_id": "fkmad-a0-confirm-20260611T050343Z",
+    "initial_state": "submitted",
+    "job_id": "31692",
+    "max_parallel": 2,
+    "monitor_command": "sacct -j 31692 --format=JobID,JobName%28,State,ExitCode,Elapsed,Start,End -P",
+    "seeds": [
+      41,
+      42,
+      73,
+      104,
+      137
+    ],
+    "validation_command": "PYTHONPATH=src python scripts/validate_fkmad_confirmatory_results.py --campaign-id fkmad-a0-confirm-20260611T050343Z --output-dir results/hpo --source-result results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json --seeds 41 42 73 104 137 --write-report"
+  },
+  "report": "fkmad_a0_confirmatory_full_submission_status",
+  "smoke": {
+    "campaign_id": "fkmad-a0-confirm-smoke-20260611T011305Z",
+    "exit_code": "0:0",
+    "job_id": "31687",
+    "seed": 42,
+    "state": "COMPLETED",
+    "test_f1_macro": 0.961647,
+    "validated_locally": true
+  },
+  "written_at": "2026-06-11T05:04:05.771427+00:00"
+}
