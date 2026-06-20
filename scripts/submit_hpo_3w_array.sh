@@ -14,12 +14,34 @@ MANIFEST="${MANIFEST:-${PROJECT}/scripts/hpo_3w_models.txt}"
 CAMPAIGN_ID="${CAMPAIGN_ID:-3w-hpo-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT}/results/hpo}"
 PREPROCESSING_PROFILE="${PREPROCESSING_PROFILE:-}"
+A3_CAMPAIGN_PREFIX="fkmad-a3-single-branch"
+A3_SINGLE_BRANCH_MODE="${A3_SINGLE_BRANCH_MODE:-0}"
+if [[ "${CAMPAIGN_ID}" == "${A3_CAMPAIGN_PREFIX}"* ]]; then
+    A3_SINGLE_BRANCH_MODE="1"
+fi
+A3_BRANCH_LABEL="default"
+if [[ "${A3_SINGLE_BRANCH_MODE}" == "1" ]]; then
+    A3_BRANCH_LABEL="single"
+fi
+if [[ "${A3_SINGLE_BRANCH_MODE}" == "1" && -n "${PREPROCESSING_PROFILE}" ]]; then
+    echo "ERROR: A3 single-branch HPO uses the default 3W preprocessing; got PREPROCESSING_PROFILE=${PREPROCESSING_PROFILE}" >&2
+    exit 2
+fi
 PROFILE_PATH_SUFFIX=""
 if [[ -n "${PREPROCESSING_PROFILE}" ]]; then
     PROFILE_PATH_SUFFIX="/${PREPROCESSING_PROFILE}"
 fi
 STORAGE_DIR="${STORAGE_DIR:-${OUTPUT_DIR}/3w/${CAMPAIGN_ID}${PROFILE_PATH_SUFFIX}/optuna}"
 LOG_DIR="${LOG_DIR:-${PROJECT}/logs}"
+VALIDATION_EXTRA_ARGS="${VALIDATION_EXTRA_ARGS:-}"
+VALIDATION_MODELS_ARGS=""
+if [[ "${A3_SINGLE_BRANCH_MODE}" == "1" ]]; then
+    VALIDATION_MODELS_ARGS=" --models fkmad"
+    VALIDATION_EXTRA_ARGS="${VALIDATION_EXTRA_ARGS} --require-best-param input_norm_mode"
+fi
+if [[ "${PREPROCESSING_PROFILE}" == "a2_dual_branch_raw_plus_preprocessed" ]]; then
+    VALIDATION_EXTRA_ARGS="${VALIDATION_EXTRA_ARGS} --require-best-param input_norm_mode --require-best-param branch_mode --require-best-kwargs-model-shape"
+fi
 PARTITION="${PARTITION:-gpu}"
 CPU_PARTITION="${CPU_PARTITION:-cpu}"
 MAX_PARALLEL="${MAX_PARALLEL:-2}"
@@ -43,6 +65,9 @@ mapfile -t ALL_MODELS < <(grep -Ev '^[[:space:]]*(#|$)' "${MANIFEST}" | sed 's/[
 if (( ${#ALL_MODELS[@]} == 0 )); then
     echo "ERROR: no active models found in ${MANIFEST}" >&2
     exit 2
+fi
+if [[ "${A3_SINGLE_BRANCH_MODE}" == "1" ]]; then
+    ALL_MODELS=(fkmad)
 fi
 
 write_manifest() {
@@ -139,6 +164,7 @@ cat <<EOF
 3W HPO Stage 1 submission
   campaign:     ${CAMPAIGN_ID}
   profile:      ${PREPROCESSING_PROFILE:-A0_current_baseline}
+  branch_mode:  ${A3_BRANCH_LABEL}
   project:      ${PROJECT}
   output:       ${OUTPUT_DIR}/3w/${CAMPAIGN_ID}
   storage:      ${STORAGE_DIR}
@@ -156,7 +182,7 @@ fi
 cat <<EOF
 
 Post-array validation command:
-  python scripts/validate_hpo_3w_results.py --campaign-id ${CAMPAIGN_ID} --output-dir ${OUTPUT_DIR}${PREPROCESSING_PROFILE:+ --preprocessing-profile ${PREPROCESSING_PROFILE}} --write-summary
+  python scripts/validate_hpo_3w_results.py --campaign-id ${CAMPAIGN_ID} --output-dir ${OUTPUT_DIR}${VALIDATION_MODELS_ARGS}${PREPROCESSING_PROFILE:+ --preprocessing-profile ${PREPROCESSING_PROFILE}}${VALIDATION_EXTRA_ARGS} --write-summary
 
 Monitor examples:
   squeue -u "${USER:-unknown}"

@@ -28,34 +28,34 @@ model:
   optuna_search_space:
     d_model:
       type: "categorical"
-      choices: [64, 128, 256]
+      choices: [128, 256]
     d_state:
       type: "categorical"
-      choices: [8, 16, 32]
+      choices: [16, 32]
     n_fourier_freqs:
       type: "int"
-      low: 4
+      low: 8
       high: 16
     fourier_rank:
       type: "categorical"
-      choices: [16, 32, 64]
+      choices: [32, 64]
     n_mamba_layers:
       type: "int"
-      low: 1
-      high: 4
+      low: 2
+      high: 3
     dropout:
       type: "float"
-      low: 0.05
+      low: 0.2
       high: 0.4
     lr:
       type: "float"
-      low: 0.00001
-      high: 0.005
+      low: 0.0008
+      high: 0.0025
       log: true
     input_norm_mode:
       type: "categorical"
-      choices: ["instance", "off", "gated"]
+      choices: ["instance", "gated"]
     gamma_z_init:
       type: "float"
-      low: 0.1
-      high: 5.0
+      low: 1.5
+      high: 3.5

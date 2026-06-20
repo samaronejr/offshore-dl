@@ -90,7 +90,7 @@ print('APPROVE_A2_REJECTION_LEDGER')
 PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate` and assert the same checker fails, recording output to `.omo/evidence/task-1-fkmad-a3-single-branch-error-slice-campaign-20260620-failure.txt`.
   Commit: Y | `docs(fkmad): reject A2 smoke before A3 retune`
 
-- [ ] 2. Add an A3 single-branch decision/report gate
+- [x] 2. Add an A3 single-branch decision/report gate
   What to do / Must NOT do: Add or extend the FK-MAD analysis report surface so A3 can decide `reject_after_smoke`, `qualify_for_full_hpo`, `reject_after_hpo`, `qualify_for_confirmation`, `promote_candidate`, `unstable_candidate`, or `reject_candidate`. The gate must compare to A0 confirmatory metrics and report weighted-F1, CV stds, AUC-PR, and Normal-Hydrate diagnostics. Must NOT reuse A1 decision names in a way that implies A1 promotion.
   Parallelization: Wave 1 | Blocked by: Todo 1 | Blocks: Todos 5, 6, 8
   References (executor has NO interview context - be exhaustive): `src/offshore_dl/analysis/fkmad_a1_decision.py`; `src/offshore_dl/analysis/fkmad_confirmatory_evidence.py`; `scripts/validate_hpo_3w_results.py`; `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json`; A2 final status from Todo 1.
@@ -98,7 +98,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   QA scenarios (name the exact tool + invocation): happy: `PYTHONPATH=src python -m offshore_dl.analysis.fkmad_a3_decision --mode smoke-rejection --source-result results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/fkmad.json --a0-final-status reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json --output .omo/tmp/a3-smoke-decision.json --write-report | tee .omo/evidence/task-2-fkmad-a3-single-branch-error-slice-campaign-20260620.txt`; failure: run the same CLI against a synthetic result missing `test_metrics.auc_pr` and require a non-promoting decision plus explicit missing-evidence reason.
   Commit: Y | `feat(fkmad): gate A3 decisions against confirmed A0`
 
-- [ ] 3. Constrain A3 HPO to the validated single-branch path
+- [x] 3. Constrain A3 HPO to the validated single-branch path
   What to do / Must NOT do: Add an A3 HPO config/profile or submitter mode that forces `branch_mode=single`, blocks `a2_dual_branch_raw_plus_preprocessed`, keeps default 3W classification preprocessing, and narrows FK-MAD HPO to safe A0/A1 knobs. If weight decay is added to HPO, add explicit persistence/validator tests. Must NOT change default FK-MAD behavior for ordinary runs.
   Parallelization: Wave 1 | Blocked by: Todo 1 | Blocks: Todos 4, 5
   References (executor has NO interview context - be exhaustive): `configs/models/fkmad.yaml`; `configs/models/fkmad_hpo.yaml`; `scripts/run_optuna_hpo.py`; `scripts/submit_hpo_3w_array.sh`; `src/offshore_dl/models/fkmad.py`; `src/offshore_dl/models/fkmad_projection.py`; `tests/test_fkmad_hpo_refinement.py`; `tests/test_hpo_validator_shape_gate.py`.
