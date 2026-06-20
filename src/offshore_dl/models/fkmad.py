@@ -14,7 +14,6 @@ Sub-modules:
 from __future__ import annotations
 
 import logging
-import math
 
 import torch
 import torch.nn as nn
@@ -32,93 +31,15 @@ from offshore_dl.models.fkmad_gating import (
     apply_input_norm_mode,
     register_input_norm_gate,
 )
+from offshore_dl.models.fkmad_projection import (
+    BranchMode,
+    FKMADInputProjection,
+    FourierKANProjection,
+    normalize_branch_mode,
+)
 
 logger = logging.getLogger(__name__)
-# ---------------------------------------------------------------------------
-# Sub-module 1: FourierKAN Projection
-# ---------------------------------------------------------------------------
-
-
-class FourierKANProjection(nn.Module):
-    """Learnable Fourier basis expansion with low-rank projection.
-
-    For each input variable, computes sin/cos features at *learnable*
-    frequencies, concatenates them, and projects to ``d_model`` via a
-    low-rank bottleneck.  A parallel linear branch provides a residual
-    path so the model can fall back to a simple linear projection when
-    the Fourier features are not informative.
-
-    Args:
-        n_vars: Number of input variables.
-        d_model: Output embedding dimension.
-        n_fourier_freqs: Number of Fourier frequency components per variable.
-        fourier_rank: Low-rank bottleneck dimension.
-        fourier_scale: Divisor applied to inputs before the Fourier basis.
-    """
-
-    def __init__(
-        self,
-        n_vars: int,
-        d_model: int,
-        n_fourier_freqs: int = 8,
-        fourier_rank: int = 32,
-        fourier_scale: float = 1.0,
-    ) -> None:
-        super().__init__()
-        self.n_vars = n_vars
-        self.d_model = d_model
-        self.n_fourier_freqs = n_fourier_freqs
-        self.fourier_scale = fourier_scale
-
-        # Linear residual branch
-        self.linear_branch = nn.Linear(n_vars, d_model)
-
-        # Learnable frequencies — backprop-enabled
-        self.fourier_freqs = nn.Parameter(
-            torch.arange(1, n_fourier_freqs + 1, dtype=torch.float32)
-        )
-
-        # Low-rank projection: (2 * F * n_vars) → rank → d_model
-        fourier_dim = 2 * n_fourier_freqs * n_vars
-        self.fourier_to_rank = nn.Linear(fourier_dim, fourier_rank, bias=False)
-        self.rank_to_model = nn.Linear(fourier_rank, d_model)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Project input through linear + Fourier branches.
-
-        Args:
-            x: ``(B, L, n_vars)``
-
-        Returns:
-            ``(B, L, d_model)``
-        """
-        # Linear path
-        h_linear = self.linear_branch(x)
-
-        # Fourier path
-        x_scaled = x / self.fourier_scale  # (B, L, n_vars)
-
-        # Broadcasting: freqs (F,) → (1, 1, 1, F)
-        freqs = self.fourier_freqs.view(1, 1, 1, -1)
-        x_exp = x_scaled.unsqueeze(-1)  # (B, L, n_vars, 1)
-
-        phase = 2.0 * math.pi * freqs * x_exp  # (B, L, n_vars, F)
-        sin_feat = torch.sin(phase)  # (B, L, n_vars, F)
-        cos_feat = torch.cos(phase)  # (B, L, n_vars, F)
-
-        # Concatenate sin/cos on last dim → (B, L, n_vars, 2F)
-        fourier_feat = torch.cat([sin_feat, cos_feat], dim=-1)
-
-        # Flatten to (B, L, 2*F*n_vars)
-        B, L = fourier_feat.shape[:2]
-        fourier_feat = fourier_feat.reshape(B, L, -1)
-
-        # Low-rank projection → (B, L, d_model)
-        h_fourier = self.rank_to_model(self.fourier_to_rank(fourier_feat))
-
-        return h_linear + h_fourier
-
-
+__all__ = ["FKMADModel", "FourierKANProjection", "GatedSharpeningTemperature"]
 # ---------------------------------------------------------------------------
 # Main model
 # ---------------------------------------------------------------------------
@@ -184,6 +105,10 @@ class FKMADModel(BaseModel):
         label_smoothing: float = 0.0,
         class_weights: torch.Tensor | None = None,
         input_norm_mode: InputNormMode = "instance",
+        branch_mode: BranchMode = "single",
+        raw_n_vars: int | None = None,
+        profile_n_vars: int | None = None,
+        profile_name: str | None = None,
         **_kwargs,
     ) -> None:
         if task != "classification":
@@ -199,6 +124,7 @@ class FKMADModel(BaseModel):
                 f"{INPUT_NORM_MODES}, got {input_norm_mode!r}."
             )
             raise ValueError(msg)
+        normalized_branch_mode = normalize_branch_mode(branch_mode)
 
         super().__init__(
             task=task,
@@ -225,17 +151,26 @@ class FKMADModel(BaseModel):
         self.lr = lr
         self.weight_decay = weight_decay
         self.input_norm_mode = input_norm_mode
+        self.branch_mode = normalized_branch_mode
+        self.raw_n_vars = raw_n_vars
+        self.profile_n_vars = profile_n_vars
+        self.profile_name = profile_name
 
         register_input_norm_gate(self, self.input_norm_mode)
 
         # ── Input projection ──
-        self.projection = FourierKANProjection(
+        self.input_projection = FKMADInputProjection(
             n_vars=n_vars,
             d_model=d_model,
             n_fourier_freqs=n_fourier_freqs,
             fourier_rank=fourier_rank,
             fourier_scale=fourier_scale,
+            branch_mode=self.branch_mode,
+            raw_n_vars=raw_n_vars,
+            profile_n_vars=profile_n_vars,
+            dropout=dropout,
         )
+        self.projection = self.input_projection.projection
         self.post_proj_norm = nn.LayerNorm(d_model)
 
         # ── Mamba encoder (pre-norm residual blocks) ──
@@ -289,7 +224,7 @@ class FKMADModel(BaseModel):
         )
 
         # Input projection (linear + Fourier)
-        h = self.projection(x)  # (B, L, d_model)
+        h = self.input_projection(x)  # (B, L, d_model)
         h = self.post_proj_norm(h)
 
         # Mamba encoder with pre-norm residual

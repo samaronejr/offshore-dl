@@ -391,7 +391,9 @@ class ExperimentRunner:
 
     def _classification_sensor_columns(self) -> list[str] | None:
         """Return configured 3W sensor columns for continuous/state policy."""
-        if not hasattr(self.cfg, "data") or not hasattr(self.cfg.data, "sensor_columns"):
+        if not hasattr(self.cfg, "data") or not hasattr(
+            self.cfg.data, "sensor_columns"
+        ):
             return None
         columns = OmegaConf.to_container(self.cfg.data.sensor_columns, resolve=True)
         if not isinstance(columns, list) or not all(
@@ -409,6 +411,18 @@ class ExperimentRunner:
         output_n_vars = getattr(feature_transform, "output_n_vars", None)
         if output_n_vars is not None and "n_vars" in kwargs:
             kwargs["n_vars"] = int(output_n_vars)
+        branch_mode = getattr(feature_transform, "branch_mode", None)
+        if branch_mode not in (None, "single"):
+            kwargs["branch_mode"] = str(branch_mode)
+        raw_n_vars = getattr(feature_transform, "raw_n_vars", None)
+        if raw_n_vars is not None:
+            kwargs["raw_n_vars"] = int(raw_n_vars)
+        profile_n_vars = getattr(feature_transform, "profile_n_vars", None)
+        if profile_n_vars is not None:
+            kwargs["profile_n_vars"] = int(profile_n_vars)
+        profile_name = getattr(feature_transform, "profile_name", None)
+        if profile_name is not None:
+            kwargs["profile_name"] = str(profile_name)
         return kwargs
 
     def _feature_stats(
@@ -445,7 +459,7 @@ class ExperimentRunner:
         if feature_transform is not None:
             sample_features = feature_transform.transform_tensor(sample_features)
         effective_kwargs = self._model_kwargs_for_feature_transform(feature_transform)
-        return {
+        metadata = {
             "n_vars": int(effective_kwargs.get("n_vars", sample_features.shape[-1])),
             "input_n_vars": int(
                 getattr(feature_transform, "input_n_vars", sample_features.shape[-1])
@@ -457,6 +471,11 @@ class ExperimentRunner:
             "horizon": int(effective_kwargs.get("horizon", 0) or 0),
             "target_channel": effective_kwargs.get("target_channel"),
         }
+        for key in ("raw_n_vars", "profile_n_vars", "profile_name", "branch_mode"):
+            value = effective_kwargs.get(key)
+            if value is not None:
+                metadata[key] = value
+        return metadata
 
     @staticmethod
     def _classification_augmentation_enabled(task: str, mean: torch.Tensor) -> bool:
@@ -820,7 +839,9 @@ class ExperimentRunner:
             logger.info("Final held-out evaluation device override: %s", eval_device)
             model.to(eval_device)
 
-        eval_progress_every = int(os.environ.get("OFFSHORE_DL_EVAL_PROGRESS_EVERY", "0") or 0)
+        eval_progress_every = int(
+            os.environ.get("OFFSHORE_DL_EVAL_PROGRESS_EVERY", "0") or 0
+        )
 
         model.eval()
         all_preds, all_targets = [], []
@@ -830,8 +851,7 @@ class ExperimentRunner:
         all_orders = []
         for batch_idx, batch in enumerate(test_loader, start=1):
             batch = tuple(
-                t.to(eval_device) if isinstance(t, torch.Tensor) else t
-                for t in batch
+                t.to(eval_device) if isinstance(t, torch.Tensor) else t for t in batch
             )
             features, targets, metadata = batch
             with torch.no_grad():
@@ -855,8 +875,7 @@ class ExperimentRunner:
             else:
                 all_targets.append(torch.tensor(targets))
             if eval_progress_every and (
-                batch_idx % eval_progress_every == 0
-                or batch_idx == len(test_loader)
+                batch_idx % eval_progress_every == 0 or batch_idx == len(test_loader)
             ):
                 logger.info(
                     "Held-out evaluation progress: %d/%d batches",
@@ -876,14 +895,12 @@ class ExperimentRunner:
         )
         groups = (
             np.concatenate(all_groups)
-            if all_groups
-            and sum(len(x) for x in all_groups) == len(predictions)
+            if all_groups and sum(len(x) for x in all_groups) == len(predictions)
             else None
         )
         orders = (
             np.concatenate(all_orders)
-            if all_orders
-            and sum(len(x) for x in all_orders) == len(predictions)
+            if all_orders and sum(len(x) for x in all_orders) == len(predictions)
             else None
         )
 
@@ -1188,14 +1205,12 @@ class ExperimentRunner:
             )
             groups = (
                 np.concatenate(all_groups)
-                if all_groups
-                and sum(len(x) for x in all_groups) == len(predictions)
+                if all_groups and sum(len(x) for x in all_groups) == len(predictions)
                 else None
             )
             orders = (
                 np.concatenate(all_orders)
-                if all_orders
-                and sum(len(x) for x in all_orders) == len(predictions)
+                if all_orders and sum(len(x) for x in all_orders) == len(predictions)
                 else None
             )
 
@@ -1300,7 +1315,9 @@ class ExperimentRunner:
                 v = metrics.get(key)
                 if ExperimentRunner._is_mlflow_metric_value(v):
                     values.append(v)
-                elif isinstance(v, numbers.Real) and not isinstance(v, (bool, np.bool_)):
+                elif isinstance(v, numbers.Real) and not isinstance(
+                    v, (bool, np.bool_)
+                ):
                     invalid_count += 1
             if values:
                 agg[f"{key}_mean"] = float(np.mean(values))
@@ -1425,10 +1442,7 @@ class ExperimentRunner:
             else:
                 return None
         elif isinstance(metadata, list) and metadata and isinstance(metadata[0], dict):
-            values = [
-                ExperimentRunner._extract_single_group_id(m)
-                for m in metadata
-            ]
+            values = [ExperimentRunner._extract_single_group_id(m) for m in metadata]
         else:
             return None
 
@@ -1468,10 +1482,7 @@ class ExperimentRunner:
             else:
                 return None
         elif isinstance(metadata, list) and metadata and isinstance(metadata[0], dict):
-            values = [
-                ExperimentRunner._extract_single_order_id(m)
-                for m in metadata
-            ]
+            values = [ExperimentRunner._extract_single_order_id(m) for m in metadata]
         else:
             return None
 

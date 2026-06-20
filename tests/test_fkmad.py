@@ -11,6 +11,7 @@ from offshore_dl.models.fkmad import (
     FourierKANProjection,
     GatedSharpeningTemperature,
 )
+from offshore_dl.models.fkmad_projection import FKMADInputProjection
 from offshore_dl.models.base import instance_normalize, model_summary
 
 CUDA_AVAILABLE = torch.cuda.is_available()
@@ -230,6 +231,37 @@ def test_fkmad_rejects_invalid_input_norm_mode():
         )
 
 
+def test_fkmad_dual_branch_mode_requires_complete_split_metadata():
+    with pytest.raises(ValueError, match="raw_n_vars"):
+        FKMADModel(
+            task="classification",
+            n_vars=6,
+            d_model=16,
+            n_classes=4,
+            branch_mode="raw_plus_preprocessed",
+        )
+
+
+def test_fkmad_input_projection_splits_dual_branch_channels_on_cpu():
+    projection = FKMADInputProjection(
+        n_vars=6,
+        d_model=8,
+        branch_mode="raw_plus_preprocessed",
+        raw_n_vars=2,
+        profile_n_vars=4,
+        n_fourier_freqs=2,
+        fourier_rank=4,
+    )
+    x = torch.randn(3, 5, 6)
+
+    out = projection(x)
+
+    assert out.shape == (3, 5, 8)
+    assert projection.branch_mode == "raw_plus_preprocessed"
+    assert projection.raw_n_vars == 2
+    assert projection.profile_n_vars == 4
+
+
 # ═══════════════════════════════════════════════════════════════════
 # Sub-module isolation tests
 # ═══════════════════════════════════════════════════════════════════
@@ -293,8 +325,12 @@ class TestFKMADModelConfig:
 
     def test_configure_optimizers(self):
         model = FKMADModel(
-            task="classification", n_vars=27, d_model=64,
-            n_classes=10, n_mamba_layers=1, lr=0.005,
+            task="classification",
+            n_vars=27,
+            d_model=64,
+            n_classes=10,
+            n_mamba_layers=1,
+            lr=0.005,
         ).cuda()
         optimizer = model.configure_optimizers()
         assert isinstance(optimizer, torch.optim.AdamW)
@@ -307,8 +343,11 @@ class TestFKMADModelConfig:
 
     def test_param_count_reasonable(self):
         model = FKMADModel(
-            task="classification", n_vars=27, d_model=64,
-            n_classes=10, n_mamba_layers=1,
+            task="classification",
+            n_vars=27,
+            d_model=64,
+            n_classes=10,
+            n_mamba_layers=1,
         ).cuda()
         summary = model_summary(model)
         # d_model=64, single Mamba layer + projection + head: expect >10K params
@@ -318,8 +357,12 @@ class TestFKMADModelConfig:
     def test_window_size_kwarg_accepted(self):
         """Constructor must accept window_size without error (K001 compatibility)."""
         model = FKMADModel(
-            task="classification", n_vars=27, d_model=64,
-            n_classes=10, n_mamba_layers=1, window_size=512,
+            task="classification",
+            n_vars=27,
+            d_model=64,
+            n_classes=10,
+            n_mamba_layers=1,
+            window_size=512,
         )
         assert model.window_size == 512
 
@@ -335,4 +378,5 @@ class TestFKMADImport:
 
     def test_import_from_package(self):
         from offshore_dl.models import FKMADModel as Imported
+
         assert Imported is FKMADModel
