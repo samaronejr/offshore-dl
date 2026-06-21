@@ -106,7 +106,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   QA scenarios (name the exact tool + invocation): happy: `DRY_RUN=1 CAMPAIGN_ID=fkmad-a3-single-branch-smoke-20260620 N_TRIALS=2 TRIAL_FOLDS=2 FINAL_EVAL=1 MAX_PARALLEL=1 bash scripts/submit_hpo_3w_array.sh | tee .omo/evidence/task-3-fkmad-a3-single-branch-error-slice-campaign-20260620-dryrun.txt`; failure: `PREPROCESSING_PROFILE=a2_dual_branch_raw_plus_preprocessed` with the A3 mode must fail locally or be rejected by the A3 preflight, with output in `.omo/evidence/task-3-fkmad-a3-single-branch-error-slice-campaign-20260620-failure.txt`.
   Commit: Y | `chore(fkmad): constrain A3 HPO to single branch`
 
-- [ ] 4. Run local preflight and validator manual QA
+- [x] 4. Run local preflight and validator manual QA
   What to do / Must NOT do: Run focused tests, ruff, compileall, `bash -n`, validator help, A3 decision happy/failure CLI, and submitter dry-run. Must NOT submit SLURM jobs until this todo passes.
   Parallelization: Wave 2 | Blocked by: Todo 3 | Blocks: Todo 5
   References (executor has NO interview context - be exhaustive): changed files from Todos 2-3; `tests/test_fkmad.py`; `tests/test_fkmad_hpo_refinement.py`; `tests/test_hpo_validator_shape_gate.py`; new A3 tests.
@@ -114,7 +114,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   QA scenarios (name the exact tool + invocation): happy: `PYTHONPATH=src pytest tests/test_fkmad.py tests/test_fkmad_hpo_refinement.py tests/test_hpo_validator_shape_gate.py tests/test_fkmad_a3_decision.py -q | tee .omo/evidence/task-4-fkmad-a3-single-branch-error-slice-campaign-20260620-pytest.txt`; failure: run A3 decision CLI on a malformed JSON and require explicit failure/non-promoting output in `.omo/evidence/task-4-fkmad-a3-single-branch-error-slice-campaign-20260620-failure.txt`.
   Commit: N | local gate only
 
-- [ ] 5. Submit and validate A3 smoke only
+- [x] 5. Submit and validate A3 smoke only
   What to do / Must NOT do: Submit fkmad-only smoke with `N_TRIALS=2`, `TRIAL_FOLDS=2`, `FINAL_EVAL=1`, `MAX_PARALLEL=1`, campaign `fkmad-a3-single-branch-smoke-20260620`, and no A2 preprocessing profile. Sync result/logs after completion and run strict validator plus A3 smoke decision. Must NOT submit full HPO until smoke is terminal and validated.
   Parallelization: Wave 3 | Blocked by: Todo 4 | Blocks: Todo 6
   References (executor has NO interview context - be exhaustive): `scripts/submit_hpo_3w_array.sh`; `scripts/validate_hpo_3w_results.py`; `reports/fkmad_improvement/fkmad_a2_dual_branch_smoke_final_status.json`; A3 decision CLI from Todo 2.
