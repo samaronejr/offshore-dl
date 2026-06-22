@@ -157,10 +157,10 @@ PY`; failure: a final JSON with `decision=promote_candidate` but missing confirm
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
-- [ ] F1. Plan compliance audit: verify all A3 artifacts stay classification-only, single-branch, no A2 preprocessing profile, no README/dissertation edits, and no full HPO submitted after a rejected smoke.
-- [ ] F2. Code quality review: review changed source/config/test/reporting files for protocol drift, broad refactors, missing metadata persistence, and stale claim risks.
-- [ ] F3. Real manual QA: run the A3 decision CLI on real A2 rejection, synthetic bad smoke, and any real A3 result; run the HPO submitter dry-run; run validator help and strict validation commands.
-- [ ] F4. Scope fidelity: compare final changed/staged/untracked paths against the Todo 1 dirty-worktree baseline and reject unrelated README, dissertation, forecasting, anomaly, unrelated `logs`, unrelated `results`, `.omo/tmp`, or stale monitor files.
+- [x] F1. Plan compliance audit: verify all A3 artifacts stay classification-only, single-branch, no A2 preprocessing profile, no README/dissertation edits, and no full HPO submitted after a rejected smoke.
+- [x] F2. Code quality review: review changed source/config/test/reporting files for protocol drift, broad refactors, missing metadata persistence, and stale claim risks.
+- [x] F3. Real manual QA: run the A3 decision CLI on real A2 rejection, synthetic bad smoke, and any real A3 result; run the HPO submitter dry-run; run validator help and strict validation commands.
+- [x] F4. Scope fidelity: compare final changed/staged/untracked paths against the Todo 1 dirty-worktree baseline and reject unrelated README, dissertation, forecasting, anomaly, unrelated `logs`, unrelated `results`, `.omo/tmp`, or stale monitor files.
 
 ## Commit strategy
 - Commit small, evidence-backed slices after Todos 1, 2-3, 5, 6, 7, and 8 only if their acceptance criteria pass.
