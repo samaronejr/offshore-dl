@@ -130,7 +130,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   QA scenarios (name the exact tool + invocation): happy: `python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a3-single-branch-full-20260620 --output-dir results/hpo --models fkmad --require-best-param input_norm_mode --write-summary | tee .omo/evidence/task-6-fkmad-a3-single-branch-error-slice-campaign-20260620-validator.txt`; failure: run A3 HPO decision against the A1 smoke status/result and require non-qualification because it does not beat A0 thresholds.
   Commit: Y | `evidence(fkmad): record A3 full HPO gate`
 
-- [ ] 7. Run five-seed A3 confirmation only if full HPO qualifies
+- [x] 7. Run five-seed A3 confirmation only if full HPO qualifies
   Status: skipped because Todo 6 gate-confirmed `reject_after_hpo`; confirmation was not allowed or submitted.
   What to do / Must NOT do: Use the existing fixed-parameter confirmation infrastructure with seeds `41,42,73,104,137`, source result from A3 full HPO, and report stem `fkmad_a3_single_branch_multiseed`. Must NOT run confirmation from smoke or non-qualified full HPO.
   Parallelization: Wave 4 | Blocked by: Todo 6 qualification | Blocks: Todo 8
@@ -139,7 +139,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   QA scenarios (name the exact tool + invocation): happy: `python scripts/validate_fkmad_confirmatory_results.py --campaign-id fkmad-a3-single-branch-confirm-20260620 --source-result results/hpo/3w/fkmad-a3-single-branch-full-20260620/fkmad.json --report-stem fkmad_a3_single_branch_multiseed | tee .omo/evidence/task-7-fkmad-a3-single-branch-error-slice-campaign-20260620-validator.txt`; failure: remove one synthetic seed or AUC field under `.omo/tmp/` and require validation/decision to reject.
   Commit: Y | `evidence(fkmad): record A3 multiseed confirmation`
 
-- [ ] 8. Write final A3 decision and claim-boundary report
+- [x] 8. Write final A3 decision and claim-boundary report
   What to do / Must NOT do: Produce `reports/fkmad_improvement/fkmad_a3_single_branch_final_status.json` and `.md`, summarize smoke/full/confirmation path, academic metrics, failed thresholds or promotion reasons, and explicit claim boundary. Must NOT update README/dissertation claims unless the decision is `promote_candidate` and a separate plan is created.
   Parallelization: Wave 4 | Blocked by: Todo 6 rejection path or Todo 7 confirmation | Blocks: final verification
   References (executor has NO interview context - be exhaustive): all A3 reports/logs/results from Todos 5-7; `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json`; `reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json`; `reports/fkmad_improvement/fkmad_a2_dual_branch_smoke_final_status.json`.
