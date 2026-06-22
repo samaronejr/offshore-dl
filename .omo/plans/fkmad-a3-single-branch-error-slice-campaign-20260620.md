@@ -122,7 +122,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   QA scenarios (name the exact tool + invocation): happy: `python scripts/validate_hpo_3w_results.py --campaign-id fkmad-a3-single-branch-smoke-20260620 --output-dir results/hpo --models fkmad --require-best-param input_norm_mode --write-summary | tee .omo/evidence/task-5-fkmad-a3-single-branch-error-slice-campaign-20260620-validator.txt`; failure: point the A3 smoke decision at the A2 result and require `reject_after_smoke` in `.omo/evidence/task-5-fkmad-a3-single-branch-error-slice-campaign-20260620-a2-rejection-check.txt`.
   Commit: Y | `evidence(fkmad): record A3 smoke gate`
 
-- [ ] 6. Submit full A3 HPO only if smoke qualifies
+- [x] 6. Submit full A3 HPO only if smoke qualifies
   What to do / Must NOT do: If Todo 5 returns `qualify_for_full_hpo`, submit full HPO with campaign `fkmad-a3-single-branch-full-20260620`, enough trials to test the narrowed search without a runaway campaign, and the same strict validator. If smoke rejects, write final rejection and skip this todo. Must NOT lower the promotion thresholds after seeing results.
   Parallelization: Wave 3 | Blocked by: Todo 5 qualification | Blocks: Todo 7 or Todo 8 rejection
   References (executor has NO interview context - be exhaustive): A3 smoke decision report; `scripts/submit_hpo_3w_array.sh`; `scripts/validate_hpo_3w_results.py`; A0/A1/A2 reports.
@@ -131,6 +131,7 @@ PY`; failure: create `.omo/tmp/a3-bad-a2.json` with `decision=promote_candidate`
   Commit: Y | `evidence(fkmad): record A3 full HPO gate`
 
 - [ ] 7. Run five-seed A3 confirmation only if full HPO qualifies
+  Status: skipped because Todo 6 gate-confirmed `reject_after_hpo`; confirmation was not allowed or submitted.
   What to do / Must NOT do: Use the existing fixed-parameter confirmation infrastructure with seeds `41,42,73,104,137`, source result from A3 full HPO, and report stem `fkmad_a3_single_branch_multiseed`. Must NOT run confirmation from smoke or non-qualified full HPO.
   Parallelization: Wave 4 | Blocked by: Todo 6 qualification | Blocks: Todo 8
   References (executor has NO interview context - be exhaustive): `scripts/run_fkmad_fixed_params_eval.py`; `scripts/validate_fkmad_confirmatory_results.py`; `src/offshore_dl/analysis/fkmad_confirmatory_evidence.py`; prior A0 confirmatory reports.
