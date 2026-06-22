@@ -56,6 +56,7 @@ def split_metadata(data: dict[str, Any]) -> dict[str, Any]:
 def validate_result(
     data: dict[str, Any] | None,
     required_best_params: tuple[str, ...] = (),
+    require_best_kwargs_model_shape: bool = False,
 ) -> tuple[bool, list[str]]:
     """Return (valid, reasons)."""
     reasons: list[str] = []
@@ -86,6 +87,22 @@ def validate_result(
 
     if not nonempty_mapping(data.get("cv_aggregate")):
         reasons.append("missing_cv_aggregate")
+
+    if require_best_kwargs_model_shape:
+        best_kwargs = data.get("best_kwargs")
+        model_shape_metadata = data.get("model_shape_metadata")
+        if not nonempty_mapping(best_kwargs):
+            reasons.append("missing_best_kwargs")
+        if not nonempty_mapping(model_shape_metadata):
+            reasons.append("missing_model_shape_metadata")
+        if nonempty_mapping(best_kwargs) and nonempty_mapping(model_shape_metadata):
+            for key in ("branch_mode", "n_vars", "raw_n_vars", "profile_n_vars"):
+                expected = model_shape_metadata.get(key)
+                observed = best_kwargs.get(key)
+                if expected is None:
+                    reasons.append(f"missing_model_shape_metadata.{key}")
+                elif observed != expected:
+                    reasons.append(f"mismatch_best_kwargs.{key}_model_shape_metadata.{key}")
 
     meta = split_metadata(data)
     for key in REQUIRED_SPLIT_KEYS:
@@ -118,6 +135,7 @@ def build_summary(
     allow_incomplete: bool,
     preprocessing_profile: str | None = None,
     required_best_params: tuple[str, ...] = (),
+    require_best_kwargs_model_shape: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     summary: dict[str, Any] = {}
     all_valid = True
@@ -125,7 +143,9 @@ def build_summary(
         path = result_path(output_dir, campaign_id, model, preprocessing_profile)
         data = load_json(path)
         valid, reasons = validate_result(
-            data, required_best_params=required_best_params
+            data,
+            required_best_params=required_best_params,
+            require_best_kwargs_model_shape=require_best_kwargs_model_shape,
         )
         if not valid and not allow_incomplete:
             all_valid = False
@@ -191,6 +211,14 @@ def main() -> int:
         help="Require hpo.best_params.<name> before accepting a result; repeat for multiple keys",
     )
     parser.add_argument(
+        "--require-best-kwargs-model-shape",
+        action="store_true",
+        help=(
+            "Require best_kwargs branch/shape fields to match model_shape_metadata; "
+            "useful for shape-changing preprocessing profiles."
+        ),
+    )
+    parser.add_argument(
         "--write-summary",
         action="store_true",
         help="Write summary.json if validation passes",
@@ -215,6 +243,7 @@ def main() -> int:
         allow_incomplete=args.allow_incomplete,
         preprocessing_profile=args.preprocessing_profile,
         required_best_params=tuple(args.require_best_param),
+        require_best_kwargs_model_shape=args.require_best_kwargs_model_shape,
     )
     print_table(summary)
 
