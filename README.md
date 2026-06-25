@@ -126,6 +126,21 @@ Multi-well aggregate across horizons (`h7`, `h14`, `h30`, `h90`) from `results/p
 
 Metric interpretation matters: zero-shot foundation models lead by absolute MAE/RMSE, while trained LSTM/TCN are strongest by grouped MASE. R²-style metrics remain unstable across wells and are diagnostics, not the headline score.
 
+#### MASE denominator repair and A1 preprocessing ablation
+
+The forecasting MASE repair reran LSTM `h7` multi-well slices for Ganymede and Volve under the conservative `A0_current_baseline` profile and the `A1_missing_robust` preprocessing profile. Repaired MASE uses a train-only grouped naive denominator and exports denominator metadata, so the scaled-error claim is auditable separately from the preprocessing comparison.
+
+`A1_missing_robust` is **not** a global default replacement. It is a mixed ablation: useful in some dataset/track combinations, but not stable enough for an aggregate benchmark claim.
+
+| Dataset | Track | A1 MAE delta | A1 MASE delta | A1 R² delta | Interpretation |
+|---|---|---:|---:|---:|---|
+| Ganymede | all-period | -10.2% | -16.6% | +0.023 | A1 improves this slice. |
+| Ganymede | productive-filtered | +12.4% | +11.1% | -0.119 | A1 regresses; keep A0 for conservative reporting. |
+| Volve | all-period | -41.5% | +18.6% | +0.290 | Mixed: absolute error improves, MASE worsens. |
+| Volve | productive-filtered | -62.5% | -57.6% | +2.403 | A1 improves this slice. |
+
+Use A0 as the conservative default for headline forecasting claims. Use A1 only as an ablation or track-specific candidate, and keep the MASE denominator repair claim separate from any A1 performance claim.
+
 #### Full post-fix multi-dataset multi-well summary
 
 The post-fix forecasting campaign includes Ganymede, SPE Berg, Volve, and Inner Mongolia under `results/post_fix/`. The synced aggregate summary has 2,737 valid rows across seven models, four horizons (`h7`, `h14`, `h30`, `h90`), and both multi-well and per-well modes. The `±` values below are standard deviations across 16 multi-well dataset × horizon scenarios per model from `reports/forecasting_performance_audit/forecasting_result_rows_with_effective_mase.csv`; `effective MASE` uses the audited/recomputed MASE where available.
