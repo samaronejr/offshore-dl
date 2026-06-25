@@ -1,0 +1,5 @@
+dataset,evaluation_track,A0_mae,A1_mae,delta_mae,delta_pct_mae,verdict_mae,A0_mase,A1_mase,delta_mase,delta_pct_mase,verdict_mase,A0_r2,A1_r2,delta_r2,delta_pct_r2,verdict_r2,A0_r2_prod,A1_r2_prod,delta_r2_prod,delta_pct_r2_prod,verdict_r2_prod,A1_metric_wins,A1_metric_losses,A1_metric_ties
+ganymede,all_period,0.500974,0.450051,-0.0509235,-10.165,A1_win,0.37651,0.313966,-0.0625434,-16.611,A1_win,0.402192,0.42552,0.0233275,5.800,A1_win,-0.0569282,-0.0481443,0.00878391,15.430,A1_win,4,0,0
+ganymede,productive_filtered,1.20917,1.35867,0.1495,12.364,A1_loss,0.730775,0.812165,0.0813897,11.137,A1_loss,0.305265,0.185825,-0.11944,-39.127,A1_loss,0.204061,0.111312,-0.0927494,-45.452,A1_loss,0,4,0
+volve,all_period,4.69003,2.74171,-1.94832,-41.542,A1_win,2.39877,2.8455,0.446732,18.623,A1_loss,0.0634953,0.353249,0.289754,456.339,A1_win,0.0634953,0.353249,0.289754,456.339,A1_win,3,1,0
+volve,productive_filtered,4.64315,1.73894,-2.90421,-62.548,A1_win,2.65357,1.12504,-1.52854,-57.603,A1_win,-2.90223,-0.498826,2.4034,82.812,A1_win,-2.90223,-0.498826,2.4034,82.812,A1_win,4,0,0
