@@ -13,17 +13,23 @@ Test organisation (5 classes):
 5. TestConvTimeNetImport                  — package-level import via __init__
 """
 
-import torch
-import pytest
+import sys
+from pathlib import Path
 
-from offshore_dl.models.convtimenet import (
+import pytest
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from offshore_dl.models.convtimenet import (  # noqa: E402
     ConvTimeNetModel,
     DeformablePatch,
     BoxCoder,
     _ConvEncoderLayer,
     ConvTimeNet_backbone,
 )
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import model_summary  # noqa: E402
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA not available")

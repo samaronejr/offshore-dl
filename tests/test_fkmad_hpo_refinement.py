@@ -5,13 +5,17 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "src"))
 
 import run_fkmad_fixed_params_eval  # noqa: E402
 import run_optuna_hpo  # noqa: E402
+from offshore_dl.models.base import instance_normalize  # noqa: E402
+from offshore_dl.models.fkmad_gating import apply_input_norm_mode  # noqa: E402
 
 
 def _fkmad_search_space(path: str) -> DictConfig:
@@ -20,6 +24,38 @@ def _fkmad_search_space(path: str) -> DictConfig:
         message = f"expected DictConfig search space in {path}"
         raise AssertionError(message)
     return search_space
+
+
+def test_fkmad_input_norm_keeps_short_feature_matrix_unchanged() -> None:
+    features = torch.linspace(-3.0, 5.0, steps=2 * 14 * 4).reshape(2, 14, 4)
+
+    normalized = apply_input_norm_mode(features, "instance", None)
+
+    assert torch.equal(normalized, features)
+
+
+def test_fkmad_input_norm_still_normalizes_long_raw_window() -> None:
+    raw_window = torch.linspace(-300.0, 800.0, steps=2 * 720 * 4).reshape(2, 720, 4)
+
+    normalized = apply_input_norm_mode(raw_window, "instance", None)
+
+    assert torch.allclose(normalized, instance_normalize(raw_window))
+    assert not torch.equal(normalized, raw_window)
+
+
+def test_fkmad_gated_norm_clamps_bypass_branch_but_off_stays_exact() -> None:
+    features = torch.tensor(
+        [[[1000.0, -1000.0], [500.0, -500.0], [250.0, -250.0]]],
+        dtype=torch.float32,
+    )
+    gate_logit = torch.tensor(-20.0)
+
+    gated = apply_input_norm_mode(features, "gated", gate_logit)
+    off = apply_input_norm_mode(features, "off", gate_logit)
+
+    assert torch.equal(off, features)
+    assert gated.max() <= 10.0
+    assert gated.min() >= -10.0
 
 
 def test_fkmad_hpo_search_includes_input_norm_mode_choices() -> None:

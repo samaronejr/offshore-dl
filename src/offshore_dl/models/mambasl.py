@@ -29,7 +29,7 @@ try:
 except (ImportError, ModuleNotFoundError):
     _MAMBASL_AVAILABLE = False
 
-from offshore_dl.models.base import BaseModel, instance_normalize
+from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
 logger = logging.getLogger(__name__)
 
@@ -479,7 +479,7 @@ class MambaSLModel(BaseModel):
         Returns:
             ``(B, n_classes)`` classification logits.
         """
-        x = instance_normalize(x)
+        x = normalize_raw_sequence_or_keep_features(x)
 
         # ── Token embedding ──
         h = self.embedding(x)  # (B, L, d_model)
