@@ -22,7 +22,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from offshore_dl.models.base import BaseModel, instance_normalize
+from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
 logger = logging.getLogger(__name__)
 
@@ -774,7 +774,7 @@ class ConvTimeNetModel(BaseModel):
         Returns:
             ``(B, n_classes)`` classification logits.
         """
-        x = instance_normalize(x)
+        x = normalize_raw_sequence_or_keep_features(x)
 
         # ── DeformablePatch embedding ──
         out_patch = self.depatch_embedding(x)  # (B, d_model, patch_count)
@@ -783,4 +783,3 @@ class ConvTimeNetModel(BaseModel):
         output = self.backbone(out_patch.permute(0, 2, 1))  # (B, n_classes)
 
         return output
-

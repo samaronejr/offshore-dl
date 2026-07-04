@@ -1,16 +1,22 @@
 """Tests for DeepONetModel — all 3 task types."""
 
+import sys
+from pathlib import Path
+
+import pytest
 import torch
 import torch.nn as nn
-import pytest
 
-from offshore_dl.models.deeponet import (
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from offshore_dl.models.deeponet import (  # noqa: E402
     CNNBranch,
     DeepONetModel,
     SensorAttentionBranch,
     SensorConv1dBranch,
 )
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import model_summary  # noqa: E402
 
 
 # ═══════════════════════════════════════════════════════════════════

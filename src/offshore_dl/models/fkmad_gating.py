@@ -7,7 +7,10 @@ from typing import Final, Literal, assert_never
 import torch
 import torch.nn as nn
 
-from offshore_dl.models.base import instance_normalize
+from offshore_dl.models.base import (
+    INSTANCE_NORM_CLAMP_VALUE,
+    normalize_raw_sequence_or_keep_features,
+)
 
 InputNormMode = Literal["instance", "off", "gated"]
 INPUT_NORM_MODES: Final = ("instance", "off", "gated")
@@ -36,13 +39,18 @@ def apply_input_norm_mode(
     """Apply the selected FK-MAD input-normalization mode."""
     match mode:
         case "instance":
-            return instance_normalize(x)
+            return normalize_raw_sequence_or_keep_features(x)
         case "off":
             return x
         case "gated":
             assert gate_logit is not None, "gated mode requires input_norm_gate_logit"
             alpha = torch.sigmoid(gate_logit)
-            return alpha * instance_normalize(x) + (1 - alpha) * x
+            normalized = normalize_raw_sequence_or_keep_features(x)
+            bypass = x.clamp(-INSTANCE_NORM_CLAMP_VALUE, INSTANCE_NORM_CLAMP_VALUE)
+            return (alpha * normalized + (1 - alpha) * bypass).clamp(
+                -INSTANCE_NORM_CLAMP_VALUE,
+                INSTANCE_NORM_CLAMP_VALUE,
+            )
         case unreachable:
             assert_never(unreachable)
 

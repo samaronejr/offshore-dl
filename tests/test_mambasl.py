@@ -15,21 +15,31 @@ K018 flags the time-variant SSM as NaN-prone; forward must stay finite under
 both normal and near-zero input conditions.
 """
 
+import sys
+from pathlib import Path
+
 import pytest
 import torch
 import torch.nn.functional as F
 
-import offshore_dl.models.mambasl as mambasl_module
-from offshore_dl.models.mambasl import (
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import offshore_dl.models.mambasl as mambasl_module  # noqa: E402
+from offshore_dl.models.mambasl import (  # noqa: E402
     MambaSLModel,
     MambaTimeVariant,
     TokenEmbedding,
     AdaptiveAttentionPooling,
 )
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import model_summary  # noqa: E402
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA required for mamba_ssm")
+MAMBA_BACKEND_SKIP = pytest.mark.skipif(
+    not mambasl_module._MAMBASL_AVAILABLE,
+    reason="mamba_ssm/einops backend unavailable",
+)
 
 
 class TestMambaSLDeltaBias:
@@ -103,6 +113,7 @@ class TestMambaSLDeltaBias:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+@MAMBA_BACKEND_SKIP
 @CUDA_SKIP
 class TestMambaSLClassificationRaw:
     """MambaSLModel classification on raw 720-step sensor windows."""
@@ -158,6 +169,7 @@ class TestMambaSLClassificationRaw:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+@MAMBA_BACKEND_SKIP
 @CUDA_SKIP
 class TestMambaSLClassificationFeatures:
     """MambaSLModel classification on 14-step statistical feature inputs."""
@@ -223,6 +235,7 @@ class TestMambaSLSubModules:
         out = emb(x)
         assert out.shape == (4, 100, 64)
 
+    @MAMBA_BACKEND_SKIP
     def test_mamba_time_variant_shape(self):
         """MambaTimeVariant must return (B, L, d_model) for varied L."""
         mamba = MambaTimeVariant(d_model=64, d_state=16, d_conv=4, expand=2).cuda()
@@ -238,6 +251,7 @@ class TestMambaSLSubModules:
         out = pool(x)
         assert out.shape == (4, 64)
 
+    @MAMBA_BACKEND_SKIP
     def test_mamba_time_variant_gradient_flow(self):
         """All parameters of MambaTimeVariant must receive gradients after backward."""
         mamba = MambaTimeVariant(d_model=32, d_state=8, d_conv=4, expand=2).cuda()
@@ -263,6 +277,7 @@ class TestMambaSLSubModules:
 class TestMambaSLModelConfig:
     """Configuration and BaseModel contract tests for MambaSLModel."""
 
+    @MAMBA_BACKEND_SKIP
     def test_configure_optimizers(self):
         """configure_optimizers must return AdamW with the correct learning rate."""
         model = MambaSLModel(
@@ -278,6 +293,7 @@ class TestMambaSLModelConfig:
         with pytest.raises(ValueError, match="classification only"):
             MambaSLModel(task="forecasting", n_vars=27, d_model=64, n_classes=10)
 
+    @MAMBA_BACKEND_SKIP
     def test_param_count_reasonable(self):
         """Model with d_model=64 must have more than 10 K trainable parameters."""
         model = MambaSLModel(
@@ -287,6 +303,7 @@ class TestMambaSLModelConfig:
         assert summary["param_count"] > 10_000
         assert summary["trainable_params"] == summary["param_count"]
 
+    @MAMBA_BACKEND_SKIP
     def test_window_size_kwarg_accepted(self):
         """Constructor must accept window_size without error (K001 compatibility)."""
         model = MambaSLModel(
