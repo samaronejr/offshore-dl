@@ -1,0 +1,19 @@
+data:
+  name: "inner_mongolia"
+  task: "forecasting"
+  paths:
+    raw: "${paths.raw_data}/inner_mongolia"
+    processed: "${paths.processed_data}/inner_mongolia"
+  target_column: "daily_gas_volume_1e4m3"
+  cv_gap_policy: "causal_horizon"
+  cv_gap: null
+  strict_target_column: true
+  forecasting:
+    input_window: 90
+    horizons: [7, 14, 30, 90]
+    default_horizon: 30
+    gap: 0
+    mase_seasonal_period: 1
+  modes:
+    - "multi_well"
+    - "per_well"

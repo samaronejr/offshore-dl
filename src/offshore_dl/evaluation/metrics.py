@@ -234,6 +234,7 @@ class MetricRegistry:
         targets = targets_raw.ravel()
 
         results: dict[str, float] = {}
+        results["mase_seasonal_period"] = int(seasonal_period)
 
         results["mae"] = float(mean_absolute_error(targets, predictions))
         results["rmse"] = float(np.sqrt(mean_squared_error(targets, predictions)))

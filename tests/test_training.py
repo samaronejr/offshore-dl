@@ -523,6 +523,10 @@ class TestExperimentRunner:
         cv = TemporalSplitCV(train_ratio=0.7)
         cfg = OmegaConf.create(
             {
+                "data": {
+                    "task": "forecasting",
+                    "forecasting": {"mase_seasonal_period": 2},
+                },
                 "training": {
                     "batch_size": 4,
                     "max_epochs": 1,
@@ -547,6 +551,9 @@ class TestExperimentRunner:
         assert "mase_group_weighted" in metrics
         assert metrics["mase_aggregation"] == "group_weighted"
         assert metrics["mase_denominator_source"] == "grouped_train"
+        assert metrics["mase_seasonal_period"] == 2
+        assert results["mase_seasonal_period"] == 2
+        assert results["fold_results"][0]["mase_seasonal_period"] == 2
 
     def test_forecasting_mase_context_uses_raw_dataset_targets(self) -> None:
         ds = _GroupedForecastDataset()
@@ -1073,6 +1080,35 @@ class TestLRSchedulers:
             optimizer, "nonexistent", max_epochs=10, steps_per_epoch=5, cfg_t=None
         )
         assert sched is None
+
+
+class TestTrainerCheckpointMetrics:
+    def test_mase_checkpoint_metric_uses_configured_seasonal_period(self) -> None:
+        model = DummyModel(task="forecasting", n_vars=1, horizon=1)
+        cfg = OmegaConf.create(
+            {"data": {"forecasting": {"mase_seasonal_period": 2}}}
+        )
+        trainer = Trainer(cfg=cfg, device="cpu")
+
+        metrics = trainer._compute_validation_metrics(
+            model,
+            "mase",
+            [torch.tensor([12.0, 14.0])],
+            [torch.tensor([10.0, 10.0])],
+        )
+
+        assert metrics["mase_seasonal_period"] == 2
+
+    def test_mase_checkpoint_metric_rejects_invalid_seasonal_period(self) -> None:
+        cfg = OmegaConf.create(
+            {"data": {"forecasting": {"mase_seasonal_period": 0}}}
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="data.forecasting.mase_seasonal_period must be >= 1",
+        ):
+            Trainer(cfg=cfg, device="cpu")
 
 
 # ═══════════════════════════════════════════════════════════════════

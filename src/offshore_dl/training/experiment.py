@@ -298,6 +298,7 @@ class ExperimentRunner:
         self.cfg = cfg
         self.model_kwargs = model_kwargs or {}
         self.runtime_adjustments = runtime_adjustments or {}
+        self.mase_seasonal_period = self._resolve_mase_seasonal_period()
         normalized_profile = (
             normalize_window_profile(forecasting_preprocessing_profile)
             if forecasting_preprocessing_profile
@@ -332,6 +333,18 @@ class ExperimentRunner:
                     "transform_fit_scope": "train_only",
                 }
             )
+
+    def _resolve_mase_seasonal_period(self) -> int:
+        period = OmegaConf.select(
+            self.cfg,
+            "data.forecasting.mase_seasonal_period",
+            default=1,
+        )
+        period_int = int(period)
+        if period_int < 1:
+            msg = "data.forecasting.mase_seasonal_period must be >= 1"
+            raise ValueError(msg)
+        return period_int
 
     @staticmethod
     def _is_mlflow_metric_value(value: Any) -> bool:
@@ -604,6 +617,7 @@ class ExperimentRunner:
             "cost": self._aggregate_costs(all_costs),
             "experiment_name": experiment_name,
             "n_folds": len(splits),
+            "mase_seasonal_period": self.mase_seasonal_period,
             "runtime_adjustments": self.runtime_adjustments,
         }
 
@@ -810,7 +824,11 @@ class ExperimentRunner:
                 model.set_class_weights(class_weights)
 
         device = getattr(self.cfg, "device", "cpu")
-        trainer = Trainer(cfg=self.cfg, device=device)
+        trainer = Trainer(
+            cfg=self.cfg,
+            device=device,
+            mase_seasonal_period=self.mase_seasonal_period,
+        )
         model.to(trainer.device)
         if getattr(model, "is_zero_shot", False):
             retrain_history = self._zero_epoch_history()
@@ -973,6 +991,7 @@ class ExperimentRunner:
             task,
             predictions,
             targets,
+            seasonal_period=self.mase_seasonal_period,
             prediction_scores=prediction_scores,
             instance_ids=instance_ids,
             y_train=y_train_for_mase,
@@ -1026,6 +1045,7 @@ class ExperimentRunner:
             "n_retrain_train": len(retrain_train_idx),
             "n_retrain_val": len(retrain_val_idx),
             "n_cv_folds": len(inner_splits),
+            "mase_seasonal_period": self.mase_seasonal_period,
             "experiment_name": experiment_name or "unknown",
             "runtime_adjustments": self.runtime_adjustments,
             "preprocessing_metadata": (
@@ -1175,7 +1195,11 @@ class ExperimentRunner:
         try:
             # Train
             device = getattr(self.cfg, "device", "cpu")
-            trainer = Trainer(cfg=self.cfg, device=device)
+            trainer = Trainer(
+                cfg=self.cfg,
+                device=device,
+                mase_seasonal_period=self.mase_seasonal_period,
+            )
             model.to(trainer.device)
             if getattr(model, "is_zero_shot", False):
                 history = self._zero_epoch_history()
@@ -1290,6 +1314,7 @@ class ExperimentRunner:
                 task,
                 predictions,
                 targets,
+                seasonal_period=self.mase_seasonal_period,
                 prediction_scores=prediction_scores,
                 instance_ids=instance_ids,
                 y_train=y_train_for_mase,
@@ -1321,6 +1346,7 @@ class ExperimentRunner:
                     else None,
                 },
                 "cost": history.get("cost", {}),
+                "mase_seasonal_period": self.mase_seasonal_period,
                 "preprocessing_metadata": (
                     feature_transform.metadata()
                     if feature_transform is not None
