@@ -25,10 +25,15 @@ from offshore_dl.data.forecasting_transforms import (
     normalize_window_profile,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import BaseModel, model_summary
 from offshore_dl.training.trainer import Trainer
 
 logger = logging.getLogger(__name__)
+
+ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR = (
+    "Zero-shot anomaly evaluation via ExperimentRunner is unsupported; "
+    "use a raw-scale zero-shot sweep path"
+)
 
 
 class NormalizedSubset(Dataset):
@@ -425,6 +430,15 @@ class ExperimentRunner:
             kwargs["profile_name"] = str(profile_name)
         return kwargs
 
+    def _raw_zero_shot_model_for_task(self, task: str) -> BaseModel | None:
+        if task not in {"forecasting", "anomaly"}:
+            return None
+        if not getattr(self.model_class, "is_zero_shot", False):
+            return None
+        if task == "anomaly":
+            raise RuntimeError(ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR)
+        return self.model_class(**self.model_kwargs)
+
     def _feature_stats(
         self,
         indices: list[int],
@@ -713,33 +727,46 @@ class ExperimentRunner:
         retrain_train_idx, retrain_val_idx = self._split_retrain_train_val(
             train_pool_list,
         )
-        retrain_feature_transform = self._fit_feature_transform(
-            retrain_train_idx,
-            task,
-        )
-        mean, std = self._feature_stats(
-            retrain_train_idx,
-            retrain_feature_transform,
-        )
-        use_augment = self._classification_augmentation_enabled(task, mean)
+        model = self._raw_zero_shot_model_for_task(task)
+        is_zero_shot = model is not None
+        if is_zero_shot:
+            retrain_feature_transform = None
+            mean, std = None, None
+            use_augment = False
+        else:
+            retrain_feature_transform = self._fit_feature_transform(
+                retrain_train_idx,
+                task,
+            )
+            mean, std = self._feature_stats(
+                retrain_train_idx,
+                retrain_feature_transform,
+            )
+            use_augment = self._classification_augmentation_enabled(task, mean)
+            model = self.model_class(
+                **self._model_kwargs_for_feature_transform(retrain_feature_transform)
+            )
 
         target_mean, target_std = None, None
-        if task == "forecasting":
+        if task == "forecasting" and not is_zero_shot:
             target_mean, target_std = NormalizedSubset.compute_target_stats(
                 self.dataset,
                 retrain_train_idx,
             )
 
-        train_subset = NormalizedSubset(
-            self.dataset,
-            retrain_train_idx,
-            mean,
-            std,
-            augment=use_augment,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=retrain_feature_transform,
-        )
+        if is_zero_shot and task == "forecasting":
+            train_subset = Subset(self.dataset, retrain_train_idx)
+        else:
+            train_subset = NormalizedSubset(
+                self.dataset,
+                retrain_train_idx,
+                mean,
+                std,
+                augment=use_augment,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=retrain_feature_transform,
+            )
 
         batch_size = (
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
@@ -752,15 +779,18 @@ class ExperimentRunner:
             pin_memory=True,
         )
 
-        retrain_val_subset = NormalizedSubset(
-            self.dataset,
-            retrain_val_idx,
-            mean,
-            std,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=retrain_feature_transform,
-        )
+        if is_zero_shot and task == "forecasting":
+            retrain_val_subset = Subset(self.dataset, retrain_val_idx)
+        else:
+            retrain_val_subset = NormalizedSubset(
+                self.dataset,
+                retrain_val_idx,
+                mean,
+                std,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=retrain_feature_transform,
+            )
         retrain_val_loader = DataLoader(
             retrain_val_subset,
             batch_size=batch_size,
@@ -769,9 +799,6 @@ class ExperimentRunner:
             pin_memory=True,
         )
 
-        model = self.model_class(
-            **self._model_kwargs_for_feature_transform(retrain_feature_transform)
-        )
         if task == "classification":
             n_classes = self.model_kwargs.get("n_classes", None)
             class_weights = self._compute_class_weights(
@@ -815,15 +842,18 @@ class ExperimentRunner:
             "═══ Evaluating on held-out test set (%d samples) ═══", len(test_indices)
         )
 
-        test_subset = NormalizedSubset(
-            self.dataset,
-            test_indices.tolist(),
-            mean,
-            std,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=retrain_feature_transform,
-        )
+        if is_zero_shot and task == "forecasting":
+            test_subset = Subset(self.dataset, test_indices.tolist())
+        else:
+            test_subset = NormalizedSubset(
+                self.dataset,
+                test_indices.tolist(),
+                mean,
+                std,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=retrain_feature_transform,
+            )
         test_loader = DataLoader(
             test_subset,
             batch_size=batch_size,
@@ -1029,15 +1059,23 @@ class ExperimentRunner:
                 f"LeakageGuard: {len(overlap)} indices overlap between train and val"
             )
 
-        feature_transform = self._fit_feature_transform(train_indices, task)
-        mean, std = self._feature_stats(train_indices, feature_transform)
-        # Disable augmentation for feature-based datasets (short sequences)
-        # — jitter on statistical features would corrupt the signal.
-        use_augment = self._classification_augmentation_enabled(task, mean)
+        model = self._raw_zero_shot_model_for_task(task)
+        is_zero_shot = model is not None
+        if is_zero_shot:
+            feature_transform = None
+            mean, std = None, None
+            use_augment = False
+        else:
+            feature_transform = self._fit_feature_transform(train_indices, task)
+            mean, std = self._feature_stats(train_indices, feature_transform)
+            # Disable augmentation for feature-based datasets (short sequences)
+            # — jitter on statistical features would corrupt the signal.
+            use_augment = self._classification_augmentation_enabled(task, mean)
 
         # ── Target normalization for forecasting ──
         target_mean, target_std = None, None
-        if task == "forecasting":
+
+        if task == "forecasting" and not is_zero_shot:
             target_mean, target_std = NormalizedSubset.compute_target_stats(
                 self.dataset,
                 train_indices,
@@ -1048,25 +1086,34 @@ class ExperimentRunner:
                 target_std,
             )
 
-        train_subset = NormalizedSubset(
-            self.dataset,
-            train_indices,
-            mean,
-            std,
-            augment=use_augment,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=feature_transform,
-        )
-        val_subset = NormalizedSubset(
-            self.dataset,
-            val_indices,
-            mean,
-            std,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=feature_transform,
-        )
+        if not is_zero_shot:
+            model = self.model_class(
+                **self._model_kwargs_for_feature_transform(feature_transform)
+            )
+
+        if is_zero_shot and task == "forecasting":
+            train_subset = Subset(self.dataset, train_indices)
+            val_subset = Subset(self.dataset, val_indices)
+        else:
+            train_subset = NormalizedSubset(
+                self.dataset,
+                train_indices,
+                mean,
+                std,
+                augment=use_augment,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=feature_transform,
+            )
+            val_subset = NormalizedSubset(
+                self.dataset,
+                val_indices,
+                mean,
+                std,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=feature_transform,
+            )
 
         batch_size = (
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
@@ -1084,11 +1131,6 @@ class ExperimentRunner:
             shuffle=False,
             num_workers=0,
             pin_memory=True,
-        )
-
-        # Create model
-        model = self.model_class(
-            **self._model_kwargs_for_feature_transform(feature_transform)
         )
 
         # ── Class weights for imbalanced classification ──

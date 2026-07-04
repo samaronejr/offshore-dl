@@ -3,6 +3,7 @@
 import torch
 import pytest
 
+from offshore_dl.models.base import BaseModel
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
 
 
@@ -321,6 +322,92 @@ class _TinyDataset(Dataset):
         return self.X[i], self.y[i], {}
 
 
+class _StatsFailingAnomalyDataset(Dataset):
+    def __len__(self) -> int:
+        return 20
+
+    def __getitem__(self, i: int):
+        raise AssertionError("feature stats should not be computed")
+
+
+class _RawScaleForecastDataset(Dataset):
+    def __init__(self) -> None:
+        self.X = torch.full((24, 4, 1), 3.0)
+        self.y = torch.arange(48, dtype=torch.float32).view(24, 2) + 100.0
+
+    def __len__(self) -> int:
+        return len(self.X)
+
+    def __getitem__(self, i: int):
+        return self.X[i], self.y[i], {}
+
+
+class _RawScaleZeroShotModel(BaseModel):
+    is_zero_shot = True
+
+    def __init__(self, task: str = "forecasting", n_vars: int = 1, horizon: int = 2):
+        super().__init__(task=task, n_vars=n_vars)
+        self.horizon = horizon
+        self.dummy = torch.nn.Parameter(torch.tensor(0.0))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, -1, :1].repeat(1, self.horizon) + (self.dummy * 0.0)
+
+    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
+        return torch.optim.SGD([self.dummy], lr=0.0)
+
+
+class _ZeroShotAnomalyModel(BaseModel):
+    is_zero_shot = True
+
+    def __init__(self, task: str = "anomaly", n_vars: int = 1, window_size: int = 4):
+        super().__init__(task=task, n_vars=n_vars)
+        self.window_size = window_size
+        self.dummy = torch.nn.Parameter(torch.tensor(0.0))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x + (self.dummy * 0.0)
+
+    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
+        return torch.optim.SGD([self.dummy], lr=0.0)
+
+
+class _ImportFailingZeroShotAnomalyModel(BaseModel):
+    is_zero_shot = True
+
+    def __init__(self, task: str = "anomaly", n_vars: int = 1) -> None:
+        raise ImportError("zero-shot wrapper dependency unavailable")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+
+class _ConstructorCountingForecastModel(BaseModel):
+    constructor_calls = 0
+
+    def __init__(self, task: str = "forecasting", n_vars: int = 1, horizon: int = 2):
+        type(self).constructor_calls += 1
+        super().__init__(task=task, n_vars=n_vars)
+        self.horizon = horizon
+        self.dummy = torch.nn.Parameter(torch.tensor(0.0))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, -1, :1].repeat(1, self.horizon) + self.dummy
+
+
+def _minimal_training_cfg():
+    return OmegaConf.create(
+        {
+            "training": {
+                "batch_size": 4,
+                "max_epochs": 1,
+                "early_stopping_patience": 5,
+                "gradient_clip_val": 1.0,
+            },
+        }
+    )
+
+
 class TestChronosIntegration:
     """Chronos through the ExperimentRunner pipeline."""
 
@@ -333,9 +420,7 @@ class TestChronosIntegration:
         """
         ds = _TinyDataset("forecasting", n=20, n_vars=3, horizon=10, window=30)
         cv = TemporalSplitCV(train_ratio=0.7)
-        cfg = OmegaConf.create({
-            "training": {"batch_size": 4, "max_epochs": 1, "early_stopping_patience": 5, "gradient_clip_val": 1.0},
-        })
+        cfg = _minimal_training_cfg()
         original_load = ChronosWrapper._load_pipeline
         def fake_load(self):
             _install_dummy_chronos(self)
@@ -355,3 +440,74 @@ class TestChronosIntegration:
         finally:
             ChronosWrapper._load_pipeline = original_load
         assert "mae" in results["fold_results"][0]["metrics"]
+
+
+def test_generic_zero_shot_forecasting_uses_raw_scale_predictions() -> None:
+    ds = _RawScaleForecastDataset()
+    runner = ExperimentRunner(
+        model_class=_RawScaleZeroShotModel,
+        dataset=ds,
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=_minimal_training_cfg(),
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 2},
+    )
+
+    results = runner.run(use_mlflow=False)
+    fold = results["fold_results"][0]
+
+    torch.testing.assert_close(
+        torch.as_tensor(fold["predictions"]),
+        torch.full_like(torch.as_tensor(fold["predictions"]), 3.0),
+    )
+    expected_mae = torch.mean(
+        torch.abs(torch.tensor(3.0) - torch.as_tensor(fold["targets"]))
+    )
+    assert fold["metrics"]["mae"] == pytest.approx(float(expected_mae))
+
+
+def test_generic_zero_shot_anomaly_fails_closed_with_exact_message() -> None:
+    ds = _StatsFailingAnomalyDataset()
+    runner = ExperimentRunner(
+        model_class=_ZeroShotAnomalyModel,
+        dataset=ds,
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=_minimal_training_cfg(),
+        model_kwargs={"task": "anomaly", "n_vars": 1, "window_size": 4},
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="^Zero-shot anomaly evaluation via ExperimentRunner is unsupported; use a raw-scale zero-shot sweep path$",
+    ):
+        runner.run(use_mlflow=False)
+
+
+def test_zero_shot_anomaly_fails_closed_before_constructor_import_failure() -> None:
+    runner = ExperimentRunner(
+        model_class=_ImportFailingZeroShotAnomalyModel,
+        dataset=_StatsFailingAnomalyDataset(),
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=_minimal_training_cfg(),
+        model_kwargs={"task": "anomaly", "n_vars": 1},
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="^Zero-shot anomaly evaluation via ExperimentRunner is unsupported; use a raw-scale zero-shot sweep path$",
+    ):
+        runner.run(use_mlflow=False)
+
+
+def test_non_zero_shot_forecasting_constructor_runs_once_per_fold() -> None:
+    _ConstructorCountingForecastModel.constructor_calls = 0
+    runner = ExperimentRunner(
+        model_class=_ConstructorCountingForecastModel,
+        dataset=_RawScaleForecastDataset(),
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=_minimal_training_cfg(),
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 2},
+    )
+
+    runner.run(use_mlflow=False)
+
+    assert _ConstructorCountingForecastModel.constructor_calls == 1
