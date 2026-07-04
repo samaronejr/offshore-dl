@@ -85,12 +85,6 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     from offshore_dl.evaluation.cv import ExpandingWindowCV
     from offshore_dl.evaluation.metrics import MetricRegistry
 
-    print("\n" + "=" * 60)
-    print("  Ganymede: Seasonal Naive Baseline (period=7)")
-    print("=" * 60)
-
-    t0 = time.time()
-
     ds = GanymedeDataset(
         "configs/data/ganymede.yaml",
         mode="multi_well",
@@ -99,28 +93,40 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     )
     mase_seasonal_period = int(ds.cfg.data.forecasting.get("mase_seasonal_period", 1))
 
+    print("\n" + "=" * 60)
+    print(f"  Ganymede: Seasonal Naive Baseline (period={mase_seasonal_period})")
+    print("=" * 60)
+
+    t0 = time.time()
+
     cv = ExpandingWindowCV(n_splits=5, min_train_ratio=0.5)
     splits = cv.get_splits(len(ds))
+    target_channel = getattr(ds, "target_col_idx", None)
+    if target_channel is None:
+        target_channel = ds._target_col_idx
+    target_channel_index = int(target_channel)
+    horizon = int(ds.horizon)
 
     fold_results = []
     for fold_idx, (train_idx, val_idx) in enumerate(splits):
-        # Extract targets (1D gas production)
+        X_val = np.stack([ds[i][0].numpy() for i in val_idx[:200]])
         y_train = np.array([ds[i][1].numpy() for i in train_idx[:500]])  # subsample for speed
         y_val = np.array([ds[i][1].numpy() for i in val_idx[:200]])
 
-        # Flatten targets for metric computation
-        y_train_flat = y_train.ravel()
-        y_val_flat = y_val.ravel()
-
         baseline = SeasonalNaiveBaseline(period=mase_seasonal_period)
-        baseline.fit(np.zeros(len(y_train_flat)), y_train_flat)
-        preds = baseline.predict(np.zeros(len(y_val_flat)))
+        baseline.fit(np.zeros(len(y_train)), y_train)
+        preds = baseline.predict(
+            X_val,
+            horizon=horizon,
+            target_channel_index=target_channel_index,
+        )
 
         metrics = MetricRegistry.compute(
             "forecasting",
             preds,
-            y_val_flat,
+            y_val,
             seasonal_period=mase_seasonal_period,
+            y_train=y_train,
         )
         fold_results.append(metrics)
         print(f"  Fold {fold_idx}: MAE={metrics['mae']:.4f}, R²={metrics['r2']:.4f}, MASE={metrics['mase']:.4f}")
