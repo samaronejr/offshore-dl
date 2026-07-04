@@ -15,9 +15,11 @@ K018 flags the time-variant SSM as NaN-prone; forward must stay finite under
 both normal and near-zero input conditions.
 """
 
-import torch
 import pytest
+import torch
+import torch.nn.functional as F
 
+import offshore_dl.models.mambasl as mambasl_module
 from offshore_dl.models.mambasl import (
     MambaSLModel,
     MambaTimeVariant,
@@ -28,6 +30,72 @@ from offshore_dl.models.base import model_summary
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA required for mamba_ssm")
+
+
+class TestMambaSLDeltaBias:
+    def test_tv_dt_delta_excludes_bias_and_scan_receives_delta_bias_once(self, monkeypatch):
+        captured = {}
+
+        def fake_selective_scan_fn(**kwargs):
+            captured.update(kwargs)
+            return kwargs["u"]
+
+        monkeypatch.setattr(
+            mambasl_module,
+            "selective_scan_fn",
+            fake_selective_scan_fn,
+            raising=False,
+        )
+        mamba = MambaTimeVariant(
+            d_model=4,
+            d_state=3,
+            d_conv=2,
+            expand=1,
+            dt_rank=2,
+            tv_dt=True,
+        )
+        x = torch.randn(2, 5, 4)
+
+        mamba(x)
+
+        x_inner, _ = mamba.in_proj(x).chunk(2, dim=-1)
+        x_conv = mamba.conv1d(x_inner.transpose(1, 2))[:, :, : x.shape[1]]
+        x_act = F.silu(x_conv)
+        x_dbc = mamba.x_proj(x_act.transpose(1, 2))
+        dt_raw = x_dbc[..., : mamba.dt_rank]
+        expected_delta = F.linear(dt_raw, mamba.dt_proj.weight, bias=None).transpose(1, 2)
+
+        assert torch.allclose(captured["delta"], expected_delta)
+        assert torch.equal(captured["delta_bias"], mamba.dt_proj.bias.float())
+
+    def test_static_dt_delta_stays_zero_and_scan_receives_delta_bias(self, monkeypatch):
+        captured = {}
+
+        def fake_selective_scan_fn(**kwargs):
+            captured.update(kwargs)
+            return kwargs["u"]
+
+        monkeypatch.setattr(
+            mambasl_module,
+            "selective_scan_fn",
+            fake_selective_scan_fn,
+            raising=False,
+        )
+        mamba = MambaTimeVariant(
+            d_model=4,
+            d_state=3,
+            d_conv=2,
+            expand=1,
+            dt_rank=2,
+            tv_dt=False,
+        )
+        x = torch.randn(2, 5, 4)
+
+        mamba(x)
+
+        expected_delta = torch.zeros(2, mamba.d_inner, 5, dtype=x.dtype)
+        assert torch.equal(captured["delta"], expected_delta)
+        assert torch.equal(captured["delta_bias"], mamba.dt_proj.bias.float())
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
