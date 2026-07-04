@@ -242,6 +242,7 @@ def _evaluate_split(
     train_idx: np.ndarray,
     eval_idx: np.ndarray,
     params: dict,
+    mase_seasonal_period: int,
 ) -> tuple[dict, list[LGBMRegressor]]:
     models = _fit_multioutput_lgbm(X[train_idx], y[train_idx], params)
     preds = _predict_multioutput(models, X[eval_idx])
@@ -249,6 +250,7 @@ def _evaluate_split(
         "forecasting",
         preds,
         y[eval_idx],
+        seasonal_period=mase_seasonal_period,
         y_train=y[train_idx],
     )
     return metrics, models
@@ -261,6 +263,7 @@ def run_horizon(
     output_dir: Path,
 ) -> dict:
     cfg = load_merged_config("configs/base.yaml", cfg_path)
+    mase_seasonal_period = int(cfg.data.forecasting.get("mase_seasonal_period", 1))
     processed_dir = Path(cfg.data.paths.processed)
     wells = _load_well_frames(processed_dir)
     dataset = _build_supervised_data(
@@ -296,7 +299,12 @@ def run_horizon(
         global_train = train_pool[local_train]
         global_val = train_pool[local_val]
         metrics, _ = _evaluate_split(
-            dataset.X, dataset.y, global_train, global_val, DEFAULT_PARAMS
+            dataset.X,
+            dataset.y,
+            global_train,
+            global_val,
+            DEFAULT_PARAMS,
+            mase_seasonal_period,
         )
         cv_fold_results.append(
             {
@@ -308,7 +316,12 @@ def run_horizon(
         )
 
     test_metrics, models = _evaluate_split(
-        dataset.X, dataset.y, train_pool, test_idx, DEFAULT_PARAMS
+        dataset.X,
+        dataset.y,
+        train_pool,
+        test_idx,
+        DEFAULT_PARAMS,
+        mase_seasonal_period,
     )
     try:
         feature_importance = np.mean(
@@ -332,6 +345,7 @@ def run_horizon(
         "mode": "multi_well",
         "horizon": horizon,
         "input_window": int(cfg.data.forecasting.input_window),
+        "mase_seasonal_period": mase_seasonal_period,
         "feature_count": int(dataset.X.shape[1]),
         "enhanced_feature_columns": [
             "target_lag_1",

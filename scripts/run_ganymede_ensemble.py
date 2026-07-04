@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from offshore_dl.data.datasets import GanymedeDataset
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.run_experiment import build_experiment
+from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
 from sweep_utils import (
@@ -47,6 +48,7 @@ from sweep_utils import (
     make_holdout as _make_holdout,
     make_inner_cv as _make_inner_cv,
     sample_groups as _sample_groups,
+    resolve_dataset_mase_seasonal_period as _resolve_dataset_mase_seasonal_period,
 )
 
 logging.basicConfig(
@@ -137,11 +139,18 @@ def _predict_fm_indices(
 
     predictions = torch.cat(all_preds).numpy()
     targets = torch.cat(all_targets).numpy()
+    mase_seasonal_period = _resolve_dataset_mase_seasonal_period(dataset)
     return {
         "sample_indices": np.asarray(indices, dtype=np.int64),
         "predictions": predictions,
         "targets": targets,
-        "metrics": MetricRegistry.compute("forecasting", predictions, targets),
+        "metrics": MetricRegistry.compute(
+            "forecasting",
+            predictions,
+            targets,
+            seasonal_period=mase_seasonal_period,
+        ),
+        "mase_seasonal_period": mase_seasonal_period,
     }
 
 
@@ -348,7 +357,14 @@ def _run_horizon(
     stacker = LinearRegression()
     stacker.fit(x_train, y_train)
     y_pred = stacker.predict(x_test)
-    test_metrics = MetricRegistry.compute("forecasting", y_pred, y_test)
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    mase_seasonal_period = int(cfg.data.forecasting.get("mase_seasonal_period", 1))
+    test_metrics = MetricRegistry.compute(
+        "forecasting",
+        y_pred,
+        y_test,
+        seasonal_period=mase_seasonal_period,
+    )
 
     model_names = [bundle["model"] for bundle in included]
     result = {
@@ -364,6 +380,7 @@ def _run_horizon(
         "test_predictions": y_pred,
         "test_targets": y_test,
         "test_metrics": test_metrics,
+        "mase_seasonal_period": mase_seasonal_period,
         "stacker": {
             "intercept": stacker.intercept_,
             "coef": stacker.coef_,

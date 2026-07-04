@@ -97,6 +97,7 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
         horizon=30,
         input_window=90,
     )
+    mase_seasonal_period = int(ds.cfg.data.forecasting.get("mase_seasonal_period", 1))
 
     cv = ExpandingWindowCV(n_splits=5, min_train_ratio=0.5)
     splits = cv.get_splits(len(ds))
@@ -111,11 +112,16 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
         y_train_flat = y_train.ravel()
         y_val_flat = y_val.ravel()
 
-        baseline = SeasonalNaiveBaseline(period=7)
+        baseline = SeasonalNaiveBaseline(period=mase_seasonal_period)
         baseline.fit(np.zeros(len(y_train_flat)), y_train_flat)
         preds = baseline.predict(np.zeros(len(y_val_flat)))
 
-        metrics = MetricRegistry.compute("forecasting", preds, y_val_flat, seasonal_period=7)
+        metrics = MetricRegistry.compute(
+            "forecasting",
+            preds,
+            y_val_flat,
+            seasonal_period=mase_seasonal_period,
+        )
         fold_results.append(metrics)
         print(f"  Fold {fold_idx}: MAE={metrics['mae']:.4f}, R²={metrics['r2']:.4f}, MASE={metrics['mase']:.4f}")
 

@@ -344,7 +344,13 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         quantile_level=args.quantile_level,
         cross_learning=args.cross_learning,
     )
-    test_metrics = MetricRegistry.compute("forecasting", predictions, targets)
+    mase_seasonal_period = int(dataset.cfg.data.forecasting.get("mase_seasonal_period", 1))
+    test_metrics = MetricRegistry.compute(
+        "forecasting",
+        predictions,
+        targets,
+        seasonal_period=mase_seasonal_period,
+    )
 
     result: dict[str, object] = {
         "backend": "chronos_direct",
@@ -370,6 +376,7 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         "n_train_windows": len(train_pool),
         "n_test_windows": len(test_indices),
         "n_eval_windows": len(eval_indices),
+        "mase_seasonal_period": mase_seasonal_period,
         "train_series_summary": train_summary,
         "test_metrics": test_metrics,
     }
