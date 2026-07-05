@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from typing import Final
 
 import numpy as np
 import torch
-from torch.utils.data._utils.collate import default_collate
 from torch.utils.data import DataLoader, Dataset, Sampler
+from torch.utils.data._utils.collate import default_collate
 
 from offshore_dl.data.transforms import (
     feature_dropout_augment,
@@ -20,6 +21,7 @@ from offshore_dl.data.transforms import (
 )
 
 logger = logging.getLogger(__name__)
+DEFAULT_PROJECT_SEED: Final = 42
 
 
 class BalancedBatchSampler(Sampler):
@@ -40,9 +42,11 @@ class BalancedBatchSampler(Sampler):
         labels: np.ndarray | list[int],
         batch_size: int = 64,
         drop_last: bool = False,
+        seed: int = DEFAULT_PROJECT_SEED,
     ) -> None:
         self.batch_size = batch_size
         self.drop_last = drop_last
+        self.seed = int(seed)
 
         # Group indices by class
         self._class_indices: dict[int, list[int]] = defaultdict(list)
@@ -67,8 +71,8 @@ class BalancedBatchSampler(Sampler):
     def __iter__(self):
         """Yield indices in class-balanced order."""
         # Shuffle indices within each class
-        rng = np.random.RandomState()
-        shuffled = {}
+        rng = np.random.RandomState(self.seed)
+        shuffled: dict[int, list[int]] = {}
         for cls in self._classes:
             indices = self._class_indices[cls].copy()
             rng.shuffle(indices)
@@ -113,6 +117,7 @@ def create_dataloader(
     drop_last: bool = False,
     labels: np.ndarray | list[int] | None = None,
     augment: bool = False,
+    seed: int = DEFAULT_PROJECT_SEED,
 ) -> DataLoader:
     """Create a DataLoader with GPU-optimized defaults.
 
@@ -128,14 +133,16 @@ def create_dataloader(
         drop_last: Drop incomplete final batch.
         labels: Required when ``balanced=True``. Array of class labels.
         augment: Apply 3W feature-matrix augmentation at collation time.
+        seed: Deterministic seed for balanced sampling and worker RNGs.
 
     Returns:
         Configured DataLoader.
     """
     sampler = None
+    base_seed = int(seed)
 
     def worker_init_fn(worker_id: int) -> None:
-        np.random.seed(42 + worker_id)
+        np.random.seed(base_seed + worker_id)
 
     loader_worker_init_fn = worker_init_fn if num_workers > 0 else None
 
@@ -163,7 +170,7 @@ def create_dataloader(
         if labels is None:
             msg = "labels required when balanced=True"
             raise ValueError(msg)
-        sampler = BalancedBatchSampler(labels, batch_size, drop_last)
+        sampler = BalancedBatchSampler(labels, batch_size, drop_last, seed=base_seed)
         shuffle = False  # sampler handles ordering
         # When using a custom sampler that yields individual indices,
         # set batch_size=1 and batch_sampler=None, or use batch_sampler
