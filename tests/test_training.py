@@ -277,6 +277,54 @@ class TestTrainer:
         assert history["best_metric"] is not None
         assert "f1_macro" in history["val_metrics"][0]
 
+    def test_explicit_zero_gradient_clip_patience_and_max_epochs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        train_loader, val_loader = _make_classification_loaders(
+            n_train=8, n_val=4, n_vars=10, n_classes=3, batch_size=4
+        )
+        cfg = OmegaConf.create(
+            {
+                "training": {
+                    "max_epochs": 1,
+                    "early_stopping_patience": 5,
+                    "gradient_clip_val": 1.0,
+                }
+            }
+        )
+        clip_values: list[float] = []
+
+        def record_clip(parameters, max_norm, *args, **kwargs):
+            clip_values.append(float(max_norm))
+            return torch.tensor(0.0)
+
+        monkeypatch.setattr(nn.utils, "clip_grad_norm_", record_clip)
+
+        Trainer(cfg=cfg, device="cpu").fit(
+            DummyModel(task="classification", n_vars=10, n_classes=3),
+            train_loader,
+            val_loader,
+            gradient_clip_val=0.0,
+        )
+        assert clip_values == []
+
+        history = Trainer(cfg=cfg, device="cpu").fit(
+            DummyModel(task="classification", n_vars=10, n_classes=3),
+            train_loader,
+            val_loader,
+            patience=0,
+        )
+        assert history["epochs_run"] == 1
+        assert history["stopped_early"] is True
+
+        with pytest.raises(ValueError, match="max_epochs must be >= 1"):
+            Trainer(cfg=cfg, device="cpu").fit(
+                DummyModel(task="classification", n_vars=10, n_classes=3),
+                train_loader,
+                val_loader,
+                max_epochs=0,
+            )
+
 
 class TestCostTracker:
     """Tests for CostTracker."""

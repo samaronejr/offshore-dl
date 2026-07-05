@@ -191,11 +191,15 @@ class Trainer:
         cfg_t = (
             self.cfg.training if self.cfg and hasattr(self.cfg, "training") else None
         )
-        max_epochs = max_epochs or (cfg_t.max_epochs if cfg_t else 10)
-        patience = patience or (cfg_t.early_stopping_patience if cfg_t else 10)
-        gradient_clip_val = gradient_clip_val or (
-            cfg_t.gradient_clip_val if cfg_t else 1.0
-        )
+        if max_epochs is None:
+            max_epochs = cfg_t.max_epochs if cfg_t else 10
+        if max_epochs < 1:
+            msg = "max_epochs must be >= 1"
+            raise ValueError(msg)
+        if patience is None:
+            patience = cfg_t.early_stopping_patience if cfg_t else 10
+        if gradient_clip_val is None:
+            gradient_clip_val = cfg_t.gradient_clip_val if cfg_t else 1.0
         checkpoint_metric = (
             getattr(cfg_t, "checkpoint_metric", "val_loss") if cfg_t else "val_loss"
         )
