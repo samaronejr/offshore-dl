@@ -543,6 +543,7 @@ class ThreeWWaveletDataset(ThreeWFeatureDataset):
         meta["n_stat_features"] = self.n_stat_features
         meta["n_wavelet_features"] = self.n_wavelet_features
         meta["wavelet_scales"] = list(self.wavelet_scales)
+        meta.update(self.wavelet_extractor.metadata())
         return meta
 
 
