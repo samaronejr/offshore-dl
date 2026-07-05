@@ -80,6 +80,14 @@ class TestLoadMergedConfig:
         )
         assert cfg.data.forecasting.default_horizon == 7
 
+    def test_inner_mongolia_config_exposes_preprocessing_defaults(self, configs_dir: Path) -> None:
+        cfg = load_merged_config(
+            configs_dir / "base.yaml",
+            configs_dir / "data" / "inner_mongolia.yaml",
+        )
+
+        assert cfg.data.preprocessing.shutdown_zero_days == 2
+
     def test_hpo_scheduler_choices_are_supported(self, configs_dir: Path) -> None:
         supported = {"cosine", "onecycle", "reduce_on_plateau"}
         for model_name in ("lstm", "deeponet"):
