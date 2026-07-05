@@ -1,5 +1,6 @@
 """Tests for zero-shot foundation model wrappers."""
 
+import numpy as np
 import torch
 import pytest
 
@@ -304,7 +305,7 @@ from torch.utils.data import Dataset
 
 from offshore_dl.evaluation.cv import TemporalSplitCV
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
 
 
 class _TinyDataset(Dataset):
@@ -340,6 +341,37 @@ class _RawScaleForecastDataset(Dataset):
 
     def __getitem__(self, i: int):
         return self.X[i], self.y[i], {}
+
+
+class _RawScaleMaseForecastDataset(Dataset):
+    def __init__(self) -> None:
+        self.X = torch.full((16, 4, 1), 3.0)
+        self.y = torch.tensor(
+            [
+                [0.0],
+                [1.0],
+                [4.0],
+                [9.0],
+                [16.0],
+                [25.0],
+                [36.0],
+                [49.0],
+                [64.0],
+                [81.0],
+                [100.0],
+                [121.0],
+                [144.0],
+                [169.0],
+                [196.0],
+                [225.0],
+            ]
+        )
+
+    def __len__(self) -> int:
+        return len(self.X)
+
+    def __getitem__(self, i: int):
+        return self.X[i], self.y[i], {"well_id": "well-a", "target_start": i}
 
 
 class _RawScaleZeroShotModel(BaseModel):
@@ -463,6 +495,63 @@ def test_generic_zero_shot_forecasting_uses_raw_scale_predictions() -> None:
         torch.abs(torch.tensor(3.0) - torch.as_tensor(fold["targets"]))
     )
     assert fold["metrics"]["mae"] == pytest.approx(float(expected_mae))
+
+
+def test_generic_zero_shot_forecasting_threads_raw_scale_mase_period() -> None:
+    ds = _RawScaleMaseForecastDataset()
+    train_indices = list(range(int(len(ds) * 0.7)))
+    target_mean, target_std = NormalizedSubset.compute_target_stats(ds, train_indices)
+    runner = ExperimentRunner(
+        model_class=_RawScaleZeroShotModel,
+        dataset=ds,
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=OmegaConf.create(
+            {
+                "data": {
+                    "task": "forecasting",
+                    "forecasting": {"mase_seasonal_period": 2},
+                },
+                "training": {
+                    "batch_size": 4,
+                    "max_epochs": 1,
+                    "early_stopping_patience": 5,
+                    "gradient_clip_val": 1.0,
+                },
+            }
+        ),
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 1},
+    )
+
+    results = runner.run(use_mlflow=False)
+    fold = results["fold_results"][0]
+    predictions = np.asarray(fold["predictions"], dtype=np.float64)
+    targets = np.asarray(fold["targets"], dtype=np.float64)
+    metrics = fold["metrics"]
+
+    expected_predictions = np.array([3.0, 3.0, 3.0, 3.0, 3.0])
+    expected_targets = np.array([121.0, 144.0, 169.0, 196.0, 225.0])
+    denormalized_predictions = NormalizedSubset.denormalize_targets(
+        expected_predictions,
+        target_mean,
+        target_std,
+    )
+    denormalized_mae = np.mean(np.abs(denormalized_predictions - expected_targets))
+
+    assert target_mean != pytest.approx(0.0)
+    assert target_std != pytest.approx(1.0)
+    np.testing.assert_allclose(predictions.reshape(-1), expected_predictions)
+    np.testing.assert_allclose(targets.reshape(-1), expected_targets)
+    assert not np.allclose(denormalized_predictions, predictions.reshape(-1))
+    assert metrics["mae"] == pytest.approx(168.0)
+    assert metrics["mae"] != pytest.approx(float(denormalized_mae))
+    assert metrics["mase_seasonal_period"] == 2
+    assert fold["mase_seasonal_period"] == 2
+    assert results["mase_seasonal_period"] == 2
+    assert metrics["mase_denominator_source"] == "grouped_train"
+    assert metrics["mase_aggregation"] == "group_weighted"
+    assert metrics["mase_group_weighted_naive_mae"] == pytest.approx(20.0)
+    assert metrics["mase"] == pytest.approx(168.0 / 20.0)
+    assert metrics["mase"] != pytest.approx(168.0 / 10.0)
 
 
 def test_generic_zero_shot_anomaly_fails_closed_with_exact_message() -> None:
