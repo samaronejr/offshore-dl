@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import numbers
 import os
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -34,6 +35,13 @@ ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR = (
     "Zero-shot anomaly evaluation via ExperimentRunner is unsupported; "
     "use a raw-scale zero-shot sweep path"
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TargetNormalizationStats:
+    mean: float
+    std: float
+    metadata: dict[str, int | str | bool]
 
 
 class NormalizedSubset(Dataset):
@@ -148,6 +156,20 @@ class NormalizedSubset(Dataset):
         Returns:
             Tuple of (mean, std) as floats.
         """
+        stats = NormalizedSubset.compute_target_stats_with_metadata(
+            dataset,
+            indices,
+            max_samples=max_samples,
+        )
+        return stats.mean, stats.std
+
+    @staticmethod
+    def compute_target_stats_with_metadata(
+        dataset,
+        indices: list[int],
+        max_samples: int = 10000,
+    ) -> TargetNormalizationStats:
+        """Compute target mean/std and expose shutdown-zero policy metadata."""
         rng = np.random.RandomState(42)
         if len(indices) > max_samples:
             sample_idx = rng.choice(len(indices), max_samples, replace=False)
@@ -161,18 +183,49 @@ class NormalizedSubset(Dataset):
 
         stacked = torch.stack(targets)  # [N, horizon]
         flat = stacked.ravel()
+        zero_mask = flat.abs() <= 1e-8
+        horizon_zero_mask = stacked.abs() <= 1e-8
+        fully_zero_horizons = int(horizon_zero_mask.all(dim=1).sum().item())
+        partial_zero_horizons = int(
+            (horizon_zero_mask.any(dim=1) & ~horizon_zero_mask.all(dim=1)).sum().item()
+        )
 
         # Exclude zeros from stats (shutdown periods)
-        nonzero = flat[flat.abs() > 1e-8]
+        nonzero = flat[~zero_mask]
+        metadata: dict[str, int | str | bool] = {
+            "target_normalization_policy": "exclude_zero_targets",
+            "target_stats_sampled_horizons": int(stacked.shape[0]),
+            "target_stats_sampled_values": int(flat.numel()),
+            "target_stats_zero_values_excluded": int(zero_mask.sum().item()),
+            "target_stats_nonzero_values_used": int(nonzero.numel()),
+            "target_stats_fully_zero_horizons": fully_zero_horizons,
+            "target_stats_partial_zero_horizons": partial_zero_horizons,
+            "target_stats_partial_zero_warning_count": partial_zero_horizons,
+        }
+
         if len(nonzero) < 10:
             # Almost all zeros — no normalization
-            return 0.0, 1.0
+            metadata["target_normalization_enabled"] = False
+            if partial_zero_horizons:
+                logger.warning(
+                    "Found %d partial-zero target horizons after shutdown filtering; "
+                    "target normalization excludes zero target values by policy.",
+                    partial_zero_horizons,
+                )
+            return TargetNormalizationStats(0.0, 1.0, metadata)
 
         mean = float(nonzero.mean())
         std = float(nonzero.std())
         if std < 1e-8:
             std = 1.0
-        return mean, std
+        metadata["target_normalization_enabled"] = True
+        if partial_zero_horizons:
+            logger.warning(
+                "Found %d partial-zero target horizons after shutdown filtering; "
+                "target normalization excludes zero target values by policy.",
+                partial_zero_horizons,
+            )
+        return TargetNormalizationStats(mean, std, metadata)
 
     @staticmethod
     def denormalize_targets(
@@ -762,11 +815,14 @@ class ExperimentRunner:
             )
 
         target_mean, target_std = None, None
+        target_normalization_metadata = None
         if task == "forecasting" and not is_zero_shot:
-            target_mean, target_std = NormalizedSubset.compute_target_stats(
+            target_stats = NormalizedSubset.compute_target_stats_with_metadata(
                 self.dataset,
                 retrain_train_idx,
             )
+            target_mean, target_std = target_stats.mean, target_stats.std
+            target_normalization_metadata = target_stats.metadata
 
         if is_zero_shot and task == "forecasting":
             train_subset = Subset(self.dataset, retrain_train_idx)
@@ -1048,6 +1104,7 @@ class ExperimentRunner:
             "mase_seasonal_period": self.mase_seasonal_period,
             "experiment_name": experiment_name or "unknown",
             "runtime_adjustments": self.runtime_adjustments,
+            "target_normalization_metadata": target_normalization_metadata,
             "preprocessing_metadata": (
                 retrain_feature_transform.metadata()
                 if retrain_feature_transform is not None
@@ -1094,12 +1151,15 @@ class ExperimentRunner:
 
         # ── Target normalization for forecasting ──
         target_mean, target_std = None, None
+        target_normalization_metadata = None
 
         if task == "forecasting" and not is_zero_shot:
-            target_mean, target_std = NormalizedSubset.compute_target_stats(
+            target_stats = NormalizedSubset.compute_target_stats_with_metadata(
                 self.dataset,
                 train_indices,
             )
+            target_mean, target_std = target_stats.mean, target_stats.std
+            target_normalization_metadata = target_stats.metadata
             logger.info(
                 "  Target normalization: mean=%.4f, std=%.4f",
                 target_mean,
@@ -1347,6 +1407,7 @@ class ExperimentRunner:
                 },
                 "cost": history.get("cost", {}),
                 "mase_seasonal_period": self.mase_seasonal_period,
+                "target_normalization_metadata": target_normalization_metadata,
                 "preprocessing_metadata": (
                     feature_transform.metadata()
                     if feature_transform is not None

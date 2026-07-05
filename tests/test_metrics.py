@@ -344,6 +344,19 @@ class TestForecastingMetrics:
         assert results["mase_flat"] == pytest.approx(0.0)
         assert results["mase"] == pytest.approx(0.0)
 
+    def test_mase_flat_nan_remains_unavailable_when_group_metrics_absent(self) -> None:
+        results = MetricRegistry.compute(
+            "forecasting",
+            np.array([[1.0, 2.0], [2.0, 3.0], [3.0, 4.0]]),
+            np.array([[1.1, 2.1], [2.1, 3.1], [3.1, 4.1]]),
+            seasonal_period=1,
+            y_train=np.array([[0.0, 1.0], [1.0, 2.0], [2.0, 3.0]]),
+        )
+
+        assert np.isnan(results["mase_flat"])
+        assert np.isnan(results["mase"])
+        assert results["mase_aggregation"] == "unavailable"
+
     def test_mase_grouped_zero_denominator_nonzero_error_is_inf(self) -> None:
         results = MetricRegistry.compute(
             "forecasting",
