@@ -421,6 +421,27 @@ class _GroupedForecastDataset(torch.utils.data.Dataset):
         return self.X[i], self.y[i], metadata
 
 
+class _ShutdownTargetForecastDataset(torch.utils.data.Dataset):
+    def __init__(self) -> None:
+        self.X = torch.randn(5, 4, 2)
+        self.y = torch.tensor(
+            [
+                [1.0, 2.0, 3.0, 4.0],
+                [0.0, 5.0, 6.0, 7.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [8.0, 9.0, 10.0, 0.0],
+                [11.0, 12.0, 13.0, 14.0],
+            ],
+            dtype=torch.float32,
+        )
+
+    def __len__(self) -> int:
+        return len(self.X)
+
+    def __getitem__(self, i: int):
+        return self.X[i], self.y[i], {"target_start": i}
+
+
 class TestExperimentRunner:
     """Tests for the ExperimentRunner orchestration."""
 
@@ -445,6 +466,62 @@ class TestExperimentRunner:
 
         assert train_item.shape == torch.Size([1, 1])
         assert torch.allclose(val_item, expected, atol=1e-5)
+
+    def test_target_stats_exclude_fully_zero_shutdown_values_by_policy(self) -> None:
+        ds = _ShutdownTargetForecastDataset()
+
+        stats = NormalizedSubset.compute_target_stats_with_metadata(ds, list(range(len(ds))))
+
+        nonzero = torch.arange(1.0, 15.0)
+        assert stats.mean == pytest.approx(float(nonzero.mean()))
+        assert stats.std == pytest.approx(float(nonzero.std()))
+        assert stats.metadata["target_normalization_policy"] == "exclude_zero_targets"
+        assert stats.metadata["target_stats_fully_zero_horizons"] == 1
+        assert stats.metadata["target_stats_zero_values_excluded"] == 6
+
+    def test_target_stats_metadata_counts_partial_zero_horizons_after_shutdown_filtering(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        ds = _ShutdownTargetForecastDataset()
+        filtered_indices = [0, 1, 3, 4]
+
+        with caplog.at_level("WARNING", logger="offshore_dl.training.experiment"):
+            stats = NormalizedSubset.compute_target_stats_with_metadata(
+                ds,
+                filtered_indices,
+            )
+
+        assert stats.metadata["target_stats_fully_zero_horizons"] == 0
+        assert stats.metadata["target_stats_partial_zero_horizons"] == 2
+        assert stats.metadata["target_stats_partial_zero_warning_count"] == 2
+        assert "partial-zero target horizons after shutdown filtering" in caplog.text
+
+    def test_forecasting_fold_exposes_target_stats_metadata(self) -> None:
+        ds = _ShutdownTargetForecastDataset()
+        runner = ExperimentRunner(
+            model_class=DummyModel,
+            dataset=ds,
+            cv_strategy=TemporalSplitCV(train_ratio=0.8),
+            cfg=OmegaConf.create(
+                {
+                    "training": {
+                        "batch_size": 2,
+                        "max_epochs": 1,
+                        "early_stopping_patience": 5,
+                        "gradient_clip_val": 1.0,
+                    },
+                }
+            ),
+            model_kwargs={"task": "forecasting", "n_vars": 2, "horizon": 4},
+        )
+
+        results = runner.run(use_mlflow=False)
+        metadata = results["fold_results"][0]["target_normalization_metadata"]
+
+        assert metadata["target_normalization_policy"] == "exclude_zero_targets"
+        assert metadata["target_stats_fully_zero_horizons"] == 1
+        assert metadata["target_stats_partial_zero_warning_count"] == 2
 
     def test_classification_experiment(self) -> None:
         ds = _make_tiny_dataset("classification", n_classes=3)

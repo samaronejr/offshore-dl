@@ -312,7 +312,7 @@ class MetricRegistry:
                 msg = "mase_aggregation must be 'group_weighted', 'group_macro', or 'flat'"
                 raise ValueError(msg)
         else:
-            if np.isfinite(results["mase_flat"]) or np.isinf(results["mase_flat"]):
+            if not np.isnan(results["mase_flat"]):
                 results["mase"] = results["mase_flat"]
                 results["mase_naive_mae"] = results["mase_flat_naive_mae"]
                 results["mase_scale_n"] = results["mase_flat_scale_n"]
