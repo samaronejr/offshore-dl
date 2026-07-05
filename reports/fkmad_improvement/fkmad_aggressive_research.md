@@ -20,11 +20,11 @@
 ## Sources
 
 - `fkmad`: [Fourier-KAN-Mamba: A Novel State-Space Equation Approach for Time-Series Anomaly Detection](https://arxiv.org/abs/2511.15083) — Base architecture family: Fourier/KAN projection plus Mamba-style sequence modeling.
-- `supcon`: [Supervised Contrastive Learning](https://arxiv.org/abs/2004.11362) — Motivates a supervised contrastive auxiliary loss over labels/embeddings.
+- `supcon`: [Supervised Contrastive Learning](https://arxiv.org/abs/2004.11362) — Motivates a supervised contrastive auxiliary loss over labels/embeddings; current SupCon evidence is invalid until rerun with explicit representation extraction.
 - `ts2vec`: [TS2Vec: Towards Universal Representation of Time Series](https://arxiv.org/abs/2106.10466) — Hierarchical contrastive time-series representations for classification/forecasting/anomaly tasks.
 - `tstcc`: [Self-supervised Contrastive Representation Learning for Semi-supervised Time-Series Classification](https://arxiv.org/abs/2208.06616) — Temporal/contextual contrastive learning for time-series classification.
 - `rankscl`: [Rank Supervised Contrastive Learning for Time Series Classification](https://arxiv.org/abs/2401.18057) — Recent supervised contrastive adaptation specifically for time-series classification.
-- `inceptiontime`: [InceptionTime: Finding AlexNet for Time Series Classification](https://arxiv.org/abs/1909.04939) — Strong time-series classification ensemble baseline/architecture reference.
+- `inceptiontime`: [InceptionTime: Finding AlexNet for Time Series Classification](https://arxiv.org/abs/1909.04939) — Strong time-series classification reference; this repository implements a single network rather than the paper's five-network ensemble.
 
 ## Rejected defaults
 

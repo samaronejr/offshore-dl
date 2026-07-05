@@ -26,7 +26,11 @@ SOURCES: tuple[dict[str, str], ...] = (
         "id": "supcon",
         "title": "Supervised Contrastive Learning",
         "url": "https://arxiv.org/abs/2004.11362",
-        "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings.",
+        "relevance": (
+            "Motivates a supervised contrastive auxiliary loss over "
+            "labels/embeddings; current SupCon evidence is invalid until "
+            "rerun with explicit representation extraction."
+        ),
     },
     {
         "id": "ts2vec",
@@ -50,7 +54,11 @@ SOURCES: tuple[dict[str, str], ...] = (
         "id": "inceptiontime",
         "title": "InceptionTime: Finding AlexNet for Time Series Classification",
         "url": "https://arxiv.org/abs/1909.04939",
-        "relevance": "Strong time-series classification ensemble baseline/architecture reference.",
+        "relevance": (
+            "Strong time-series classification reference; this repository "
+            "implements a single network rather than the paper's "
+            "five-network ensemble."
+        ),
     },
 )
 
@@ -124,11 +132,14 @@ def build_report(
             "risk": "medium",
             "why": (
                 "Supervised contrastive learning can shape class clusters before "
-                "the CE head; for 3W this targets high-confidence boundary errors."
+                "the CE head; for 3W this targets high-confidence boundary errors. "
+                "Current SupCon evidence is invalid until rerun with explicit "
+                "representation extraction."
             ),
             "minimal_slice": (
-                "Return pooled FK-MAD embeddings, add optional SupCon loss weighted "
-                "0.05-0.2 alongside CE, and keep CE as the primary/default loss."
+                "Return pooled FK-MAD representations, add optional SupCon loss "
+                "weighted 0.05-0.2 alongside CE, and keep CE as the "
+                "primary/default loss."
             ),
             "gate": "Reject if batch composition lacks at least two samples per positive class or training becomes unstable.",
             "source_ids": ["supcon", "rankscl"],
@@ -177,8 +188,8 @@ def build_report(
             "risk": "medium_high",
             "why": (
                 "InceptionTime is a strong TSC reference and already appears as a "
-                "raw 3W model family; use it as a teacher/reference only after "
-                "FK-MAD-alone slices are exhausted."
+                "raw 3W single-network model family; use it as a "
+                "teacher/reference only after FK-MAD-alone slices are exhausted."
             ),
             "minimal_slice": "Use aligned probabilities as a distillation target; do not call it FK-MAD-alone.",
             "gate": "Requires explicit ensemble/distillation labeling and held-out validation.",

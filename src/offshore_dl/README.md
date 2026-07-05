@@ -68,7 +68,7 @@ Metric caveats for current reports:
 | `trainer.py` | Training loop with early stopping, gradient clipping, and cost tracking |
 | `experiment.py` | `ExperimentRunner` — nested holdout + inner CV + MLflow logging + JSON output |
 | `optuna_utils.py` | `OptunaObjective` and convergence callbacks for HPO |
-| `supcon.py` | Supervised contrastive loss for imbalanced classification |
+| `supcon.py` | Supervised contrastive prototype; evidence invalid until rerun with representation extraction |
 
 The current 3W HPO workflow requires final held-out evaluation before a model result is accepted into `summary.json`; see `scripts/validate_hpo_3w_results.py`.
 

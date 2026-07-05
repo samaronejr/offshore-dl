@@ -27,6 +27,7 @@ affected experiments are rerun or recomputed under the corrected path.
 | feature-matrix normalization models | Models that consume compact 3W feature matrices, including FK-MAD, DeepONet classification, ConvTimeNet, and MambaSL feature-path variants. | `needs_rerun` | Treat existing feature-matrix results as historical outputs under prior normalization behavior. Future claims about feature-matrix normalization models require corrected short-matrix handling and fresh validation. |
 | generic FM `run_experiment.py` | Generic foundation-model execution through `run_experiment.py`, especially zero-shot forecasting scale handling and unsupported generic zero-shot anomaly routing. | `needs_rerun` | Preserve existing FM outputs as historical zero-shot artifacts. Do not claim corrected raw-scale zero-shot forecasting semantics, or generic anomaly support, until the runner path is repaired and verified. |
 | MASE/naive forecasting comparisons | Forecasting metrics and baseline comparisons whose MASE denominator, seasonal period, or naive forecast construction can change the reported scaled-error ranking. | `needs_rerun` | Existing MASE and naive-baseline comparison tables are audit/provenance records. Future corrected forecasting comparisons must route the explicit MASE period and use the repaired context-aware naive baseline before promotion. |
+| SupCon classification evidence | Any SupCon pre-training evidence produced before explicit representation extraction is enforced. | `invalid_until_rerun` | Existing SupCon claims must not be used as success evidence; rerun only after the pretrainer consumes model representations rather than classification logits. |
 
 ## Claim Guidance
 
@@ -54,6 +55,7 @@ historical generation from corrected semantics:
 | `feature-matrix needs_rerun` | Repair short feature-matrix normalization handling, rerun affected feature-path model validations, and keep raw-window comparisons separate. |
 | `zero-shot FM needs_rerun` | Verify `run_experiment.py` evaluates zero-shot forecasting on raw scale and fails closed for unsupported generic anomaly evaluation. |
 | `MASE needs_rerun` | Route MASE period explicitly, repair naive forecasting comparison construction, and regenerate or recompute affected forecasting tables under documented semantics. |
+| `SupCon invalid_until_rerun` | Repair SupCon representation extraction and rerun before making any SupCon-success claim. |
 
 ## Unaffected By This Report
 

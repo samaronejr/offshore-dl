@@ -32,7 +32,7 @@
       "category": "loss_auxiliary",
       "dependencies": "none",
       "gate": "Reject if batch composition lacks at least two samples per positive class or training becomes unstable.",
-      "minimal_slice": "Return pooled FK-MAD embeddings, add optional SupCon loss weighted 0.05-0.2 alongside CE, and keep CE as the primary/default loss.",
+      "minimal_slice": "Return pooled FK-MAD representations, add optional SupCon loss weighted 0.05-0.2 alongside CE, and keep CE as the primary/default loss.",
       "name": "supcon_auxiliary_embedding_loss",
       "rank": 3,
       "recommended_first": false,
@@ -41,7 +41,7 @@
         "supcon",
         "rankscl"
       ],
-      "why": "Supervised contrastive learning can shape class clusters before the CE head; for 3W this targets high-confidence boundary errors."
+      "why": "Supervised contrastive learning can shape class clusters before the CE head; for 3W this targets high-confidence boundary errors. Current SupCon evidence is invalid until rerun with explicit representation extraction."
     },
     {
       "category": "architecture_ablation",
@@ -84,7 +84,7 @@
       "source_ids": [
         "inceptiontime"
       ],
-      "why": "InceptionTime is a strong TSC reference and already appears as a raw 3W model family; use it as a teacher/reference only after FK-MAD-alone slices are exhausted."
+      "why": "InceptionTime is a strong TSC reference and already appears as a raw 3W single-network model family; use it as a teacher/reference only after FK-MAD-alone slices are exhausted."
     }
   ],
   "local_trigger": {
@@ -116,7 +116,7 @@
     },
     {
       "id": "supcon",
-      "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings.",
+      "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings; current SupCon evidence is invalid until rerun with explicit representation extraction.",
       "title": "Supervised Contrastive Learning",
       "url": "https://arxiv.org/abs/2004.11362"
     },
@@ -140,7 +140,7 @@
     },
     {
       "id": "inceptiontime",
-      "relevance": "Strong time-series classification ensemble baseline/architecture reference.",
+      "relevance": "Strong time-series classification reference; this repository implements a single network rather than the paper's five-network ensemble.",
       "title": "InceptionTime: Finding AlexNet for Time Series Classification",
       "url": "https://arxiv.org/abs/1909.04939"
     }
