@@ -12,6 +12,7 @@ References:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 import torch
 import torch.nn as nn
@@ -19,6 +20,11 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, Subset
 
 logger = logging.getLogger(__name__)
+
+_MISSING_REPRESENTATION_EXTRACTOR_ERROR = (
+    "SupConPreTrainer requires a representation extractor; "
+    "refusing to train on classification logits"
+)
 
 
 class SupConLoss(nn.Module):
@@ -96,12 +102,11 @@ class SupConLoss(nn.Module):
 class _ProjectionHead(nn.Module):
     """Two-layer MLP projection head with L2 normalization.
 
-    Takes the model's output (logits or feature vector of size ``in_dim``)
-    and projects to a unit-sphere embedding of size ``proj_dim``.
+    Takes the model's representation vector of size ``in_dim`` and projects
+    to a unit-sphere embedding of size ``proj_dim``.
 
     Args:
-        in_dim: Input dimensionality (e.g. number of classes for logit-based
-            models, or the penultimate feature dimension).
+        in_dim: Input representation dimensionality.
         proj_dim: Output embedding dimension.
     """
 
@@ -129,12 +134,11 @@ class _ProjectionHead(nn.Module):
 class SupConPreTrainer:
     """Pre-train a model's encoder with supervised contrastive learning.
 
-    The approach wraps the full model's output (logits of shape
-    ``(B, n_classes)``) with a two-layer MLP projection head that maps to
-    a unit-sphere embedding, then trains with :class:`SupConLoss`.  After
-    pre-training the encoder weights (i.e. the base model's state dict,
-    excluding the projection head) are returned for loading into a
-    classification model before fine-tuning.
+    The approach wraps an explicit model representation with a two-layer MLP
+    projection head that maps to a unit-sphere embedding, then trains with
+    :class:`SupConLoss`.  After pre-training the encoder weights (i.e. the
+    base model's state dict, excluding the projection head) are returned for
+    loading into a classification model before fine-tuning.
 
     Usage::
 
@@ -150,6 +154,10 @@ class SupConPreTrainer:
         device: Torch device string. Default ``"cpu"``.
         projection_dim: Output dimensionality of the projection head.
         temperature: SupCon temperature. Default 0.07 (Khosla et al.).
+        representation_fn: Optional callable that extracts representations
+            from ``(model, features)``.
+        representation_method: Optional model method name used to extract
+            representations.
     """
 
     def __init__(
@@ -159,12 +167,34 @@ class SupConPreTrainer:
         device: str = "cpu",
         projection_dim: int = 128,
         temperature: float = 0.07,
+        representation_fn: Callable[[nn.Module, torch.Tensor], torch.Tensor] | None = None,
+        representation_method: str | None = None,
     ) -> None:
         self.model_class = model_class
         self.model_kwargs = model_kwargs
         self.device = torch.device(device)
         self.projection_dim = projection_dim
         self.temperature = temperature
+        self.representation_fn = representation_fn
+        self.representation_method = representation_method
+
+    def _resolve_representation_extractor(
+        self, model: nn.Module
+    ) -> Callable[[torch.Tensor], torch.Tensor]:
+        if self.representation_fn is not None:
+            return lambda features: self.representation_fn(model, features)
+
+        method_names = (
+            [self.representation_method]
+            if self.representation_method is not None
+            else ["forward_features", "encode"]
+        )
+        for method_name in method_names:
+            method = getattr(model, method_name, None)
+            if callable(method):
+                return method
+
+        raise RuntimeError(_MISSING_REPRESENTATION_EXTRACTOR_ERROR)
 
     def pretrain(
         self,
@@ -200,11 +230,12 @@ class SupConPreTrainer:
                 "model must expose .n_vars (number of input variables)"
             )
 
-        # Determine logit/feature dimension from a single sample
+        representation_extractor = self._resolve_representation_extractor(model)
+
         sample_features, _, _ = dataset[train_indices[0]]
         dummy = sample_features.unsqueeze(0).to(self.device, dtype=torch.float32)
         with torch.no_grad():
-            dummy_out = model(dummy)
+            dummy_out = representation_extractor(dummy)
         in_dim = dummy_out.shape[-1]
 
         proj_head = _ProjectionHead(in_dim, self.projection_dim).to(self.device)
@@ -247,8 +278,8 @@ class SupConPreTrainer:
                     labels = torch.tensor(targets, dtype=torch.long, device=self.device)
 
                 optimizer.zero_grad()
-                logits = model(features)              # (B, n_classes)
-                embeddings = proj_head(logits)        # (B, projection_dim), L2-normed
+                representations = representation_extractor(features)
+                embeddings = proj_head(representations)
                 loss = criterion(embeddings, labels)
 
                 if torch.isnan(loss) or torch.isinf(loss):
