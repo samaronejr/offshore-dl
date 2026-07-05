@@ -20,6 +20,7 @@ Result tables, statistical tests, and analysis reports. Current dissertation-fac
 | `forecast_mase_repair_smoke_20260610T144402Z/a0_vs_a1_decision.md` | Current MASE-repair ablation decision | Documents the repaired train-only MASE denominator evidence and rejects `A1_missing_robust` as a global forecasting default because the Ganymede productive-filtered and Volve all-period diagnostics are mixed/regressive. |
 | `forecasting_performance_audit/forecasting_hpc_sync_summary.md` | Current forecasting provenance summary | Documents jobs `30271`/`30272`, local sync size, coverage, sparse exclusions, and key artifact hashes. |
 | `forecasting_performance_audit/forecasting_post_fix_sha256_manifest.txt` | Current result-tree checksum manifest | SHA256 manifest for the synced `results/post_fix/` tree; the large JSON tree itself is not intended for Git. |
+| `verified_theory_implementation_errors.md` | Current validity guard for July 2026 implementation repairs | Lists completed source fixes, affected and unaffected result families, and the rerun matrix. No generated artifacts were changed and no reruns were launched by that repair pass. |
 | `all_results.tex` / `all_results.pdf` | Historical aggregate | Retained, but not the current CDF-gated dissertation snapshot. |
 | `audit_fix_report.md` | Current audit-history documentation | Describes code fixes, not new benchmark rankings. |
 | `post_merge_audit_log.md` | Historical rerun log | Useful for provenance, not a current leaderboard. |
@@ -62,6 +63,10 @@ tectonic reports/dissertation_results_2026-05.tex
 ## Caveats for writing dissertation text
 
 - Treat `pre_fix/` outputs as audit history, not current benchmark evidence.
+- Apply `verified_theory_implementation_errors.md` before reusing July 2026
+  affected families. Source repairs were made and locally verified, but affected
+  generated benchmark artifacts still need rerun or recomputation before
+  corrected-implementation claims.
 - State that 3W uses macro-F1 as the primary classification metric.
 - Keep Stage 1 and Stage 2 3W results in separate tables.
 - For forecasting, name the metric before naming a winner: TiRex leads cross-dataset MAE and R²_prod Borda diagnostics, while PatchTST/LSTM/TCN are strongest by MASE Borda after the full post-fix sync.

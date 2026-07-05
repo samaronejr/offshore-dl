@@ -13,6 +13,12 @@ This repository contains the code and benchmark artifacts for an MSc dissertatio
 
 The post-fix documentation separates **current validated results** from historical artifacts. Historical outputs remain under `results/pre_fix/`; new fixed-code runs use `results/post_fix/`, `results/hpo/`, or campaign-specific directories.
 
+`reports/verified_theory_implementation_errors.md` is the controlling validity
+note for the July 2026 implementation-theory repair pass. The source fixes are
+documented and locally verified there, but no benchmark reruns were launched as
+part of that pass. Result families marked `needs_rerun` remain historical
+provenance until regenerated or recomputed under the corrected implementation.
+
 | Paradigm | Model family | Training | Main tasks |
 |----------|--------------|----------|------------|
 | Recurrent | **LSTM** | From scratch | Forecasting · Anomaly detection · Classification |
@@ -46,6 +52,14 @@ The post-fix documentation separates **current validated results** from historic
 ## Results at a Glance
 
 Metrics are task-specific: **macro-F1** is the primary 3W classification metric; **weighted-F1**, **AUC-PR**, and **EDR** add imbalance/domain diagnostics; forecasting metrics answer different questions by scale; and CDF reconstruction-error rows must not be pooled with foundation one-step forecast-error rows. Source-backed detailed tables are regenerated in `reports/readme_academic_metrics_20260615.md` by `python -m offshore_dl.analysis.readme_academic_metrics`.
+
+The July 2026 repair pass affects interpretation, not stored generated
+artifacts. Treat MambaSL 3W rows, compact 3W feature-matrix model rows,
+generic zero-shot `run_experiment.py` forecasting/anomaly rows, MASE/naive
+forecasting comparisons, and SupCon pre-training evidence according to
+`reports/verified_theory_implementation_errors.md` before reusing them for new
+corrected-implementation claims. Unaffected preserved artifacts remain usable
+only within their documented protocol boundaries.
 
 ### 3W classification
 
