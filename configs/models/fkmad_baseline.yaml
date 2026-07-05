@@ -23,7 +23,6 @@ model:
     lr: 0.0005
     weight_decay: 0.0001
     scheduler: "cosine"
-    warmup_epochs: 5
 
   optuna_search_space:
     d_model:
