@@ -192,7 +192,7 @@ Each ratio series is then passed through `extract_window_features()` to produce 
 
 ### T07: HPO Config Updates
 
-**What was updated**: Optuna search spaces in `configs/models/lstm.yaml` and `configs/models/deeponet.yaml` now include training-level knobs: `batch_size` (32/64/128), `scheduler` (cosine/plateau/none), and `warmup_epochs` (0/5/10). These were previously fixed and not sampled by `run_optuna_hpo.py`.
+**What was updated**: Optuna search spaces in `configs/models/lstm.yaml` and `configs/models/deeponet.yaml` now include training-level knobs: `batch_size` (32/64/128) and `scheduler` (cosine/plateau/none). These were previously fixed and not sampled by `run_optuna_hpo.py`.
 
 **Expected impact**: LSTM and DeepONet showed no improvement from the original 30-trial HPO, but that search only covered architecture parameters. Including training dynamics may find better local minima, especially after the seed fix changes the initialization landscape.
 
