@@ -1,11 +1,23 @@
 """Tests for zero-shot foundation model wrappers."""
 
-import numpy as np
-import torch
-import pytest
+from types import SimpleNamespace
 
+import numpy as np
+import pytest
+import torch
+from omegaconf import OmegaConf
+from torch.utils.data import Dataset
+
+from offshore_dl.evaluation.cv import TemporalSplitCV
 from offshore_dl.models.base import BaseModel
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
+from offshore_dl.models.mantis_wrapper import MantisClassifier
+from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
+from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
+from offshore_dl.models.tirex_classifier import TiRexClassifier
+from offshore_dl.models.tirex_wrapper import TiRexWrapper
+from offshore_dl.models.tirex_wrapper import is_available as tirex_available
+from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
 
 
 class _DummyChronosPipeline:
@@ -14,7 +26,6 @@ class _DummyChronosPipeline:
 
     def predict(self, context: torch.Tensor, prediction_length: int) -> torch.Tensor:
         self.seen_devices.append(context.device.type)
-        batch = context.shape[0]
         base = context[:, -1:].repeat(1, prediction_length).to(dtype=torch.float32)
         return base.unsqueeze(1).repeat(1, 3, 1)
 
@@ -131,10 +142,6 @@ class TestChronosWrapper:
 # TimesFM
 # ═══════════════════════════════════════════════════════════════════
 
-from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
-from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
-
-
 class _DummyTimesFMBackend:
     def __init__(self, horizon: int) -> None:
         self.horizon = horizon
@@ -149,6 +156,74 @@ class _DummyTimesFMBackend:
 def _install_dummy_timesfm(model: "TimesFMWrapper") -> None:
     horizon = model.window_size if model.task == "anomaly" else model.horizon
     model._model = _DummyTimesFMBackend(horizon)
+
+
+class _StandaloneClassificationDataset(Dataset):
+    def __init__(self, labels: np.ndarray, metadata: list[dict[str, str]]) -> None:
+        self.labels = labels
+        self.metadata = metadata
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __getitem__(self, i: int):
+        return torch.zeros(2, 1), int(self.labels[i]), self.metadata[i]
+
+
+def _standalone_classifier_with_predictions(classifier_class, preds: np.ndarray, probs: np.ndarray):
+    classifier = object.__new__(classifier_class)
+    classifier._emb_dim = 2
+    classifier.n_estimators = 3
+    classifier._rf = SimpleNamespace(classes_=np.array([0, 1, 2]))
+    classifier.fit = lambda _x, _y: None
+    classifier.predict = lambda _x: preds
+    classifier.predict_proba = lambda _x: probs
+    classifier.extract_all_embeddings = lambda dataset, indices: (
+        np.zeros((len(indices), 2), dtype=np.float32),
+        np.asarray([dataset[int(i)][1] for i in indices]),
+    )
+    return classifier
+
+
+@pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
+def test_standalone_classification_edr_counts_repeated_event_windows_once(classifier_class) -> None:
+    labels = np.array([0, 1, 1, 1, 2, 2])
+    metadata = [
+        {"instance_id": "normal-0"},
+        {"instance_id": "event-a"},
+        {"instance_id": "event-a"},
+        {"instance_id": "event-a"},
+        {"instance_id": "event-b"},
+        {"instance_id": "event-b"},
+    ]
+    dataset = _StandaloneClassificationDataset(labels, metadata)
+    preds = np.array([0, 0, 0, 1, 0, 0])
+    probs = np.full((len(labels), 3), 1 / 3)
+    classifier = _standalone_classifier_with_predictions(classifier_class, preds, probs)
+
+    results = classifier.run(dataset, np.array([0, 1, 4]), np.arange(len(labels)))
+    aggregate = results["aggregate"]
+
+    assert aggregate["edr_mean"] == pytest.approx(0.5)
+    assert "class_detection_rate_mean" not in aggregate
+
+
+@pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
+def test_standalone_classification_renames_class_detection_without_instance_ids(classifier_class) -> None:
+    labels = np.array([0, 1, 1, 2, 2])
+    metadata = [{} for _ in labels]
+    dataset = _StandaloneClassificationDataset(labels, metadata)
+    preds = np.array([0, 1, 0, 0, 0])
+    probs = np.full((len(labels), 3), 1 / 3)
+    classifier = _standalone_classifier_with_predictions(classifier_class, preds, probs)
+
+    results = classifier.run(dataset, np.array([0, 1, 3]), np.arange(len(labels)))
+    aggregate = results["aggregate"]
+
+    assert aggregate["class_detection_rate_mean"] == pytest.approx(2 / 3)
+    assert aggregate["class_detection_rate_std"] == pytest.approx(0.0)
+    assert "edr_mean" not in aggregate
+    assert "edr_std" not in aggregate
 
 
 
@@ -202,10 +277,6 @@ class TestTimesFMWrapper:
 # ═══════════════════════════════════════════════════════════════════
 # TiRex
 # ═══════════════════════════════════════════════════════════════════
-
-from offshore_dl.models.tirex_wrapper import TiRexWrapper
-from offshore_dl.models.tirex_wrapper import is_available as tirex_available
-
 
 class _DummyTiRexBackend:
     def forecast(self, context: torch.Tensor, prediction_length: int):
@@ -299,14 +370,6 @@ class TestFMAvailability:
 # ═══════════════════════════════════════════════════════════════════
 # Integration: Chronos through ExperimentRunner
 # ═══════════════════════════════════════════════════════════════════
-
-from omegaconf import OmegaConf
-from torch.utils.data import Dataset
-
-from offshore_dl.evaluation.cv import TemporalSplitCV
-from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
-
 
 class _TinyDataset(Dataset):
     def __init__(self, task="forecasting", n=20, n_vars=3, window=30, horizon=10):
