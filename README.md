@@ -15,13 +15,13 @@ The post-fix documentation separates **current validated results** from historic
 
 | Paradigm | Model family | Training | Main tasks |
 |----------|--------------|----------|------------|
-| Recurrent | **LSTM** | From scratch | Forecasting · Classification · Anomaly |
+| Recurrent | **LSTM** | From scratch | Forecasting · Anomaly detection · Classification |
 | Neural operator | **DeepONet** | From scratch | Forecasting · Classification variants · Anomaly |
-| Transformer | **PatchTST** | From scratch* | Forecasting · Classification · Anomaly |
+| Transformer | **PatchTST** | From scratch* | Forecasting · Anomaly detection · Classification |
 | Temporal convolution | **TCN** | From scratch | Forecasting |
 | Convolution/attention | **ConvTimeNet**, **ConvTran**, **InceptionTime** | From scratch | Classification |
 | State-space | **MambaSL** | From scratch | Classification |
-| Frequency/anomaly | **FKMAD** | From scratch | Classification · Anomaly |
+| Fourier-KAN/state-space | **FKMAD** | Supervised 3W adaptation | Classification |
 | Kernel / tree | **HydraRocket**, **Random Forest** | sklearn-style | Classification |
 | Zero-shot FM | **Chronos-2**, **TimesFM 2.5**, **TiRex** | Pretrained | Forecasting · Anomaly |
 | Optional FM classifiers | **MOMENT**, **MANTIS**, **TiRex embeddings + RF** | Fine-tuned or frozen encoder | Classification |
@@ -296,11 +296,17 @@ Every trained model inherits from `BaseModel` and implements `training_step`, `p
 | 3W raw windows | `TemporalSplitCV` | Legacy raw-window baseline path. |
 | CDF | Temporal holdout + `SlidingWindowCV` with strict raw-row gap | Avoid adjacent-window leakage for the single-compressor series. |
 
+3W windows use the folder-level class as the window label, including pre-fault
+prefixes from the same folder; per-timestep transient label columns are not used
+as window-level ground truth.
+
 Normalization is fitted on the training partition only and then applied to validation/test partitions without refitting. README `±` values are table-specific: classification CV tables use fold standard deviation, FK-MAD held-out summaries use training-seed standard deviation, and forecasting summaries use dataset × horizon scenario standard deviation.
 
 ### Training Features
 
-- **SupCon pre-training** for classification models.
+- **SupCon pre-training** is prototype-only; existing SupCon evidence is invalid
+  until rerun with explicit representation extraction rather than classification
+  logits.
 - **Label smoothing / focal-loss variants** through model configs.
 - **Optuna HPO** with resumable campaign directories and final evaluation gating.
 - **MLflow** experiment tracking, plus JSON result outputs with fold-level detail.

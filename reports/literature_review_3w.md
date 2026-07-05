@@ -98,7 +98,7 @@ For multivariate time series classification specifically (26 UEA datasets), **Co
 
 ### 4.2 Deep Learning Architectures
 
-**InceptionTime** (Ismail Fawaz et al., 2020) introduced multi-scale 1D convolutions inspired by the Inception architecture for time series classification. An ensemble of 5 Inception networks achieves accuracy competitive with HIVE-COTE while being significantly more scalable. InceptionTime uses parallel convolutional branches with kernel sizes [40, 80, 160] to capture patterns at multiple temporal scales.
+**InceptionTime** (Ismail Fawaz et al., 2020) introduced multi-scale 1D convolutions inspired by the Inception architecture for time series classification. The paper evaluates a five-network ensemble, while this repository's `InceptionTimeModel` is a single network using parallel convolutional branches with kernel sizes adapted from [40, 80, 160] to capture patterns at multiple temporal scales.
 
 **ConvTran** (Foumani et al., 2024) improves transformer-based MTSC through novel position encodings: time-Absolute Position Encoding (tAPE) and enhanced Relative Position Encoding (eRPE). These encodings capture both absolute temporal position and relative temporal relationships between time steps, which is particularly important for multivariate sensor data where temporal ordering carries diagnostic information.
 

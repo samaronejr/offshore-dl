@@ -248,7 +248,7 @@
     },
     {
       "claim_scope": "future slices",
-      "decision": "Start with dependency-free dual-branch FK-MAD only after campaign validation.",
+      "decision": "Start with dependency-free dual-branch FK-MAD only after campaign validation; existing SupCon evidence is invalid until rerun with representation extraction.",
       "evidence": "If G009/HPC resources are available, start with dual-branch FK-MAD or normalization-gate smoke tests before TS2Vec/SupCon dependency work.",
       "item": "Aggressive research queue",
       "status": "ranked_follow_up"
@@ -315,7 +315,7 @@
     },
     {
       "id": "supcon",
-      "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings.",
+      "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings; current repository evidence is invalid until rerun with explicit representation extraction.",
       "title": "Supervised Contrastive Learning",
       "url": "https://arxiv.org/abs/2004.11362"
     },
@@ -339,7 +339,7 @@
     },
     {
       "id": "inceptiontime",
-      "relevance": "Strong time-series classification ensemble baseline/architecture reference.",
+      "relevance": "Strong time-series classification reference; this repository implements a single network rather than the paper's five-network ensemble.",
       "title": "InceptionTime: Finding AlexNet for Time Series Classification",
       "url": "https://arxiv.org/abs/1909.04939"
     }

@@ -161,8 +161,9 @@ class ThreeWDataset(BaseDataset):
 
                 values = self._extract_features(df)
 
-                # Use folder class_id as ground truth label (not per-timestep
-                # class column which has transient states like 101+).
+                # Use folder-level class_id as the window label, including
+                # pre-fault prefixes. Do not switch to per-timestep class
+                # columns, which include transient states like 101+.
                 windows = sliding_window_segmentation(
                     values, self.window_size, self.window_stride, labels=None
                 )
