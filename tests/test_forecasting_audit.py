@@ -207,3 +207,32 @@ def test_denominator_source_rules_cover_known_writer_paths() -> None:
     assert audit.denominator_source_for("lstm", "ok", "missing_order") == "unavailable"
     assert audit.denominator_source_for("unknown_model", "ok") == "unknown"
     assert audit.denominator_source_for("timesfm", "unavailable") == "unavailable"
+
+
+def test_raw_denominator_computer_uses_config_period_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeDataset:
+        cfg = audit.OmegaConf.create(
+            {"data": {"forecasting": {"mase_seasonal_period": 2}}}
+        )
+
+    computer = audit.RawDenominatorComputer()
+
+    monkeypatch.setattr(computer, "_dataset", lambda *_args: FakeDataset())
+    monkeypatch.setattr(
+        computer,
+        "_train_indices",
+        lambda _dataset, _split_kind, _fold_idx: np.asarray([0, 1, 2, 3]),
+    )
+    monkeypatch.setattr(
+        audit,
+        "_collect_targets",
+        lambda _dataset, _indices: np.asarray([1.0, 2.0, 4.0, 8.0]),
+    )
+
+    assert computer.naive_mae("ganymede", 7, "multi_well", "", "test") == pytest.approx(4.5)
+
+
+def test_seasonal_naive_mae_defaults_to_one_step_period() -> None:
+    values = np.asarray([1.0, 2.0, 4.0, 8.0])
+
+    assert audit.seasonal_naive_mae(values) == pytest.approx(7.0 / 3.0)

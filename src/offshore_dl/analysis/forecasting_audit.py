@@ -61,10 +61,10 @@ AD_HOC_PROVENANCE_ROWS = (
         "well": "",
         "fold_or_split": "writer_path",
         "row_type": "writer_provenance",
-        "denominator_source": "ad_hoc_validation_fallback",
-        "suspected_failure_mode": "ad_hoc_writer_no_y_train;eval_target_fallback;missing_current_artifact",
-        "classification": "path_audited_no_current_artifact",
-        "evidence_path": "scripts/run_ganymede_chronos_finetune.py:35,337,367-369",
+        "denominator_source": "raw_train",
+        "suspected_failure_mode": "current_writer_passes_y_train_groups_order;missing_current_artifact",
+        "classification": "writer_path_repaired_no_current_artifact",
+        "evidence_path": "scripts/run_ganymede_chronos_finetune.py",
     },
     {
         "model": "ensemble_stack",
@@ -74,10 +74,10 @@ AD_HOC_PROVENANCE_ROWS = (
         "well": "",
         "fold_or_split": "writer_path",
         "row_type": "writer_provenance",
-        "denominator_source": "ad_hoc_validation_fallback",
-        "suspected_failure_mode": "ad_hoc_writer_no_y_train;eval_target_fallback;missing_current_artifact",
-        "classification": "path_audited_no_current_artifact",
-        "evidence_path": "scripts/run_ganymede_ensemble.py:58-59,351,376-378",
+        "denominator_source": "raw_train",
+        "suspected_failure_mode": "current_writer_passes_y_train_groups_order;missing_current_artifact",
+        "classification": "writer_path_repaired_no_current_artifact",
+        "evidence_path": "scripts/run_ganymede_ensemble.py",
     },
 )
 
@@ -91,11 +91,14 @@ class RawDenominatorComputer:
     values without applying a second target denormalization.
     """
 
-    def __init__(self, seasonal_period: int = 7) -> None:
-        self.seasonal_period = seasonal_period
+    def __init__(self, seasonal_period: int | None = None) -> None:
+        if seasonal_period is not None and seasonal_period < 1:
+            msg = "seasonal_period must be >= 1"
+            raise ValueError(msg)
+        self._seasonal_period_override = seasonal_period
         self._dataset_cache: dict[tuple[str, int, str, str], Any] = {}
-        self._denominator_cache: dict[tuple[str, int, str, str, str, int | None], float] = {}
-        self.errors: dict[tuple[str, int, str, str, str, int | None], str] = {}
+        self._denominator_cache: dict[tuple[str, int, str, str, str, int | None, int], float] = {}
+        self.errors: dict[tuple[str, int, str, str, str, int | None, int], str] = {}
         self._well_maps: dict[str, dict[str, str]] = {}
 
     def naive_mae(
@@ -109,20 +112,58 @@ class RawDenominatorComputer:
         """Return raw-training seasonal-naive MAE for a test or CV split."""
         fold_idx = _parse_fold_idx(fold_or_split)
         split_kind = "cv_fold" if fold_idx is not None else "test"
-        cache_key = (dataset_name, int(horizon), mode, well or "", split_kind, fold_idx)
-        if cache_key in self._denominator_cache:
-            return self._denominator_cache[cache_key]
-
         try:
             dataset = self._dataset(dataset_name, int(horizon), mode, well or "")
+            seasonal_period = self._seasonal_period(dataset_name, dataset)
+            cache_key = (
+                dataset_name,
+                int(horizon),
+                mode,
+                well or "",
+                split_kind,
+                fold_idx,
+                seasonal_period,
+            )
+            if cache_key in self._denominator_cache:
+                return self._denominator_cache[cache_key]
             train_indices = self._train_indices(dataset, split_kind, fold_idx)
             values = _collect_targets(dataset, train_indices)
-            naive_mae = seasonal_naive_mae(values, self.seasonal_period)
+            naive_mae = seasonal_naive_mae(values, seasonal_period)
             self._denominator_cache[cache_key] = naive_mae
             return naive_mae
         except Exception as exc:  # pragma: no cover - exercised by artifact runs.
-            self.errors[cache_key] = f"{type(exc).__name__}: {exc}"
+            error_key = (
+                dataset_name,
+                int(horizon),
+                mode,
+                well or "",
+                split_kind,
+                fold_idx,
+                self._seasonal_period_override or 1,
+            )
+            self.errors[error_key] = f"{type(exc).__name__}: {exc}"
             raise
+
+    def _seasonal_period(self, dataset_name: str, dataset: Any | None = None) -> int:
+        if self._seasonal_period_override is not None:
+            return self._seasonal_period_override
+
+        period = None
+        cfg = getattr(dataset, "cfg", None)
+        if cfg is not None:
+            period = OmegaConf.select(cfg, "data.forecasting.mase_seasonal_period", default=None)
+        if period is None and dataset_name in CONFIG_PATHS and CONFIG_PATHS[dataset_name].exists():
+            period = OmegaConf.select(
+                OmegaConf.load(CONFIG_PATHS[dataset_name]),
+                "data.forecasting.mase_seasonal_period",
+                default=None,
+            )
+
+        period_int = int(period if period is not None else 1)
+        if period_int < 1:
+            msg = "data.forecasting.mase_seasonal_period must be >= 1"
+            raise ValueError(msg)
+        return period_int
 
     def _dataset(self, dataset_name: str, horizon: int, mode: str, well: str):
         restored_well = self.restore_well(dataset_name, well) if well else ""
@@ -227,8 +268,11 @@ def _collect_targets(dataset, indices: np.ndarray) -> np.ndarray:
     return np.concatenate(targets).astype(np.float64, copy=False)
 
 
-def seasonal_naive_mae(values: np.ndarray, seasonal_period: int = 7) -> float:
+def seasonal_naive_mae(values: np.ndarray, seasonal_period: int = 1) -> float:
     """Compute the MASE denominator used by ``MetricRegistry``."""
+    if seasonal_period < 1:
+        msg = "seasonal_period must be >= 1"
+        raise ValueError(msg)
     scale_data = np.asarray(values, dtype=np.float64).ravel()
     if len(scale_data) <= seasonal_period:
         return float("inf")

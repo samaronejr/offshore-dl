@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np
 import torch
@@ -26,6 +27,12 @@ from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from sweep_utils import (
+    collect_mase_context as _collect_mase_context,
+    extract_metadata_arrays as _extract_metadata_arrays,
+    resolve_dataset_mase_seasonal_period as _resolve_dataset_mase_seasonal_period,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,10 +73,6 @@ def _make_holdout(dataset: GanymedeDataset) -> GroupedTemporalHoldoutSplitter:
     return GroupedTemporalHoldoutSplitter(
         test_ratio=0.2, groups=_sample_groups(dataset), gap=gap
     )
-
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
 
 def _get_support_status() -> dict[str, object]:
     chronos_version = _module_version("chronos")
@@ -211,9 +214,10 @@ def _predict_test_windows(
     batch_size: int,
     quantile_level: float,
     cross_learning: bool,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
     predictions: list[np.ndarray] = []
     targets: list[np.ndarray] = []
+    metadata_rows = []
 
     for start in range(0, len(indices), batch_size):
         batch_idx = indices[start : start + batch_size]
@@ -221,7 +225,7 @@ def _predict_test_windows(
         batch_targets = []
 
         for idx in batch_idx:
-            features, target, _metadata = dataset[int(idx)]
+            features, target, metadata = dataset[int(idx)]
             batch_inputs.append(
                 _series_to_chronos_input(
                     features.numpy(),
@@ -230,6 +234,7 @@ def _predict_test_windows(
                 )
             )
             batch_targets.append(target.numpy())
+            metadata_rows.append(metadata)
 
         quantiles, _means = pipeline.predict_quantiles(
             batch_inputs,
@@ -247,7 +252,8 @@ def _predict_test_windows(
         predictions.append(batch_preds)
         targets.append(np.stack(batch_targets, axis=0))
 
-    return np.concatenate(predictions, axis=0), np.concatenate(targets, axis=0)
+    groups, order = _extract_metadata_arrays(metadata_rows)
+    return np.concatenate(predictions, axis=0), np.concatenate(targets, axis=0), groups, order
 
 
 def _fit_direct_backend(
@@ -336,7 +342,7 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
     if args.max_test_samples is not None:
         eval_indices = eval_indices[: args.max_test_samples]
 
-    predictions, targets = _predict_test_windows(
+    predictions, targets, groups, order = _predict_test_windows(
         model,
         dataset,
         eval_indices,
@@ -344,12 +350,18 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         quantile_level=args.quantile_level,
         cross_learning=args.cross_learning,
     )
-    mase_seasonal_period = int(dataset.cfg.data.forecasting.get("mase_seasonal_period", 1))
+    y_train, y_train_groups, y_train_order = _collect_mase_context(dataset, train_pool)
+    mase_seasonal_period = _resolve_dataset_mase_seasonal_period(dataset)
     test_metrics = MetricRegistry.compute(
         "forecasting",
         predictions,
         targets,
         seasonal_period=mase_seasonal_period,
+        y_train=y_train,
+        groups=groups,
+        y_train_groups=y_train_groups,
+        order=order,
+        y_train_order=y_train_order,
     )
 
     result: dict[str, object] = {

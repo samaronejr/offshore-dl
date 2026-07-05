@@ -43,11 +43,11 @@ from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
 from sweep_utils import (
-    FM_WRAPPER_MAP,
+    collect_mase_context as _collect_mase_context,
+    extract_metadata_arrays as _extract_metadata_arrays,
     load_fm_class as _load_fm_class,
     make_holdout as _make_holdout,
     make_inner_cv as _make_inner_cv,
-    sample_groups as _sample_groups,
     resolve_dataset_mase_seasonal_period as _resolve_dataset_mase_seasonal_period,
 )
 
@@ -125,20 +125,26 @@ def _predict_fm_indices(
     dataset: GanymedeDataset,
     indices: np.ndarray,
     batch_size: int,
+    train_idx: np.ndarray | None,
 ) -> dict:
     all_preds = []
     all_targets = []
+    metadata_rows = []
     for start in range(0, len(indices), batch_size):
         batch_idx = indices[start : start + batch_size]
         batch_x = torch.stack([dataset[int(i)][0] for i in batch_idx])
         batch_y = torch.stack([dataset[int(i)][1] for i in batch_idx])
-        batch = (batch_x, batch_y, [{}] * len(batch_idx))
+        batch_metadata = [dataset[int(i)][2] for i in batch_idx]
+        batch = (batch_x, batch_y, batch_metadata)
         preds = model.predict(batch)
         all_preds.append(preds.detach().cpu())
         all_targets.append(batch_y.cpu())
+        metadata_rows.extend(batch_metadata)
 
     predictions = torch.cat(all_preds).numpy()
     targets = torch.cat(all_targets).numpy()
+    groups, order = _extract_metadata_arrays(metadata_rows)
+    y_train, y_train_groups, y_train_order = _collect_mase_context(dataset, train_idx)
     mase_seasonal_period = _resolve_dataset_mase_seasonal_period(dataset)
     return {
         "sample_indices": np.asarray(indices, dtype=np.int64),
@@ -149,6 +155,11 @@ def _predict_fm_indices(
             predictions,
             targets,
             seasonal_period=mase_seasonal_period,
+            y_train=y_train,
+            groups=groups,
+            y_train_groups=y_train_groups,
+            order=order,
+            y_train_order=y_train_order,
         ),
         "mase_seasonal_period": mase_seasonal_period,
     }
@@ -182,16 +193,21 @@ def _regenerate_fm_bundle(
     inner_splits = inner_cv.get_splits(len(train_pool))
     fold_payloads = []
     for local_train, local_val in inner_splits:
-        del local_train
         global_val = train_pool[local_val]
         fold_payloads.append(
-            _predict_fm_indices(model, dataset, global_val, batch_size)
+            _predict_fm_indices(
+                model,
+                dataset,
+                global_val,
+                batch_size,
+                train_pool[local_train],
+            )
         )
 
     train_indices, train_predictions, train_targets = _stack_fold_payloads(
         fold_payloads
     )
-    test_payload = _predict_fm_indices(model, dataset, test_indices, batch_size)
+    test_payload = _predict_fm_indices(model, dataset, test_indices, batch_size, train_pool)
     return {
         "model": model_name,
         "source": "regenerated_fm",
@@ -303,6 +319,27 @@ def _align_indices(
     return common, aligned_predictions, reference_targets
 
 
+def _mase_context_for_indices(
+    horizon: int,
+    train_indices: np.ndarray,
+    test_indices: np.ndarray,
+) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    try:
+        dataset = GanymedeDataset(
+            "configs/data/ganymede.yaml",
+            horizon=horizon,
+            mode="multi_well",
+            filter_shutdowns=False,
+        )
+    except (FileNotFoundError, OSError):
+        return None, None, None, None, None
+
+    metadata_rows = [dataset[int(index)][2] for index in test_indices]
+    groups, order = _extract_metadata_arrays(metadata_rows)
+    y_train, y_train_groups, y_train_order = _collect_mase_context(dataset, train_indices)
+    return y_train, groups, y_train_groups, order, y_train_order
+
+
 def _summarize_weights(
     model_names: list[str], coef: np.ndarray, horizon: int
 ) -> dict[str, dict[str, float]]:
@@ -359,11 +396,21 @@ def _run_horizon(
     y_pred = stacker.predict(x_test)
     cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
     mase_seasonal_period = int(cfg.data.forecasting.get("mase_seasonal_period", 1))
+    y_train_context, groups, y_train_groups, order, y_train_order = _mase_context_for_indices(
+        horizon,
+        train_indices,
+        test_indices,
+    )
     test_metrics = MetricRegistry.compute(
         "forecasting",
         y_pred,
         y_test,
         seasonal_period=mase_seasonal_period,
+        y_train=y_train_context,
+        groups=groups,
+        y_train_groups=y_train_groups,
+        order=order,
+        y_train_order=y_train_order,
     )
 
     model_names = [bundle["model"] for bundle in included]
