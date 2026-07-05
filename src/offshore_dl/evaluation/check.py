@@ -14,12 +14,19 @@ import json
 import logging
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Sequence
+from typing import Sequence, TypeAlias
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+_FALLBACK_FORECAST_GROUP = "__single_series__"
+_FORECAST_GROUP_KEYS = ("well_id", "well_name", "well_idx")
+_FORECAST_ORDER_KEYS = ("target_start", "start_idx")
+_MetadataValue: TypeAlias = str | int
+_SampleMetadata: TypeAlias = Mapping[str, _MetadataValue]
 
 
 def _run_3w_baseline(results_dir: Path) -> dict:
@@ -149,14 +156,27 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     return result
 
 
+def _metadata_value(metadata: _SampleMetadata | None, keys: Sequence[str]) -> _MetadataValue | None:
+    if not isinstance(metadata, Mapping):
+        return None
+    for key in keys:
+        value = metadata.get(key)
+        if value is not None:
+            return value
+    return None
+
+
 def _forecasting_sample_context(dataset, indices: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
-    groups: list[int] = []
+    groups = []
     order: list[int] = []
     for index in indices:
-        _features, _target, metadata = dataset[int(index)]
-        groups.append(int(metadata["well_idx"]))
-        order.append(int(metadata["target_start"]))
-    return np.asarray(groups, dtype=np.int32), np.asarray(order, dtype=np.int64)
+        sample_index = int(index)
+        _features, _target, metadata = dataset[sample_index]
+        group = _metadata_value(metadata, _FORECAST_GROUP_KEYS)
+        position = _metadata_value(metadata, _FORECAST_ORDER_KEYS)
+        groups.append(group if group is not None else _FALLBACK_FORECAST_GROUP)
+        order.append(int(position) if position is not None else sample_index)
+    return np.asarray(groups, dtype=object), np.asarray(order, dtype=np.int64)
 
 
 def _run_cdf_baseline(results_dir: Path) -> dict:
