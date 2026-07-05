@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Protocol, TypeAlias, TypedDict
 
 import numpy as np
 import torch
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from offshore_dl.evaluation.cv import GroupedExpandingWindowCV, GroupedTemporalHoldoutSplitter
 from offshore_dl.evaluation.metrics import MetricRegistry
@@ -17,8 +17,63 @@ FM_WRAPPER_MAP = {
     "tirex": "offshore_dl.models.tirex_wrapper.TiRexWrapper",
 }
 
+ConfigScalar: TypeAlias = str | int | float | bool | None
+ConfigValue: TypeAlias = ConfigScalar | Mapping[str, "ConfigValue"]
+MetadataValue: TypeAlias = str | int | float | bool | None
+SampleMetadata: TypeAlias = Mapping[str, MetadataValue]
+MetricValue: TypeAlias = float | int | str | bool
+ForecastSample: TypeAlias = tuple[torch.Tensor | np.ndarray, torch.Tensor | np.ndarray, SampleMetadata]
+ForecastBatch: TypeAlias = tuple[torch.Tensor, torch.Tensor, list[SampleMetadata]]
 
-def _cfg_select(cfg: Any, key: str, default: Any) -> Any:
+
+class AttrConfig(Protocol):
+    def __getattr__(self, name: str) -> ConfigValue: ...
+
+
+ConfigSource: TypeAlias = Mapping[str, ConfigValue] | DictConfig | ListConfig | AttrConfig | None
+
+
+class ForecastDataset(Protocol):
+    cfg: ConfigSource
+    horizon: int
+    _samples: Sequence[tuple[int, int]]
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, index: int) -> ForecastSample: ...
+
+
+class ForecastModel(Protocol):
+    def predict(self, batch: ForecastBatch) -> torch.Tensor | np.ndarray: ...
+
+
+class SplitMetadata(TypedDict):
+    n_train: int
+    n_test: int
+    n_cv_folds: int
+    cv_gap_policy: ConfigValue
+    cv_gap: int
+    outer_gap: int
+    inner_gap: int
+    raw_row_embargo_mode: str
+    mase_seasonal_period: int
+
+
+class StoredFoldResult(TypedDict):
+    fold_idx: int
+    metrics: dict[str, MetricValue]
+    sample_indices: np.ndarray
+
+
+class EvalResult(TypedDict):
+    metrics: dict[str, MetricValue]
+    sample_indices: np.ndarray
+    predictions: np.ndarray
+    targets: np.ndarray
+    mase_seasonal_period: int
+
+
+def _cfg_select(cfg: ConfigSource, key: str, default: ConfigValue) -> ConfigValue:
     if cfg is None:
         return default
     if OmegaConf.is_config(cfg):
@@ -34,7 +89,7 @@ def _cfg_select(cfg: Any, key: str, default: Any) -> Any:
     return current
 
 
-def resolve_dataset_mase_seasonal_period(dataset: Any) -> int:
+def resolve_dataset_mase_seasonal_period(dataset: ForecastDataset) -> int:
     period = _cfg_select(
         getattr(dataset, "cfg", None),
         "data.forecasting.mase_seasonal_period",
@@ -47,7 +102,7 @@ def resolve_dataset_mase_seasonal_period(dataset: Any) -> int:
     return period_int
 
 
-def resolve_dataset_cv_gap(dataset: Any) -> int:
+def resolve_dataset_cv_gap(dataset: ForecastDataset) -> int:
     cfg = getattr(dataset, "cfg", None)
     policy = _cfg_select(cfg, "data.cv_gap_policy", "explicit")
     explicit_gap = _cfg_select(cfg, "data.cv_gap", None)
@@ -57,12 +112,12 @@ def resolve_dataset_cv_gap(dataset: Any) -> int:
 
 
 def split_metadata(
-    dataset: Any,
+    dataset: ForecastDataset,
     *,
     n_train: int,
     n_test: int,
     n_cv_folds: int,
-) -> dict[str, Any]:
+) -> SplitMetadata:
     gap = resolve_dataset_cv_gap(dataset)
     return {
         "n_train": int(n_train),
@@ -81,11 +136,11 @@ def safe_well(well: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", well).strip("_")
 
 
-def sample_groups(dataset: Any, indices: Sequence[int]) -> np.ndarray:
+def sample_groups(dataset: ForecastDataset, indices: Sequence[int]) -> np.ndarray:
     return np.asarray([dataset._samples[int(i)][0] for i in indices], dtype=np.int32)
 
 
-def make_holdout(dataset: Any) -> GroupedTemporalHoldoutSplitter:
+def make_holdout(dataset: ForecastDataset) -> GroupedTemporalHoldoutSplitter:
     return GroupedTemporalHoldoutSplitter(
         test_ratio=0.2,
         groups=sample_groups(dataset, range(len(dataset))),
@@ -93,7 +148,7 @@ def make_holdout(dataset: Any) -> GroupedTemporalHoldoutSplitter:
     )
 
 
-def make_inner_cv(dataset: Any, train_pool: Sequence[int]) -> GroupedExpandingWindowCV:
+def make_inner_cv(dataset: ForecastDataset, train_pool: Sequence[int]) -> GroupedExpandingWindowCV:
     return GroupedExpandingWindowCV(
         groups=sample_groups(dataset, train_pool),
         n_splits=3,
@@ -102,7 +157,7 @@ def make_inner_cv(dataset: Any, train_pool: Sequence[int]) -> GroupedExpandingWi
     )
 
 
-def aggregate(fold_results: Sequence[dict[str, Any]]) -> dict[str, float]:
+def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> dict[str, float]:
     if not fold_results:
         return {}
     aggregate_metrics: dict[str, float] = {}
@@ -119,15 +174,19 @@ def aggregate(fold_results: Sequence[dict[str, Any]]) -> dict[str, float]:
     return aggregate_metrics
 
 
-def _unwrap_eval_result(eval_result: dict[str, Any], fold_idx: int) -> dict[str, Any]:
+def _scalar_metrics(metrics: Mapping[str, MetricValue]) -> dict[str, MetricValue]:
+    return {str(key): value for key, value in metrics.items()}
+
+
+def _unwrap_eval_result(eval_result: EvalResult, fold_idx: int) -> StoredFoldResult:
     return {
         "fold_idx": int(fold_idx),
-        "metrics": dict(eval_result["metrics"]),
+        "metrics": _scalar_metrics(eval_result["metrics"]),
         "sample_indices": np.asarray(eval_result["sample_indices"]),
     }
 
 
-def _extract_metadata_arrays(metadata: list[dict[str, Any]]) -> tuple[np.ndarray | None, np.ndarray | None]:
+def extract_metadata_arrays(metadata: Sequence[SampleMetadata]) -> tuple[np.ndarray | None, np.ndarray | None]:
     if not metadata:
         return None, None
     groups = [item.get("well_id", item.get("well_name", item.get("well_idx"))) for item in metadata]
@@ -135,40 +194,40 @@ def _extract_metadata_arrays(metadata: list[dict[str, Any]]) -> tuple[np.ndarray
     return np.asarray(groups, dtype=object), np.asarray(order, dtype=object)
 
 
-def _collect_mase_context(
-    dataset: Any,
+def collect_mase_context(
+    dataset: ForecastDataset,
     train_idx: Sequence[int] | None,
 ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
     if train_idx is None:
         return None, None, None
     targets = []
-    metadata_rows = []
+    metadata_rows: list[SampleMetadata] = []
     for idx in train_idx:
         _features, target, metadata = dataset[int(idx)]
         targets.append(torch.as_tensor(target).detach().cpu().numpy())
         metadata_rows.append(metadata)
     if not targets:
         return None, None, None
-    groups, order = _extract_metadata_arrays(metadata_rows)
+    groups, order = extract_metadata_arrays(metadata_rows)
     return np.stack(targets), groups, order
 
 
 def zero_shot_evaluate(
-    model: Any,
-    dataset: Any,
+    model: ForecastModel,
+    dataset: ForecastDataset,
     indices: Sequence[int],
     *,
     max_samples: int | None = None,
     train_idx: Sequence[int] | None = None,
     batch_size: int = 64,
-) -> dict[str, Any]:
+) -> EvalResult:
     eval_indices = np.asarray(indices, dtype=np.int64)
     if max_samples is not None:
         eval_indices = eval_indices[:max_samples]
 
     predictions = []
     targets = []
-    metadata_rows = []
+    metadata_rows: list[SampleMetadata] = []
     for start in range(0, len(eval_indices), batch_size):
         batch_idx = eval_indices[start : start + batch_size]
         features = []
@@ -191,11 +250,11 @@ def zero_shot_evaluate(
 
     prediction_array = np.concatenate(predictions, axis=0)
     target_array = np.concatenate(targets, axis=0)
-    groups, order = _extract_metadata_arrays(metadata_rows)
-    y_train, y_train_groups, y_train_order = _collect_mase_context(dataset, train_idx)
+    groups, order = extract_metadata_arrays(metadata_rows)
+    y_train, y_train_groups, y_train_order = collect_mase_context(dataset, train_idx)
     mase_seasonal_period = resolve_dataset_mase_seasonal_period(dataset)
 
-    metrics = MetricRegistry.compute(
+    raw_metrics = MetricRegistry.compute(
         "forecasting",
         prediction_array,
         target_array,
@@ -206,6 +265,7 @@ def zero_shot_evaluate(
         order=order,
         y_train_order=y_train_order,
     )
+    metrics = _scalar_metrics(raw_metrics)
     return {
         "metrics": metrics,
         "sample_indices": eval_indices,
@@ -215,7 +275,7 @@ def zero_shot_evaluate(
     }
 
 
-def load_fm_class(model_name: str) -> type:
+def load_fm_class(model_name: str) -> type[ForecastModel]:
     import importlib
 
     target = FM_WRAPPER_MAP[model_name]
