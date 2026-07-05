@@ -15,9 +15,9 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
-import torch
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +109,13 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
 
     fold_results = []
     for fold_idx, (train_idx, val_idx) in enumerate(splits):
-        X_val = np.stack([ds[i][0].numpy() for i in val_idx[:200]])
-        y_train = np.array([ds[i][1].numpy() for i in train_idx[:500]])  # subsample for speed
-        y_val = np.array([ds[i][1].numpy() for i in val_idx[:200]])
+        train_subset = np.asarray(train_idx[:500], dtype=np.int64)
+        val_subset = np.asarray(val_idx[:200], dtype=np.int64)
+        X_val = np.stack([ds[i][0].numpy() for i in val_subset])
+        y_train = np.array([ds[i][1].numpy() for i in train_subset])  # subsample for speed
+        y_val = np.array([ds[i][1].numpy() for i in val_subset])
+        train_groups, train_order = _forecasting_sample_context(ds, train_subset)
+        val_groups, val_order = _forecasting_sample_context(ds, val_subset)
 
         baseline = SeasonalNaiveBaseline(period=mase_seasonal_period)
         baseline.fit(np.zeros(len(y_train)), y_train)
@@ -127,6 +131,10 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
             y_val,
             seasonal_period=mase_seasonal_period,
             y_train=y_train,
+            groups=val_groups,
+            order=val_order,
+            y_train_groups=train_groups,
+            y_train_order=train_order,
         )
         fold_results.append(metrics)
         print(f"  Fold {fold_idx}: MAE={metrics['mae']:.4f}, R²={metrics['r2']:.4f}, MASE={metrics['mase']:.4f}")
@@ -139,6 +147,16 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     result = {"folds": fold_results, "aggregate": agg, "elapsed": elapsed}
     _save_json(result, results_dir / "ganymede_seasonal_naive_baseline.json")
     return result
+
+
+def _forecasting_sample_context(dataset, indices: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
+    groups: list[int] = []
+    order: list[int] = []
+    for index in indices:
+        _features, _target, metadata = dataset[int(index)]
+        groups.append(int(metadata["well_idx"]))
+        order.append(int(metadata["target_start"]))
+    return np.asarray(groups, dtype=np.int32), np.asarray(order, dtype=np.int64)
 
 
 def _run_cdf_baseline(results_dir: Path) -> dict:

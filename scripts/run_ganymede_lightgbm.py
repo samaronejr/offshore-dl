@@ -13,6 +13,7 @@ import logging
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -35,6 +36,7 @@ from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -61,17 +63,22 @@ DEFAULT_PARAMS = {
 }
 
 
+class SampleMeta(TypedDict):
+    well_name: str
+    well_idx: int
+    start_idx: int
+    input_end: int
+    target_start: int
+    target_end: int
+
+
 @dataclass
 class SupervisedData:
     X: np.ndarray
     y: np.ndarray
     groups: np.ndarray
     feature_names: list[str]
-    sample_meta: list[dict]
-
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
+    sample_meta: list[SampleMeta]
 
 def _safe_well(name: str) -> str:
     return name.replace("/", "_")
@@ -236,22 +243,32 @@ def _aggregate(fold_results: list[dict]) -> dict:
     return agg
 
 
+def _sample_order(data: SupervisedData, indices: np.ndarray) -> np.ndarray:
+    return np.asarray(
+        [int(data.sample_meta[int(index)]["target_start"]) for index in indices],
+        dtype=np.int64,
+    )
+
+
 def _evaluate_split(
-    X: np.ndarray,
-    y: np.ndarray,
+    data: SupervisedData,
     train_idx: np.ndarray,
     eval_idx: np.ndarray,
     params: dict,
     mase_seasonal_period: int,
 ) -> tuple[dict, list[LGBMRegressor]]:
-    models = _fit_multioutput_lgbm(X[train_idx], y[train_idx], params)
-    preds = _predict_multioutput(models, X[eval_idx])
+    models = _fit_multioutput_lgbm(data.X[train_idx], data.y[train_idx], params)
+    preds = _predict_multioutput(models, data.X[eval_idx])
     metrics = MetricRegistry.compute(
         "forecasting",
         preds,
-        y[eval_idx],
+        data.y[eval_idx],
         seasonal_period=mase_seasonal_period,
-        y_train=y[train_idx],
+        y_train=data.y[train_idx],
+        groups=data.groups[eval_idx],
+        order=_sample_order(data, eval_idx),
+        y_train_groups=data.groups[train_idx],
+        y_train_order=_sample_order(data, train_idx),
     )
     return metrics, models
 
@@ -299,8 +316,7 @@ def run_horizon(
         global_train = train_pool[local_train]
         global_val = train_pool[local_val]
         metrics, _ = _evaluate_split(
-            dataset.X,
-            dataset.y,
+            dataset,
             global_train,
             global_val,
             DEFAULT_PARAMS,
@@ -316,8 +332,7 @@ def run_horizon(
         )
 
     test_metrics, models = _evaluate_split(
-        dataset.X,
-        dataset.y,
+        dataset,
         train_pool,
         test_idx,
         DEFAULT_PARAMS,

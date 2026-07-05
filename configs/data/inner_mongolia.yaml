@@ -8,6 +8,24 @@ data:
   cv_gap_policy: "causal_horizon"
   cv_gap: null
   strict_target_column: true
+  preprocessing:
+    shutdown_zero_days: 2
+    shutdown_column: "daily_gas_volume_1e4m3"
+    ema_columns:
+      - "wellhead_pressure_mpa"
+      - "casing_pressure_mpa"
+      - "daily_methanol_injection_L"
+      - "inlet_pressure_mpa"
+      - "inlet_temperature_C"
+      - "daily_gas_volume_1e4m3"
+      - "daily_water_volume_m3"
+      - "daily_oil_volume_m3"
+      - "daily_vent_volume_1e4m3"
+    ema_windows: [7, 14, 30, 90]
+    log_transform_columns:
+      - "daily_gas_volume_1e4m3"
+    log_eps: 1.0e-8
+    min_production_days: 180
   forecasting:
     input_window: 90
     horizons: [7, 14, 30, 90]

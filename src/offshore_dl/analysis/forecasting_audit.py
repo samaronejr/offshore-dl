@@ -13,10 +13,11 @@ import math
 import re
 from pathlib import Path
 from typing import Any
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
 
@@ -82,6 +83,16 @@ AD_HOC_PROVENANCE_ROWS = (
 )
 
 
+class ForecastingDatasetProtocol(Protocol):
+    cfg: DictConfig
+    input_window: int
+    horizon: int
+    gap: int
+    _samples: list[tuple[int, int]]
+
+    def __len__(self) -> int: ...
+
+
 class RawDenominatorComputer:
     """Compute protocol-matching raw-training MASE denominators on demand.
 
@@ -96,7 +107,7 @@ class RawDenominatorComputer:
             msg = "seasonal_period must be >= 1"
             raise ValueError(msg)
         self._seasonal_period_override = seasonal_period
-        self._dataset_cache: dict[tuple[str, int, str, str], Any] = {}
+        self._dataset_cache: dict[tuple[str, int, str, str], ForecastingDatasetProtocol] = {}
         self._denominator_cache: dict[tuple[str, int, str, str, str, int | None, int], float] = {}
         self.errors: dict[tuple[str, int, str, str, str, int | None, int], str] = {}
         self._well_maps: dict[str, dict[str, str]] = {}
@@ -144,7 +155,11 @@ class RawDenominatorComputer:
             self.errors[error_key] = f"{type(exc).__name__}: {exc}"
             raise
 
-    def _seasonal_period(self, dataset_name: str, dataset: Any | None = None) -> int:
+    def _seasonal_period(
+        self,
+        dataset_name: str,
+        dataset: ForecastingDatasetProtocol | None = None,
+    ) -> int:
         if self._seasonal_period_override is not None:
             return self._seasonal_period_override
 
