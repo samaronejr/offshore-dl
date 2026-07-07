@@ -277,6 +277,54 @@ class TestTrainer:
         assert history["best_metric"] is not None
         assert "f1_macro" in history["val_metrics"][0]
 
+    def test_explicit_zero_gradient_clip_patience_and_max_epochs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        train_loader, val_loader = _make_classification_loaders(
+            n_train=8, n_val=4, n_vars=10, n_classes=3, batch_size=4
+        )
+        cfg = OmegaConf.create(
+            {
+                "training": {
+                    "max_epochs": 1,
+                    "early_stopping_patience": 5,
+                    "gradient_clip_val": 1.0,
+                }
+            }
+        )
+        clip_values: list[float] = []
+
+        def record_clip(parameters, max_norm, *args, **kwargs):
+            clip_values.append(float(max_norm))
+            return torch.tensor(0.0)
+
+        monkeypatch.setattr(nn.utils, "clip_grad_norm_", record_clip)
+
+        Trainer(cfg=cfg, device="cpu").fit(
+            DummyModel(task="classification", n_vars=10, n_classes=3),
+            train_loader,
+            val_loader,
+            gradient_clip_val=0.0,
+        )
+        assert clip_values == []
+
+        history = Trainer(cfg=cfg, device="cpu").fit(
+            DummyModel(task="classification", n_vars=10, n_classes=3),
+            train_loader,
+            val_loader,
+            patience=0,
+        )
+        assert history["epochs_run"] == 1
+        assert history["stopped_early"] is True
+
+        with pytest.raises(ValueError, match="max_epochs must be >= 1"):
+            Trainer(cfg=cfg, device="cpu").fit(
+                DummyModel(task="classification", n_vars=10, n_classes=3),
+                train_loader,
+                val_loader,
+                max_epochs=0,
+            )
+
 
 class TestCostTracker:
     """Tests for CostTracker."""
@@ -421,6 +469,27 @@ class _GroupedForecastDataset(torch.utils.data.Dataset):
         return self.X[i], self.y[i], metadata
 
 
+class _ShutdownTargetForecastDataset(torch.utils.data.Dataset):
+    def __init__(self) -> None:
+        self.X = torch.randn(5, 4, 2)
+        self.y = torch.tensor(
+            [
+                [1.0, 2.0, 3.0, 4.0],
+                [0.0, 5.0, 6.0, 7.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [8.0, 9.0, 10.0, 0.0],
+                [11.0, 12.0, 13.0, 14.0],
+            ],
+            dtype=torch.float32,
+        )
+
+    def __len__(self) -> int:
+        return len(self.X)
+
+    def __getitem__(self, i: int):
+        return self.X[i], self.y[i], {"target_start": i}
+
+
 class TestExperimentRunner:
     """Tests for the ExperimentRunner orchestration."""
 
@@ -445,6 +514,62 @@ class TestExperimentRunner:
 
         assert train_item.shape == torch.Size([1, 1])
         assert torch.allclose(val_item, expected, atol=1e-5)
+
+    def test_target_stats_exclude_fully_zero_shutdown_values_by_policy(self) -> None:
+        ds = _ShutdownTargetForecastDataset()
+
+        stats = NormalizedSubset.compute_target_stats_with_metadata(ds, list(range(len(ds))))
+
+        nonzero = torch.arange(1.0, 15.0)
+        assert stats.mean == pytest.approx(float(nonzero.mean()))
+        assert stats.std == pytest.approx(float(nonzero.std()))
+        assert stats.metadata["target_normalization_policy"] == "exclude_zero_targets"
+        assert stats.metadata["target_stats_fully_zero_horizons"] == 1
+        assert stats.metadata["target_stats_zero_values_excluded"] == 6
+
+    def test_target_stats_metadata_counts_partial_zero_horizons_after_shutdown_filtering(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        ds = _ShutdownTargetForecastDataset()
+        filtered_indices = [0, 1, 3, 4]
+
+        with caplog.at_level("WARNING", logger="offshore_dl.training.experiment"):
+            stats = NormalizedSubset.compute_target_stats_with_metadata(
+                ds,
+                filtered_indices,
+            )
+
+        assert stats.metadata["target_stats_fully_zero_horizons"] == 0
+        assert stats.metadata["target_stats_partial_zero_horizons"] == 2
+        assert stats.metadata["target_stats_partial_zero_warning_count"] == 2
+        assert "partial-zero target horizons after shutdown filtering" in caplog.text
+
+    def test_forecasting_fold_exposes_target_stats_metadata(self) -> None:
+        ds = _ShutdownTargetForecastDataset()
+        runner = ExperimentRunner(
+            model_class=DummyModel,
+            dataset=ds,
+            cv_strategy=TemporalSplitCV(train_ratio=0.8),
+            cfg=OmegaConf.create(
+                {
+                    "training": {
+                        "batch_size": 2,
+                        "max_epochs": 1,
+                        "early_stopping_patience": 5,
+                        "gradient_clip_val": 1.0,
+                    },
+                }
+            ),
+            model_kwargs={"task": "forecasting", "n_vars": 2, "horizon": 4},
+        )
+
+        results = runner.run(use_mlflow=False)
+        metadata = results["fold_results"][0]["target_normalization_metadata"]
+
+        assert metadata["target_normalization_policy"] == "exclude_zero_targets"
+        assert metadata["target_stats_fully_zero_horizons"] == 1
+        assert metadata["target_stats_partial_zero_warning_count"] == 2
 
     def test_classification_experiment(self) -> None:
         ds = _make_tiny_dataset("classification", n_classes=3)
@@ -523,6 +648,10 @@ class TestExperimentRunner:
         cv = TemporalSplitCV(train_ratio=0.7)
         cfg = OmegaConf.create(
             {
+                "data": {
+                    "task": "forecasting",
+                    "forecasting": {"mase_seasonal_period": 2},
+                },
                 "training": {
                     "batch_size": 4,
                     "max_epochs": 1,
@@ -547,6 +676,27 @@ class TestExperimentRunner:
         assert "mase_group_weighted" in metrics
         assert metrics["mase_aggregation"] == "group_weighted"
         assert metrics["mase_denominator_source"] == "grouped_train"
+        assert metrics["mase_seasonal_period"] == 2
+        assert results["mase_seasonal_period"] == 2
+        assert results["fold_results"][0]["mase_seasonal_period"] == 2
+
+    def test_forecasting_mase_context_uses_raw_dataset_targets(self) -> None:
+        ds = _GroupedForecastDataset()
+        runner = ExperimentRunner(
+            model_class=DummyModel,
+            dataset=ds,
+            cv_strategy=TemporalSplitCV(train_ratio=0.7),
+            cfg=OmegaConf.create({"training": {"batch_size": 4, "max_epochs": 1}}),
+            model_kwargs={"task": "forecasting", "n_vars": 2, "horizon": 1},
+        )
+
+        y_train, y_train_groups, y_train_order = runner._collect_forecasting_mase_context(
+            [0, 1, 2]
+        )
+
+        np.testing.assert_allclose(y_train.reshape(-1), np.array([0.0, 1.0, 2.0]))
+        np.testing.assert_array_equal(y_train_groups, np.array(["a", "a", "a"], dtype=object))
+        np.testing.assert_array_equal(y_train_order, np.array([0, 1, 2], dtype=object))
 
     def test_forecasting_experiment_marks_mase_unavailable_when_order_missing(self) -> None:
         ds = _GroupedForecastDataset(include_order=False)
@@ -1057,6 +1207,35 @@ class TestLRSchedulers:
         assert sched is None
 
 
+class TestTrainerCheckpointMetrics:
+    def test_mase_checkpoint_metric_uses_configured_seasonal_period(self) -> None:
+        model = DummyModel(task="forecasting", n_vars=1, horizon=1)
+        cfg = OmegaConf.create(
+            {"data": {"forecasting": {"mase_seasonal_period": 2}}}
+        )
+        trainer = Trainer(cfg=cfg, device="cpu")
+
+        metrics = trainer._compute_validation_metrics(
+            model,
+            "mase",
+            [torch.tensor([12.0, 14.0])],
+            [torch.tensor([10.0, 10.0])],
+        )
+
+        assert metrics["mase_seasonal_period"] == 2
+
+    def test_mase_checkpoint_metric_rejects_invalid_seasonal_period(self) -> None:
+        cfg = OmegaConf.create(
+            {"data": {"forecasting": {"mase_seasonal_period": 0}}}
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="data.forecasting.mase_seasonal_period must be >= 1",
+        ):
+            Trainer(cfg=cfg, device="cpu")
+
+
 # ═══════════════════════════════════════════════════════════════════
 # NaN Loss Handling Test
 # ═══════════════════════════════════════════════════════════════════
@@ -1109,4 +1288,4 @@ class TestNaNLossHandling:
         assert history["epochs_run"] == 2
         # At least some batches should have produced finite losses
         assert len(history["train_loss"]) == 2
-        assert all(np.isfinite(l) for l in history["train_loss"])
+        assert all(np.isfinite(loss_value) for loss_value in history["train_loss"])

@@ -46,6 +46,7 @@ data:
     horizons: [7, 14, 30, 90]      # forecast horizons to benchmark
     default_horizon: 30             # default horizon for single-run experiments
     gap: 0                          # gap between input end and forecast start (days)
+    mase_seasonal_period: 1
 
   modes:
     - "per_well"                    # independent model per well

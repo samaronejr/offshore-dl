@@ -1,0 +1,347 @@
+{
+  "baseline": {
+    "artifact": "results/pre_fix/fkmad/3w.json",
+    "cv_f1_macro_mean": 0.9341956598032268,
+    "cv_f1_macro_std": 0.021145412785730015,
+    "n_test": 41515,
+    "n_train": 167458,
+    "test_accuracy": 0.9638203059135252,
+    "test_auc_pr": 0.9645107823604903,
+    "test_f1_macro": 0.9522824665859513
+  },
+  "claim_policy": {
+    "forbidden_scope": [
+      "forecasting fork",
+      "protocol changes",
+      "headline claims before held-out validation"
+    ],
+    "primary_track": "classification-first FK-MAD on 3W",
+    "promotion_rule": "A result can support a FK-MAD performance claim only when a held-out 3W artifact has validator-passed metrics, CV aggregate, and split metadata."
+  },
+  "diagnostics": {
+    "confidence_summary": {
+      "accuracy_from_predictions": 0.9638203059135252,
+      "available": true,
+      "high_confidence_error_count_ge_0_9": 1116,
+      "mean_confidence_correct": 0.9944428248622407,
+      "mean_confidence_incorrect": 0.9040355149423394,
+      "mean_max_probability": 0.9911719160461575,
+      "n_samples": 41515,
+      "p90_confidence_incorrect": 0.9999998807907104
+    },
+    "group_breakdown": {
+      "available": false,
+      "reason": "result artifact lacks test_instance_ids/test_groups metadata"
+    },
+    "normal_hydrate_slice": {
+      "bidirectional_errors": 407,
+      "hydrate_as_normal": 11,
+      "hydrate_class": 8,
+      "hydrate_support": 3731,
+      "hydrate_to_normal_rate": 0.0029482712409541678,
+      "normal_as_hydrate": 396,
+      "normal_class": 0,
+      "normal_support": 6559,
+      "normal_to_hydrate_rate": 0.060375057173349594
+    },
+    "top_confusion_pairs": [
+      {
+        "count": 396,
+        "predicted_class": 8,
+        "share_of_dataset": 0.009538720944237022,
+        "share_of_true_class": 0.060375057173349594,
+        "true_class": 0
+      },
+      {
+        "count": 275,
+        "predicted_class": 0,
+        "share_of_dataset": 0.006624111766831265,
+        "share_of_true_class": 0.05593978844589097,
+        "true_class": 1
+      },
+      {
+        "count": 206,
+        "predicted_class": 0,
+        "share_of_dataset": 0.004962061905335421,
+        "share_of_true_class": 0.036331569664902995,
+        "true_class": 7
+      },
+      {
+        "count": 125,
+        "predicted_class": 4,
+        "share_of_dataset": 0.0030109598940142117,
+        "share_of_true_class": 0.01905778319865833,
+        "true_class": 0
+      },
+      {
+        "count": 103,
+        "predicted_class": 0,
+        "share_of_dataset": 0.0024810309526677103,
+        "share_of_true_class": 0.05381400208986416,
+        "true_class": 4
+      }
+    ],
+    "worst_classes_by_f1": [
+      {
+        "class_id": 2,
+        "f1": 0.8591549295774649,
+        "false_negative": 32,
+        "false_positive": 88,
+        "precision": 0.8061674008810573,
+        "predicted": 454,
+        "recall": 0.9195979899497487,
+        "support": 398,
+        "true_positive": 366
+      },
+      {
+        "class_id": 4,
+        "f1": 0.9088568486096806,
+        "false_negative": 149,
+        "false_positive": 205,
+        "precision": 0.8959390862944162,
+        "predicted": 1970,
+        "recall": 0.9221525600835946,
+        "support": 1914,
+        "true_positive": 1765
+      },
+      {
+        "class_id": 0,
+        "f1": 0.9128618096178682,
+        "false_negative": 551,
+        "false_positive": 596,
+        "precision": 0.9097516656571775,
+        "predicted": 6604,
+        "recall": 0.9159932916603141,
+        "support": 6559,
+        "true_positive": 6008
+      },
+      {
+        "class_id": 8,
+        "f1": 0.9391082802547771,
+        "false_negative": 45,
+        "false_positive": 433,
+        "precision": 0.8948773974265598,
+        "predicted": 4119,
+        "recall": 0.9879388903779147,
+        "support": 3731,
+        "true_positive": 3686
+      }
+    ]
+  },
+  "ensemble_signal": {
+    "accuracy": 0.9697940503432494,
+    "claim_scope": "fk_mad_containing_ensemble_not_fk_mad_alone",
+    "delta_vs_fkmad": {
+      "accuracy": 0.005973744429724204,
+      "f1_macro": 0.01673875915676959,
+      "normal_hydrate_bidirectional_errors": -5
+    },
+    "f1_macro": 0.9690212257427209,
+    "headline_export_allowed": false,
+    "headline_warning": "Do not copy ensemble macro-F1/delta into README, abstract, or headline FK-MAD-alone claims before held-out validation and protocol-compatibility acceptance.",
+    "members": [
+      "fkmad",
+      "random_forest",
+      "wavelet_rf",
+      "physics_rf"
+    ]
+  },
+  "final_quality_gate": {
+    "aiSlopCleaner": {
+      "evidence": ".omx/ultragoal/evidence/G010-ai-slop-cleaner-report-after-review-blocker-fix.md; fallback/slop inventory rerun after WATCH and review-blocker fixes with no new masking fallback findings.",
+      "status": "passed"
+    },
+    "codeReview": {
+      "architectStatus": "CLEAR",
+      "evidence": ".omx/ultragoal/evidence/G010-final-independent-review.md",
+      "independentReview": {
+        "architect": {
+          "agentId": "019ea7d3-fadb-7f70-a2c9-f058ff378b5f",
+          "agentRole": "architect",
+          "evidence": "ARCHITECTURE REVIEW REPORT\n\nArchitectural Status: CLEAR\n\nBoundary assessment: Preserved. 3W FK-MAD stays on the classification path (`scripts/run_optuna_hpo.py:748-839`, `:867-878`), preprocessing flags are task-scoped (`src/offshore_dl/run_experiment.py:386-401`, `:493-507`), and forecasting/classification transform knobs remain separate (`src/offshore_dl/training/experiment.py:287-329`, `:375-389`). The blocker fix is sufficient: robust short feature matrices now get 2-D no-op stats (`src/offshore_dl/training/experiment.py:420-428`), augmentation is centralized to raw 1-D classification stats only (`:461-469`), and the regression asserts `(14,3)` stats with augmentation disabled (`tests/test_classification_profile_integration.py:171-179`). Dry-run and claim boundaries are explicit (`src/offshore_dl/analysis/fkmad_hpc_campaign.py:1-5`, `:100-104`; `src/offshore_dl/analysis/fkmad_improvement_evidence_report.py:137-146`, `:179-186`).\n\nConcerns by severity with file:line and concrete recommendation, or '(none)'\n(none)\n\nStrongest counterargument against approval: The guard still relies on the existing `seq_len <= 30` feature-matrix heuristic (`src/offshore_dl/training/experiment.py:190-200`, `:425-428`); future raw-window experiments at <=30 timesteps should add explicit dataset metadata before promotion.\n\nVerification evidence reviewed: `G010-post-review-blocker-fix-verification.log` (67 passed); `G010-augmentation-blocker-fix-probe.log` (`mean_shape=(14,3)`, `augmentation_enabled=False`); ai-slop-cleaner report; final evidence report md/json; fresh targeted pytest (4 passed) plus fresh probe confirming `(14,3)` and augmentation disabled.\n\nRationale: The prior hidden-augmentation blocker is fixed without a forecasting fork, protocol change, or headline/performance promotion. Evidence remains local/dry-run until validator-passed held-out 3W artifacts exist, so CLEAR is appropriate."
+        },
+        "codeReviewer": {
+          "agentId": "019ea7d3-fa25-7cd2-ac5a-ef0147e40a9d",
+          "agentRole": "code-reviewer",
+          "evidence": "CODE REVIEW REPORT\nFiles reviewed: 51\nIssues by severity: CRITICAL (none); HIGH (none); MEDIUM (none); LOW (none)\nSpec compliance: pass with evidence: classification-first scope in `reports/fkmad_improvement/fkmad_improvement_evidence_report.md:5-7`; task-scoped routing in `src/offshore_dl/run_experiment.py:386-401`; blocker fix in `src/offshore_dl/training/experiment.py:420-469` and `tests/test_classification_profile_integration.py:171-179`; ensemble guard in report lines 41-49.\nVerification evidence reviewed: `G010-post-review-blocker-fix-verification.log` (67 passed); `G010-augmentation-blocker-fix-probe.log` (`mean_shape=(14, 3)`, `augmentation_enabled=False`); `G010-ai-slop-cleaner-report-after-review-blocker-fix.md`; reviewer `git diff --check`, AST/JSON parse, and `bash -n`.\nApproval recommendation: APPROVE\nRationale: Prior augmentation blocker is fixed; scoped code and generated evidence preserve FK-MAD-on-3W classification boundaries, avoid forecasting/protocol/headline-claim drift, and have passing targeted verification."
+        }
+      },
+      "recommendation": "APPROVE"
+    },
+    "constraints": [
+      "classification-first FK-MAD on 3W",
+      "no forecasting fork",
+      "no protocol changes",
+      "no headline/performance claims before held-out validation"
+    ],
+    "remainingRisks": [
+      "No remote/HPC training was submitted in this local gate; improvement claims remain blocked until validator-passed held-out 3W artifacts exist.",
+      "Future raw-window experiments at <=30 timesteps should add explicit dataset metadata before promotion because current feature-matrix detection uses the existing seq_len <= 30 heuristic."
+    ],
+    "scope": "G010 final FK-MAD improvement evidence report and quality gate",
+    "status": "passed",
+    "verification": {
+      "commands": [
+        "PYTHONPATH=src python -m py_compile changed Python files",
+        "bash -n scripts/slurm_hpo_3w_array.sh scripts/submit_hpo_3w_array.sh",
+        "python -m json.tool reports/fkmad_improvement/fkmad_improvement_evidence_report.json",
+        "python -m json.tool reports/fkmad_improvement/fkmad_hpc_campaign.json",
+        "PYTHONPATH=src pytest <15 targeted FK-MAD improvement/config tests> -q",
+        "PYTHONPATH=src python augmentation blocker probe",
+        "PYTHONPATH=src python -m offshore_dl.analysis.fkmad_improvement_evidence_report --quality-gate-json .omx/ultragoal/evidence/G010-quality-gate.json",
+        "Final rerun: G010-final-quality-gate-verification.log"
+      ],
+      "evidence": ".omx/ultragoal/evidence/G010-post-review-blocker-fix-verification.log (67 passed), .omx/ultragoal/evidence/G010-augmentation-blocker-fix-probe.log (mean_shape=(14, 3), augmentation_enabled=False), and .omx/ultragoal/evidence/G010-final-quality-gate-verification.log.",
+      "status": "passed"
+    }
+  },
+  "implemented_assets": {
+    "campaign_id": "fkmad-improvement-20260608T145000Z",
+    "campaign_tasks": 4,
+    "feature_family_policy": {
+      "feature_family_followups": "Wavelet, physics, multiscale, RF, and DeepONet variants are Stage-2/follow-up evidence unless split metadata and protocol compatibility are explicitly proven.",
+      "fk_mad_alone_claims": "Only FK-MAD-alone artifacts or validated FK-MAD preprocessing ablations may support FK-MAD-alone claims.",
+      "headline_claim_guard": "No performance-lift claim before held-out validation."
+    },
+    "hpo_stages": [
+      "S0_control_and_protocol",
+      "S1_optimizer_and_stability",
+      "S2_regularization_and_sharpening",
+      "S3_fourier_mamba_capacity"
+    ],
+    "preprocessing_profiles": [
+      "A0_current_baseline",
+      "robust_clip_scale",
+      "delta_rolling",
+      "robust_delta_rolling"
+    ],
+    "remote_submission": "not_performed"
+  },
+  "promotability_matrix": [
+    {
+      "claim_scope": "trusted_local_historical_feature_path",
+      "decision": "Use as the comparison floor, not as a new improvement claim.",
+      "evidence": "results/pre_fix/fkmad/3w.json",
+      "item": "FK-MAD-alone historical baseline",
+      "status": "validated_local_baseline"
+    },
+    {
+      "claim_scope": "FK-MAD ablation candidate",
+      "decision": "Promote only after held-out 3W validation JSON passes the validator.",
+      "evidence": "classification_preprocessing_profile routes through ExperimentRunner/HPO.",
+      "item": "Classification preprocessing profiles",
+      "status": "implemented_tested_hook"
+    },
+    {
+      "claim_scope": "FK-MAD ablation candidate",
+      "decision": "Run staged HPO; keep CE/default macro-F1 checkpointing as the control.",
+      "evidence": "configs/models/fkmad.yaml",
+      "item": "HPO refinement search space",
+      "status": "implemented_tested_hook"
+    },
+    {
+      "claim_scope": "fk_mad_containing_ensemble_not_fk_mad_alone",
+      "decision": "Use only as Stage-2 motivation; do not label as FK-MAD-alone lift.",
+      "evidence": "fkmad + random_forest + wavelet_rf + physics_rf",
+      "item": "FK-MAD-containing ensemble",
+      "status": "local_evidence_not_fk_mad_alone"
+    },
+    {
+      "claim_scope": "future slices",
+      "decision": "Start with dependency-free dual-branch FK-MAD only after campaign validation; existing SupCon evidence is invalid until rerun with representation extraction.",
+      "evidence": "If G009/HPC resources are available, start with dual-branch FK-MAD or normalization-gate smoke tests before TS2Vec/SupCon dependency work.",
+      "item": "Aggressive research queue",
+      "status": "ranked_follow_up"
+    },
+    {
+      "claim_scope": "dry_run_preflight",
+      "decision": "No remote/HPC result is accepted without validator-passed held-out metrics.",
+      "evidence": "No JSON is accepted unless validate_hpo_3w_results.py passes with held-out f1_macro, cv_aggregate, and split metadata.",
+      "item": "HPC campaign",
+      "status": "not_performed"
+    }
+  ],
+  "report": "fkmad_improvement_evidence_report",
+  "research_queue": [
+    {
+      "dependencies": "none",
+      "gate": "Proceed only if a synthetic forward-shape test and held-out JSON metadata remain split-safe.",
+      "name": "dual_branch_fk_mad_raw_plus_preprocessed",
+      "rank": 1,
+      "risk": "medium"
+    },
+    {
+      "dependencies": "none",
+      "gate": "Promote only if minority/boundary class F1 improves without broad class regressions.",
+      "name": "normalization_gate_ablation",
+      "rank": 2,
+      "risk": "low_medium"
+    },
+    {
+      "dependencies": "none",
+      "gate": "Reject if batch composition lacks at least two samples per positive class or training becomes unstable.",
+      "name": "supcon_auxiliary_embedding_loss",
+      "rank": 3,
+      "risk": "medium"
+    },
+    {
+      "dependencies": "none",
+      "gate": "Keep only variants that preserve output shape and improve worst-class F1.",
+      "name": "pooling_and_sharpening_grid",
+      "rank": 4,
+      "risk": "low_medium"
+    },
+    {
+      "dependencies": "optional_external_or_local_reimplementation",
+      "gate": "Adopt external code only after license, maintenance, and reproducibility review.",
+      "name": "ts2vec_or_ts_tcc_pretraining",
+      "rank": 5,
+      "risk": "high"
+    },
+    {
+      "dependencies": "none_if_using_existing_inception_time_path",
+      "gate": "Requires explicit ensemble/distillation labeling and held-out validation.",
+      "name": "inceptiontime_reference_distillation",
+      "rank": 6,
+      "risk": "medium_high"
+    }
+  ],
+  "source_urls": [
+    {
+      "id": "fkmad",
+      "relevance": "Base architecture family: Fourier/KAN projection plus Mamba-style sequence modeling.",
+      "title": "Fourier-KAN-Mamba: A Novel State-Space Equation Approach for Time-Series Anomaly Detection",
+      "url": "https://arxiv.org/abs/2511.15083"
+    },
+    {
+      "id": "supcon",
+      "relevance": "Motivates a supervised contrastive auxiliary loss over labels/embeddings; current repository evidence is invalid until rerun with explicit representation extraction.",
+      "title": "Supervised Contrastive Learning",
+      "url": "https://arxiv.org/abs/2004.11362"
+    },
+    {
+      "id": "ts2vec",
+      "relevance": "Hierarchical contrastive time-series representations for classification/forecasting/anomaly tasks.",
+      "title": "TS2Vec: Towards Universal Representation of Time Series",
+      "url": "https://arxiv.org/abs/2106.10466"
+    },
+    {
+      "id": "tstcc",
+      "relevance": "Temporal/contextual contrastive learning for time-series classification.",
+      "title": "Self-supervised Contrastive Representation Learning for Semi-supervised Time-Series Classification",
+      "url": "https://arxiv.org/abs/2208.06616"
+    },
+    {
+      "id": "rankscl",
+      "relevance": "Recent supervised contrastive adaptation specifically for time-series classification.",
+      "title": "Rank Supervised Contrastive Learning for Time Series Classification",
+      "url": "https://arxiv.org/abs/2401.18057"
+    },
+    {
+      "id": "inceptiontime",
+      "relevance": "Strong time-series classification reference; this repository implements a single network rather than the paper's five-network ensemble.",
+      "title": "InceptionTime: Finding AlexNet for Time Series Classification",
+      "url": "https://arxiv.org/abs/1909.04939"
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+{
+  "a0_confirmatory": {
+    "campaign_id": "fkmad-a0-confirm-20260611T050343Z",
+    "claim_boundary": {
+      "classification_scope": "3W FK-MAD classification only",
+      "comparator_only": true,
+      "forecasting_or_protocol_claims": "not_supported",
+      "readme_dissertation_update": "not_from_a3_ledger"
+    },
+    "cv_f1_macro_mean": null,
+    "cv_f1_macro_std": null,
+    "decision": "promote_candidate",
+    "held_out_accuracy": 0.9648994339395399,
+    "held_out_auc_pr": 0.9543307710305725,
+    "held_out_f1_macro": 0.9595834640566182,
+    "held_out_f1_weighted": null,
+    "label": "A0 confirmatory held-out seed aggregate mean",
+    "normal_hydrate_diagnostics": {
+      "max": 456,
+      "mean": 415.2,
+      "median": 397,
+      "min": 397,
+      "per_seed": {
+        "104": 397,
+        "137": 456,
+        "41": 429,
+        "42": 397,
+        "73": 397
+      }
+    },
+    "source_paths": {
+      "final_status": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+      "validated_report_json": "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json"
+    }
+  },
+  "a1_smoke": {
+    "campaign_id": null,
+    "claim_boundary": {
+      "classification_scope": "3W FK-MAD classification only",
+      "comparator_only": true,
+      "forecasting_or_protocol_claims": "not_supported",
+      "readme_dissertation_update": "blocked"
+    },
+    "cv_f1_macro_mean": 0.946577007167777,
+    "cv_f1_macro_std": 0.01253966625945434,
+    "decision": "reject_after_smoke",
+    "held_out_accuracy": 0.9636757798386125,
+    "held_out_auc_pr": 0.9524691776248948,
+    "held_out_f1_macro": 0.957994623083556,
+    "held_out_f1_weighted": 0.9638208656430058,
+    "label": "A1 norm-gate smoke",
+    "normal_hydrate_diagnostics": {
+      "bidirectional_errors": 400,
+      "hydrate_as_normal": 4,
+      "hydrate_label": 8,
+      "hydrate_support": 3731,
+      "hydrate_to_normal_rate": 0.0010720986330742428,
+      "normal_as_hydrate": 396,
+      "normal_label": 0,
+      "normal_support": 6559,
+      "normal_to_hydrate_rate": 0.060375057173349594
+    },
+    "source_paths": {
+      "smoke_result": "results/hpo/3w/fkmad-a1-norm-gate-smoke-metadata-repair-20260619/fkmad.json",
+      "smoke_status": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json"
+    }
+  },
+  "a2_smoke": {
+    "campaign_id": "fkmad-a2-dual-branch-smoke-strict-20260620T160127Z",
+    "claim_boundary": {
+      "a2_promotable": false,
+      "classification_scope": "3W FK-MAD classification only",
+      "comparator_only": true,
+      "forecasting_or_protocol_claims": "not_supported",
+      "full_a2_hpo_submitted": false,
+      "readme_dissertation_update": "blocked"
+    },
+    "cv_f1_macro_mean": 0.7224626541593441,
+    "cv_f1_macro_std": 0.01729019455169956,
+    "decision": "reject_after_smoke",
+    "held_out_accuracy": 0.8240876791521137,
+    "held_out_auc_pr": 0.7528517543576061,
+    "held_out_f1_macro": 0.7395421604356155,
+    "held_out_f1_weighted": 0.8130707253961023,
+    "label": "A2 dual-branch strict smoke",
+    "normal_hydrate_diagnostics": {
+      "bidirectional_errors": 396,
+      "hydrate_as_normal": 0,
+      "hydrate_label": 8,
+      "hydrate_support": 3731,
+      "hydrate_to_normal_rate": 0.0,
+      "normal_as_hydrate": 396,
+      "normal_label": 0,
+      "normal_support": 6559,
+      "normal_to_hydrate_rate": 0.060375057173349594
+    },
+    "source_paths": {
+      "final_status": "reports/fkmad_improvement/fkmad_a2_dual_branch_smoke_final_status.json",
+      "source_result": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/fkmad.json",
+      "summary_result": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/summary.json"
+    }
+  },
+  "a3_scope": {
+    "branch_mode": "single",
+    "classification_scope": "3W FK-MAD classification only",
+    "comparator_use": "baseline ledger only; not a promotion report",
+    "forbidden_preprocessing_profile": "a2_dual_branch_raw_plus_preprocessed",
+    "primary_metric": "macro_f1",
+    "readme_dissertation_claims": "blocked_until_separate_evidence_update_plan"
+  },
+  "claim_boundary": {
+    "a2_promotable": false,
+    "comparator_only": true,
+    "forecasting_claims": "not_in_scope",
+    "full_a2_hpo_submitted": false,
+    "protocol_change_claims": "not_in_scope",
+    "readme_dissertation_claims": "blocked",
+    "scope": "3W FK-MAD classification A3 campaign baseline ledger",
+    "smoke_evidence_is_not_promotion_evidence": true
+  },
+  "confirm_campaign_id": "fkmad-a3-single-branch-confirm-20260620",
+  "full_campaign_id": "fkmad-a3-single-branch-full-20260620",
+  "promotion_comparator": {
+    "auc_pr_floor": 0.9543307710305725,
+    "f1_macro_floor": 0.9613640813168094,
+    "normal_hydrate_mean_floor": 415.2,
+    "source": "A0 confirmatory mean plus plan-defined floor where applicable"
+  },
+  "schema_version": "fkmad_a3_campaign_plan_v1",
+  "smoke_campaign_id": "fkmad-a3-single-branch-smoke-20260620",
+  "source_paths": {
+    "a0_final_status": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+    "a1_smoke_status": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json",
+    "a2_final_status": "reports/fkmad_improvement/fkmad_a2_dual_branch_smoke_final_status.json",
+    "a2_result": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/fkmad.json",
+    "a2_summary": "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z/a2_dual_branch_raw_plus_preprocessed/summary.json",
+    "work_plan": ".omo/plans/fkmad-a3-single-branch-error-slice-campaign-20260620.md"
+  }
+}

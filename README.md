@@ -13,15 +13,21 @@ This repository contains the code and benchmark artifacts for an MSc dissertatio
 
 The post-fix documentation separates **current validated results** from historical artifacts. Historical outputs remain under `results/pre_fix/`; new fixed-code runs use `results/post_fix/`, `results/hpo/`, or campaign-specific directories.
 
+`reports/verified_theory_implementation_errors.md` is the controlling validity
+note for the July 2026 implementation-theory repair pass. The source fixes are
+documented and locally verified there, but no benchmark reruns were launched as
+part of that pass. Result families marked `needs_rerun` remain historical
+provenance until regenerated or recomputed under the corrected implementation.
+
 | Paradigm | Model family | Training | Main tasks |
 |----------|--------------|----------|------------|
-| Recurrent | **LSTM** | From scratch | Forecasting · Classification · Anomaly |
+| Recurrent | **LSTM** | From scratch | Forecasting · Anomaly detection · Classification |
 | Neural operator | **DeepONet** | From scratch | Forecasting · Classification variants · Anomaly |
-| Transformer | **PatchTST** | From scratch* | Forecasting · Classification · Anomaly |
+| Transformer | **PatchTST** | From scratch* | Forecasting · Anomaly detection · Classification |
 | Temporal convolution | **TCN** | From scratch | Forecasting |
 | Convolution/attention | **ConvTimeNet**, **ConvTran**, **InceptionTime** | From scratch | Classification |
 | State-space | **MambaSL** | From scratch | Classification |
-| Frequency/anomaly | **FKMAD** | From scratch | Classification · Anomaly |
+| Fourier-KAN/state-space | **FKMAD** | Supervised 3W adaptation | Classification |
 | Kernel / tree | **HydraRocket**, **Random Forest** | sklearn-style | Classification |
 | Zero-shot FM | **Chronos-2**, **TimesFM 2.5**, **TiRex** | Pretrained | Forecasting · Anomaly |
 | Optional FM classifiers | **MOMENT**, **MANTIS**, **TiRex embeddings + RF** | Fine-tuned or frozen encoder | Classification |
@@ -45,9 +51,21 @@ The post-fix documentation separates **current validated results** from historic
 
 ## Results at a Glance
 
-### 3W — Stage 1 validated HPO, standard 720-window classification
+Metrics are task-specific: **macro-F1** is the primary 3W classification metric; **weighted-F1**, **AUC-PR**, and **EDR** add imbalance/domain diagnostics; forecasting metrics answer different questions by scale; and CDF reconstruction-error rows must not be pooled with foundation one-step forecast-error rows. Source-backed detailed tables are regenerated in `reports/readme_academic_metrics_20260615.md` by `python -m offshore_dl.analysis.readme_academic_metrics`.
 
-Held-out test size: 41,515 windows. Primary metric: **macro-F1**. The campaign was validated from `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json` after 30 Optuna trials per model.
+The July 2026 repair pass affects interpretation, not stored generated
+artifacts. Treat MambaSL 3W rows, compact 3W feature-matrix model rows,
+generic zero-shot `run_experiment.py` forecasting/anomaly rows, MASE/naive
+forecasting comparisons, and SupCon pre-training evidence according to
+`reports/verified_theory_implementation_errors.md` before reusing them for new
+corrected-implementation claims. Unaffected preserved artifacts remain usable
+only within their documented protocol boundaries.
+
+### 3W classification
+
+#### Stage 1 validated HPO, standard 720-window leaderboard
+
+Held-out test size: 41,515 windows. Primary metric: **macro-F1**. This is the apples-to-apples all-model Stage 1 leaderboard from the validated 30-trial HPO campaign documented in `results/README.md` and `reports/dissertation_final_tables_2026-05.md`. The detailed current HPO summary path is `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json`; it is documented as HPC-backed and is not present in this local checkout, so expanded all-model weighted-F1/AUC-PR/CV columns are intentionally not backfilled from historical `results/pre_fix/` artifacts.
 
 | Rank | Model | Macro-F1 | Accuracy | Trials | Best CV objective |
 |---:|---|---:|---:|---:|---:|
@@ -61,9 +79,34 @@ Held-out test size: 41,515 windows. Primary metric: **macro-F1**. The campaign w
 
 Random Forest is the strongest standard 720-window classifier by macro-F1. Deep models remain competitive, especially DeepONet and MambaSL, but do not beat the tuned Random Forest on this validated split.
 
-### 3W — Stage 2 follow-up variants
+#### FK-MAD A0 confirmatory validation, 5 training seeds
 
-Stage 2 explores feature and window-length variants. These runs answer different experimental questions and should **not** be merged into the Stage 1 apples-to-apples leaderboard.
+This FK-MAD-specific fixed-parameter confirmation is a follow-up to Stage 1, not a full all-model rerank. Held-out `±` values are standard deviations across seeds `41, 42, 73, 104, 137`; CV fold variability is reported separately. Sources: `results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_*/fkmad.json`, `reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md`, and `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md`.
+
+| Scope | Seeds | Train / test windows | Held-out macro-F1 | Held-out weighted-F1 | Held-out accuracy | Held-out AUC-PR | Held-out EDR | Decision |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| FK-MAD A0 fixed-parameter confirmation | 5 | 167,458 / 41,515 | 0.959583 ± 0.000890 | 0.965075 ± 0.001237 | 0.964899 ± 0.001237 | 0.954331 ± 0.003087 | 0.992593 ± 0.001691 | `promote_candidate` |
+
+| CV metric | Mean of per-seed CV means | Mean fold std | Seed-to-seed std of CV means |
+|---|---:|---:|---:|
+| Macro-F1 | 0.952748 | 0.012235 | 0.002650 |
+| Weighted-F1 | 0.966028 | 0.012142 | 0.001723 |
+| Accuracy | 0.966060 | 0.012130 | 0.001727 |
+| AUC-PR | 0.964086 | 0.012381 | 0.001735 |
+| EDR | 0.994199 | 0.003335 | 0.001390 |
+
+| Metric | Trusted pre-fix FK-MAD | Confirmatory mean | Delta mean | Interpretation |
+|---|---:|---:|---:|---|
+| Macro-F1 | 0.952282 | 0.959583 | +0.007301 | Promotion gate passed. |
+| Accuracy | 0.963820 | 0.964899 | +0.001079 | Small positive lift. |
+| AUC-PR | 0.964511 | 0.954331 | -0.010180 | Regression/tradeoff to disclose. |
+| Normal↔Hydrate errors | 407 | 415.2 mean / 397 median | +8.2 mean / -10.0 median | Mixed confusion tradeoff. |
+
+This evidence supports only the 3W FK-MAD classification A0 fixed-parameter confirmation; it does not support forecasting claims or protocol-change claims.
+
+#### Stage 2 follow-up variants
+
+Stage 2 explores feature and window-length variants. These runs answer different experimental questions and should **not** be merged into the Stage 1 apples-to-apples leaderboard. Expanded AUC-PR/CV columns should only be added after syncing the current Stage 2 source root; they are not backfilled from historical artifacts here.
 
 | Variant | Macro-F1 | Accuracy | Interpretation |
 |---|---:|---:|---|
@@ -79,9 +122,11 @@ Stage 2 explores feature and window-length variants. These runs answer different
 
 Invalid/failed Stage 2 outputs are retained for audit only: `hydra_rocket` failed from impractical RAM allocation, and the raw deep variants (`convtimenet_raw`, `convtran_raw`, `fkmad_raw`, `mambasl_raw`) collapsed to macro-F1 0.027287 / accuracy 0.157991.
 
-### Ganymede — Post-fix gas production forecasting
+### Production forecasting
 
-Multi-well aggregate across horizons (`h7`, `h14`, `h30`, `h90`) from `results/post_fix/<model>/ganymede_h*_multi_well.json`. Values are on the denormalized target scale. Lower is better for MAE/RMSE/MASE; higher is better for R² diagnostics.
+#### Ganymede multi-well example
+
+Multi-well aggregate across horizons (`h7`, `h14`, `h30`, `h90`) from `results/post_fix/<model>/ganymede_h*_multi_well.json`. Values are on the denormalized target scale. Lower is better for MAE/RMSE/MASE; higher is better for R² diagnostics. The MASE column is the stored grouped MASE used in the existing Ganymede table.
 
 | Model | MAE | RMSE | MASE | R² | R²_prod |
 |---|---:|---:|---:|---:|---:|
@@ -95,9 +140,34 @@ Multi-well aggregate across horizons (`h7`, `h14`, `h30`, `h90`) from `results/p
 
 Metric interpretation matters: zero-shot foundation models lead by absolute MAE/RMSE, while trained LSTM/TCN are strongest by grouped MASE. R²-style metrics remain unstable across wells and are diagnostics, not the headline score.
 
-### Forecasting — full post-fix multi-dataset status
+#### MASE denominator repair and A1 preprocessing ablation
 
-The post-fix forecasting campaign now includes Ganymede, SPE Berg, Volve, and Inner Mongolia under `results/post_fix/`. The synced aggregate summary has 2,737 valid rows across seven models, four horizons (`h7`, `h14`, `h30`, `h90`), and both multi-well and per-well modes. The full JSON result tree is large and should be archived externally; lightweight provenance is tracked in `reports/forecasting_performance_audit/forecasting_hpc_sync_summary.md` and `forecasting_post_fix_sha256_manifest.txt`.
+The forecasting MASE repair reran LSTM `h7` multi-well slices for Ganymede and Volve under the conservative `A0_current_baseline` profile and the `A1_missing_robust` preprocessing profile. Repaired MASE uses a train-only grouped naive denominator and exports denominator metadata, so the scaled-error claim is auditable separately from the preprocessing comparison.
+
+`A1_missing_robust` is **not** a global default replacement. It is a mixed ablation: useful in some dataset/track combinations, but not stable enough for an aggregate benchmark claim.
+
+| Dataset | Track | A1 MAE delta | A1 MASE delta | A1 R² delta | Interpretation |
+|---|---|---:|---:|---:|---|
+| Ganymede | all-period | -10.2% | -16.6% | +0.023 | A1 improves this slice. |
+| Ganymede | productive-filtered | +12.4% | +11.1% | -0.119 | A1 regresses; keep A0 for conservative reporting. |
+| Volve | all-period | -41.5% | +18.6% | +0.290 | Mixed: absolute error improves, MASE worsens. |
+| Volve | productive-filtered | -62.5% | -57.6% | +2.403 | A1 improves this slice. |
+
+Use A0 as the conservative default for headline forecasting claims. Use A1 only as an ablation or track-specific candidate, and keep the MASE denominator repair claim separate from any A1 performance claim.
+
+#### Full post-fix multi-dataset multi-well summary
+
+The post-fix forecasting campaign includes Ganymede, SPE Berg, Volve, and Inner Mongolia under `results/post_fix/`. The synced aggregate summary has 2,737 valid rows across seven models, four horizons (`h7`, `h14`, `h30`, `h90`), and both multi-well and per-well modes. The `±` values below are standard deviations across 16 multi-well dataset × horizon scenarios per model from `reports/forecasting_performance_audit/forecasting_result_rows_with_effective_mase.csv`; `effective MASE` uses the audited/recomputed MASE where available.
+
+| Model | n scenarios | MAE mean ± std | RMSE mean ± std | effective MASE mean ± std | R² mean ± std | R²_prod mean ± std |
+|---|---:|---:|---:|---:|---:|---:|
+| TiRex | 16 | 1.810789 ± 1.488395 | 4.742325 ± 2.660642 | 1.284597 ± 1.184162 | 0.343106 ± 0.216935 | 0.217299 ± 0.323296 |
+| Chronos-2 | 16 | 1.899681 ± 1.490139 | 4.937786 ± 2.724550 | 1.325730 ± 1.177525 | 0.248638 ± 0.316473 | 0.135368 ± 0.388180 |
+| TimesFM | 16 | 2.235101 ± 1.746710 | 4.977464 ± 2.787217 | 1.620973 ± 1.491779 | 0.287371 ± 0.232285 | 0.171253 ± 0.306890 |
+| PatchTST | 16 | 2.715644 ± 1.866426 | 5.436866 ± 2.720843 | 1.904169 ± 1.498649 | -0.097533 ± 0.616778 | -0.181178 ± 0.848714 |
+| TCN | 16 | 2.939390 ± 2.071677 | 5.577293 ± 3.066169 | 2.157752 ± 1.895952 | 0.139315 ± 0.225160 | -0.035284 ± 0.321353 |
+| LSTM | 16 | 3.172344 ± 2.406468 | 5.862071 ± 3.480429 | 2.203732 ± 1.774552 | 0.046455 ± 0.406702 | -0.177541 ± 0.512361 |
+| DeepONet | 16 | 4.642046 ± 3.919484 | 7.024900 ± 4.986685 | 3.084302 ± 2.334333 | -0.447295 ± 1.371673 | -0.603709 ± 1.320392 |
 
 All multi-well forecasting cells are complete:
 
@@ -110,35 +180,47 @@ All multi-well forecasting cells are complete:
 
 Cross-dataset Borda diagnostics from `reports/forecasting_borda.json` are metric-specific; lower Borda score is better and should not be read as a raw error average.
 
-| Metric | Best three models |
-|---|---|
-| MAE | TiRex 1.660 · Chronos-2 2.212 · TimesFM 3.230 |
-| R²_prod | TiRex 2.588 · Chronos-2 3.077 · TimesFM 3.442 |
-| MASE | PatchTST 2.619 · LSTM 3.171 · TCN 3.427 |
+| Metric | Best three models | Interpretation |
+|---|---|---|
+| MAE | TiRex 1.660 · Chronos-2 2.212 · TimesFM 3.230 | Absolute production-scale error ranking. |
+| R²_prod | TiRex 2.588 · Chronos-2 3.077 · TimesFM 3.442 | Productive-period diagnostic ranking. |
+| MASE | PatchTST 2.619 · LSTM 3.171 · TCN 3.427 | Scaled-error ranking under the existing Borda artifact. |
+
+Audited/effective MASE scenario summary from `reports/forecasting_performance_audit/forecasting_mase_weighted_summary_effective.csv`:
+
+| Model | Scenario count | effective MASE mean | effective MASE median | mean rank |
+|---|---:|---:|---:|---:|
+| TiRex | 32 | 2.877148 | 1.375581 | 1.1875 |
+| Chronos-2 | 32 | 2.875073 | 1.394330 | 2.0312 |
+| TimesFM | 32 | 3.920293 | 1.861655 | 3.1875 |
+| LSTM | 32 | 5.644028 | 2.160373 | 4.7500 |
+| PatchTST | 32 | 5.270728 | 2.082685 | 5.0938 |
+| TCN | 32 | 5.747176 | 2.164346 | 5.2188 |
+| DeepONet | 32 | 7.953992 | 3.837904 | 6.5312 |
 
 Remaining missing expected rows are sparse h90 per-well exclusions, not active HPC failures: Inner Mongolia (`57-14X`, `57-15X`), SPE Berg (`well_11`, `well_2`), and Volve (`NO_15_9-F-5_AH`). Report these as data-coverage exclusions whenever using per-well h90 tables.
 
-### CDF — Post-fix anomaly detection
+### CDF anomaly detection
 
-Post-fix CDF rerun completed on HPC job `28934` using strict raw-row gap metadata (`cv_gap=47`, `inner_gap=47`, `outer_gap=47`). Metrics are separated by semantics: trained models report reconstruction `error_*`, while foundation models report one-step forecast `forecast_error_*`; lower is better within each group.
+Post-fix CDF rerun completed on HPC job `28934` with status `cdf_gate_passed` in `reports/cdf_post_fix_summary_2026-05.json`. The strict raw-row gap policy (`cv_gap=47`, `inner_gap=47`, `outer_gap=47`) is documented in `reports/dissertation_claim_ledger_2026-05.md`. Lower is better. Trained models report reconstruction `error_*`; foundation models report one-step `forecast_error_*`; compare rows only within each semantic group.
 
 **Trained reconstruction models**
 
-| Model | error_mean | error_p50 | error_p95 | error_p99 | Elapsed |
-|---|---:|---:|---:|---:|---:|
-| `lstm` | 0.005878 | 0.005289 | 0.007909 | 0.015403 | 65.5s |
-| `patchtst` | 0.081621 | 0.071603 | 0.150840 | 0.271780 | 116.7s |
-| `deeponet` | 0.230735 | 0.223694 | 0.414683 | 0.425859 | 44.6s |
+| Model | Train / test | error_mean | error_std | error_p50 | error_p95 | error_p99 | CV error_mean mean ± std |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `lstm` | 3,409 / 864 | 0.005878 | 0.001993 | 0.005289 | 0.007909 | 0.015403 | 0.117188 ± 0.123675 |
+| `patchtst` | 3,409 / 864 | 0.081621 | 0.041723 | 0.071603 | 0.150840 | 0.271780 | 0.279358 ± 0.124713 |
+| `deeponet` | 3,409 / 864 | 0.230735 | 0.083707 | 0.223694 | 0.414683 | 0.425859 | 1.012869 ± 0.592645 |
 
 **Foundation forecast models**
 
-| Model | forecast_error_mean | forecast_error_p50 | forecast_error_p95 | forecast_error_p99 | Elapsed |
-|---|---:|---:|---:|---:|---:|
-| `chronos` | 0.243968 | 0.226866 | 0.457304 | 0.565650 | 1243.4s |
-| `tirex` | 0.268548 | 0.246441 | 0.501056 | 0.695557 | 220.7s |
-| `timesfm` | 0.295999 | 0.283747 | 0.496752 | 0.589213 | 21.8s |
+| Model | Train / test | forecast_error_mean | forecast_error_std | forecast_error_p50 | forecast_error_p95 | forecast_error_p99 | CV forecast_error_mean mean ± std |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `chronos` | 3,370 / 855 | 0.243968 | 0.111151 | 0.226866 | 0.457304 | 0.565650 | 0.755301 ± 0.424120 |
+| `tirex` | 3,370 / 855 | 0.268548 | 0.125099 | 0.246441 | 0.501056 | 0.695557 | 0.890288 ± 0.511116 |
+| `timesfm` | 3,370 / 855 | 0.295999 | 0.113961 | 0.283747 | 0.496752 | 0.589213 | 1.054075 ± 0.586277 |
 
-Do not pool the trained and foundation CDF rows into one universal anomaly-detection ranking unless a later methodology decision establishes comparable reconstruction-vs-forecast error semantics.
+Do not pool the trained and foundation CDF rows into one anomaly-detection ranking unless a later methodology decision establishes comparable reconstruction-vs-forecast error semantics.
 
 ---
 
@@ -228,11 +310,17 @@ Every trained model inherits from `BaseModel` and implements `training_step`, `p
 | 3W raw windows | `TemporalSplitCV` | Legacy raw-window baseline path. |
 | CDF | Temporal holdout + `SlidingWindowCV` with strict raw-row gap | Avoid adjacent-window leakage for the single-compressor series. |
 
-Normalization is fitted on the training partition only and then applied to validation/test partitions without refitting.
+3W windows use the folder-level class as the window label, including pre-fault
+prefixes from the same folder; per-timestep transient label columns are not used
+as window-level ground truth.
+
+Normalization is fitted on the training partition only and then applied to validation/test partitions without refitting. README `±` values are table-specific: classification CV tables use fold standard deviation, FK-MAD held-out summaries use training-seed standard deviation, and forecasting summaries use dataset × horizon scenario standard deviation.
 
 ### Training Features
 
-- **SupCon pre-training** for classification models.
+- **SupCon pre-training** is prototype-only; existing SupCon evidence is invalid
+  until rerun with explicit representation extraction rather than classification
+  logits.
 - **Label smoothing / focal-loss variants** through model configs.
 - **Optuna HPO** with resumable campaign directories and final evaluation gating.
 - **MLflow** experiment tracking, plus JSON result outputs with fold-level detail.
@@ -243,7 +331,7 @@ Hierarchical YAML via OmegaConf: `base.yaml` ← `data/*.yaml` ← `models/*.yam
 
 ### Reproducibility
 
-`set_global_seed(42)` seeds Python `random`, NumPy, PyTorch CPU/CUDA, cuDNN, and CUBLAS workspace configuration. CUBLAS determinism depends on setting `CUBLAS_WORKSPACE_CONFIG` before CUDA initialization; use `set_global_seed(42, strict=True)` at process entry points to fail fast when that guarantee cannot be met. Results are stored as JSON with full fold-level detail via `utils/serialization.py`.
+`set_global_seed(42)` seeds Python `random`, NumPy, PyTorch CPU/CUDA, cuDNN, and CUBLAS workspace configuration. CUBLAS determinism depends on setting `CUBLAS_WORKSPACE_CONFIG` before CUDA initialization; use `set_global_seed(42, strict=True)` at process entry points to fail fast when that guarantee cannot be met. Results are stored as JSON with full fold-level detail via `utils/serialization.py`; README metric tables should be regenerated from source artifacts with `python -m offshore_dl.analysis.readme_academic_metrics` before hand-editing numeric claims.
 
 ---
 

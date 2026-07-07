@@ -14,12 +14,19 @@ import json
 import logging
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Sequence, TypeAlias
 
 import numpy as np
-import torch
 
 logger = logging.getLogger(__name__)
+
+_FALLBACK_FORECAST_GROUP = "__single_series__"
+_FORECAST_GROUP_KEYS = ("well_id", "well_name", "well_idx")
+_FORECAST_ORDER_KEYS = ("target_start", "start_idx")
+_MetadataValue: TypeAlias = str | int
+_SampleMetadata: TypeAlias = Mapping[str, _MetadataValue]
 
 
 def _run_3w_baseline(results_dir: Path) -> dict:
@@ -85,37 +92,57 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     from offshore_dl.evaluation.cv import ExpandingWindowCV
     from offshore_dl.evaluation.metrics import MetricRegistry
 
-    print("\n" + "=" * 60)
-    print("  Ganymede: Seasonal Naive Baseline (period=7)")
-    print("=" * 60)
-
-    t0 = time.time()
-
     ds = GanymedeDataset(
         "configs/data/ganymede.yaml",
         mode="multi_well",
         horizon=30,
         input_window=90,
     )
+    mase_seasonal_period = int(ds.cfg.data.forecasting.get("mase_seasonal_period", 1))
+
+    print("\n" + "=" * 60)
+    print(f"  Ganymede: Seasonal Naive Baseline (period={mase_seasonal_period})")
+    print("=" * 60)
+
+    t0 = time.time()
 
     cv = ExpandingWindowCV(n_splits=5, min_train_ratio=0.5)
     splits = cv.get_splits(len(ds))
+    target_channel = getattr(ds, "target_col_idx", None)
+    if target_channel is None:
+        target_channel = ds._target_col_idx
+    target_channel_index = int(target_channel)
+    horizon = int(ds.horizon)
 
     fold_results = []
     for fold_idx, (train_idx, val_idx) in enumerate(splits):
-        # Extract targets (1D gas production)
-        y_train = np.array([ds[i][1].numpy() for i in train_idx[:500]])  # subsample for speed
-        y_val = np.array([ds[i][1].numpy() for i in val_idx[:200]])
+        train_subset = np.asarray(train_idx[:500], dtype=np.int64)
+        val_subset = np.asarray(val_idx[:200], dtype=np.int64)
+        X_val = np.stack([ds[i][0].numpy() for i in val_subset])
+        y_train = np.array([ds[i][1].numpy() for i in train_subset])  # subsample for speed
+        y_val = np.array([ds[i][1].numpy() for i in val_subset])
+        train_groups, train_order = _forecasting_sample_context(ds, train_subset)
+        val_groups, val_order = _forecasting_sample_context(ds, val_subset)
 
-        # Flatten targets for metric computation
-        y_train_flat = y_train.ravel()
-        y_val_flat = y_val.ravel()
+        baseline = SeasonalNaiveBaseline(period=mase_seasonal_period)
+        baseline.fit(np.zeros(len(y_train)), y_train)
+        preds = baseline.predict(
+            X_val,
+            horizon=horizon,
+            target_channel_index=target_channel_index,
+        )
 
-        baseline = SeasonalNaiveBaseline(period=7)
-        baseline.fit(np.zeros(len(y_train_flat)), y_train_flat)
-        preds = baseline.predict(np.zeros(len(y_val_flat)))
-
-        metrics = MetricRegistry.compute("forecasting", preds, y_val_flat, seasonal_period=7)
+        metrics = MetricRegistry.compute(
+            "forecasting",
+            preds,
+            y_val,
+            seasonal_period=mase_seasonal_period,
+            y_train=y_train,
+            groups=val_groups,
+            order=val_order,
+            y_train_groups=train_groups,
+            y_train_order=train_order,
+        )
         fold_results.append(metrics)
         print(f"  Fold {fold_idx}: MAE={metrics['mae']:.4f}, R²={metrics['r2']:.4f}, MASE={metrics['mase']:.4f}")
 
@@ -127,6 +154,29 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     result = {"folds": fold_results, "aggregate": agg, "elapsed": elapsed}
     _save_json(result, results_dir / "ganymede_seasonal_naive_baseline.json")
     return result
+
+
+def _metadata_value(metadata: _SampleMetadata | None, keys: Sequence[str]) -> _MetadataValue | None:
+    if not isinstance(metadata, Mapping):
+        return None
+    for key in keys:
+        value = metadata.get(key)
+        if value is not None:
+            return value
+    return None
+
+
+def _forecasting_sample_context(dataset, indices: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
+    groups = []
+    order: list[int] = []
+    for index in indices:
+        sample_index = int(index)
+        _features, _target, metadata = dataset[sample_index]
+        group = _metadata_value(metadata, _FORECAST_GROUP_KEYS)
+        position = _metadata_value(metadata, _FORECAST_ORDER_KEYS)
+        groups.append(group if group is not None else _FALLBACK_FORECAST_GROUP)
+        order.append(int(position) if position is not None else sample_index)
+    return np.asarray(groups, dtype=object), np.asarray(order, dtype=np.int64)
 
 
 def _run_cdf_baseline(results_dir: Path) -> dict:

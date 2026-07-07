@@ -37,6 +37,24 @@ REPORT_DIR = Path("reports")
 
 DATASETS = ["ganymede", "spe_berg", "inner_mongolia", "volve"]
 METRICS = ["mae", "rmse", "r2", "r2_prod", "mase"]
+METRIC_METADATA = [
+    "mase_denominator_source",
+    "mase_naive_mae",
+    "mase_scale_n",
+    "mase_uses_y_train",
+    "mase_valid",
+    "mase_warning",
+    "mase_denominator_sample_size",
+    "mase_flat",
+    "mase_flat_naive_mae",
+    "mase_flat_scale_n",
+    "mase_group_macro",
+    "mase_group_macro_naive_mae",
+    "mase_group_weighted",
+    "mase_group_weighted_naive_mae",
+    "mase_group_scale_n",
+    "mase_aggregation",
+]
 
 FILENAME_RE = re.compile(
     r"^(?P<dataset>" + "|".join(DATASETS) + r")_h(?P<horizon>\d+)_"
@@ -83,6 +101,8 @@ def collect_rows(results_dir: Path | None = None) -> pd.DataFrame:
             row[key] = context.get(key, "")
         for k in METRICS:
             row[k] = tm.get(k, np.nan)
+        for k in METRIC_METADATA:
+            row[k] = tm.get(k, "")
         rows.append(row)
     return pd.DataFrame(rows)
 

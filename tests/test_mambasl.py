@@ -15,19 +15,97 @@ K018 flags the time-variant SSM as NaN-prone; forward must stay finite under
 both normal and near-zero input conditions.
 """
 
-import torch
-import pytest
+import sys
+from pathlib import Path
 
-from offshore_dl.models.mambasl import (
+import pytest
+import torch
+import torch.nn.functional as F
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import offshore_dl.models.mambasl as mambasl_module  # noqa: E402
+from offshore_dl.models.mambasl import (  # noqa: E402
     MambaSLModel,
     MambaTimeVariant,
     TokenEmbedding,
     AdaptiveAttentionPooling,
 )
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import model_summary  # noqa: E402
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA required for mamba_ssm")
+MAMBA_BACKEND_SKIP = pytest.mark.skipif(
+    not mambasl_module._MAMBASL_AVAILABLE,
+    reason="mamba_ssm/einops backend unavailable",
+)
+
+
+class TestMambaSLDeltaBias:
+    def test_tv_dt_delta_excludes_bias_and_scan_receives_delta_bias_once(self, monkeypatch):
+        captured = {}
+
+        def fake_selective_scan_fn(**kwargs):
+            captured.update(kwargs)
+            return kwargs["u"]
+
+        monkeypatch.setattr(
+            mambasl_module,
+            "selective_scan_fn",
+            fake_selective_scan_fn,
+            raising=False,
+        )
+        mamba = MambaTimeVariant(
+            d_model=4,
+            d_state=3,
+            d_conv=2,
+            expand=1,
+            dt_rank=2,
+            tv_dt=True,
+        )
+        x = torch.randn(2, 5, 4)
+
+        mamba(x)
+
+        x_inner, _ = mamba.in_proj(x).chunk(2, dim=-1)
+        x_conv = mamba.conv1d(x_inner.transpose(1, 2))[:, :, : x.shape[1]]
+        x_act = F.silu(x_conv)
+        x_dbc = mamba.x_proj(x_act.transpose(1, 2))
+        dt_raw = x_dbc[..., : mamba.dt_rank]
+        expected_delta = F.linear(dt_raw, mamba.dt_proj.weight, bias=None).transpose(1, 2)
+
+        assert torch.allclose(captured["delta"], expected_delta)
+        assert torch.equal(captured["delta_bias"], mamba.dt_proj.bias.float())
+
+    def test_static_dt_delta_stays_zero_and_scan_receives_delta_bias(self, monkeypatch):
+        captured = {}
+
+        def fake_selective_scan_fn(**kwargs):
+            captured.update(kwargs)
+            return kwargs["u"]
+
+        monkeypatch.setattr(
+            mambasl_module,
+            "selective_scan_fn",
+            fake_selective_scan_fn,
+            raising=False,
+        )
+        mamba = MambaTimeVariant(
+            d_model=4,
+            d_state=3,
+            d_conv=2,
+            expand=1,
+            dt_rank=2,
+            tv_dt=False,
+        )
+        x = torch.randn(2, 5, 4)
+
+        mamba(x)
+
+        expected_delta = torch.zeros(2, mamba.d_inner, 5, dtype=x.dtype)
+        assert torch.equal(captured["delta"], expected_delta)
+        assert torch.equal(captured["delta_bias"], mamba.dt_proj.bias.float())
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -35,6 +113,7 @@ CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA required for mam
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+@MAMBA_BACKEND_SKIP
 @CUDA_SKIP
 class TestMambaSLClassificationRaw:
     """MambaSLModel classification on raw 720-step sensor windows."""
@@ -90,6 +169,7 @@ class TestMambaSLClassificationRaw:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+@MAMBA_BACKEND_SKIP
 @CUDA_SKIP
 class TestMambaSLClassificationFeatures:
     """MambaSLModel classification on 14-step statistical feature inputs."""
@@ -155,6 +235,7 @@ class TestMambaSLSubModules:
         out = emb(x)
         assert out.shape == (4, 100, 64)
 
+    @MAMBA_BACKEND_SKIP
     def test_mamba_time_variant_shape(self):
         """MambaTimeVariant must return (B, L, d_model) for varied L."""
         mamba = MambaTimeVariant(d_model=64, d_state=16, d_conv=4, expand=2).cuda()
@@ -170,6 +251,7 @@ class TestMambaSLSubModules:
         out = pool(x)
         assert out.shape == (4, 64)
 
+    @MAMBA_BACKEND_SKIP
     def test_mamba_time_variant_gradient_flow(self):
         """All parameters of MambaTimeVariant must receive gradients after backward."""
         mamba = MambaTimeVariant(d_model=32, d_state=8, d_conv=4, expand=2).cuda()
@@ -195,6 +277,7 @@ class TestMambaSLSubModules:
 class TestMambaSLModelConfig:
     """Configuration and BaseModel contract tests for MambaSLModel."""
 
+    @MAMBA_BACKEND_SKIP
     def test_configure_optimizers(self):
         """configure_optimizers must return AdamW with the correct learning rate."""
         model = MambaSLModel(
@@ -210,6 +293,7 @@ class TestMambaSLModelConfig:
         with pytest.raises(ValueError, match="classification only"):
             MambaSLModel(task="forecasting", n_vars=27, d_model=64, n_classes=10)
 
+    @MAMBA_BACKEND_SKIP
     def test_param_count_reasonable(self):
         """Model with d_model=64 must have more than 10 K trainable parameters."""
         model = MambaSLModel(
@@ -219,6 +303,7 @@ class TestMambaSLModelConfig:
         assert summary["param_count"] > 10_000
         assert summary["trainable_params"] == summary["param_count"]
 
+    @MAMBA_BACKEND_SKIP
     def test_window_size_kwarg_accepted(self):
         """Constructor must accept window_size without error (K001 compatibility)."""
         model = MambaSLModel(

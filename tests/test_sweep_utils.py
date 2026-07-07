@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import numpy as np
+import torch
 from omegaconf import OmegaConf
 
-from scripts.sweep_utils import _unwrap_eval_result, resolve_dataset_cv_gap, split_metadata
+from scripts.sweep_utils import (
+    _unwrap_eval_result,
+    resolve_dataset_cv_gap,
+    split_metadata,
+    zero_shot_evaluate,
+)
 
 
 class FakeForecastDataset:
@@ -62,3 +68,43 @@ def test_split_metadata_records_active_forecasting_gap() -> None:
     assert meta["outer_gap"] == 7
     assert meta["inner_gap"] == 7
     assert meta["raw_row_embargo_mode"] == "target_rows_only"
+
+
+class FakeTrainContextDataset(FakeForecastDataset):
+    _samples = [(0, i) for i in range(4)]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cfg.data.forecasting.mase_seasonal_period = 1
+        self.targets = [10.0, 12.0, 14.0, 16.0]
+
+    def __len__(self) -> int:
+        return len(self.targets)
+
+    def __getitem__(self, index: int):
+        target = torch.tensor([self.targets[index]], dtype=torch.float32)
+        metadata = {"well_idx": 0, "target_start": index}
+        return torch.zeros(1, dtype=torch.float32), target, metadata
+
+
+class OffsetForecastModel:
+    def predict(self, batch):
+        _features, targets, _metadata = batch
+        return targets + 1.0
+
+
+def test_zero_shot_evaluate_uses_train_mase_context() -> None:
+    dataset = FakeTrainContextDataset()
+
+    result = zero_shot_evaluate(
+        OffsetForecastModel(),
+        dataset,
+        indices=[2, 3],
+        train_idx=[0, 1],
+        batch_size=2,
+    )
+
+    metrics = result["metrics"]
+    assert metrics["mase_denominator_source"] == "grouped_train"
+    assert metrics["mase_uses_y_train"] is True
+    assert metrics["mase"] == 0.5

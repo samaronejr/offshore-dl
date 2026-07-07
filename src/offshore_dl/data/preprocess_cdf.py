@@ -73,8 +73,7 @@ def preprocess_cdf(
     actual_renames = {k: v for k, v in renames.items() if k in df.columns}
     df = df.rename(columns=actual_renames)
 
-    # Fill remaining NaN with forward fill (causal, small dataset)
-    df = df.ffill().bfill()  # bfill for leading NaN only
+    df = df.ffill().fillna(0.0)
 
     # Save
     out_path = out_dir / "cdf_processed.parquet"

@@ -1,0 +1,79 @@
+{
+  "blocked_next_step": "External Slurm queue must start/finish smoke job 31687; then sync and validate seed_42 result before full 5-seed array.",
+  "campaign_confirmation_status": "blocked_external_hpc_queue_wait",
+  "changed_files": [
+    ".omx/context/fkmad-confirmatory-multiseed-20260611T011305Z.md",
+    ".omx/plans/plan-fkmad-confirmatory-multiseed-validation-20260611.md",
+    ".omx/plans/prd-fkmad-confirmatory-multiseed-validation-20260611.md",
+    ".omx/plans/test-spec-fkmad-confirmatory-multiseed-validation-20260611.md",
+    "scripts/run_fkmad_fixed_params_eval.py",
+    "scripts/validate_fkmad_confirmatory_results.py",
+    "scripts/slurm_fkmad_fixed_params_seeds.sh",
+    "scripts/submit_fkmad_fixed_params_seeds.sh",
+    "src/offshore_dl/analysis/fkmad_confirmatory_evidence.py",
+    "tests/test_fkmad_confirmatory_evidence.py",
+    "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md",
+    "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json"
+  ],
+  "deslop": {
+    "cleanup_performed": "Added unstable/reject promotion-gate tests; removed unused fixed-evaluator argument and hardened seed mismatch validation.",
+    "fallback_findings": "Only grounded skip/resume controls for existing-result/HPC rerun safety; no masking fallback slop found.",
+    "post_deslop_regression": "15 targeted tests passed; compile/bash syntax/source validation passed.",
+    "scope": [
+      ".omx/context/fkmad-confirmatory-multiseed-20260611T011305Z.md",
+      ".omx/plans/plan-fkmad-confirmatory-multiseed-validation-20260611.md",
+      ".omx/plans/prd-fkmad-confirmatory-multiseed-validation-20260611.md",
+      ".omx/plans/test-spec-fkmad-confirmatory-multiseed-validation-20260611.md",
+      "scripts/run_fkmad_fixed_params_eval.py",
+      "scripts/validate_fkmad_confirmatory_results.py",
+      "scripts/slurm_fkmad_fixed_params_seeds.sh",
+      "scripts/submit_fkmad_fixed_params_seeds.sh",
+      "src/offshore_dl/analysis/fkmad_confirmatory_evidence.py",
+      "tests/test_fkmad_confirmatory_evidence.py",
+      "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.md",
+      "reports/fkmad_improvement/fkmad_a0_confirmatory_smoke_submission_status.json"
+    ]
+  },
+  "fresh_checkpoints": [
+    {
+      "checked_at": "2026-06-11T01:31:00.275522+00:00",
+      "fresh_regression": "pytest tests/test_fkmad_confirmatory_evidence.py -q -> 8 passed",
+      "hpc_smoke_job": "31687",
+      "result_status": "RESULT_MISSING",
+      "scheduled_start": "2026-06-12T19:25:29",
+      "slurm_reason": "Resources",
+      "slurm_state": "PENDING"
+    },
+    {
+      "checked_at": "2026-06-11T01:32:10.578333+00:00",
+      "fresh_dry_run": "python scripts/run_fkmad_fixed_params_eval.py --source-result results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json --campaign-id fkmad-a0-confirm-dryrun-latest --output-dir results/hpo --seeds 42 --dry-run -> dry_run_ok",
+      "fresh_regression": "pytest tests/test_fkmad_confirmatory_evidence.py -q -> 8 passed",
+      "hpc_smoke_job": "31687",
+      "logs_status": "no task logs yet",
+      "result_status": "RESULT_MISSING",
+      "scheduled_start": "2026-06-12T19:25:29",
+      "slurm_reason": "Resources",
+      "slurm_state": "PENDING"
+    }
+  ],
+  "hpc_smoke": {
+    "campaign_id": "fkmad-a0-confirm-smoke-20260611T011305Z",
+    "job_id": "31687",
+    "reason": "Resources",
+    "scheduled_start": "2026-06-12T19:25:29",
+    "seed": 42,
+    "state": "PENDING"
+  },
+  "local_implementation_status": "complete_and_architect_approved",
+  "report": "fkmad_a0_confirmatory_implementation_status",
+  "verification": [
+    "PYTHONPATH=src python scripts/validate_hpo_3w_results.py --campaign-id fkmad-improvement-20260608T145000Z --output-dir results/hpo --models fkmad --write-summary -> fkmad ok, test_f1=0.9592357181735356",
+    "python -m compileall scripts/run_fkmad_fixed_params_eval.py scripts/validate_fkmad_confirmatory_results.py src/offshore_dl/analysis/fkmad_confirmatory_evidence.py tests/test_fkmad_confirmatory_evidence.py -> success",
+    "bash -n scripts/submit_fkmad_fixed_params_seeds.sh scripts/slurm_fkmad_fixed_params_seeds.sh -> success",
+    "python scripts/run_fkmad_fixed_params_eval.py --source-result results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json --campaign-id fkmad-a0-confirm-dryrun --output-dir results/hpo --seeds 42 --dry-run -> planned output and A0 best params printed, no training",
+    "DRY_RUN=1 CAMPAIGN_ID=fkmad-a0-confirm-dryrun SOURCE_RESULT=results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json SEEDS='41 42' MAX_PARALLEL=1 USE_CONTAINER=0 bash scripts/submit_fkmad_fixed_params_seeds.sh -> sbatch command printed",
+    "pytest tests/test_fkmad_confirmatory_evidence.py tests/test_fkmad_hpc_campaign.py tests/test_fkmad_improvement_evidence_report.py -q -> 15 passed",
+    "architect subagent -> APPROVED; local implementation complete, campaign-level evidence pending HPC smoke"
+  ],
+  "written_at": "2026-06-11T01:29:51.445417+00:00"
+}

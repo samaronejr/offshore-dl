@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from offshore_dl.evaluation import check
 from offshore_dl.evaluation.baselines import (
     MajorityClassBaseline,
     MeanReconstructionBaseline,
@@ -54,6 +55,24 @@ class TestMajorityClassBaseline:
 class TestSeasonalNaiveBaseline:
     """Tests for seasonal naive forecasting."""
 
+    def test_seasonal_naive_period_one_predicts_persistence_from_sample_context(self) -> None:
+        baseline = SeasonalNaiveBaseline(period=1)
+        X_val = np.array([[[10.0], [11.0], [12.0]]])
+        preds = baseline.predict(X_val, horizon=3, target_channel_index=0)
+        np.testing.assert_array_equal(preds, np.array([[12.0, 12.0, 12.0]]))
+
+    def test_seasonal_naive_period_two_repeats_lagged_context_across_horizon(self) -> None:
+        baseline = SeasonalNaiveBaseline(period=2)
+        X_val = np.array([[[10.0], [11.0], [12.0]]])
+        preds = baseline.predict(X_val, horizon=3, target_channel_index=0)
+        np.testing.assert_array_equal(preds, np.array([[11.0, 12.0, 11.0]]))
+
+    def test_seasonal_naive_raises_when_period_exceeds_context(self) -> None:
+        baseline = SeasonalNaiveBaseline(period=4)
+        X_val = np.array([[[10.0], [11.0], [12.0]]])
+        with pytest.raises(ValueError, match="period"):
+            baseline.predict(X_val, horizon=3, target_channel_index=0)
+
     def test_repeats_period(self) -> None:
         y_train = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
         baseline = SeasonalNaiveBaseline(period=7)
@@ -79,6 +98,126 @@ class TestSeasonalNaiveBaseline:
         baseline.fit(np.zeros(30), np.arange(30, dtype=float))
         preds = baseline.predict(np.zeros(15))
         assert len(preds) == 15
+
+    def test_forecasting_sample_context_uses_metadata_keys_before_fallbacks(self) -> None:
+        class FakeDataset:
+            def __init__(self) -> None:
+                self.metadata = [
+                    {"well_id": "well-a", "well_idx": 99, "target_start": 10},
+                    {"well_name": "well-b", "well_idx": 98, "start_idx": 20},
+                    {"well_idx": 3, "target_start": 30},
+                ]
+
+            def __getitem__(self, idx):
+                return None, None, self.metadata[idx]
+
+        groups, order = check._forecasting_sample_context(FakeDataset(), np.array([0, 1, 2]))
+
+        np.testing.assert_array_equal(groups, np.array(["well-a", "well-b", 3], dtype=object))
+        np.testing.assert_array_equal(order, np.array([10, 20, 30]))
+
+    def test_seasonal_naive_ganymede_check_passes_validation_context_to_baseline(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        tmp_path,
+    ) -> None:
+        calls = {}
+
+        class FakeConfig:
+            data = type("DataConfig", (), {"forecasting": {"mase_seasonal_period": 2}})()
+
+        class FakeDataset:
+            cfg = FakeConfig()
+            horizon = 2
+            target_col_idx = 0
+
+            def __init__(self, *_args, **_kwargs) -> None:
+                self.samples = [
+                    (np.array([[1.0], [2.0], [3.0]]), np.array([4.0, 5.0])),
+                    (np.array([[10.0], [11.0], [12.0]]), np.array([13.0, 14.0])),
+                    (np.array([[20.0], [21.0], [22.0]]), np.array([23.0, 24.0])),
+                    (np.array([[30.0], [31.0], [32.0]]), np.array([33.0, 34.0])),
+                ]
+
+            def __len__(self) -> int:
+                return len(self.samples)
+
+            def __getitem__(self, idx):
+                import torch
+
+                x, y = self.samples[idx]
+                return torch.from_numpy(x), torch.from_numpy(y), {}
+
+        class FakeCV:
+            def __init__(self, *_args, **_kwargs) -> None:
+                pass
+
+            def get_splits(self, _n_samples: int):
+                return [(np.array([0, 1]), np.array([2, 3]))]
+
+        class CapturingBaseline:
+            def __init__(self, period: int) -> None:
+                calls["period"] = period
+
+            def fit(self, X_train, y_train) -> None:
+                calls["fit_X_shape"] = np.asarray(X_train).shape
+                calls["fit_y_shape"] = np.asarray(y_train).shape
+
+            def predict(self, X_val, *, horizon: int, target_channel_index: int):
+                calls["predict_X"] = np.asarray(X_val)
+                calls["horizon"] = horizon
+                calls["target_channel_index"] = target_channel_index
+                return np.zeros((len(X_val), horizon))
+
+        def fake_compute(
+            _task: str,
+            y_pred,
+            y_true,
+            *,
+            seasonal_period: int,
+            y_train,
+            groups,
+            order,
+            y_train_groups,
+            y_train_order,
+        ):
+            calls["metric_pred_shape"] = np.asarray(y_pred).shape
+            calls["metric_true_shape"] = np.asarray(y_true).shape
+            calls["metric_train_shape"] = np.asarray(y_train).shape
+            calls["groups"] = np.asarray(groups)
+            calls["order"] = np.asarray(order)
+            calls["y_train_groups"] = np.asarray(y_train_groups)
+            calls["y_train_order"] = np.asarray(y_train_order)
+            calls["seasonal_period"] = seasonal_period
+            return {"mae": 0.0, "r2": 1.0, "mase": 0.0}
+
+        monkeypatch.setattr("offshore_dl.data.datasets.GanymedeDataset", FakeDataset)
+        monkeypatch.setattr("offshore_dl.evaluation.cv.ExpandingWindowCV", FakeCV)
+        monkeypatch.setattr("offshore_dl.evaluation.baselines.SeasonalNaiveBaseline", CapturingBaseline)
+        monkeypatch.setattr("offshore_dl.evaluation.metrics.MetricRegistry.compute", fake_compute)
+
+        check._run_ganymede_baseline(tmp_path)
+        output = capsys.readouterr().out
+
+        np.testing.assert_array_equal(
+            calls["predict_X"],
+            np.array([[[20.0], [21.0], [22.0]], [[30.0], [31.0], [32.0]]]),
+        )
+        assert "Ganymede: Seasonal Naive Baseline (period=2)" in output
+        assert calls["horizon"] == 2
+        assert calls["target_channel_index"] == 0
+        assert calls["metric_pred_shape"] == (2, 2)
+        assert calls["metric_true_shape"] == (2, 2)
+        assert calls["metric_train_shape"] == (2, 2)
+        np.testing.assert_array_equal(calls["groups"], np.array(["__single_series__", "__single_series__"], dtype=object))
+        np.testing.assert_array_equal(calls["order"], np.array([2, 3]))
+        np.testing.assert_array_equal(
+            calls["y_train_groups"],
+            np.array(["__single_series__", "__single_series__"], dtype=object),
+        )
+        np.testing.assert_array_equal(calls["y_train_order"], np.array([0, 1]))
+        assert calls["seasonal_period"] == 2
 
 
 # ═══════════════════════════════════════════════════════════════════

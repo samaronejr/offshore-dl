@@ -18,7 +18,6 @@ import numpy as np
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
-    classification_report,
     confusion_matrix,
     f1_score,
     mean_absolute_error,
@@ -176,13 +175,7 @@ class MetricRegistry:
         if instance_ids is not None:
             results["edr"] = MetricRegistry._compute_edr(predictions, targets, instance_ids)
         else:
-            # Without instance IDs, approximate: fraction of unique classes correctly predicted at least once
-            unique_classes = set(targets)
-            detected = sum(
-                1 for cls in unique_classes
-                if np.any(predictions[targets == cls] == cls)
-            )
-            results["edr"] = float(detected / max(len(unique_classes), 1))
+            results["edr"] = MetricRegistry.compute_class_detection_rate(predictions, targets)
 
         # Confusion matrix (rows=true, cols=predicted)
         cm = confusion_matrix(targets, predictions, labels=class_labels)
@@ -190,6 +183,17 @@ class MetricRegistry:
         results["class_labels"] = [int(c) for c in class_labels]
 
         return results
+
+    @staticmethod
+    def compute_class_detection_rate(predictions: np.ndarray, targets: np.ndarray) -> float:
+        predictions = np.asarray(predictions)
+        targets = np.asarray(targets)
+        unique_classes = set(targets)
+        detected = sum(
+            1 for cls in unique_classes
+            if np.any(predictions[targets == cls] == cls)
+        )
+        return float(detected / max(len(unique_classes), 1))
 
     @staticmethod
     def _compute_edr(
@@ -235,6 +239,7 @@ class MetricRegistry:
         targets = targets_raw.ravel()
 
         results: dict[str, float] = {}
+        results["mase_seasonal_period"] = int(seasonal_period)
 
         results["mae"] = float(mean_absolute_error(targets, predictions))
         results["rmse"] = float(np.sqrt(mean_squared_error(targets, predictions)))
@@ -253,7 +258,12 @@ class MetricRegistry:
         else:
             results["r2_prod"] = results["r2"]
 
-        mase_flat, flat_source = MetricRegistry._compute_mase_flat(
+        (
+            mase_flat,
+            flat_source,
+            flat_naive_mae,
+            flat_scale_n,
+        ) = MetricRegistry._compute_mase_flat(
             predictions,
             targets,
             seasonal_period=seasonal_period,
@@ -264,8 +274,13 @@ class MetricRegistry:
             y_train_order=y_train_order,
         )
         results["mase_flat"] = mase_flat
+        results["mase_flat_naive_mae"] = flat_naive_mae
+        results["mase_flat_scale_n"] = flat_scale_n
         results["mase_group_macro"] = float("nan")
         results["mase_group_weighted"] = float("nan")
+        results["mase_group_macro_naive_mae"] = float("nan")
+        results["mase_group_weighted_naive_mae"] = float("nan")
+        results["mase_group_scale_n"] = 0
         results["mase_denominator_source"] = flat_source
 
         group_metrics = MetricRegistry._compute_grouped_mase(
@@ -285,22 +300,32 @@ class MetricRegistry:
                 results["mase_denominator_source"] = grouped_source
             if mase_aggregation == "group_macro":
                 results["mase"] = results["mase_group_macro"]
+                results["mase_naive_mae"] = results["mase_group_macro_naive_mae"]
+                results["mase_scale_n"] = results["mase_group_scale_n"]
                 results["mase_aggregation"] = "group_macro"
             elif mase_aggregation == "flat":
                 results["mase"] = results["mase_flat"]
+                results["mase_naive_mae"] = results["mase_flat_naive_mae"]
+                results["mase_scale_n"] = results["mase_flat_scale_n"]
                 results["mase_aggregation"] = "flat"
             elif mase_aggregation == "group_weighted":
                 results["mase"] = results["mase_group_weighted"]
+                results["mase_naive_mae"] = results["mase_group_weighted_naive_mae"]
+                results["mase_scale_n"] = results["mase_group_scale_n"]
                 results["mase_aggregation"] = "group_weighted"
             else:
                 msg = "mase_aggregation must be 'group_weighted', 'group_macro', or 'flat'"
                 raise ValueError(msg)
         else:
-            if np.isfinite(results["mase_flat"]) or np.isinf(results["mase_flat"]):
+            if not np.isnan(results["mase_flat"]):
                 results["mase"] = results["mase_flat"]
+                results["mase_naive_mae"] = results["mase_flat_naive_mae"]
+                results["mase_scale_n"] = results["mase_flat_scale_n"]
                 results["mase_aggregation"] = "flat_fallback"
             else:
                 results["mase"] = float("nan")
+                results["mase_naive_mae"] = float("nan")
+                results["mase_scale_n"] = 0
                 results["mase_aggregation"] = "unavailable"
 
         mase_value = results.get("mase", float("nan"))
@@ -309,6 +334,7 @@ class MetricRegistry:
             int(np.asarray(y_train).shape[0]) if y_train is not None else 0
         )
         source = str(results.get("mase_denominator_source", "unknown"))
+        results["mase_uses_y_train"] = source in {"train_flat", "grouped_train"}
         if not results["mase_valid"]:
             results["mase_warning"] = "mase_nonfinite_or_unavailable"
         elif source.endswith("eval") or source == "eval_flat":
@@ -329,7 +355,7 @@ class MetricRegistry:
         y_train_groups: np.ndarray | None,
         order: np.ndarray | None,
         y_train_order: np.ndarray | None,
-    ) -> tuple[float, str]:
+    ) -> tuple[float, str, float, int]:
         """Compute flat MASE and denominator provenance.
 
         Flat MASE is valid only for a single chronological series.  It must not
@@ -342,24 +368,25 @@ class MetricRegistry:
 
         for candidate_groups in (groups, y_train_groups):
             if candidate_groups is not None and MetricRegistry._has_missing_values(candidate_groups):
-                return float("nan"), "missing_group"
+                return float("nan"), "missing_group", float("nan"), 0
             if MetricRegistry._has_multiple_groups(candidate_groups):
-                return float("nan"), "multi_group_flat_unavailable"
+                return float("nan"), "multi_group_flat_unavailable", float("nan"), 0
 
         if scale_order is None:
-            return float("nan"), "missing_order"
+            return float("nan"), "missing_order", float("nan"), 0
 
         scale_data = MetricRegistry._ordered_denominator_series(scale_data, scale_order)
         if scale_data is None:
-            return float("nan"), "missing_order"
+            return float("nan"), "missing_order", float("nan"), 0
+        scale_n = int(len(scale_data))
         if len(scale_data) <= seasonal_period:
-            return float("inf"), source
+            return float("inf"), source, 0.0, scale_n
         naive_errors = np.abs(scale_data[seasonal_period:] - scale_data[:-seasonal_period])
         naive_mae = float(np.mean(naive_errors))
         mae = float(mean_absolute_error(targets, predictions))
         if naive_mae <= 1e-12:
-            return (0.0 if mae <= 1e-12 else float("inf")), source
-        return mae / naive_mae, source
+            return (0.0 if mae <= 1e-12 else float("inf")), source, naive_mae, scale_n
+        return mae / naive_mae, source, naive_mae, scale_n
 
     @staticmethod
     def _compute_grouped_mase(
@@ -431,6 +458,8 @@ class MetricRegistry:
 
         group_mases = []
         group_weights = []
+        group_naive_maes = []
+        group_scale_ns = []
         denominator_source = "grouped_train" if train_source_available else "grouped_eval"
         for group in pd_unique(groups):
             mask = groups == group
@@ -451,7 +480,9 @@ class MetricRegistry:
             if scale_data is None:
                 logger.warning("Ignoring grouped MASE: invalid ordered denominator")
                 return None
+            scale_n = int(len(scale_data))
             if len(scale_data) <= seasonal_period:
+                naive_mae = 0.0
                 group_mase = float("inf")
             else:
                 naive_mae = float(np.mean(np.abs(scale_data[seasonal_period:] - scale_data[:-seasonal_period])))
@@ -462,15 +493,23 @@ class MetricRegistry:
                 )
             group_mases.append(group_mase)
             group_weights.append(int(mask.sum()))
+            group_naive_maes.append(naive_mae)
+            group_scale_ns.append(scale_n)
 
         if not group_mases:
             return None
 
         weights = np.asarray(group_weights, dtype=np.float64)
         mases = np.asarray(group_mases, dtype=np.float64)
+        naive_maes = np.asarray(group_naive_maes, dtype=np.float64)
         return {
             "mase_group_macro": float(np.mean(mases)),
             "mase_group_weighted": float(np.average(mases, weights=weights)),
+            "mase_group_macro_naive_mae": float(np.mean(naive_maes)),
+            "mase_group_weighted_naive_mae": float(
+                np.average(naive_maes, weights=weights)
+            ),
+            "mase_group_scale_n": int(np.sum(group_scale_ns)),
             "mase_denominator_source": denominator_source,
         }
 
