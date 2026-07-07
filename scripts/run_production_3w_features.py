@@ -46,6 +46,7 @@ from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 try:
     from offshore_dl.models.fkmad import FKMADModel
@@ -283,8 +284,6 @@ ALL_MODELS = list(
 RESULTS_DIR = resolve_results_dir(for_write=True)
 
 
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
 def _compute_class_weights(y_train: np.ndarray, n_classes: int) -> torch.Tensor:
     counts = np.bincount(y_train.astype(np.int64), minlength=n_classes)
     counts = np.maximum(counts, 1)
@@ -400,16 +399,21 @@ def _run_rf_model(
                 logger.warning("MLflow log_metric failed: %s", _mlflow_log_err)
                 mlflow = None
 
-    # Aggregate CV metrics
     cv_agg = {}
     if cv_fold_results:
-        metric_keys = [
-            k
-            for k in cv_fold_results[0]["metrics"]
-            if isinstance(cv_fold_results[0]["metrics"][k], (int, float))
-        ]
+        metric_keys = set()
+        for fold in cv_fold_results:
+            metric_keys.update(fold["metrics"].keys())
         for k in metric_keys:
-            vals = [f["metrics"][k] for f in cv_fold_results]
+            vals = [
+                f["metrics"].get(k)
+                for f in cv_fold_results
+                if isinstance(f["metrics"].get(k), (int, float))
+                and not isinstance(f["metrics"].get(k), bool)
+                and np.isfinite(f["metrics"].get(k))
+            ]
+            if not vals:
+                continue
             cv_agg[f"{k}_mean"] = float(np.mean(vals))
             cv_agg[f"{k}_std"] = float(np.std(vals))
 
@@ -600,13 +604,19 @@ def _run_hydra_rocket_model(
 
     cv_agg = {}
     if cv_fold_results:
-        metric_keys = [
-            k
-            for k, v in cv_fold_results[0]["metrics"].items()
-            if isinstance(v, (int, float))
-        ]
+        metric_keys = set()
+        for fold in cv_fold_results:
+            metric_keys.update(fold["metrics"].keys())
         for key in metric_keys:
-            vals = [fold["metrics"][key] for fold in cv_fold_results]
+            vals = [
+                fold["metrics"].get(key)
+                for fold in cv_fold_results
+                if isinstance(fold["metrics"].get(key), (int, float))
+                and not isinstance(fold["metrics"].get(key), bool)
+                and np.isfinite(fold["metrics"].get(key))
+            ]
+            if not vals:
+                continue
             cv_agg[f"{key}_mean"] = float(np.mean(vals))
             cv_agg[f"{key}_std"] = float(np.std(vals))
 
@@ -2153,10 +2163,20 @@ def main() -> None:
                     "class_labels": [int(c) for c in classes],
                 }
 
-                # Aggregate inner CV
                 tirex_cv_agg = {}
-                for key in ["accuracy", "f1_macro", "auc_pr"]:
-                    vals = [fr["metrics"][key] for fr in tirex_cv_fold_results]
+                tirex_metric_keys = set()
+                for fold in tirex_cv_fold_results:
+                    tirex_metric_keys.update(fold["metrics"].keys())
+                for key in tirex_metric_keys:
+                    vals = [
+                        fr["metrics"].get(key)
+                        for fr in tirex_cv_fold_results
+                        if isinstance(fr["metrics"].get(key), (int, float))
+                        and not isinstance(fr["metrics"].get(key), bool)
+                        and np.isfinite(fr["metrics"].get(key))
+                    ]
+                    if not vals:
+                        continue
                     tirex_cv_agg[f"{key}_mean"] = float(np.mean(vals))
                     tirex_cv_agg[f"{key}_std"] = float(np.std(vals))
 

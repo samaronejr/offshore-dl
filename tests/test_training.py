@@ -16,6 +16,7 @@ from offshore_dl.models.dummy import DummyModel
 from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
 from offshore_dl.training.optuna_utils import (
     OptunaObjective,
+    aggregate_cv_fold_metrics,
     convergence_callback,
     create_study,
     run_hpo,
@@ -1132,17 +1133,40 @@ class TestOptunaIntegration:
         assert result["n_trials_completed"] == 2
         assert "best_value" in result
         assert "best_params" in result
+        assert len(result["trials"]) == 2
+        assert all("cv_aggregate" in trial for trial in result["trials"])
+        assert all(
+            any(key.endswith("_std") for key in trial["cv_aggregate"])
+            for trial in result["trials"]
+        )
+
+    def test_aggregate_cv_fold_metrics_keeps_late_metrics(self) -> None:
+        folds = [
+            {"metrics": {"mae": 1.0}},
+            {"metrics": {"mae": 3.0, "late_metric": 2.0}},
+        ]
+
+        aggregate = aggregate_cv_fold_metrics(folds)
+
+        assert aggregate["mae_mean"] == pytest.approx(2.0)
+        assert aggregate["mae_std"] == pytest.approx(1.0)
+        assert aggregate["late_metric_mean"] == pytest.approx(2.0)
+        assert aggregate["late_metric_std"] == pytest.approx(0.0)
 
     def test_optuna_objective_reports_fold_intermediates(self) -> None:
         class FakeTrial:
             def __init__(self):
                 self.reports = []
+                self.user_attrs = {}
 
             def report(self, value, step):
                 self.reports.append((value, step))
 
             def should_prune(self):
                 return False
+
+            def set_user_attr(self, key, value):
+                self.user_attrs[key] = value
 
         objective = OptunaObjective(
             model_class=DummyModel,
@@ -1154,9 +1178,20 @@ class TestOptunaIntegration:
         )
         trial = FakeTrial()
         callback = objective._make_fold_callback(trial)
-        callback(0, [{"metrics": {"f1_macro": 0.25}, "history": {}}])
+        callback(
+            1,
+            [
+                {"metrics": {"f1_macro": 0.25}, "history": {}},
+                {
+                    "metrics": {"f1_macro": 0.75, "late_metric": 2.0},
+                    "history": {},
+                },
+            ],
+        )
 
-        assert trial.reports == [(0.25, 0)]
+        assert trial.reports == [(0.5, 1)]
+        assert trial.user_attrs["cv_aggregate"]["f1_macro_std"] == pytest.approx(0.25)
+        assert trial.user_attrs["cv_aggregate"]["late_metric_std"] == pytest.approx(0.0)
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -232,10 +232,16 @@ def _aggregate(fold_results: list[dict]) -> dict:
     if not fold_results:
         return {}
     agg: dict[str, float] = {}
-    metric_keys = fold_results[0]["metrics"].keys()
-    for key in metric_keys:
+    metric_keys: set[str] = set()
+    for fold in fold_results:
+        metric_keys.update(fold["metrics"].keys())
+    for key in sorted(metric_keys):
         values = [
-            fr["metrics"][key] for fr in fold_results if np.isfinite(fr["metrics"][key])
+            fr["metrics"].get(key)
+            for fr in fold_results
+            if isinstance(fr["metrics"].get(key), (int, float))
+            and not isinstance(fr["metrics"].get(key), bool)
+            and np.isfinite(fr["metrics"].get(key))
         ]
         if values:
             agg[f"{key}_mean"] = float(np.mean(values))

@@ -230,10 +230,18 @@ def _aggregate_folds(fold_results: list[dict]) -> dict:
     if not fold_results:
         return {}
 
-    keys = fold_results[0].keys()
+    keys = set()
+    for fold in fold_results:
+        keys.update(fold.keys())
     agg = {}
-    for key in keys:
-        values = [f[key] for f in fold_results if isinstance(f.get(key), (int, float)) and np.isfinite(f[key])]
+    for key in sorted(keys):
+        values = [
+            f.get(key)
+            for f in fold_results
+            if isinstance(f.get(key), (int, float))
+            and not isinstance(f.get(key), bool)
+            and np.isfinite(f.get(key))
+        ]
         if values:
             agg[f"{key}_mean"] = float(np.mean(values))
             agg[f"{key}_std"] = float(np.std(values))

@@ -161,12 +161,16 @@ def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> dict[str
     if not fold_results:
         return {}
     aggregate_metrics: dict[str, float] = {}
-    for key in fold_results[0]["metrics"]:
+    metric_keys: set[str] = set()
+    for fold in fold_results:
+        metric_keys.update(fold["metrics"].keys())
+    for key in sorted(metric_keys):
         values = [
-            fold["metrics"][key]
+            fold["metrics"].get(key)
             for fold in fold_results
             if isinstance(fold["metrics"].get(key), (int, float))
-            and np.isfinite(fold["metrics"][key])
+            and not isinstance(fold["metrics"].get(key), bool)
+            and np.isfinite(fold["metrics"].get(key))
         ]
         if values:
             aggregate_metrics[f"{key}_mean"] = float(np.mean(values))
