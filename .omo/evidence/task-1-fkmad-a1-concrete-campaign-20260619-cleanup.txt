@@ -1,1 +1,0 @@
-removed .omo/tmp/task-1-bad

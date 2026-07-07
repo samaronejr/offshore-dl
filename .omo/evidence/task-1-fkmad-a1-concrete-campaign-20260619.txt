@@ -1,3 +1,0 @@
-branch=fkmad-improvement
-baseline_git_sha=99f1c1bb590eb9bae4ae3ad7b4958ed00a2488c0
-branch_action=stayed_on_existing_fkmad-improvement

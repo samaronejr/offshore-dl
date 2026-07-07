@@ -1,2 +1,0 @@
-### ruff check scoped final
-All checks passed!

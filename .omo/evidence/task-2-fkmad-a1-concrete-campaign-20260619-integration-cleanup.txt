@@ -1,2 +1,0 @@
-cleanup_invocation=rm -rf .omo/tmp/task-2 .omo/tmp/task-2-*
-CLEANUP_OK no .omo/tmp/task-2* paths remain

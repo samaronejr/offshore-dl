@@ -1,8 +1,0 @@
-{
-  "json": "reports/fkmad_improvement/fkmad_hpc_campaign.json",
-  "latest_pointer": "logs/latest_fkmad_improvement_hpc_manifest.txt",
-  "manifest_full_validation_A0_current_baseline": "logs/fkmad-a1-norm-gate-full-20260619_A0_current_baseline_fkmad.txt",
-  "manifest_smoke_A0_current_baseline": "logs/fkmad-a1-norm-gate-smoke-20260619_A0_current_baseline_fkmad.txt",
-  "markdown": "reports/fkmad_improvement/fkmad_hpc_campaign.md",
-  "tsv": "logs/fkmad-a1-norm-gate-20260619_manifest.tsv"
-}

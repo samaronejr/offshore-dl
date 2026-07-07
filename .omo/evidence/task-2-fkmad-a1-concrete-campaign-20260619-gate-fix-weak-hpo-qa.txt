@@ -1,2 +1,0 @@
-{"decision": "reject_after_hpo", "output": ".omo/tmp/task-2-gate-fix/weak_hpo_out.json"}
-{"asserted_decision": "reject_after_hpo", "failed_thresholds": ["f1_macro_below_a1_confirmation_floor"]}

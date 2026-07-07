@@ -1,2 +1,0 @@
-reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json: parse_ok decision=reject_after_smoke
-.omo/tmp/task-10/out.json: parse_ok decision=unstable_candidate

@@ -1,7 +1,0 @@
-{
-  "baseline_git_sha": "99f1c1bb590eb9bae4ae3ad7b4958ed00a2488c0",
-  "branch": "fkmad-improvement",
-  "ledger_written": true,
-  "raw_results_available": true,
-  "threshold": 0.961364081316809
-}

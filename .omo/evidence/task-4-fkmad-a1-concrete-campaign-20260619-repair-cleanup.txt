@@ -1,2 +1,0 @@
-removed .omo/tmp/task-4-repair*
-cleanup_verified_no_task_4_repair_tmp_paths

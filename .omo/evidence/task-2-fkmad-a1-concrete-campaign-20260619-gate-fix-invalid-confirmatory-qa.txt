@@ -1,2 +1,0 @@
-{"decision": "unstable_candidate", "output": ".omo/tmp/task-2-gate-fix/invalid_confirmatory_out.json"}
-{"asserted_not_promote": true, "decision": "unstable_candidate", "failed_thresholds": ["existing_confirmatory_gate_failed", "existing_confirmatory_gate_not_promotable", "invalid_confirmatory_seed_present", "fewer_than_five_confirmatory_seeds", "prefixed_promotion_gate_failed"]}
