@@ -1,7 +1,9 @@
-"""FKM-AD: Fourier-KAN → Mamba → GatedSharpening → AttentionPooling → ClassificationHead.
+"""FKM-AD supervised fault-classification adaptation.
 
-Novel architecture from Wang et al. (2025, arXiv:2511.15083) adapted for
-supervised 10-class classification of offshore equipment faults.
+This implementation retains the Wang et al. (2025, arXiv:2511.15083)
+Fourier-KAN, Mamba, gated-sharpening, and attention-pooling blocks, but
+replaces the original energy-anomaly objective with a supervised
+cross-entropy/focal-loss classification head for 10 offshore fault classes.
 
 **CUDA required** — Mamba (mamba_ssm) has no CPU backend.
 
@@ -46,7 +48,7 @@ __all__ = ["FKMADModel", "FourierKANProjection", "GatedSharpeningTemperature"]
 
 
 class FKMADModel(BaseModel):
-    """FKM-AD: Fourier-KAN Mamba Anomaly/Fault Detector.
+    """FKM-AD supervised adaptation for 3W fault classification.
 
     Full pipeline:
         Input (B, L, n_vars)

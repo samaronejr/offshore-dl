@@ -56,7 +56,7 @@
 | Classification preprocessing profiles | `implemented_tested_hook` | `FK-MAD ablation candidate` | classification_preprocessing_profile routes through ExperimentRunner/HPO. | Promote only after held-out 3W validation JSON passes the validator. |
 | HPO refinement search space | `implemented_tested_hook` | `FK-MAD ablation candidate` | configs/models/fkmad.yaml | Run staged HPO; keep CE/default macro-F1 checkpointing as the control. |
 | FK-MAD-containing ensemble | `local_evidence_not_fk_mad_alone` | `fk_mad_containing_ensemble_not_fk_mad_alone` | fkmad + random_forest + wavelet_rf + physics_rf | Use only as Stage-2 motivation; do not label as FK-MAD-alone lift. |
-| Aggressive research queue | `ranked_follow_up` | `future slices` | If G009/HPC resources are available, start with dual-branch FK-MAD or normalization-gate smoke tests before TS2Vec/SupCon dependency work. | Start with dependency-free dual-branch FK-MAD only after campaign validation. |
+| Aggressive research queue | `ranked_follow_up` | `future slices` | If G009/HPC resources are available, start with dual-branch FK-MAD or normalization-gate smoke tests before TS2Vec/SupCon dependency work. | Start with dependency-free dual-branch FK-MAD only after campaign validation; existing SupCon evidence is invalid until rerun with representation extraction. |
 | HPC campaign | `not_performed` | `dry_run_preflight` | No JSON is accepted unless validate_hpo_3w_results.py passes with held-out f1_macro, cv_aggregate, and split metadata. | No remote/HPC result is accepted without validator-passed held-out metrics. |
 
 ## Aggressive research queue
@@ -71,11 +71,11 @@
 ## Sources captured for research queue
 
 - [Fourier-KAN-Mamba: A Novel State-Space Equation Approach for Time-Series Anomaly Detection](https://arxiv.org/abs/2511.15083) — Base architecture family: Fourier/KAN projection plus Mamba-style sequence modeling.
-- [Supervised Contrastive Learning](https://arxiv.org/abs/2004.11362) — Motivates a supervised contrastive auxiliary loss over labels/embeddings.
+- [Supervised Contrastive Learning](https://arxiv.org/abs/2004.11362) — Motivates a supervised contrastive auxiliary loss over labels/embeddings; current repository evidence is invalid until rerun with explicit representation extraction.
 - [TS2Vec: Towards Universal Representation of Time Series](https://arxiv.org/abs/2106.10466) — Hierarchical contrastive time-series representations for classification/forecasting/anomaly tasks.
 - [Self-supervised Contrastive Representation Learning for Semi-supervised Time-Series Classification](https://arxiv.org/abs/2208.06616) — Temporal/contextual contrastive learning for time-series classification.
 - [Rank Supervised Contrastive Learning for Time Series Classification](https://arxiv.org/abs/2401.18057) — Recent supervised contrastive adaptation specifically for time-series classification.
-- [InceptionTime: Finding AlexNet for Time Series Classification](https://arxiv.org/abs/1909.04939) — Strong time-series classification ensemble baseline/architecture reference.
+- [InceptionTime: Finding AlexNet for Time Series Classification](https://arxiv.org/abs/1909.04939) — Strong time-series classification reference; this repository implements a single network rather than the paper's five-network ensemble.
 
 ## Final quality gate
 

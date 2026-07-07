@@ -175,13 +175,7 @@ class MetricRegistry:
         if instance_ids is not None:
             results["edr"] = MetricRegistry._compute_edr(predictions, targets, instance_ids)
         else:
-            # Without instance IDs, approximate: fraction of unique classes correctly predicted at least once
-            unique_classes = set(targets)
-            detected = sum(
-                1 for cls in unique_classes
-                if np.any(predictions[targets == cls] == cls)
-            )
-            results["edr"] = float(detected / max(len(unique_classes), 1))
+            results["edr"] = MetricRegistry.compute_class_detection_rate(predictions, targets)
 
         # Confusion matrix (rows=true, cols=predicted)
         cm = confusion_matrix(targets, predictions, labels=class_labels)
@@ -189,6 +183,17 @@ class MetricRegistry:
         results["class_labels"] = [int(c) for c in class_labels]
 
         return results
+
+    @staticmethod
+    def compute_class_detection_rate(predictions: np.ndarray, targets: np.ndarray) -> float:
+        predictions = np.asarray(predictions)
+        targets = np.asarray(targets)
+        unique_classes = set(targets)
+        detected = sum(
+            1 for cls in unique_classes
+            if np.any(predictions[targets == cls] == cls)
+        )
+        return float(detected / max(len(unique_classes), 1))
 
     @staticmethod
     def _compute_edr(
@@ -234,6 +239,7 @@ class MetricRegistry:
         targets = targets_raw.ravel()
 
         results: dict[str, float] = {}
+        results["mase_seasonal_period"] = int(seasonal_period)
 
         results["mae"] = float(mean_absolute_error(targets, predictions))
         results["rmse"] = float(np.sqrt(mean_squared_error(targets, predictions)))
@@ -311,7 +317,7 @@ class MetricRegistry:
                 msg = "mase_aggregation must be 'group_weighted', 'group_macro', or 'flat'"
                 raise ValueError(msg)
         else:
-            if np.isfinite(results["mase_flat"]) or np.isinf(results["mase_flat"]):
+            if not np.isnan(results["mase_flat"]):
                 results["mase"] = results["mase_flat"]
                 results["mase_naive_mae"] = results["mase_flat_naive_mae"]
                 results["mase_scale_n"] = results["mase_flat_scale_n"]

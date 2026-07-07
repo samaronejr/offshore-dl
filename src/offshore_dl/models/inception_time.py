@@ -1,7 +1,8 @@
 """InceptionTime: Finding AlexNet for Time Series Classification.
 
 Ismail Fawaz et al., Data Mining and Knowledge Discovery, 2020.
-Ensemble of 5 Inception networks with multi-scale 1D convolutions.
+This implementation instantiates one InceptionTime network with multi-scale
+1D convolution blocks; it does not build the paper's five-model ensemble.
 """
 
 from __future__ import annotations
@@ -83,7 +84,7 @@ class ResidualShortcut(nn.Module):
 
 
 class InceptionTimeModel(BaseModel):
-    """InceptionTime classifier for 3W feature or raw windows."""
+    """Single-network InceptionTime classifier for 3W feature or raw windows."""
 
     def __init__(
         self,
@@ -160,4 +161,3 @@ class InceptionTimeModel(BaseModel):
 
         pooled = self.pool(x).squeeze(-1)
         return self.classifier(pooled)
-

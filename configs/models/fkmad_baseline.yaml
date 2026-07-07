@@ -1,6 +1,7 @@
 # ─── FKM-AD Model Configuration (BASELINE for raw path) ───
 # Fourier-KAN → Mamba → GatedSharpening → AttentionPooling
-# Wang et al. (2025, arXiv:2511.15083) adapted for 3W classification
+# Supervised 3W adaptation retaining Wang et al. blocks while replacing
+# the energy-anomaly objective with a classification head.
 # CUDA required (mamba_ssm)
 # BASELINE params — used for fkmad_raw (720x27) since HPO was feature-path only
 
@@ -22,7 +23,6 @@ model:
     lr: 0.0005
     weight_decay: 0.0001
     scheduler: "cosine"
-    warmup_epochs: 5
 
   optuna_search_space:
     d_model:
