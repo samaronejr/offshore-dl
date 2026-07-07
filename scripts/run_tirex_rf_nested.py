@@ -140,7 +140,7 @@ def main():
     metric_keys = set()
     for fold in cv_fold_results:
         metric_keys.update(fold["metrics"].keys())
-    for key in metric_keys:
+    for key in sorted(metric_keys):
         vals = [
             fr["metrics"].get(key)
             for fr in cv_fold_results

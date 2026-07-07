@@ -1148,6 +1148,16 @@ class TestOptunaIntegration:
 
         aggregate = aggregate_cv_fold_metrics(folds)
 
+        assert list(aggregate) == [
+            "late_metric_mean",
+            "late_metric_std",
+            "late_metric_valid_count",
+            "late_metric_invalid_count",
+            "mae_mean",
+            "mae_std",
+            "mae_valid_count",
+            "mae_invalid_count",
+        ]
         assert aggregate["mae_mean"] == pytest.approx(2.0)
         assert aggregate["mae_std"] == pytest.approx(1.0)
         assert aggregate["late_metric_mean"] == pytest.approx(2.0)

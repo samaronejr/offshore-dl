@@ -22,6 +22,7 @@ JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = (
     JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
 )
+MetricInputValue: TypeAlias = JsonValue | numbers.Real
 MetricAggregate: TypeAlias = dict[str, MetricScalar]
 
 
@@ -34,7 +35,7 @@ class TrialWithCvAttrs(Protocol):
     value: float | None
     params: Mapping[str, JsonValue]
     state: TrialStateWithName | JsonPrimitive
-    user_attrs: Mapping[str, JsonValue]
+    user_attrs: Mapping[str, MetricInputValue]
 
     def set_user_attr(self, key: str, value: JsonValue) -> None: ...
 
@@ -52,7 +53,7 @@ class TrialMetricSummary(TypedDict):
     cv_metric_names: NotRequired[list[str]]
 
 
-def _json_numeric_mapping(mapping: Mapping[str, Any]) -> MetricAggregate:
+def _json_numeric_mapping(mapping: Mapping[str, MetricInputValue]) -> MetricAggregate:
     payload: MetricAggregate = {}
     for key, value in mapping.items():
         if isinstance(value, bool) or not isinstance(value, numbers.Real):
@@ -84,7 +85,7 @@ def aggregate_cv_fold_metrics(fold_results: list[dict]) -> MetricAggregate:
 
 def store_trial_cv_aggregate(
     trial: TrialWithCvAttrs,
-    aggregate: Mapping[str, Any],
+    aggregate: Mapping[str, MetricInputValue],
 ) -> None:
     payload = _json_numeric_mapping(aggregate)
     if not payload:
