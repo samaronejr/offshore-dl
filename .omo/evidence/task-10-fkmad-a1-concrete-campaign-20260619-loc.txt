@@ -1,6 +1,0 @@
-src/offshore_dl/analysis/fkmad_a1_decision.py: pure_loc=150 status=PASS
-src/offshore_dl/analysis/fkmad_a1_common.py: pure_loc=75 status=PASS
-src/offshore_dl/analysis/fkmad_a1_confirmatory.py: pure_loc=175 status=PASS
-src/offshore_dl/analysis/fkmad_a1_report.py: pure_loc=153 status=PASS
-tests/test_fkmad_a1_decision.py: pure_loc=236 status=PASS
-tests/test_fkmad_a1_report.py: pure_loc=60 status=PASS

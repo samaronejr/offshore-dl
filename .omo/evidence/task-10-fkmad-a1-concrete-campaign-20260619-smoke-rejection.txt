@@ -1,1 +1,0 @@
-{"decision": "reject_after_smoke", "output": "reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.json", "report": "reports/fkmad_improvement/fkmad_a1_norm_gate_final_status.md"}

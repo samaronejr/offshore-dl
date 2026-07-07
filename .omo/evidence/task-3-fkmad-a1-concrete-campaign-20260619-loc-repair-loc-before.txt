@@ -1,2 +1,0 @@
-src/offshore_dl/models/fkmad.py	266
-tests/test_fkmad.py	242
