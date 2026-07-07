@@ -10,16 +10,50 @@ import logging
 import inspect
 import math
 import numbers
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, NotRequired, Protocol, TypeAlias, TypedDict
 
 from omegaconf import DictConfig, OmegaConf
 
 logger = logging.getLogger(__name__)
 
+MetricScalar: TypeAlias = int | float
+JsonPrimitive: TypeAlias = str | int | float | bool | None
+JsonValue: TypeAlias = (
+    JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
+)
+MetricAggregate: TypeAlias = dict[str, MetricScalar]
 
-def _json_numeric_mapping(mapping: Mapping[str, Any]) -> dict[str, int | float]:
-    payload: dict[str, int | float] = {}
+
+class TrialStateWithName(Protocol):
+    name: str
+
+
+class TrialWithCvAttrs(Protocol):
+    number: int
+    value: float | None
+    params: Mapping[str, JsonValue]
+    state: TrialStateWithName | JsonPrimitive
+    user_attrs: Mapping[str, JsonValue]
+
+    def set_user_attr(self, key: str, value: JsonValue) -> None: ...
+
+
+class StudyWithTrials(Protocol):
+    trials: Sequence[TrialWithCvAttrs]
+
+
+class TrialMetricSummary(TypedDict):
+    number: int
+    state: str
+    value: float | None
+    params: dict[str, JsonValue]
+    cv_aggregate: NotRequired[MetricAggregate]
+    cv_metric_names: NotRequired[list[str]]
+
+
+def _json_numeric_mapping(mapping: Mapping[str, Any]) -> MetricAggregate:
+    payload: MetricAggregate = {}
     for key, value in mapping.items():
         if isinstance(value, bool) or not isinstance(value, numbers.Real):
             continue
@@ -32,7 +66,7 @@ def _json_numeric_mapping(mapping: Mapping[str, Any]) -> dict[str, int | float]:
     return payload
 
 
-def _metric_names_from_aggregate(aggregate: Mapping[str, int | float]) -> list[str]:
+def _metric_names_from_aggregate(aggregate: Mapping[str, MetricScalar]) -> list[str]:
     names: set[str] = set()
     for key in aggregate:
         for suffix in ("_mean", "_std", "_valid_count", "_invalid_count"):
@@ -42,13 +76,16 @@ def _metric_names_from_aggregate(aggregate: Mapping[str, int | float]) -> list[s
     return sorted(names)
 
 
-def aggregate_cv_fold_metrics(fold_results: list[dict]) -> dict:
+def aggregate_cv_fold_metrics(fold_results: list[dict]) -> MetricAggregate:
     from offshore_dl.training.experiment import ExperimentRunner
 
     return ExperimentRunner._aggregate_folds(fold_results)
 
 
-def store_trial_cv_aggregate(trial: Any, aggregate: Mapping[str, Any]) -> None:
+def store_trial_cv_aggregate(
+    trial: TrialWithCvAttrs,
+    aggregate: Mapping[str, Any],
+) -> None:
     payload = _json_numeric_mapping(aggregate)
     if not payload:
         return
@@ -56,8 +93,8 @@ def store_trial_cv_aggregate(trial: Any, aggregate: Mapping[str, Any]) -> None:
     trial.set_user_attr("cv_metric_names", _metric_names_from_aggregate(payload))
 
 
-def trial_metric_summaries(study: Any) -> list[dict]:
-    summaries = []
+def trial_metric_summaries(study: StudyWithTrials) -> list[TrialMetricSummary]:
+    summaries: list[TrialMetricSummary] = []
     for trial in study.trials:
         value = trial.value
         summary = {
