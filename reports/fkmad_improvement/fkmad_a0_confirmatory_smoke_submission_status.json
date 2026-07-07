@@ -1,0 +1,12 @@
+{
+  "campaign_id": "fkmad-a0-confirm-smoke-20260611T011305Z",
+  "initial_state": "PENDING",
+  "job_id": "31687",
+  "monitor_command": "sacct -j 31687 --format=JobID,JobName%28,State,ExitCode,Elapsed,Start,End -P",
+  "reason": "Priority",
+  "report": "fkmad_a0_confirmatory_smoke_submission_status",
+  "seed": 42,
+  "source_result": "results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json",
+  "submitted_at": "2026-06-11T01:23:58.474810+00:00",
+  "validation_command": "PYTHONPATH=src python scripts/validate_fkmad_confirmatory_results.py --campaign-id fkmad-a0-confirm-smoke-20260611T011305Z --output-dir results/hpo --source-result results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json --seeds 42 --write-report --allow-unstable"
+}

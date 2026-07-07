@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from typing import Final
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 logger = logging.getLogger(__name__)
+FEATURE_MATRIX_LENGTH_THRESHOLD: Final = 30
+INSTANCE_NORM_CLAMP_VALUE: Final = 10.0
 
 
 class FocalLoss(nn.Module):
@@ -279,7 +282,7 @@ class BaseModel(nn.Module, ABC):
 
 
 def instance_normalize(
-    x: torch.Tensor, eps: float = 1e-5, clamp_val: float = 10.0
+    x: torch.Tensor, eps: float = 1e-5, clamp_val: float = INSTANCE_NORM_CLAMP_VALUE
 ) -> torch.Tensor:
     """Per-sample z-score normalization along the sequence dimension.
 
@@ -298,6 +301,15 @@ def instance_normalize(
     std = x.std(dim=1, keepdim=True).clamp(min=eps)
     x = (x - mean) / std
     return x.clamp(-clamp_val, clamp_val)
+
+
+def normalize_raw_sequence_or_keep_features(
+    x: torch.Tensor,
+    feature_length_threshold: int = FEATURE_MATRIX_LENGTH_THRESHOLD,
+) -> torch.Tensor:
+    if x.ndim == 3 and x.shape[1] <= feature_length_threshold:
+        return x
+    return instance_normalize(x)
 
 
 def model_summary(model: nn.Module) -> dict:

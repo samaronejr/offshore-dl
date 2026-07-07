@@ -1,0 +1,255 @@
+{
+  "artifact_path": "results/pre_fix/fkmad/3w.json",
+  "confidence_summary": {
+    "accuracy_from_predictions": 0.9638203059135252,
+    "available": true,
+    "high_confidence_error_count_ge_0_9": 1116,
+    "mean_confidence_correct": 0.9944428248622407,
+    "mean_confidence_incorrect": 0.9040355149423394,
+    "mean_max_probability": 0.9911719160461575,
+    "n_samples": 41515,
+    "p90_confidence_incorrect": 0.9999998807907104
+  },
+  "group_breakdown": {
+    "available": false,
+    "reason": "result artifact lacks test_instance_ids/test_groups metadata"
+  },
+  "metric_summary": {
+    "accuracy": 0.9638203059135252,
+    "auc_pr": 0.9645107823604903,
+    "edr": 0.9938271604938271,
+    "f1_macro": 0.9522824665859513,
+    "f1_weighted": 0.9641033166223358
+  },
+  "n_samples": 41515,
+  "normal_hydrate_slice": {
+    "bidirectional_errors": 407,
+    "hydrate_as_normal": 11,
+    "hydrate_class": 8,
+    "hydrate_support": 3731,
+    "hydrate_to_normal_rate": 0.0029482712409541678,
+    "normal_as_hydrate": 396,
+    "normal_class": 0,
+    "normal_support": 6559,
+    "normal_to_hydrate_rate": 0.060375057173349594
+  },
+  "per_class": [
+    {
+      "class_id": 0,
+      "f1": 0.9128618096178682,
+      "false_negative": 551,
+      "false_positive": 596,
+      "precision": 0.9097516656571775,
+      "predicted": 6604,
+      "recall": 0.9159932916603141,
+      "support": 6559,
+      "true_positive": 6008
+    },
+    {
+      "class_id": 1,
+      "f1": 0.9605539236256819,
+      "false_negative": 338,
+      "false_positive": 38,
+      "precision": 0.9917677642980935,
+      "predicted": 4616,
+      "recall": 0.9312449145646867,
+      "support": 4916,
+      "true_positive": 4578
+    },
+    {
+      "class_id": 2,
+      "f1": 0.8591549295774649,
+      "false_negative": 32,
+      "false_positive": 88,
+      "precision": 0.8061674008810573,
+      "predicted": 454,
+      "recall": 0.9195979899497487,
+      "support": 398,
+      "true_positive": 366
+    },
+    {
+      "class_id": 3,
+      "f1": 0.9846843481509151,
+      "false_negative": 60,
+      "false_positive": 22,
+      "precision": 0.9917231000752446,
+      "predicted": 2658,
+      "recall": 0.9777448071216617,
+      "support": 2696,
+      "true_positive": 2636
+    },
+    {
+      "class_id": 4,
+      "f1": 0.9088568486096806,
+      "false_negative": 149,
+      "false_positive": 205,
+      "precision": 0.8959390862944162,
+      "predicted": 1970,
+      "recall": 0.9221525600835946,
+      "support": 1914,
+      "true_positive": 1765
+    },
+    {
+      "class_id": 5,
+      "f1": 0.9961315280464217,
+      "false_negative": 51,
+      "false_positive": 5,
+      "precision": 0.9993069993069993,
+      "predicted": 7215,
+      "recall": 0.9929761740807052,
+      "support": 7261,
+      "true_positive": 7210
+    },
+    {
+      "class_id": 6,
+      "f1": 0.9929234156313886,
+      "false_negative": 2,
+      "false_positive": 43,
+      "precision": 0.9865625,
+      "predicted": 3200,
+      "recall": 0.9993668882557771,
+      "support": 3159,
+      "true_positive": 3157
+    },
+    {
+      "class_id": 7,
+      "f1": 0.9749887942626625,
+      "false_negative": 232,
+      "false_positive": 47,
+      "precision": 0.9914311759343665,
+      "predicted": 5485,
+      "recall": 0.9590828924162258,
+      "support": 5670,
+      "true_positive": 5438
+    },
+    {
+      "class_id": 8,
+      "f1": 0.9391082802547771,
+      "false_negative": 45,
+      "false_positive": 433,
+      "precision": 0.8948773974265598,
+      "predicted": 4119,
+      "recall": 0.9879388903779147,
+      "support": 3731,
+      "true_positive": 3686
+    },
+    {
+      "class_id": 9,
+      "f1": 0.9935607880826525,
+      "false_negative": 42,
+      "false_positive": 25,
+      "precision": 0.9951867539468617,
+      "predicted": 5194,
+      "recall": 0.9919401266551525,
+      "support": 5211,
+      "true_positive": 5169
+    }
+  ],
+  "top_confusion_pairs": [
+    {
+      "count": 396,
+      "predicted_class": 8,
+      "share_of_dataset": 0.009538720944237022,
+      "share_of_true_class": 0.060375057173349594,
+      "true_class": 0
+    },
+    {
+      "count": 275,
+      "predicted_class": 0,
+      "share_of_dataset": 0.006624111766831265,
+      "share_of_true_class": 0.05593978844589097,
+      "true_class": 1
+    },
+    {
+      "count": 206,
+      "predicted_class": 0,
+      "share_of_dataset": 0.004962061905335421,
+      "share_of_true_class": 0.036331569664902995,
+      "true_class": 7
+    },
+    {
+      "count": 125,
+      "predicted_class": 4,
+      "share_of_dataset": 0.0030109598940142117,
+      "share_of_true_class": 0.01905778319865833,
+      "true_class": 0
+    },
+    {
+      "count": 103,
+      "predicted_class": 0,
+      "share_of_dataset": 0.0024810309526677103,
+      "share_of_true_class": 0.05381400208986416,
+      "true_class": 4
+    },
+    {
+      "count": 43,
+      "predicted_class": 4,
+      "share_of_dataset": 0.0010357702035408889,
+      "share_of_true_class": 0.008746948738812042,
+      "true_class": 1
+    },
+    {
+      "count": 41,
+      "predicted_class": 6,
+      "share_of_dataset": 0.0009875948452366615,
+      "share_of_true_class": 0.005646605150805674,
+      "true_class": 5
+    },
+    {
+      "count": 23,
+      "predicted_class": 2,
+      "share_of_dataset": 0.000554016620498615,
+      "share_of_true_class": 0.006164567140176896,
+      "true_class": 8
+    },
+    {
+      "count": 22,
+      "predicted_class": 7,
+      "share_of_dataset": 0.0005299289413465012,
+      "share_of_true_class": 0.0033541698429638664,
+      "true_class": 0
+    },
+    {
+      "count": 20,
+      "predicted_class": 8,
+      "share_of_dataset": 0.0004817535830422739,
+      "share_of_true_class": 0.00741839762611276,
+      "true_class": 3
+    },
+    {
+      "count": 20,
+      "predicted_class": 2,
+      "share_of_dataset": 0.0004817535830422739,
+      "share_of_true_class": 0.0038380349261178275,
+      "true_class": 9
+    },
+    {
+      "count": 19,
+      "predicted_class": 2,
+      "share_of_dataset": 0.0004576659038901602,
+      "share_of_true_class": 0.007047477744807121,
+      "true_class": 3
+    },
+    {
+      "count": 16,
+      "predicted_class": 4,
+      "share_of_dataset": 0.0003854028664338191,
+      "share_of_true_class": 0.04020100502512563,
+      "true_class": 2
+    },
+    {
+      "count": 16,
+      "predicted_class": 1,
+      "share_of_dataset": 0.0003854028664338191,
+      "share_of_true_class": 0.005934718100890208,
+      "true_class": 3
+    },
+    {
+      "count": 16,
+      "predicted_class": 2,
+      "share_of_dataset": 0.0003854028664338191,
+      "share_of_true_class": 0.008359456635318705,
+      "true_class": 4
+    }
+  ]
+}

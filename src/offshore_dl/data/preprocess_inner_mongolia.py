@@ -176,7 +176,7 @@ def preprocess_inner_mongolia(
         6. Apply EMA features on dynamic columns (not liquid_level_severity)
         7. Apply ROC features on dynamic columns
         8. Apply log transform on daily_gas_volume_1e4m3
-        9. Forward-fill → back-fill → fillna(0.0)
+        9. Forward-fill → fillna(0.0)
        10. Save per-well parquet to data/processed/inner_mongolia/
 
     Returns:
@@ -235,10 +235,7 @@ def preprocess_inner_mongolia(
         try:
             liq = _read_liquid_level_sheet(xlsx_path)
             if not liq.empty:
-                # Reindex sparse severity to daily production index, forward-fill
                 liq_reindexed = liq.reindex(df.index, method="ffill")
-                # Back-fill any leading NaN (before first severity entry)
-                liq_reindexed = liq_reindexed.bfill()
                 df["liquid_level_severity"] = (
                     liq_reindexed["liquid_level_severity"].fillna(0).astype("float64")
                 )

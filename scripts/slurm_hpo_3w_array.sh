@@ -19,7 +19,12 @@ PROJECT="${PROJECT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 MANIFEST="${MANIFEST:-${PROJECT}/scripts/hpo_3w_models.txt}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT}/results/hpo}"
 CAMPAIGN_ID="${CAMPAIGN_ID:-3w-hpo-$(date -u +%Y%m%dT%H%M%SZ)}"
-STORAGE_DIR="${STORAGE_DIR:-${OUTPUT_DIR}/3w/${CAMPAIGN_ID}/optuna}"
+PREPROCESSING_PROFILE="${PREPROCESSING_PROFILE:-}"
+PROFILE_PATH_SUFFIX=""
+if [[ -n "${PREPROCESSING_PROFILE}" ]]; then
+    PROFILE_PATH_SUFFIX="/${PREPROCESSING_PROFILE}"
+fi
+STORAGE_DIR="${STORAGE_DIR:-${OUTPUT_DIR}/3w/${CAMPAIGN_ID}${PROFILE_PATH_SUFFIX}/optuna}"
 LOG_DIR="${LOG_DIR:-${PROJECT}/logs}"
 N_TRIALS="${N_TRIALS:-30}"
 DEVICE="${DEVICE:-cuda}"
@@ -49,6 +54,9 @@ RUN_MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-file:${PROJECT}/mlruns}"
 if [[ "${USE_CONTAINER:-1}" == "1" ]]; then
     RUN_OUTPUT_DIR="${CONTAINER_OUTPUT_DIR:-/app/results/hpo}"
     RUN_STORAGE_DIR="${CONTAINER_STORAGE_DIR:-/app/results/hpo/3w/${CAMPAIGN_ID}/optuna}"
+    if [[ -n "${PREPROCESSING_PROFILE}" ]]; then
+        RUN_STORAGE_DIR="${CONTAINER_STORAGE_DIR:-/app/results/hpo/3w/${CAMPAIGN_ID}/${PREPROCESSING_PROFILE}/optuna}"
+    fi
     RUN_MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-file:/app/mlruns}"
 fi
 
@@ -64,6 +72,10 @@ CMD=(
     --skip-existing
     --no-summary
 )
+
+if [[ -n "${PREPROCESSING_PROFILE}" ]]; then
+    CMD+=(--preprocessing-profile "${PREPROCESSING_PROFILE}")
+fi
 
 if [[ "${FORCE:-0}" == "1" ]]; then
     CMD+=(--force)
@@ -86,6 +98,7 @@ cat <<EOF
   campaign: ${CAMPAIGN_ID}
   job/task: ${JOB_ID}/${TASK_ID}
   model:    ${MODEL}
+  profile:  ${PREPROCESSING_PROFILE:-A0_current_baseline}
   node:     $(hostname)
   start:    $(date -Is)
   project:  ${PROJECT}

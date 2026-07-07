@@ -124,6 +124,11 @@ fi
 
 export MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-file:/tmp/mlruns-${USER}}"
 export OFFSHORE_DL_RESULTS_DIR="${OFFSHORE_DL_RESULTS_DIR:-/app/results}"
+# Production entrypoints import shared helpers from /app/scripts and the
+# checked-out package from /app/src. Some Singularity/Python combinations do
+# not preserve both paths automatically when launched from Slurm, so make the
+# container import path explicit.
+export SINGULARITYENV_PYTHONPATH="/app/scripts:/app/src${SINGULARITYENV_PYTHONPATH:+:${SINGULARITYENV_PYTHONPATH}}"
 
 printf '=== Forecasting MASE rerun slice ===\n'
 printf 'Job: %s task %s\n' "${JOB_ID}" "${TASK_ID}"
@@ -133,7 +138,10 @@ printf 'Dataset=%s Model=%s Horizon=%s Modes=%s Wells=%s Campaign=%s Profile=%s 
     "${DATASET}" "${MODEL}" "${HORIZON}" "${MODES}" "${WELLS:-<none>}" \
     "${CAMPAIGN_ID:-<legacy>}" "${PREPROCESSING_PROFILE:-<none>}" \
     "${EVALUATION_TRACK}" "${RESULTS_ROOT}" "${RESOURCE_HINT}"
-nvidia-smi -L || true
+if ! nvidia-smi -L; then
+    echo "ERROR: GPU resource is not usable on $(hostname); nvidia-smi failed" >&2
+    exit 70
+fi
 printf 'Command: %q ' "${CMD[@]}"; printf '\n'
 if [[ "${DRY_RUN:-0}" == "1" || "${DRY_RUN:-0}" == "true" ]]; then
     printf 'DRY_RUN=1; skipping singularity execution.\n'
@@ -152,5 +160,14 @@ singularity exec --nv \
     --pwd /app \
     "${SIF}" \
     "${CMD[@]}"
+
+if [[ -n "${CAMPAIGN_ID}" && -n "${PREPROCESSING_PROFILE}" && -n "${EVALUATION_TRACK}" \
+      && ${#MODE_LIST[@]} -eq 1 && -n "${MODE_LIST[0]}" && -z "${WELLS}" ]]; then
+    EXPECTED_RESULT="${RESULTS_ROOT}/${CAMPAIGN_ID}/${PREPROCESSING_PROFILE}/${EVALUATION_TRACK}/${MODEL}/${DATASET}_h${HORIZON}_${MODE_LIST[0]}.json"
+    if [[ ! -s "${EXPECTED_RESULT}" ]]; then
+        echo "ERROR: Expected result artifact missing after run: ${EXPECTED_RESULT}" >&2
+        exit 71
+    fi
+fi
 
 printf '=== DONE %s ===\n' "$(date)"

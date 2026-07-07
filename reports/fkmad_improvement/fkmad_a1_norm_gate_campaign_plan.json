@@ -1,0 +1,96 @@
+{
+  "a0_confirmatory_mean_f1_macro": 0.9595834640566182,
+  "a0_confirmatory_metrics": {
+    "a0_confirmatory_mean_auc_pr": 0.9543307710305725,
+    "a0_confirmatory_mean_f1_macro": 0.9595834640566182,
+    "a0_confirmatory_median_f1_macro": 0.9597761497328084,
+    "a0_confirmatory_std_f1_macro": 0.0008903086300956167,
+    "baseline_test_f1_macro": 0.9522824665859513,
+    "decision": "promote_candidate",
+    "normal_hydrate_errors_mean": 415.2,
+    "normal_hydrate_errors_median": 397,
+    "path": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+    "seed_count": 5
+  },
+  "a0_hpo_source_metrics": {
+    "cv_f1_macro_mean": 0.951672788327121,
+    "cv_f1_macro_std": 0.01338514529016483,
+    "hpo_best_value": 0.9540754417189706,
+    "hpo_n_trials": 30,
+    "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json",
+    "preprocessing_profile": "A0_current_baseline",
+    "source": "raw_json",
+    "test_accuracy": 0.9640130073467421,
+    "test_auc_pr": 0.9488110516961553,
+    "test_f1_macro": 0.9592357181735356,
+    "test_f1_weighted": 0.9641717572212226
+  },
+  "a1_confirmatory_min_mean_f1_macro": 0.961364081316809,
+  "a1_confirmatory_threshold_formula": "A0 confirmatory mean + 2 * A0 confirmatory std",
+  "baseline_git_sha": "99f1c1bb590eb9bae4ae3ad7b4958ed00a2488c0",
+  "campaign_id": "fkmad-a1-norm-gate-20260619",
+  "confirm_campaign_id": "fkmad-a1-norm-gate-confirm-20260619",
+  "current_branch": "fkmad-improvement",
+  "dirty_status_before_count": 164,
+  "dirty_status_before_path": ".omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-dirty-status-before.txt",
+  "full_campaign_id": "fkmad-a1-norm-gate-full-20260619",
+  "grounding_comparison": {
+    "a0_confirmatory_mean_matches": true,
+    "a0_hpo_cv_mean_matches": true,
+    "a0_hpo_test_f1_matches": true,
+    "a1_threshold_matches": true,
+    "robust_prior_decision": "do_not_rerun_as_primary_a1_candidate",
+    "robust_prior_test_f1_matches": true
+  },
+  "hpc_results_count": 3,
+  "raw_results": {
+    "a0_hpo_source": {
+      "exists": true,
+      "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json",
+      "sha256": "252144e123413a6f3dbd94b0bb237dd9ddbb93e0ed583ab894c6330a315062a3"
+    },
+    "robust_clip_scale_prior": {
+      "exists": true,
+      "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/fkmad.json",
+      "sha256": "b8350443c727de160a4e10e93a25fab9612fd37bced137a4a94cef8d7a44700e"
+    }
+  },
+  "raw_results_available": true,
+  "references": {
+    "a0_final_status": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+    "a0_multiseed": "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json",
+    "hpc_status": "reports/fkmad_improvement/hpc_full_validation_results_status.json",
+    "plan_grounding": ".omo/evidence/plan-grounding-fkmad-a1-concrete-campaign-20260619.json"
+  },
+  "report": "fkmad_a1_norm_gate_campaign_plan",
+  "robust_clip_scale_prior_result": {
+    "cv_f1_macro_mean": 0.8672869997738418,
+    "cv_f1_macro_std": 0.07223740853897632,
+    "decision": "rejected_prior_candidate_do_not_relabel_inconclusive",
+    "hpo_best_value": 0.9013762283467697,
+    "hpo_n_trials": 30,
+    "path": "results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/fkmad.json",
+    "preprocessing_profile": "robust_clip_scale",
+    "source": "raw_json",
+    "test_accuracy": 0.91737926050825,
+    "test_auc_pr": 0.920994613839628,
+    "test_f1_macro": 0.87573944553308
+  },
+  "robust_clip_scale_rejected": true,
+  "smoke_campaign_id": "fkmad-a1-norm-gate-smoke-20260619",
+  "trusted_pre_fix_baseline": {
+    "cv_f1_macro_mean": 0.9341956598032268,
+    "cv_f1_macro_std": 0.021145412785730015,
+    "normal_hydrate_errors": {
+      "bidirectional": 407,
+      "hydrate_as_normal": 11,
+      "normal_as_hydrate": 396
+    },
+    "test_accuracy": 0.9638203059135252,
+    "test_auc_pr": 0.9645107823604903,
+    "test_f1_macro": 0.9522824665859513
+  },
+  "untracked_before_count": 145,
+  "untracked_before_path": ".omo/evidence/task-1-fkmad-a1-concrete-campaign-20260619-untracked-before.txt",
+  "written_at": "2026-06-19T04:59:34.864834+00:00"
+}

@@ -1,0 +1,146 @@
+{
+  "avoid_focal_default": true,
+  "checkpoint_mode": "max",
+  "config_path": "configs/models/fkmad.yaml",
+  "default_loss_type": "ce",
+  "guards": {
+    "no_claim_before_validation": "Do not promote any tuning result before held-out validation.",
+    "no_protocol_change": "Keep stratified-group holdout and macro-F1 selection unless a later story explicitly revises protocol.",
+    "preprocessing_compatible": "3W ExperimentRunner HPO can now receive classification_preprocessing_profile for G004 profiles."
+  },
+  "report": "fkmad_hpo_refinement",
+  "search_space": {
+    "d_model": {
+      "choices": [
+        64,
+        128,
+        256
+      ],
+      "type": "categorical"
+    },
+    "d_state": {
+      "choices": [
+        8,
+        16,
+        32
+      ],
+      "type": "categorical"
+    },
+    "dropout": {
+      "high": 0.4,
+      "low": 0.05,
+      "type": "float"
+    },
+    "fourier_rank": {
+      "choices": [
+        16,
+        32,
+        64
+      ],
+      "type": "categorical"
+    },
+    "gamma_z_init": {
+      "high": 5.0,
+      "low": 0.1,
+      "type": "float"
+    },
+    "gradient_clip_val": {
+      "choices": [
+        0.5,
+        1.0,
+        2.0
+      ],
+      "type": "categorical"
+    },
+    "label_smoothing": {
+      "high": 0.1,
+      "low": 0.0,
+      "type": "float"
+    },
+    "lr": {
+      "high": 0.005,
+      "log": true,
+      "low": 1e-05,
+      "type": "float"
+    },
+    "n_fourier_freqs": {
+      "high": 16,
+      "low": 4,
+      "type": "int"
+    },
+    "n_mamba_layers": {
+      "high": 4,
+      "low": 1,
+      "type": "int"
+    },
+    "weight_decay": {
+      "high": 0.001,
+      "log": true,
+      "low": 1e-06,
+      "type": "float"
+    }
+  },
+  "selection_metric": "f1_macro",
+  "stages": [
+    {
+      "available_search_params": [],
+      "missing_search_params": [],
+      "params": [
+        "checkpoint_metric",
+        "checkpoint_mode",
+        "loss_type"
+      ],
+      "purpose": "Keep 3W selection aligned to macro-F1 and CE loss before tuning.",
+      "stage": "S0_control_and_protocol"
+    },
+    {
+      "available_search_params": [
+        "lr",
+        "weight_decay",
+        "gradient_clip_val"
+      ],
+      "missing_search_params": [],
+      "params": [
+        "lr",
+        "weight_decay",
+        "gradient_clip_val"
+      ],
+      "purpose": "Reduce divergence/overfit risk before changing representation capacity.",
+      "stage": "S1_optimizer_and_stability"
+    },
+    {
+      "available_search_params": [
+        "dropout",
+        "label_smoothing",
+        "gamma_z_init"
+      ],
+      "missing_search_params": [],
+      "params": [
+        "dropout",
+        "label_smoothing",
+        "gamma_z_init"
+      ],
+      "purpose": "Tune classification regularization and FK-MAD sharpening behavior.",
+      "stage": "S2_regularization_and_sharpening"
+    },
+    {
+      "available_search_params": [
+        "d_model",
+        "d_state",
+        "n_mamba_layers",
+        "n_fourier_freqs",
+        "fourier_rank"
+      ],
+      "missing_search_params": [],
+      "params": [
+        "d_model",
+        "d_state",
+        "n_mamba_layers",
+        "n_fourier_freqs",
+        "fourier_rank"
+      ],
+      "purpose": "Adjust architecture width/depth only after stability controls exist.",
+      "stage": "S3_fourier_mamba_capacity"
+    }
+  ]
+}

@@ -29,7 +29,7 @@ try:
 except (ImportError, ModuleNotFoundError):
     _MAMBASL_AVAILABLE = False
 
-from offshore_dl.models.base import BaseModel, instance_normalize
+from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
 logger = logging.getLogger(__name__)
 
@@ -183,16 +183,14 @@ class MambaTimeVariant(nn.Module):
         # ── Δt (time step) ──
         # Pass the pre-softplus delta to selective_scan_fn along with
         # delta_bias and delta_softplus=True so the scan kernel handles the
-        # full transform (bias add + softplus) internally.  Applying softplus
-        # here AND passing delta_bias would double-transform and overflow.
+        # full transform (bias add + softplus) internally.  Applying the
+        # projection bias here AND passing delta_bias would double-count it.
         if self.tv_dt:
-            dt = self.dt_proj(dt_raw)  # (B, L, d_inner) — pre-softplus
+            dt = F.linear(dt_raw, self.dt_proj.weight, bias=None)
             dt = dt.transpose(1, 2)  # (B, d_inner, L)
-            dt_bias = self.dt_proj.bias.float()  # (d_inner,)
         else:
             # Constant Δt: zero-input projection + bias only
             dt = torch.zeros(B, self.d_inner, L, device=x.device, dtype=x.dtype)
-            dt_bias = self.dt_proj.bias.float()
 
         # ── A matrix ──
         A = -torch.exp(self.A_log.float())  # (d_inner, d_state)
@@ -227,7 +225,7 @@ class MambaTimeVariant(nn.Module):
             C=C_ssm,  # (B, 1, d_state, L)
             D=self.D.float() if self.D is not None else None,
             z=z.transpose(1, 2),  # (B, d_inner, L)
-            delta_bias=dt_bias,  # (d_inner,)  — added before softplus
+            delta_bias=self.dt_proj.bias.float(),  # (d_inner,)  — added before softplus
             delta_softplus=True,  # let scan kernel apply softplus
         )  # (B, d_inner, L)
 
@@ -481,7 +479,7 @@ class MambaSLModel(BaseModel):
         Returns:
             ``(B, n_classes)`` classification logits.
         """
-        x = instance_normalize(x)
+        x = normalize_raw_sequence_or_keep_features(x)
 
         # ── Token embedding ──
         h = self.embedding(x)  # (B, L, d_model)
@@ -499,4 +497,3 @@ class MambaSLModel(BaseModel):
 
         # ── Classification head ──
         return self.head(pooled)  # (B, n_classes)
-

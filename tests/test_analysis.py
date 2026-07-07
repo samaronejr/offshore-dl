@@ -261,6 +261,75 @@ class TestStatisticalTests:
                     f"{track} friedman: significant is {type(friedman['significant'])}, expected bool"
                 )
 
+    def test_wilcoxon_pairs_only_shared_fold_indices(self) -> None:
+        # Given: two models with only one shared fold index.
+        results = {
+            "lstm": {
+                "ganymede": {
+                    "cv_fold_results": [
+                        {"fold_idx": 1, "metrics": {"mae": 1.0}},
+                        {"fold_idx": 3, "metrics": {"mae": 3.0}},
+                    ],
+                }
+            },
+            "deeponet": {
+                "ganymede": {
+                    "cv_fold_results": [
+                        {"fold_idx": 1, "metrics": {"mae": 1.5}},
+                        {"fold_idx": 2, "metrics": {"mae": 2.5}},
+                    ],
+                }
+            },
+        }
+
+        # When: statistical tests are run.
+        test_results = run_statistical_tests(results)
+
+        # Then: fold 3 from LSTM is not paired with fold 2 from DeepONet.
+        assert test_results["ganymede"]["wilcoxon_pairwise"] == []
+
+    def test_friedman_reports_models_in_matrix_order(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured_matrix: list[list[float]] = []
+
+        def capture_friedman(*groups: list[float]) -> tuple[float, float]:
+            captured_matrix.extend([list(group) for group in groups])
+            return 0.0, 1.0
+
+        # Given: three models whose insertion order differs from alphabetical order.
+        results = {
+            "lstm": {
+                "ganymede": {
+                    "cv_fold_results": _folds("mae", [1.0, 1.1, 1.2]),
+                }
+            },
+            "deeponet": {
+                "ganymede": {
+                    "cv_fold_results": _folds("mae", [2.0, 2.1, 2.2]),
+                }
+            },
+            "patchtst": {
+                "ganymede": {
+                    "cv_fold_results": _folds("mae", [3.0, 3.1, 3.2]),
+                }
+            },
+        }
+        monkeypatch.setattr("scipy.stats.friedmanchisquare", capture_friedman)
+
+        # When: statistical tests are run.
+        test_results = run_statistical_tests(results)
+
+        # Then: reported model names match the matrix passed to Friedman.
+        assert captured_matrix == [
+            [1.0, 1.1, 1.2],
+            [2.0, 2.1, 2.2],
+            [3.0, 3.1, 3.2],
+        ]
+        assert test_results["ganymede"]["friedman"]["models"] == [
+            "lstm",
+            "deeponet",
+            "patchtst",
+        ]
+
 
 class TestLatexGeneration:
     """Test LaTeX table generation."""

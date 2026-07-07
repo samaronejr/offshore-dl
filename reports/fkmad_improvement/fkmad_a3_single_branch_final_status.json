@@ -1,0 +1,187 @@
+{
+  "academic_metrics": {
+    "cv_auc_pr_mean": 0.965828839792055,
+    "cv_auc_pr_std": 0.010595823565881532,
+    "cv_f1_macro_mean": 0.9495494383328851,
+    "cv_f1_macro_std": 0.0119319418611416,
+    "held_out_accuracy": 0.9659159339997592,
+    "held_out_auc_pr": 0.9625268728595928,
+    "held_out_edr": 0.9938271604938271,
+    "held_out_f1_macro": 0.9609400072493388,
+    "held_out_f1_weighted": 0.9660595456413411
+  },
+  "campaign_id": "fkmad-a3-single-branch-full-20260620",
+  "claim_boundary": {
+    "confirmation_required_for_promotion": true,
+    "forecasting_or_anomaly_claims": "blocked",
+    "promotion_claims": "blocked",
+    "protocol_change_claims": "blocked",
+    "readme_dissertation_claims": "blocked",
+    "scope": "3W FK-MAD A3 single-branch classification final status only",
+    "separate_plan_required_for_claim_updates": true,
+    "summary": "This evidence rejects A3 after full HPO. It authorizes no five-seed confirmation and no README/dissertation claim updates."
+  },
+  "confirmation_decision": "not_allowed_after_reject_after_hpo",
+  "confirmation_submitted": false,
+  "cv_aggregate": {
+    "accuracy_mean": 0.9639342796769419,
+    "accuracy_std": 0.013040183447618878,
+    "auc_pr_mean": 0.965828839792055,
+    "auc_pr_std": 0.010595823565881532,
+    "f1_macro_mean": 0.9495494383328851,
+    "f1_macro_std": 0.0119319418611416,
+    "f1_weighted_mean": 0.9639688541420195,
+    "f1_weighted_std": 0.012879182736153138
+  },
+  "decision": "reject_after_hpo",
+  "decision_reason": "A3 full HPO passed validator, AUC-PR, CV stability, and Normal-Hydrate checks, but held-out macro-F1 remained below the A0 promotion floor; therefore five-seed confirmation was not allowed.",
+  "failed_thresholds": [
+    "f1_macro_below_a0_promotion_floor"
+  ],
+  "full_hpo_job": {
+    "best_value": 0.955530978489905,
+    "exit_code": "0:0",
+    "retry_job_id": "8087_0",
+    "terminal_state": "COMPLETED",
+    "trials": 47,
+    "validator_reasons": [],
+    "validator_status": "ok"
+  },
+  "full_hpo_submitted": true,
+  "hpo": {
+    "best_params": {
+      "branch_mode": "single",
+      "d_model": 128,
+      "d_state": 32,
+      "dropout": 0.33478129301125237,
+      "fourier_rank": 32,
+      "gamma_z_init": 2.687153946147224,
+      "input_norm_mode": "gated",
+      "lr": 0.0013907393667010213,
+      "n_fourier_freqs": 14,
+      "n_mamba_layers": 2
+    },
+    "best_value": 0.955530978489905,
+    "checkpoint_metric": "f1_macro",
+    "n_trials": 47,
+    "selection_metric": "f1_macro"
+  },
+  "metadata_checks": {
+    "best_kwargs_branch_mode": "single",
+    "hpo_best_params_branch_mode": "single",
+    "hpo_best_params_input_norm_mode": "gated",
+    "model_shape_metadata_branch_mode": "single",
+    "preprocessing_profile": "A0_current_baseline",
+    "split_metadata": {
+      "n_cv_folds": 5,
+      "n_test": 41515,
+      "n_train": 167458,
+      "n_trial_folds": 5
+    }
+  },
+  "metrics": {
+    "accuracy": 0.9659159339997592,
+    "auc_pr": 0.9625268728595928,
+    "edr": 0.9938271604938271,
+    "f1_macro": 0.9609400072493388,
+    "f1_weighted": 0.9660595456413411
+  },
+  "mode": "final-status",
+  "normal_hydrate_errors": {
+    "bidirectional_errors": 397,
+    "hydrate_as_normal": 4,
+    "hydrate_label": 8,
+    "hydrate_support": 3731,
+    "hydrate_to_normal_rate": 0.0010720986330742428,
+    "normal_as_hydrate": 393,
+    "normal_label": 0,
+    "normal_support": 6559,
+    "normal_to_hydrate_rate": 0.05991767037658179
+  },
+  "path_summary": {
+    "a0_confirmatory_decision": "promote_candidate",
+    "a1_smoke_decision": "reject_after_smoke",
+    "a2_smoke_decision": "reject_after_smoke",
+    "a3_confirmation": "not_submitted",
+    "a3_full_hpo_decision": "reject_after_hpo",
+    "a3_smoke_decision": "qualify_for_full_hpo",
+    "full_campaign_id": "fkmad-a3-single-branch-full-20260620",
+    "smoke_campaign_id": "fkmad-a3-single-branch-smoke-20260620"
+  },
+  "promotion_reasons": [
+    {
+      "controls_decision": true,
+      "criterion": "held_out_f1_macro_at_or_above_promotion_floor",
+      "margin": -0.0004240740674705812,
+      "observed": 0.9609400072493388,
+      "passed": false,
+      "threshold": 0.9613640813168094
+    },
+    {
+      "controls_decision": false,
+      "criterion": "held_out_auc_pr_at_or_above_a0_mean",
+      "margin": 0.008196101829020308,
+      "observed": 0.9625268728595928,
+      "passed": true,
+      "threshold": 0.9543307710305725
+    },
+    {
+      "controls_decision": false,
+      "criterion": "normal_hydrate_bidirectional_errors_at_or_below_a0_mean",
+      "margin": 18.19999999999999,
+      "observed": 397,
+      "passed": true,
+      "threshold": 415.2
+    },
+    {
+      "controls_decision": false,
+      "criterion": "cv_f1_macro_mean_at_or_above_a0_reference_cv",
+      "margin": 0.015353778529658246,
+      "observed": 0.9495494383328851,
+      "passed": true,
+      "threshold": 0.9341956598032268
+    },
+    {
+      "controls_decision": false,
+      "criterion": "cv_f1_macro_std_at_or_below_a3_max",
+      "margin": 0.0080680581388584,
+      "observed": 0.0119319418611416,
+      "passed": true,
+      "threshold": 0.02
+    }
+  ],
+  "schema_version": 1,
+  "source_paths": {
+    "a0_confirmatory_final_status": "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json",
+    "a1_norm_gate_metadata_repair_smoke_status": "reports/fkmad_improvement/fkmad_a1_norm_gate_metadata_repair_smoke_status.json",
+    "a2_dual_branch_smoke_final_status": "reports/fkmad_improvement/fkmad_a2_dual_branch_smoke_final_status.json",
+    "a3_campaign_plan": "reports/fkmad_improvement/fkmad_a3_single_branch_campaign_plan.json",
+    "a3_full_result": "results/hpo/3w/fkmad-a3-single-branch-full-20260620/fkmad.json",
+    "a3_full_summary": "results/hpo/3w/fkmad-a3-single-branch-full-20260620/summary.json",
+    "a3_smoke_status": "reports/fkmad_improvement/fkmad_a3_single_branch_smoke_status.json",
+    "retry_job_stderr": "logs/hpo_3w_fkmad-a3-single-branch-full-20260620_8087_0.err",
+    "retry_job_stdout": "logs/hpo_3w_fkmad-a3-single-branch-full-20260620_8087_0.out",
+    "task6_decision": ".omo/evidence/task-6-fkmad-a3-single-branch-error-slice-campaign-20260620-decision.json",
+    "task6_gate_review": ".omo/evidence/task-6-fkmad-a3-single-branch-error-slice-campaign-20260620-gate-review.md",
+    "work_plan": ".omo/plans/fkmad-a3-single-branch-error-slice-campaign-20260620.md"
+  },
+  "thresholds": {
+    "a0_auc_pr_mean": 0.9543307710305725,
+    "a0_confirmatory_f1_macro_mean": 0.9595834640566182,
+    "a0_confirmatory_f1_macro_median": 0.9597761497328084,
+    "a0_confirmatory_f1_macro_std": 0.0008903086300956167,
+    "a0_normal_hydrate_mean": 415.2,
+    "a0_promotion_floor_f1_macro": 0.9613640813168094,
+    "a0_reference_cv_f1_macro_mean": 0.9341956598032268,
+    "a3_max_cv_f1_macro_std": 0.02,
+    "a3_smoke_min_auc_pr": 0.94,
+    "a3_smoke_min_f1_macro": 0.94,
+    "full_hpo_max_cv_f1_macro_std": 0.02,
+    "full_hpo_max_normal_hydrate_errors": 415.2,
+    "full_hpo_min_auc_pr": 0.9543307710305725,
+    "full_hpo_min_cv_f1_macro_mean": 0.9341956598032268,
+    "promotion_floor_f1_macro": 0.9613640813168094
+  },
+  "todo7_status": "skipped_by_gate_decision",
+  "written_at_utc": "2026-06-22T11:15:01+00:00"
+}

@@ -50,6 +50,9 @@ fi
 
 # --- Bind mounts (mirrors docker_run.sh volumes) ----------------------------
 BIND_FLAGS=(
+    --bind "${PROJECT_ROOT}/src:/app/src"
+    --bind "${PROJECT_ROOT}/scripts:/app/scripts"
+    --bind "${PROJECT_ROOT}/configs:/app/configs"
     --bind "${PROJECT_ROOT}/data:/app/data:ro"
     --bind "${PROJECT_ROOT}/results:/app/results"
     --bind "${PROJECT_ROOT}/mlruns:/app/mlruns"
@@ -75,6 +78,7 @@ echo "▸ Project root: ${PROJECT_ROOT}"
 exec "${RUNTIME}" exec \
     --nv \
     --no-home \
+    --pwd /app \
     "${BIND_FLAGS[@]}" \
     "${SIF_PATH}" \
     "$@"

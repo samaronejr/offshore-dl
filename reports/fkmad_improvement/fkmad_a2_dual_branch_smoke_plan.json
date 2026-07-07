@@ -1,0 +1,45 @@
+{
+  "a1_decision": "reject_after_smoke",
+  "a1_freeze_commit": "a97be5d",
+  "campaign": "fkmad-a2-dual-branch-smoke-campaign-20260620",
+  "campaign_ids": {
+    "confirmatory": "fkmad-a2-dual-branch-confirm-20260620",
+    "full_hpo": "fkmad-a2-dual-branch-full-20260620",
+    "local_preflight": "fkmad-a2-dual-branch-preflight-20260620",
+    "smoke": "fkmad-a2-dual-branch-smoke-20260620"
+  },
+  "candidate": "dual_branch_fk_mad_raw_plus_preprocessed",
+  "claim_boundary": {
+    "confirmation": "blocked_until_full_hpo_qualifies",
+    "full_hpo": "blocked_until_smoke_passes",
+    "readme_dissertation_claims": "blocked"
+  },
+  "decision": "plan_smoke_first_no_hpc_submission_yet",
+  "non_goals": [
+    "A1 full HPO launch",
+    "README/dissertation metric update",
+    "new external dependencies",
+    "TS2Vec/TSTCC/SupCon work",
+    "FK-MAD forecasting/anomaly support"
+  ],
+  "required_metadata": [
+    "hpo.best_params.branch_mode",
+    "best_kwargs.branch_mode",
+    "raw_n_vars",
+    "profile_n_vars",
+    "profile_name",
+    "split_metadata",
+    "cv_aggregate",
+    "held_out_metrics"
+  ],
+  "scope": "3W FK-MAD classification only",
+  "thresholds": {
+    "a0_mean_auc_pr": 0.9543307710305725,
+    "a0_mean_f1_macro": 0.9595834640566182,
+    "a0_normal_hydrate_mean": 415.2,
+    "a0_std_f1_macro": 0.0008903086300956167,
+    "a2_promotion_f1_macro_floor": 0.9613640813168094,
+    "preferred_normal_hydrate_target": 407,
+    "smoke_max_cv_f1_macro_std": 0.02
+  }
+}

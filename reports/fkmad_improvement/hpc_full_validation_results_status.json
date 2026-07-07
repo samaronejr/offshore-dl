@@ -1,0 +1,89 @@
+{
+  "campaign_id": "fkmad-improvement-20260608T145000Z",
+  "comparisons_vs_trusted_pre_fix": {
+    "hpc_A0_delta_accuracy": 0.00019270143321692412,
+    "hpc_A0_delta_f1_macro": 0.006953251587584308,
+    "hpc_A0_delta_normal_hydrate_errors": 3,
+    "robust_delta_accuracy": -0.04644104540527516,
+    "robust_delta_f1_macro": -0.07654302105287125,
+    "robust_delta_normal_hydrate_errors": -11
+  },
+  "jobs": {
+    "baseline_full_validation": {
+      "elapsed": "1-02:31:04",
+      "exit_code": "0:0",
+      "job_id": 31554,
+      "slurm_state": "COMPLETED"
+    },
+    "robust_full_validation": {
+      "elapsed": "1-23:38:21",
+      "exit_code": "0:0",
+      "job_id": 31555,
+      "slurm_state": "COMPLETED"
+    }
+  },
+  "results": [
+    {
+      "cv_f1_macro_mean": 0.9341956598032268,
+      "cv_f1_macro_std": 0.021145412785730015,
+      "hpo_best_value": null,
+      "hpo_n_trials": null,
+      "label": "Trusted pre-fix FK-MAD",
+      "n_test": null,
+      "n_train": null,
+      "n_trial_folds": null,
+      "normal_hydrate_errors": {
+        "bidirectional": 407,
+        "hydrate_as_normal": 11,
+        "normal_as_hydrate": 396
+      },
+      "status": "historical_baseline",
+      "test_accuracy": 0.9638203059135252,
+      "test_auc_pr": 0.9645107823604903,
+      "test_f1_macro": 0.9522824665859513
+    },
+    {
+      "cv_f1_macro_mean": 0.951672788327121,
+      "cv_f1_macro_std": 0.01338514529016483,
+      "hpo_best_value": 0.9540754417189706,
+      "hpo_n_trials": 30,
+      "label": "HPC full FK-MAD A0",
+      "n_test": 41515,
+      "n_train": 167458,
+      "n_trial_folds": 5,
+      "normal_hydrate_errors": {
+        "bidirectional": 410,
+        "hydrate_as_normal": 14,
+        "normal_as_hydrate": 396
+      },
+      "status": "validated_hpc_full",
+      "test_accuracy": 0.9640130073467421,
+      "test_auc_pr": 0.9488110516961553,
+      "test_f1_macro": 0.9592357181735356
+    },
+    {
+      "cv_f1_macro_mean": 0.8672869997738418,
+      "cv_f1_macro_std": 0.07223740853897632,
+      "hpo_best_value": 0.9013762283467697,
+      "hpo_n_trials": 30,
+      "label": "HPC full FK-MAD robust_clip_scale",
+      "n_test": 41515,
+      "n_train": 167458,
+      "n_trial_folds": 5,
+      "normal_hydrate_errors": {
+        "bidirectional": 396,
+        "hydrate_as_normal": 0,
+        "normal_as_hydrate": 396
+      },
+      "status": "validated_hpc_full",
+      "test_accuracy": 0.91737926050825,
+      "test_auc_pr": 0.920994613839628,
+      "test_f1_macro": 0.87573944553308
+    }
+  ],
+  "validation": {
+    "baseline_summary": "results/hpo/3w/fkmad-improvement-20260608T145000Z/summary.json",
+    "robust_summary": "results/hpo/3w/fkmad-improvement-20260608T145000Z/robust_clip_scale/summary.json",
+    "status": "passed_locally_against_synced_hpc_jsons"
+  }
+}

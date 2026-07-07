@@ -27,6 +27,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -35,7 +36,12 @@ import optuna
 from omegaconf import OmegaConf
 
 from offshore_dl.utils.config import load_merged_config
-from offshore_dl.data.datasets import ThreeWFeatureDataset, GanymedeDataset, SPEBergDataset, VolveDataset
+from offshore_dl.data.datasets import (
+    ThreeWFeatureDataset,
+    GanymedeDataset,
+    SPEBergDataset,
+    VolveDataset,
+)
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
     GroupedTemporalHoldoutSplitter,
@@ -50,7 +56,7 @@ from offshore_dl.utils.campaign import (
     track_filter_shutdowns,
 )
 from offshore_dl.utils.reproducibility import set_global_seed
-from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,6 +66,13 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_HPO_OUTPUT_DIR = Path("results/hpo")
 STAGE1_3W_MANIFEST = Path("scripts/hpo_3w_models.txt")
+A1_REQUIRED_RESULT_PARAMS: Final[dict[str, tuple[str, ...]]] = {
+    "fkmad": ("input_norm_mode",),
+}
+A2_DUAL_BRANCH_PROFILE: Final = "a2_dual_branch_raw_plus_preprocessed"
+A2_BRANCH_MODE: Final = "raw_plus_preprocessed"
+A3_SINGLE_BRANCH_CAMPAIGN_PREFIX: Final = "fkmad-a3-single-branch"
+A3_BRANCH_MODE: Final = "single"
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -112,6 +125,8 @@ def _result_dir(
     if not campaign_id:
         return base
     path = base / campaign_id
+    if dataset == "3w" and preprocessing_profile:
+        return path / preprocessing_profile
     if preprocessing_profile and evaluation_track:
         path = path / preprocessing_profile / evaluation_track
     return path
@@ -209,7 +224,9 @@ def _is_complete_hpo_result(data: dict, dataset: str = "3w") -> bool:
 
     test_metrics = data.get("test_metrics")
     cv_aggregate = data.get("cv_aggregate")
-    if not _has_nonempty_mapping(test_metrics) or not _has_nonempty_mapping(cv_aggregate):
+    if not _has_nonempty_mapping(test_metrics) or not _has_nonempty_mapping(
+        cv_aggregate
+    ):
         return False
     required_metric = "f1_macro" if dataset == "3w" else None
     if required_metric and test_metrics.get(required_metric) is None:
@@ -222,7 +239,9 @@ def _is_complete_hpo_result(data: dict, dataset: str = "3w") -> bool:
             for k in ("n_train", "n_test", "n_cv_folds")
             if data.get(k) is not None
         }
-    return all(split_meta.get(k) is not None for k in ("n_train", "n_test", "n_cv_folds"))
+    return all(
+        split_meta.get(k) is not None for k in ("n_train", "n_test", "n_cv_folds")
+    )
 
 
 def _load_json(path: Path) -> dict | None:
@@ -310,6 +329,68 @@ def _cfg_get(node, key: str, default=None):
     return getattr(node, key, default)
 
 
+def _cfg_architecture_default(cfg, param_name: str):
+    model_cfg = _cfg_get(cfg, "model")
+    architecture = _cfg_get(model_cfg, "architecture")
+    return _cfg_get(architecture, param_name, None)
+
+
+def _is_missing_required_result_param(value) -> bool:
+    return value in (None, "")
+
+
+def _is_a3_single_branch_campaign(campaign_id: str | None) -> bool:
+    return bool(campaign_id) and str(campaign_id).startswith(
+        A3_SINGLE_BRANCH_CAMPAIGN_PREFIX
+    )
+
+
+def _reject_forbidden_a3_preprocessing(
+    *,
+    campaign_id: str | None,
+    preprocessing_profile: str | None,
+) -> None:
+    if (
+        _is_a3_single_branch_campaign(campaign_id)
+        and preprocessing_profile == A2_DUAL_BRANCH_PROFILE
+    ):
+        msg = (
+            "A3 single-branch HPO forbids "
+            f"PREPROCESSING_PROFILE={A2_DUAL_BRANCH_PROFILE}"
+        )
+        raise ValueError(msg)
+
+
+def _best_params_for_result(
+    *,
+    best_params: dict,
+    best_kwargs: dict,
+    required_params: tuple[str, ...] = (),
+) -> dict:
+    result_params = dict(best_params)
+    for param_name in required_params:
+        if not _is_missing_required_result_param(result_params.get(param_name)):
+            continue
+        value = best_kwargs.get(param_name)
+        if not _is_missing_required_result_param(value):
+            result_params[param_name] = value
+    return result_params
+
+
+def _required_result_params(
+    model_name: str,
+    *,
+    campaign_id: str | None = None,
+    preprocessing_profile: str | None = None,
+) -> tuple[str, ...]:
+    required = list(A1_REQUIRED_RESULT_PARAMS.get(model_name, ()))
+    if model_name == "fkmad" and preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
+        required.append("branch_mode")
+    elif model_name == "fkmad" and _is_a3_single_branch_campaign(campaign_id):
+        required.append("branch_mode")
+    return tuple(required)
+
+
 def _forecast_cv_gap(cfg, dataset) -> int:
     """Resolve forecasting HPO embargo from the active dataset horizon."""
     data_cfg = _cfg_get(cfg, "data")
@@ -321,8 +402,14 @@ def _forecast_cv_gap(cfg, dataset) -> int:
             policy,
             task="forecasting",
             input_window=int(getattr(dataset, "input_window", dataset[0][0].shape[0])),
-            horizon=int(getattr(dataset, "horizon", _cfg_get(forecasting_cfg, "default_horizon", 1))),
-            dataset_gap=int(getattr(dataset, "gap", _cfg_get(forecasting_cfg, "gap", 0))),
+            horizon=int(
+                getattr(
+                    dataset, "horizon", _cfg_get(forecasting_cfg, "default_horizon", 1)
+                )
+            ),
+            dataset_gap=int(
+                getattr(dataset, "gap", _cfg_get(forecasting_cfg, "gap", 0))
+            ),
             explicit_gap=explicit_gap,
         )
     )
@@ -345,7 +432,15 @@ def _forecast_model_kwargs(entry: dict, dataset, horizon_days: int) -> dict:
     return kwargs
 
 
-def _forecast_split_metadata(cfg, dataset, *, n_train: int, n_test: int, n_cv_folds: int, n_trial_folds: int | None = None) -> dict:
+def _forecast_split_metadata(
+    cfg,
+    dataset,
+    *,
+    n_train: int,
+    n_test: int,
+    n_cv_folds: int,
+    n_trial_folds: int | None = None,
+) -> dict:
     """Build forecasting split metadata with active horizon/gap policy."""
     data_cfg = _cfg_get(cfg, "data")
     policy = _cfg_get(data_cfg, "cv_gap_policy", "causal_horizon")
@@ -362,8 +457,12 @@ def _forecast_split_metadata(cfg, dataset, *, n_train: int, n_test: int, n_cv_fo
             "cv_gap": int(gap),
             "outer_gap": int(gap),
             "inner_gap": int(gap),
-            "raw_row_embargo_mode": "target_rows_only" if str(policy) == "causal_horizon" else str(policy),
-            "input_window": int(getattr(dataset, "input_window", dataset[0][0].shape[0])),
+            "raw_row_embargo_mode": "target_rows_only"
+            if str(policy) == "causal_horizon"
+            else str(policy),
+            "input_window": int(
+                getattr(dataset, "input_window", dataset[0][0].shape[0])
+            ),
             "horizon": int(getattr(dataset, "horizon", 0) or 0),
             "dataset_gap": int(getattr(dataset, "gap", 0) or 0),
         }
@@ -409,6 +508,11 @@ def _apply_best_params_to_final_eval(
         width = final_kwargs.pop("branch_width")
         final_kwargs["branch_hidden"] = [width, width]
 
+    input_norm_mode = _cfg_architecture_default(cfg, "input_norm_mode")
+    if _is_missing_required_result_param(final_kwargs.get("input_norm_mode")):
+        if not _is_missing_required_result_param(input_norm_mode):
+            final_kwargs["input_norm_mode"] = input_norm_mode
+
     return final_kwargs
 
 
@@ -424,6 +528,7 @@ def _load_pytorch_deps():
     from offshore_dl.models.tcn import TCNModel
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
+
     try:
         from offshore_dl.models.fkmad import FKMADModel
     except (ImportError, ModuleNotFoundError, RuntimeError):
@@ -759,11 +864,16 @@ def run_3w_hpo(
     force: bool = False,
     trial_folds: int | None = None,
     final_eval: bool = True,
+    preprocessing_profile: str | None = None,
 ) -> dict:
     """Run HPO for a 3W model."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
+    _reject_forbidden_a3_preprocessing(
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
     set_global_seed(42)
 
     THREE_W_MODELS = _get_3w_models()
@@ -774,14 +884,21 @@ def run_3w_hpo(
     )
     logger.info("  Search space: %s", list(search_space.keys()))
 
-    cfg = load_merged_config("configs/base.yaml", "configs/data/3w.yaml", entry["config"])
+    cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/3w.yaml", entry["config"]
+    )
     cfg.training.max_epochs = 50  # shorter per trial for HPO
     cfg.training.batch_size = 64
     cfg.device = device
     cfg.training.scheduler = "cosine"
     cfg.training.checkpoint_metric = "f1_macro"
     cfg.training.checkpoint_mode = "max"
-    study_name = f"3w_{model_name}_{campaign_id}" if campaign_id else f"3w_{model_name}"
+    study_name = _campaign_study_name(
+        "3w",
+        model_name,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
     _configure_optuna_storage(
         cfg,
         storage_dir,
@@ -795,10 +912,14 @@ def run_3w_hpo(
 
     # Holdout split for final evaluation
     labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
-    groups = np.array([dataset[i][2].get("instance_id", i) for i in range(len(dataset))])
+    groups = np.array(
+        [dataset[i][2].get("instance_id", i) for i in range(len(dataset))]
+    )
     holdout = HoldoutSplitter(
-        test_ratio=0.2, mode="stratified_group",
-        labels=labels, groups=groups,
+        test_ratio=0.2,
+        mode="stratified_group",
+        labels=labels,
+        groups=groups,
     )
     train_pool, test_indices = holdout.split(len(dataset))
     logger.info("  Holdout: train=%d, test=%d", len(train_pool), len(test_indices))
@@ -808,11 +929,15 @@ def run_3w_hpo(
     pool_groups = groups[train_pool]
 
     from torch.utils.data import Subset
+
     train_dataset = Subset(dataset, train_pool.tolist())
 
     n_trial_folds = trial_folds or 5
     cv = StratifiedGroupKFoldSKLearn(
-        n_folds=n_trial_folds, labels=pool_labels, groups=pool_groups, seed=42,
+        n_folds=n_trial_folds,
+        labels=pool_labels,
+        groups=pool_groups,
+        seed=42,
     )
 
     hpo_result = run_hpo(
@@ -827,15 +952,21 @@ def run_3w_hpo(
         study_name=study_name,
         direction="maximize",
         resume=resume,
+        classification_preprocessing_profile=preprocessing_profile,
     )
 
-    logger.info("  Best params: %s (value=%.4f, trials=%d)",
-                hpo_result["best_params"], hpo_result["best_value"],
-                hpo_result["n_trials_completed"])
+    logger.info(
+        "  Best params: %s (value=%.4f, trials=%d)",
+        hpo_result["best_params"],
+        hpo_result["best_value"],
+        hpo_result["n_trials_completed"],
+    )
 
     # ── Final evaluation with best params ──
     best_kwargs = dict(entry["kwargs"])
-    best_cfg = load_merged_config("configs/base.yaml", "configs/data/3w.yaml", entry["config"])
+    best_cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/3w.yaml", entry["config"]
+    )
     best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
     best_cfg.training.batch_size = 64
     best_cfg.device = device
@@ -848,6 +979,21 @@ def run_3w_hpo(
         base_kwargs=best_kwargs,
         cfg=best_cfg,
     )
+    if model_name == "fkmad":
+        if preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
+            best_kwargs.setdefault("branch_mode", A2_BRANCH_MODE)
+        elif _is_a3_single_branch_campaign(campaign_id):
+            best_kwargs.setdefault("branch_mode", A3_BRANCH_MODE)
+    required_result_params = _required_result_params(
+        model_name,
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
+    result_best_params = _best_params_for_result(
+        best_params=hpo_result["best_params"],
+        best_kwargs=best_kwargs,
+        required_params=required_result_params,
+    )
 
     split_metadata = _split_metadata(
         n_train=len(train_pool),
@@ -857,7 +1003,10 @@ def run_3w_hpo(
     )
     if final_eval:
         final_cv = StratifiedGroupKFoldSKLearn(
-            n_folds=5, labels=pool_labels, groups=pool_groups, seed=42,
+            n_folds=5,
+            labels=pool_labels,
+            groups=pool_groups,
+            seed=42,
         )
         runner = ExperimentRunner(
             model_class=entry["class"],
@@ -865,6 +1014,7 @@ def run_3w_hpo(
             cv_strategy=final_cv,
             cfg=best_cfg,
             model_kwargs=best_kwargs,
+            classification_preprocessing_profile=preprocessing_profile,
         )
         nested_result = runner.run_nested(
             train_pool=train_pool,
@@ -874,15 +1024,32 @@ def run_3w_hpo(
         test_metrics = nested_result["test_metrics"]
         cv_aggregate = nested_result["cv_aggregate"]
         retrain_history = nested_result.get("retrain_history", {})
+        preprocessing_metadata = nested_result.get("preprocessing_metadata")
+        model_shape_metadata = nested_result.get("model_shape_metadata")
+        if model_shape_metadata is not None:
+            for model_kwarg_key in (
+                "branch_mode",
+                "n_vars",
+                "raw_n_vars",
+                "profile_n_vars",
+                "profile_name",
+            ):
+                metadata_value = model_shape_metadata.get(model_kwarg_key)
+                if metadata_value is not None:
+                    best_kwargs[model_kwarg_key] = metadata_value
     else:
-        logger.warning("  Final evaluation disabled; artifact will not validate as complete")
+        logger.warning(
+            "  Final evaluation disabled; artifact will not validate as complete"
+        )
         test_metrics = {}
         cv_aggregate = {}
         retrain_history = {}
+        preprocessing_metadata = None
+        model_shape_metadata = None
 
     return {
         "hpo": {
-            "best_params": hpo_result["best_params"],
+            "best_params": result_best_params,
             "best_value": hpo_result["best_value"],
             "n_trials": hpo_result["n_trials_completed"],
         },
@@ -892,6 +1059,9 @@ def run_3w_hpo(
         "cv_aggregate": cv_aggregate,
         "split_metadata": split_metadata,
         "retrain_history": retrain_history,
+        "preprocessing_metadata": preprocessing_metadata,
+        "model_shape_metadata": model_shape_metadata,
+        "preprocessing_profile": preprocessing_profile or "A0_current_baseline",
         "baseline_kwargs": entry["kwargs"],
         "best_kwargs": best_kwargs,
     }
@@ -907,7 +1077,9 @@ def _suggest_param(trial, name: str, spec: dict):
     suggest_type = spec.get("type", "float")
     if suggest_type == "float":
         return trial.suggest_float(
-            name, spec.get("low", 0.0001), spec.get("high", 0.1),
+            name,
+            spec.get("low", 0.0001),
+            spec.get("high", 0.1),
             log=spec.get("log", False),
         )
     elif suggest_type == "int":
@@ -929,6 +1101,7 @@ def run_3w_rf_hpo(
     force: bool = False,
     trial_folds: int | None = None,
     final_eval: bool = True,
+    preprocessing_profile: str | None = None,
 ) -> dict:
     """Run sklearn Random Forest HPO for 3W classification.
 
@@ -939,14 +1112,20 @@ def run_3w_rf_hpo(
     """
     from sklearn.ensemble import RandomForestClassifier
 
+    _reject_forbidden_a3_preprocessing(
+        campaign_id=campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
     set_global_seed(42)
 
     model_cfg = OmegaConf.load("configs/models/random_forest.yaml")
     search_space = OmegaConf.to_container(
-        model_cfg.model.optuna_search_space, resolve=True,
+        model_cfg.model.optuna_search_space,
+        resolve=True,
     )
     base_arch = OmegaConf.to_container(
-        model_cfg.model.architecture, resolve=True,
+        model_cfg.model.architecture,
+        resolve=True,
     )
     logger.info("  RF search space: %s", list(search_space.keys()))
 
@@ -956,7 +1135,7 @@ def run_3w_rf_hpo(
     logger.info("  3W loaded: %d samples", n)
 
     n_features = dataset[0][0].shape[0]  # window_size (14)
-    n_sensors = dataset[0][0].shape[1]   # 27
+    n_sensors = dataset[0][0].shape[1]  # 27
     flat_dim = n_features * n_sensors
 
     X_all = np.empty((n, flat_dim), dtype=np.float32)
@@ -971,8 +1150,10 @@ def run_3w_rf_hpo(
 
     # Holdout split
     holdout = HoldoutSplitter(
-        test_ratio=0.2, mode="stratified_group",
-        labels=labels, groups=groups,
+        test_ratio=0.2,
+        mode="stratified_group",
+        labels=labels,
+        groups=groups,
     )
     train_pool, test_indices = holdout.split(n)
     logger.info("  Holdout: train=%d, test=%d", len(train_pool), len(test_indices))
@@ -986,18 +1167,26 @@ def run_3w_rf_hpo(
     # Inner CV for trials
     n_trial_folds = trial_folds or 5
     inner_cv = StratifiedGroupKFoldSKLearn(
-        n_folds=n_trial_folds, labels=pool_labels, groups=pool_groups, seed=42,
+        n_folds=n_trial_folds,
+        labels=pool_labels,
+        groups=pool_groups,
+        seed=42,
     )
     inner_splits = inner_cv.get_splits(len(train_pool))
     final_cv = StratifiedGroupKFoldSKLearn(
-        n_folds=5, labels=pool_labels, groups=pool_groups, seed=42,
+        n_folds=5,
+        labels=pool_labels,
+        groups=pool_groups,
+        seed=42,
     )
     final_splits = final_cv.get_splits(len(train_pool))
 
     # Optuna objective
     def objective(trial):
-        params = {name: _suggest_param(trial, name, spec)
-                  for name, spec in search_space.items()}
+        params = {
+            name: _suggest_param(trial, name, spec)
+            for name, spec in search_space.items()
+        }
         # Merge sampled params with base architecture defaults
         rf_kwargs = dict(base_arch)
         rf_kwargs.update(params)
@@ -1013,20 +1202,22 @@ def run_3w_rf_hpo(
             probs = clf.predict_proba(X_va)
 
             metrics = MetricRegistry.compute(
-                "classification", preds, Y_va, prediction_scores=probs,
+                "classification",
+                preds,
+                Y_va,
+                prediction_scores=probs,
             )
             fold_f1s.append(metrics["f1_macro"])
             trial.report(float(np.mean(fold_f1s)), step=fold_idx)
             if trial.should_prune():
-                raise optuna.TrialPruned(
-                    f"RF trial pruned after fold {fold_idx + 1}"
-                )
+                raise optuna.TrialPruned(f"RF trial pruned after fold {fold_idx + 1}")
 
         return float(np.mean(fold_f1s))
 
     # Create study and run optimization
     cfg = load_merged_config(
-        "configs/base.yaml", "configs/data/3w.yaml",
+        "configs/base.yaml",
+        "configs/data/3w.yaml",
         "configs/models/random_forest.yaml",
     )
     study_name = (
@@ -1052,8 +1243,12 @@ def run_3w_rf_hpo(
     best_params = study.best_trial.params
     best_value = study.best_value
     n_completed = len(study.trials)
-    logger.info("  Best params: %s (f1_macro=%.4f, trials=%d)",
-                best_params, best_value, n_completed)
+    logger.info(
+        "  Best params: %s (f1_macro=%.4f, trials=%d)",
+        best_params,
+        best_value,
+        n_completed,
+    )
 
     # ── Final evaluation with best params ──
     final_kwargs = dict(base_arch)
@@ -1065,7 +1260,9 @@ def run_3w_rf_hpo(
         n_trial_folds=n_trial_folds,
     )
     if not final_eval:
-        logger.warning("  Final evaluation disabled; artifact will not validate as complete")
+        logger.warning(
+            "  Final evaluation disabled; artifact will not validate as complete"
+        )
         return {
             "hpo": {
                 "best_params": best_params,
@@ -1086,11 +1283,15 @@ def run_3w_rf_hpo(
     mlflow = None
     try:
         import mlflow as _mlflow
+
         _mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "mlruns"))
         _mlflow.set_experiment("3w-random-forest-hpo")
         mlflow = _mlflow
     except Exception as exc:
-        logger.warning("  MLflow unavailable for RF final eval (%s); continuing without tracking", exc)
+        logger.warning(
+            "  MLflow unavailable for RF final eval (%s); continuing without tracking",
+            exc,
+        )
 
     if mlflow:
         mlflow.start_run(run_name="rf_hpo_best_retrain")
@@ -1108,7 +1309,10 @@ def run_3w_rf_hpo(
         preds = clf.predict(X_va)
         probs = clf.predict_proba(X_va)
         metrics = MetricRegistry.compute(
-            "classification", preds, Y_va, prediction_scores=probs,
+            "classification",
+            preds,
+            Y_va,
+            prediction_scores=probs,
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         if mlflow:
@@ -1117,7 +1321,8 @@ def run_3w_rf_hpo(
     cv_agg = {}
     if cv_fold_results:
         metric_keys = [
-            k for k in cv_fold_results[0]["metrics"]
+            k
+            for k in cv_fold_results[0]["metrics"]
             if isinstance(cv_fold_results[0]["metrics"][k], (int, float))
         ]
         for k in metric_keys:
@@ -1131,7 +1336,10 @@ def run_3w_rf_hpo(
     test_preds = final_clf.predict(X_test)
     test_probs = final_clf.predict_proba(X_test)
     test_metrics = MetricRegistry.compute(
-        "classification", test_preds, Y_test, prediction_scores=test_probs,
+        "classification",
+        test_preds,
+        Y_test,
+        prediction_scores=test_probs,
     )
 
     if mlflow:
@@ -1141,7 +1349,8 @@ def run_3w_rf_hpo(
         mlflow.end_run()
 
     metric_str = ", ".join(
-        f"{k}={v:.4f}" for k, v in sorted(test_metrics.items())
+        f"{k}={v:.4f}"
+        for k, v in sorted(test_metrics.items())
         if isinstance(v, (int, float))
     )
     logger.info("  RF HPO final — TEST: %s", metric_str)
@@ -1194,7 +1403,9 @@ def run_ganymede_hpo(
         model_cfg.model.optuna_search_space, resolve=True
     )
 
-    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml", entry["config"])
+    cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/ganymede.yaml", entry["config"]
+    )
     cfg.training.max_epochs = 50
     cfg.training.batch_size = 32
     cfg.device = device
@@ -1234,6 +1445,7 @@ def run_ganymede_hpo(
     cv = GroupedExpandingWindowCV(groups=groups[train_pool], n_splits=3, gap=cv_gap)
 
     from torch.utils.data import Subset
+
     train_dataset = Subset(dataset, train_pool.tolist())
 
     hpo_result = run_hpo(
@@ -1250,11 +1462,17 @@ def run_ganymede_hpo(
         forecasting_preprocessing_profile=preprocessing_profile,
     )
 
-    logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
+    logger.info(
+        "  Best params: %s (value=%.4f)",
+        hpo_result["best_params"],
+        hpo_result["best_value"],
+    )
 
     # Final evaluation with best params
     best_kwargs = dict(model_kwargs)
-    best_cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml", entry["config"])
+    best_cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/ganymede.yaml", entry["config"]
+    )
     best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
     best_cfg.training.batch_size = 32
     best_cfg.device = device
@@ -1288,7 +1506,9 @@ def run_ganymede_hpo(
             "n_trials": hpo_result["n_trials_completed"],
         },
         "selection_metric": "mae",
-        "checkpoint_metric": str(_cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")),
+        "checkpoint_metric": str(
+            _cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")
+        ),
         "test_metrics": nested_result["test_metrics"],
         "cv_aggregate": nested_result["cv_aggregate"],
         "split_metadata": _forecast_split_metadata(
@@ -1335,7 +1555,9 @@ def run_spe_berg_hpo(
         model_cfg.model.optuna_search_space, resolve=True
     )
 
-    cfg = load_merged_config("configs/base.yaml", "configs/data/spe_berg.yaml", entry["config"])
+    cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/spe_berg.yaml", entry["config"]
+    )
     cfg.training.max_epochs = 50
     cfg.training.batch_size = 32
     cfg.device = device
@@ -1375,6 +1597,7 @@ def run_spe_berg_hpo(
     cv = GroupedExpandingWindowCV(groups=groups[train_pool], n_splits=3, gap=cv_gap)
 
     from torch.utils.data import Subset
+
     train_dataset = Subset(dataset, train_pool.tolist())
 
     hpo_result = run_hpo(
@@ -1391,11 +1614,17 @@ def run_spe_berg_hpo(
         forecasting_preprocessing_profile=preprocessing_profile,
     )
 
-    logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
+    logger.info(
+        "  Best params: %s (value=%.4f)",
+        hpo_result["best_params"],
+        hpo_result["best_value"],
+    )
 
     # Final evaluation with best params
     best_kwargs = dict(model_kwargs)
-    best_cfg = load_merged_config("configs/base.yaml", "configs/data/spe_berg.yaml", entry["config"])
+    best_cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/spe_berg.yaml", entry["config"]
+    )
     best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
     best_cfg.training.batch_size = 32
     best_cfg.device = device
@@ -1429,7 +1658,9 @@ def run_spe_berg_hpo(
             "n_trials": hpo_result["n_trials_completed"],
         },
         "selection_metric": "mae",
-        "checkpoint_metric": str(_cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")),
+        "checkpoint_metric": str(
+            _cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")
+        ),
         "test_metrics": nested_result["test_metrics"],
         "cv_aggregate": nested_result["cv_aggregate"],
         "split_metadata": _forecast_split_metadata(
@@ -1476,7 +1707,9 @@ def run_volve_hpo(
         model_cfg.model.optuna_search_space, resolve=True
     )
 
-    cfg = load_merged_config("configs/base.yaml", "configs/data/volve.yaml", entry["config"])
+    cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/volve.yaml", entry["config"]
+    )
     cfg.training.max_epochs = 50
     cfg.training.batch_size = 32
     cfg.device = device
@@ -1516,6 +1749,7 @@ def run_volve_hpo(
     cv = GroupedExpandingWindowCV(groups=groups[train_pool], n_splits=3, gap=cv_gap)
 
     from torch.utils.data import Subset
+
     train_dataset = Subset(dataset, train_pool.tolist())
 
     hpo_result = run_hpo(
@@ -1532,11 +1766,17 @@ def run_volve_hpo(
         forecasting_preprocessing_profile=preprocessing_profile,
     )
 
-    logger.info("  Best params: %s (value=%.4f)", hpo_result["best_params"], hpo_result["best_value"])
+    logger.info(
+        "  Best params: %s (value=%.4f)",
+        hpo_result["best_params"],
+        hpo_result["best_value"],
+    )
 
     # Final evaluation with best params
     best_kwargs = dict(model_kwargs)
-    best_cfg = load_merged_config("configs/base.yaml", "configs/data/volve.yaml", entry["config"])
+    best_cfg = load_merged_config(
+        "configs/base.yaml", "configs/data/volve.yaml", entry["config"]
+    )
     best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
     best_cfg.training.batch_size = 32
     best_cfg.device = device
@@ -1570,7 +1810,9 @@ def run_volve_hpo(
             "n_trials": hpo_result["n_trials_completed"],
         },
         "selection_metric": "mae",
-        "checkpoint_metric": str(_cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")),
+        "checkpoint_metric": str(
+            _cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")
+        ),
         "test_metrics": nested_result["test_metrics"],
         "cv_aggregate": nested_result["cv_aggregate"],
         "split_metadata": _forecast_split_metadata(
@@ -1584,11 +1826,6 @@ def run_volve_hpo(
         "baseline_kwargs": model_kwargs,
         "best_kwargs": best_kwargs,
     }
-
-
-# ═══════════════════════════════════════════════════════════════════
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 
 def _merge_summary(
@@ -1644,14 +1881,24 @@ def _merge_summary(
 
 def main():
     parser = argparse.ArgumentParser(description="Optuna HPO for trained models")
-    parser.add_argument("--dataset", required=True, choices=["3w", "ganymede", "spe_berg", "volve"],
-                        help="Dataset to optimize on")
-    parser.add_argument("--models", nargs="+", default=None,
-                        help="Models to optimize (default: all trained)")
-    parser.add_argument("--horizon", default="h7",
-                        help="Ganymede horizon (h7/h14/h30/h90)")
-    parser.add_argument("--n-trials", type=int, default=30,
-                        help="Number of Optuna trials per model")
+    parser.add_argument(
+        "--dataset",
+        required=True,
+        choices=["3w", "ganymede", "spe_berg", "volve"],
+        help="Dataset to optimize on",
+    )
+    parser.add_argument(
+        "--models",
+        nargs="+",
+        default=None,
+        help="Models to optimize (default: all trained)",
+    )
+    parser.add_argument(
+        "--horizon", default="h7", help="Ganymede horizon (h7/h14/h30/h90)"
+    )
+    parser.add_argument(
+        "--n-trials", type=int, default=30, help="Number of Optuna trials per model"
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
         "--campaign-id",
@@ -1731,10 +1978,23 @@ def main():
 
     if args.dataset == "3w":
         # Valid 3W models — names only for validation (lazy import of PyTorch deps)
-        valid_models = {"lstm", "deeponet", "patchtst", "random_forest", "fkmad", "mambasl", "convtimenet"}
+        valid_models = {
+            "lstm",
+            "deeponet",
+            "patchtst",
+            "random_forest",
+            "fkmad",
+            "mambasl",
+            "convtimenet",
+        }
         default_models = _load_model_manifest() or [
-            "lstm", "deeponet", "patchtst", "random_forest",
-            "fkmad", "mambasl", "convtimenet",
+            "lstm",
+            "deeponet",
+            "patchtst",
+            "random_forest",
+            "fkmad",
+            "mambasl",
+            "convtimenet",
         ]
     elif args.dataset == "spe_berg":
         # Valid SPE BERG models
@@ -1757,13 +2017,17 @@ def main():
     campaign_id = args.campaign_id
     if args.dataset == "3w" and campaign_id is None:
         campaign_id = _utc_campaign_id("3w-hpo")
-    campaign_metadata = build_campaign_metadata(
-        campaign_id=campaign_id if args.dataset != "3w" else None,
-        preprocessing_profile=args.preprocessing_profile
-        if args.dataset != "3w"
-        else None,
-        evaluation_track=args.evaluation_track if args.dataset != "3w" else None,
-    )
+    if args.dataset == "3w":
+        campaign_metadata = build_campaign_metadata(
+            campaign_id=campaign_id if args.preprocessing_profile else None,
+            preprocessing_profile=args.preprocessing_profile,
+        )
+    else:
+        campaign_metadata = build_campaign_metadata(
+            campaign_id=campaign_id,
+            preprocessing_profile=args.preprocessing_profile,
+            evaluation_track=args.evaluation_track,
+        )
     if args.dataset != "3w" and campaign_metadata.get("campaign_id"):
         campaign_id = campaign_metadata["campaign_id"]
     forecasting_preprocessing_profile = (
@@ -1773,7 +2037,9 @@ def main():
     storage_dir = args.storage_dir
     if storage_dir is None and campaign_id:
         storage_dir = output_dir / args.dataset / campaign_id
-        if campaign_metadata.get("preprocessing_profile") and campaign_metadata.get(
+        if args.dataset == "3w" and campaign_metadata.get("preprocessing_profile"):
+            storage_dir = storage_dir / campaign_metadata["preprocessing_profile"]
+        elif campaign_metadata.get("preprocessing_profile") and campaign_metadata.get(
             "evaluation_track"
         ):
             storage_dir = (
@@ -1816,7 +2082,9 @@ def main():
         args.device,
         campaign_id or "legacy",
     )
-    logger.info("  output_dir=%s  storage_dir=%s", output_dir, storage_dir or "config/default")
+    logger.info(
+        "  output_dir=%s  storage_dir=%s", output_dir, storage_dir or "config/default"
+    )
     logger.info("═" * 70)
 
     summary = {}
@@ -1867,6 +2135,7 @@ def main():
                         force=args.force,
                         trial_folds=args.trial_folds,
                         final_eval=args.final_eval,
+                        preprocessing_profile=args.preprocessing_profile,
                     )
                 else:
                     result = run_3w_hpo(
@@ -1879,6 +2148,7 @@ def main():
                         force=args.force,
                         trial_folds=args.trial_folds,
                         final_eval=args.final_eval,
+                        preprocessing_profile=args.preprocessing_profile,
                     )
             elif args.dataset == "spe_berg":
                 result = run_spe_berg_hpo(
@@ -1929,16 +2199,29 @@ def main():
 
             tm = result.get("test_metrics", {})
             if args.dataset == "3w":
-                logger.info("✓ %s: test acc=%.4f, F1m=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
-                            model_name, tm.get("accuracy", 0), tm.get("f1_macro", 0),
-                            result["hpo"]["best_value"], result["hpo"]["n_trials"], elapsed)
+                logger.info(
+                    "✓ %s: test acc=%.4f, F1m=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
+                    model_name,
+                    tm.get("accuracy", 0),
+                    tm.get("f1_macro", 0),
+                    result["hpo"]["best_value"],
+                    result["hpo"]["n_trials"],
+                    elapsed,
+                )
             else:
-                logger.info("✓ %s: test MAE=%.4f, R2p=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
-                            model_name, tm.get("mae", 0), tm.get("r2_prod", 0),
-                            result["hpo"]["best_value"], result["hpo"]["n_trials"], elapsed)
+                logger.info(
+                    "✓ %s: test MAE=%.4f, R2p=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
+                    model_name,
+                    tm.get("mae", 0),
+                    tm.get("r2_prod", 0),
+                    result["hpo"]["best_value"],
+                    result["hpo"]["n_trials"],
+                    elapsed,
+                )
 
             summary[model_name] = {
-                "status": "ok", "elapsed": round(elapsed, 1),
+                "status": "ok",
+                "elapsed": round(elapsed, 1),
                 "path": str(out_path),
                 "best_params": result["hpo"]["best_params"],
                 "test_metrics": tm,
@@ -1959,10 +2242,16 @@ def main():
             summary[model_name] = error_result
             try:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
-                attach_campaign_metadata(error_result, campaign_metadata, output_path=out_path)
-                out_path.write_text(json.dumps(_make_serializable(error_result), indent=2))
+                attach_campaign_metadata(
+                    error_result, campaign_metadata, output_path=out_path
+                )
+                out_path.write_text(
+                    json.dumps(_make_serializable(error_result), indent=2)
+                )
             except OSError as write_err:
-                logger.warning("Could not write error artifact %s: %s", out_path, write_err)
+                logger.warning(
+                    "Could not write error artifact %s: %s", out_path, write_err
+                )
 
     # Save summary unless this is an array task.
     if args.no_summary:
