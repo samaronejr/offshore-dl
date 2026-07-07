@@ -1052,6 +1052,7 @@ def run_3w_hpo(
             "best_params": result_best_params,
             "best_value": hpo_result["best_value"],
             "n_trials": hpo_result["n_trials_completed"],
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "f1_macro",
         "checkpoint_metric": "f1_macro",
@@ -1191,7 +1192,7 @@ def run_3w_rf_hpo(
         rf_kwargs = dict(base_arch)
         rf_kwargs.update(params)
 
-        fold_f1s = []
+        fold_results = []
         for fold_idx, (local_train, local_val) in enumerate(inner_splits):
             X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
             X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
@@ -1207,12 +1208,14 @@ def run_3w_rf_hpo(
                 Y_va,
                 prediction_scores=probs,
             )
-            fold_f1s.append(metrics["f1_macro"])
-            trial.report(float(np.mean(fold_f1s)), step=fold_idx)
+            fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
+            cv_agg = aggregate_cv_fold_metrics(fold_results)
+            store_trial_cv_aggregate(trial, cv_agg)
+            trial.report(float(cv_agg["f1_macro_mean"]), step=fold_idx)
             if trial.should_prune():
                 raise optuna.TrialPruned(f"RF trial pruned after fold {fold_idx + 1}")
 
-        return float(np.mean(fold_f1s))
+        return float(aggregate_cv_fold_metrics(fold_results)["f1_macro_mean"])
 
     # Create study and run optimization
     cfg = load_merged_config(
@@ -1230,7 +1233,12 @@ def run_3w_rf_hpo(
         resume=resume,
         force=force,
     )
-    from offshore_dl.training.optuna_utils import create_study
+    from offshore_dl.training.optuna_utils import (
+        aggregate_cv_fold_metrics,
+        create_study,
+        store_trial_cv_aggregate,
+        trial_metric_summaries,
+    )
 
     study = create_study(
         cfg,
@@ -1268,6 +1276,7 @@ def run_3w_rf_hpo(
                 "best_params": best_params,
                 "best_value": best_value,
                 "n_trials": n_completed,
+                "trials": trial_metric_summaries(study),
             },
             "selection_metric": "f1_macro",
             "checkpoint_metric": "not_applicable_sklearn",
@@ -1318,17 +1327,7 @@ def run_3w_rf_hpo(
         if mlflow:
             mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", metrics["f1_macro"])
 
-    cv_agg = {}
-    if cv_fold_results:
-        metric_keys = [
-            k
-            for k in cv_fold_results[0]["metrics"]
-            if isinstance(cv_fold_results[0]["metrics"][k], (int, float))
-        ]
-        for k in metric_keys:
-            vals = [f["metrics"][k] for f in cv_fold_results]
-            cv_agg[f"{k}_mean"] = float(np.mean(vals))
-            cv_agg[f"{k}_std"] = float(np.std(vals))
+    cv_agg = aggregate_cv_fold_metrics(cv_fold_results)
 
     # Retrain on full pool → held-out test
     final_clf = RandomForestClassifier(**final_kwargs)
@@ -1360,6 +1359,7 @@ def run_3w_rf_hpo(
             "best_params": best_params,
             "best_value": best_value,
             "n_trials": n_completed,
+            "trials": trial_metric_summaries(study),
         },
         "test_metrics": test_metrics,
         "cv_aggregate": cv_agg,
@@ -1504,6 +1504,7 @@ def run_ganymede_hpo(
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             "n_trials": hpo_result["n_trials_completed"],
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
@@ -1656,6 +1657,7 @@ def run_spe_berg_hpo(
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             "n_trials": hpo_result["n_trials_completed"],
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
@@ -1808,6 +1810,7 @@ def run_volve_hpo(
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             "n_trials": hpo_result["n_trials_completed"],
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(

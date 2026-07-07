@@ -137,8 +137,19 @@ def main():
 
     # CV aggregate
     cv_agg = {}
-    for key in ["accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"]:
-        vals = [fr["metrics"][key] for fr in cv_fold_results]
+    metric_keys = set()
+    for fold in cv_fold_results:
+        metric_keys.update(fold["metrics"].keys())
+    for key in metric_keys:
+        vals = [
+            fr["metrics"].get(key)
+            for fr in cv_fold_results
+            if isinstance(fr["metrics"].get(key), (int, float))
+            and not isinstance(fr["metrics"].get(key), bool)
+            and np.isfinite(fr["metrics"].get(key))
+        ]
+        if not vals:
+            continue
         cv_agg[f"{key}_mean"] = float(np.mean(vals))
         cv_agg[f"{key}_std"] = float(np.std(vals))
 
@@ -180,11 +191,16 @@ def main():
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     def _ser(obj):
-        if isinstance(obj, (np.integer,)): return int(obj)
-        if isinstance(obj, (np.floating,)): return float(obj)
-        if isinstance(obj, np.ndarray): return obj.tolist()
-        if isinstance(obj, dict): return {k: _ser(v) for k, v in obj.items()}
-        if isinstance(obj, (list, tuple)): return [_ser(v) for v in obj]
+        if isinstance(obj, (np.integer,)):
+            return int(obj)
+        if isinstance(obj, (np.floating,)):
+            return float(obj)
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        if isinstance(obj, dict):
+            return {k: _ser(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [_ser(v) for v in obj]
         return obj
 
     out_path.write_text(json.dumps(_ser(results), indent=2))

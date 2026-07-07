@@ -8,11 +8,76 @@ from __future__ import annotations
 
 import logging
 import inspect
+import math
+import numbers
+from collections.abc import Mapping
 from typing import Any
 
 from omegaconf import DictConfig, OmegaConf
 
 logger = logging.getLogger(__name__)
+
+
+def _json_numeric_mapping(mapping: Mapping[str, Any]) -> dict[str, int | float]:
+    payload: dict[str, int | float] = {}
+    for key, value in mapping.items():
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            continue
+        if not math.isfinite(float(value)):
+            continue
+        if isinstance(value, numbers.Integral):
+            payload[str(key)] = int(value)
+        else:
+            payload[str(key)] = float(value)
+    return payload
+
+
+def _metric_names_from_aggregate(aggregate: Mapping[str, int | float]) -> list[str]:
+    names: set[str] = set()
+    for key in aggregate:
+        for suffix in ("_mean", "_std", "_valid_count", "_invalid_count"):
+            if key.endswith(suffix):
+                names.add(key[: -len(suffix)])
+                break
+    return sorted(names)
+
+
+def aggregate_cv_fold_metrics(fold_results: list[dict]) -> dict:
+    from offshore_dl.training.experiment import ExperimentRunner
+
+    return ExperimentRunner._aggregate_folds(fold_results)
+
+
+def store_trial_cv_aggregate(trial: Any, aggregate: Mapping[str, Any]) -> None:
+    payload = _json_numeric_mapping(aggregate)
+    if not payload:
+        return
+    trial.set_user_attr("cv_aggregate", payload)
+    trial.set_user_attr("cv_metric_names", _metric_names_from_aggregate(payload))
+
+
+def trial_metric_summaries(study: Any) -> list[dict]:
+    summaries = []
+    for trial in study.trials:
+        value = trial.value
+        summary = {
+            "number": int(trial.number),
+            "state": str(getattr(trial.state, "name", trial.state)),
+            "value": (
+                float(value)
+                if value is not None and math.isfinite(float(value))
+                else None
+            ),
+            "params": dict(trial.params),
+        }
+        cv_aggregate = trial.user_attrs.get("cv_aggregate")
+        if isinstance(cv_aggregate, Mapping):
+            summary["cv_aggregate"] = _json_numeric_mapping(cv_aggregate)
+        cv_metric_names = trial.user_attrs.get("cv_metric_names")
+        if isinstance(cv_metric_names, list):
+            summary["cv_metric_names"] = [str(name) for name in cv_metric_names]
+        summaries.append(summary)
+    return summaries
 
 
 def create_study(
@@ -192,6 +257,7 @@ class OptunaObjective:
             run_kwargs["fold_callback"] = self._make_fold_callback(trial)
         results = runner.run(**run_kwargs)
         aggregate = results.get("aggregate", {})
+        store_trial_cv_aggregate(trial, aggregate)
 
         return self._objective_value(results, aggregate)
 
@@ -206,9 +272,8 @@ class OptunaObjective:
             if not fold_results:
                 return
 
-            from offshore_dl.training.experiment import ExperimentRunner
-
-            aggregate = ExperimentRunner._aggregate_folds(fold_results)
+            aggregate = aggregate_cv_fold_metrics(fold_results)
+            store_trial_cv_aggregate(trial, aggregate)
             value = self._objective_value({"fold_results": fold_results}, aggregate)
             if value is None:
                 return
@@ -330,5 +395,6 @@ def run_hpo(
         "best_params": study.best_trial.params,
         "best_value": study.best_value,
         "n_trials_completed": len(study.trials),
+        "trials": trial_metric_summaries(study),
         "study": study,
     }
