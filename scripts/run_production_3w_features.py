@@ -404,7 +404,7 @@ def _run_rf_model(
         metric_keys = set()
         for fold in cv_fold_results:
             metric_keys.update(fold["metrics"].keys())
-        for k in metric_keys:
+        for k in sorted(metric_keys):
             vals = [
                 f["metrics"].get(k)
                 for f in cv_fold_results
@@ -607,7 +607,7 @@ def _run_hydra_rocket_model(
         metric_keys = set()
         for fold in cv_fold_results:
             metric_keys.update(fold["metrics"].keys())
-        for key in metric_keys:
+        for key in sorted(metric_keys):
             vals = [
                 fold["metrics"].get(key)
                 for fold in cv_fold_results
@@ -2167,7 +2167,7 @@ def main() -> None:
                 tirex_metric_keys = set()
                 for fold in tirex_cv_fold_results:
                     tirex_metric_keys.update(fold["metrics"].keys())
-                for key in tirex_metric_keys:
+                for key in sorted(tirex_metric_keys):
                     vals = [
                         fr["metrics"].get(key)
                         for fr in tirex_cv_fold_results
