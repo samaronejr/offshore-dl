@@ -13,15 +13,21 @@ This repository contains the code and benchmark artifacts for an MSc dissertatio
 
 The post-fix documentation separates **current validated results** from historical artifacts. Historical outputs remain under `results/pre_fix/`; new fixed-code runs use `results/post_fix/`, `results/hpo/`, or campaign-specific directories.
 
+`reports/verified_theory_implementation_errors.md` is the controlling validity
+note for the July 2026 implementation-theory repair pass. The source fixes are
+documented and locally verified there, but no benchmark reruns were launched as
+part of that pass. Result families marked `needs_rerun` remain historical
+provenance until regenerated or recomputed under the corrected implementation.
+
 | Paradigm | Model family | Training | Main tasks |
 |----------|--------------|----------|------------|
-| Recurrent | **LSTM** | From scratch | Forecasting · Classification · Anomaly |
+| Recurrent | **LSTM** | From scratch | Forecasting · Anomaly detection · Classification |
 | Neural operator | **DeepONet** | From scratch | Forecasting · Classification variants · Anomaly |
-| Transformer | **PatchTST** | From scratch* | Forecasting · Classification · Anomaly |
+| Transformer | **PatchTST** | From scratch* | Forecasting · Anomaly detection · Classification |
 | Temporal convolution | **TCN** | From scratch | Forecasting |
 | Convolution/attention | **ConvTimeNet**, **ConvTran**, **InceptionTime** | From scratch | Classification |
 | State-space | **MambaSL** | From scratch | Classification |
-| Frequency/anomaly | **FKMAD** | From scratch | Classification · Anomaly |
+| Fourier-KAN/state-space | **FKMAD** | Supervised 3W adaptation | Classification |
 | Kernel / tree | **HydraRocket**, **Random Forest** | sklearn-style | Classification |
 | Zero-shot FM | **Chronos-2**, **TimesFM 2.5**, **TiRex** | Pretrained | Forecasting · Anomaly |
 | Optional FM classifiers | **MOMENT**, **MANTIS**, **TiRex embeddings + RF** | Fine-tuned or frozen encoder | Classification |
@@ -46,6 +52,14 @@ The post-fix documentation separates **current validated results** from historic
 ## Results at a Glance
 
 Metrics are task-specific: **macro-F1** is the primary 3W classification metric; **weighted-F1**, **AUC-PR**, and **EDR** add imbalance/domain diagnostics; forecasting metrics answer different questions by scale; and CDF reconstruction-error rows must not be pooled with foundation one-step forecast-error rows. Source-backed detailed tables are regenerated in `reports/readme_academic_metrics_20260615.md` by `python -m offshore_dl.analysis.readme_academic_metrics`.
+
+The July 2026 repair pass affects interpretation, not stored generated
+artifacts. Treat MambaSL 3W rows, compact 3W feature-matrix model rows,
+generic zero-shot `run_experiment.py` forecasting/anomaly rows, MASE/naive
+forecasting comparisons, and SupCon pre-training evidence according to
+`reports/verified_theory_implementation_errors.md` before reusing them for new
+corrected-implementation claims. Unaffected preserved artifacts remain usable
+only within their documented protocol boundaries.
 
 ### 3W classification
 
@@ -296,11 +310,17 @@ Every trained model inherits from `BaseModel` and implements `training_step`, `p
 | 3W raw windows | `TemporalSplitCV` | Legacy raw-window baseline path. |
 | CDF | Temporal holdout + `SlidingWindowCV` with strict raw-row gap | Avoid adjacent-window leakage for the single-compressor series. |
 
+3W windows use the folder-level class as the window label, including pre-fault
+prefixes from the same folder; per-timestep transient label columns are not used
+as window-level ground truth.
+
 Normalization is fitted on the training partition only and then applied to validation/test partitions without refitting. README `±` values are table-specific: classification CV tables use fold standard deviation, FK-MAD held-out summaries use training-seed standard deviation, and forecasting summaries use dataset × horizon scenario standard deviation.
 
 ### Training Features
 
-- **SupCon pre-training** for classification models.
+- **SupCon pre-training** is prototype-only; existing SupCon evidence is invalid
+  until rerun with explicit representation extraction rather than classification
+  logits.
 - **Label smoothing / focal-loss variants** through model configs.
 - **Optuna HPO** with resumable campaign directories and final evaluation gating.
 - **MLflow** experiment tracking, plus JSON result outputs with fold-level detail.

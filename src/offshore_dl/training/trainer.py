@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn as nn
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import model_summary
@@ -143,9 +143,16 @@ class Trainer:
     """
 
     def __init__(
-        self, cfg: DictConfig | None = None, device: str | None = None
+        self,
+        cfg: DictConfig | None = None,
+        device: str | None = None,
+        mase_seasonal_period: int | None = None,
     ) -> None:
         self.cfg = cfg
+        self.mase_seasonal_period = self._resolve_mase_seasonal_period(
+            cfg,
+            mase_seasonal_period,
+        )
         if device:
             self.device = torch.device(device)
         elif cfg and hasattr(cfg, "device"):
@@ -184,11 +191,15 @@ class Trainer:
         cfg_t = (
             self.cfg.training if self.cfg and hasattr(self.cfg, "training") else None
         )
-        max_epochs = max_epochs or (cfg_t.max_epochs if cfg_t else 10)
-        patience = patience or (cfg_t.early_stopping_patience if cfg_t else 10)
-        gradient_clip_val = gradient_clip_val or (
-            cfg_t.gradient_clip_val if cfg_t else 1.0
-        )
+        if max_epochs is None:
+            max_epochs = cfg_t.max_epochs if cfg_t else 10
+        if max_epochs < 1:
+            msg = "max_epochs must be >= 1"
+            raise ValueError(msg)
+        if patience is None:
+            patience = cfg_t.early_stopping_patience if cfg_t else 10
+        if gradient_clip_val is None:
+            gradient_clip_val = cfg_t.gradient_clip_val if cfg_t else 1.0
         checkpoint_metric = (
             getattr(cfg_t, "checkpoint_metric", "val_loss") if cfg_t else "val_loss"
         )
@@ -365,7 +376,27 @@ class Trainer:
         return history
 
     @staticmethod
+    def _resolve_mase_seasonal_period(
+        cfg: DictConfig | None,
+        explicit_period: int | None,
+    ) -> int:
+        period = explicit_period
+        if period is None and cfg is not None:
+            period = OmegaConf.select(
+                cfg,
+                "data.forecasting.mase_seasonal_period",
+                default=1,
+            )
+        if period is None:
+            period = 1
+        period_int = int(period)
+        if period_int < 1:
+            msg = "data.forecasting.mase_seasonal_period must be >= 1"
+            raise ValueError(msg)
+        return period_int
+
     def _compute_validation_metrics(
+        self,
         model: nn.Module,
         checkpoint_metric: str,
         predictions: list[torch.Tensor],
@@ -382,7 +413,12 @@ class Trainer:
         try:
             pred_np = torch.cat(predictions).numpy()
             target_np = torch.cat(targets).numpy()
-            return MetricRegistry.compute(task, pred_np, target_np)
+            return MetricRegistry.compute(
+                task,
+                pred_np,
+                target_np,
+                seasonal_period=self.mase_seasonal_period,
+            )
         except Exception as exc:
             logger.warning(
                 "Could not compute validation metric %s for checkpointing: %s",

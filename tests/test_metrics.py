@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -133,6 +136,25 @@ class TestForecastingMetrics:
             order=np.arange(len(targets)),
         )
         assert results["mase"] == pytest.approx(0.0)
+
+    def test_mase_denominator_changes_with_configured_seasonal_period(self) -> None:
+        predictions = np.array([12.0, 14.0])
+        targets = np.array([10.0, 10.0])
+        train = np.array([0.0, 2.0, 10.0, 12.0])
+        order = np.arange(len(train))
+
+        results = MetricRegistry.compute(
+            "forecasting",
+            predictions,
+            targets,
+            seasonal_period=2,
+            y_train=train,
+            y_train_order=order,
+        )
+
+        assert results["mase_naive_mae"] == pytest.approx(10.0)
+        assert results["mase"] == pytest.approx(0.3)
+        assert results["mase_seasonal_period"] == 2
 
     def test_r2_prod_productive_mask(self) -> None:
         """R²_prod should only use non-shutdown, non-zero production samples."""
@@ -321,6 +343,19 @@ class TestForecastingMetrics:
 
         assert results["mase_flat"] == pytest.approx(0.0)
         assert results["mase"] == pytest.approx(0.0)
+
+    def test_mase_flat_nan_remains_unavailable_when_group_metrics_absent(self) -> None:
+        results = MetricRegistry.compute(
+            "forecasting",
+            np.array([[1.0, 2.0], [2.0, 3.0], [3.0, 4.0]]),
+            np.array([[1.1, 2.1], [2.1, 3.1], [3.1, 4.1]]),
+            seasonal_period=1,
+            y_train=np.array([[0.0, 1.0], [1.0, 2.0], [2.0, 3.0]]),
+        )
+
+        assert np.isnan(results["mase_flat"])
+        assert np.isnan(results["mase"])
+        assert results["mase_aggregation"] == "unavailable"
 
     def test_mase_grouped_zero_denominator_nonzero_error_is_inf(self) -> None:
         results = MetricRegistry.compute(
@@ -574,6 +609,85 @@ class TestFormatMetrics:
     def test_unknown_task_raises(self) -> None:
         with pytest.raises(ValueError, match="Unknown task"):
             MetricRegistry.compute("unknown", np.array([1]), np.array([1]))
+
+
+def test_production_forecasting_metric_calls_pass_explicit_seasonal_period() -> None:
+    repo = Path(__file__).resolve().parents[1]
+    production_files = [
+        repo / "src/offshore_dl/training/experiment.py",
+        repo / "scripts/sweep_utils.py",
+        repo / "src/offshore_dl/evaluation/check.py",
+    ]
+
+    missing = [str(path.relative_to(repo)) for path in production_files if not path.exists()]
+    assert not missing, f"Missing production metric file(s): {missing}"
+
+    offenders: list[str] = []
+    for path in production_files:
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr != "compute":
+                continue
+            value = node.func.value
+            if not isinstance(value, ast.Name) or value.id != "MetricRegistry":
+                continue
+            if not node.args:
+                continue
+            task_arg = node.args[0]
+            if not isinstance(task_arg, ast.Constant) or task_arg.value != "forecasting":
+                continue
+            keyword_names = {kw.arg for kw in node.keywords}
+            if "seasonal_period" not in keyword_names:
+                offenders.append(f"{path.relative_to(repo)}:{node.lineno}")
+
+    assert offenders == []
+
+
+def test_ganymede_writer_forecasting_metric_calls_pass_denominator_context() -> None:
+    repo = Path(__file__).resolve().parents[1]
+    writer_files = [
+        repo / "scripts/run_ganymede_chronos_finetune.py",
+        repo / "scripts/run_ganymede_ensemble.py",
+    ]
+    required_keywords = {
+        "seasonal_period",
+        "y_train",
+        "groups",
+        "y_train_groups",
+        "order",
+        "y_train_order",
+    }
+
+    offenders: list[str] = []
+    for path in writer_files:
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr != "compute":
+                continue
+            value = node.func.value
+            if not isinstance(value, ast.Name) or value.id != "MetricRegistry":
+                continue
+            if not node.args:
+                continue
+            task_arg = node.args[0]
+            if not isinstance(task_arg, ast.Constant) or task_arg.value != "forecasting":
+                continue
+            keyword_names = {kw.arg for kw in node.keywords}
+            missing = sorted(required_keywords - keyword_names)
+            if missing:
+                offenders.append(
+                    f"{path.relative_to(repo)}:{node.lineno} missing {','.join(missing)}"
+                )
+
+    assert offenders == []
 
 
 # ═══════════════════════════════════════════════════════════════════

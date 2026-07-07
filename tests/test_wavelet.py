@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import torch
 
+import offshore_dl.data.feature_extractor as feature_extractor
 from offshore_dl.data.datasets import ThreeWFeatureDataset, ThreeWWaveletDataset
 from offshore_dl.data.feature_extractor import MultiScaleFeatureExtractor, WaveletFeatureExtractor
 
@@ -36,6 +38,70 @@ def test_wavelet_feature_extractor_is_deterministic() -> None:
     second = extractor.extract(window)
 
     assert np.array_equal(first, second)
+
+
+def test_wavelet_feature_extractor_uses_pywt_backend(monkeypatch) -> None:
+    calls = []
+
+    class PywtBackend:
+        def cwt(self, signal_1d, valid_scales, wavelet):
+            calls.append((signal_1d.copy(), list(valid_scales), wavelet))
+            coefficients = np.ones((len(valid_scales), signal_1d.size), dtype=np.float64)
+            return coefficients, np.asarray(valid_scales, dtype=np.float64)
+
+    monkeypatch.setattr(feature_extractor, "pywt", PywtBackend())
+    extractor = WaveletFeatureExtractor(scales=[1, 3], wavelet="morl")
+    window = np.arange(8, dtype=np.float32).reshape(4, 2)
+
+    features = extractor.extract(window)
+
+    assert len(calls) == 2
+    assert calls[0][1:] == ([1, 3], "morl")
+    assert np.array_equal(features, np.full((2, 2), np.log1p(4.0), dtype=np.float32))
+
+
+def test_wavelet_feature_extractor_raises_exact_runtime_error_when_pywt_absent(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(feature_extractor, "pywt", None)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        WaveletFeatureExtractor(scales=[30])
+
+    assert str(exc_info.value) == (
+        "WaveletFeatureExtractor requires pywt for reproducible features"
+    )
+
+
+def test_wavelet_feature_extractor_records_backend_metadata() -> None:
+    extractor = WaveletFeatureExtractor(scales=[30])
+
+    assert extractor.metadata()["wavelet_backend"] == "pywt"
+
+
+def test_threew_wavelet_dataset_metadata_exposes_pywt_backend(monkeypatch) -> None:
+    def fake_feature_metadata(self):
+        return {
+            "class": "ThreeWFeatureDataset",
+            "length": 1,
+            "n_features": 14,
+            "original_window_size": 720,
+            "existing_key": "preserved",
+        }
+
+    monkeypatch.setattr(ThreeWFeatureDataset, "get_metadata", fake_feature_metadata)
+
+    dataset = ThreeWWaveletDataset.__new__(ThreeWWaveletDataset)
+    dataset.wavelet_scales = [30, 90, 180, 360]
+    dataset.wavelet_extractor = WaveletFeatureExtractor(scales=dataset.wavelet_scales)
+    dataset.n_features = 18
+    dataset.n_stat_features = 14
+    dataset.n_wavelet_features = 4
+
+    metadata = ThreeWWaveletDataset.get_metadata(dataset)
+
+    assert metadata["existing_key"] == "preserved"
+    assert metadata["wavelet_backend"] == "pywt"
 
 
 def test_multiscale_feature_extractor_stacks_scale_blocks() -> None:

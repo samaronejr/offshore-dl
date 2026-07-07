@@ -167,6 +167,16 @@ def get_fold_values(result: dict, metric: str) -> list[float]:
     return values
 
 
+def get_fold_value_map(result: dict, metric: str) -> dict[int, float]:
+    fold_results = result.get("cv_fold_results", result.get("fold_results", []))
+    values: dict[int, float] = {}
+    for position, fr in enumerate(fold_results):
+        v = fr.get("metrics", {}).get(metric)
+        if v is not None:
+            values[int(fr.get("fold_idx", position))] = float(v)
+    return values
+
+
 def build_comparison_table(all_results: dict) -> dict[str, list[dict]]:
     """Build ranked comparison tables per track.
 
@@ -240,10 +250,10 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
         metric_name, direction = TRACK_PRIMARY_METRIC[track]
 
         # Collect fold-level values for each model
-        model_folds: dict[str, list[float]] = {}
+        model_folds: dict[str, dict[int, float]] = {}
         for model in ALL_MODELS:
             if track in all_results.get(model, {}):
-                folds = get_fold_values(all_results[model][track], metric_name)
+                folds = get_fold_value_map(all_results[model][track], metric_name)
                 if len(folds) >= 2:
                     model_folds[model] = folds
 
@@ -263,15 +273,19 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
             for m2 in model_names[i + 1 :]:
                 v1 = model_folds[m1]
                 v2 = model_folds[m2]
-                n = min(len(v1), len(v2))
+                fold_indices = sorted(v1.keys() & v2.keys())
+                n = len(fold_indices)
                 if n < 2:
                     continue
+                aligned_v1 = [v1[fold_idx] for fold_idx in fold_indices]
+                aligned_v2 = [v2[fold_idx] for fold_idx in fold_indices]
                 try:
-                    stat, p_value = stats.wilcoxon(v1[:n], v2[:n])
+                    stat, p_value = stats.wilcoxon(aligned_v1, aligned_v2)
                     pairwise.append(
                         {
                             "model_a": m1,
                             "model_b": m2,
+                            "fold_indices": fold_indices,
                             "statistic": float(stat),
                             "p_value": float(p_value),
                             "significant": bool(p_value < 0.05),
@@ -283,6 +297,7 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                         {
                             "model_a": m1,
                             "model_b": m2,
+                            "fold_indices": fold_indices,
                             "statistic": 0.0,
                             "p_value": 1.0,
                             "significant": False,
@@ -309,8 +324,9 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
         track_tests["wilcoxon_pairwise"] = pairwise
 
         # ── Sample-size warnings ──
-        n_folds = min(len(v) for v in model_folds.values())
         n_models = len(model_folds)
+        common_fold_indices = sorted(set.intersection(*(set(v) for v in model_folds.values())))
+        n_folds = len(common_fold_indices)
 
         # Warn if n_folds < n_models (Friedman chi-sq approximation unreliable)
         if n_folds < n_models:
@@ -329,10 +345,13 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
 
         # ── Friedman test (multi-model) ──
         if len(model_folds) >= 3:
-            # Align fold counts
-            min_folds = min(len(v) for v in model_folds.values())
+            min_folds = len(common_fold_indices)
             if min_folds >= 2:
-                aligned = [v[:min_folds] for v in model_folds.values()]
+                matrix_model_names = list(model_folds)
+                aligned = [
+                    [model_folds[model][fold_idx] for fold_idx in common_fold_indices]
+                    for model in matrix_model_names
+                ]
                 try:
                     stat, p_value = stats.friedmanchisquare(*aligned)
                     # Kendall's W (coefficient of concordance) = chi2 / (n * (k - 1))
@@ -345,7 +364,8 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                         "statistic": float(stat),
                         "p_value": float(p_value),
                         "significant": bool(p_value < 0.05),
-                        "models": model_names,
+                        "models": matrix_model_names,
+                        "fold_indices": common_fold_indices,
                         "kendalls_w": float(kendalls_w),
                     }
                 except ValueError:

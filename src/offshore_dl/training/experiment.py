@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import numbers
 import os
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -25,10 +26,22 @@ from offshore_dl.data.forecasting_transforms import (
     normalize_window_profile,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import BaseModel, model_summary
 from offshore_dl.training.trainer import Trainer
 
 logger = logging.getLogger(__name__)
+
+ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR = (
+    "Zero-shot anomaly evaluation via ExperimentRunner is unsupported; "
+    "use a raw-scale zero-shot sweep path"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TargetNormalizationStats:
+    mean: float
+    std: float
+    metadata: dict[str, int | str | bool]
 
 
 class NormalizedSubset(Dataset):
@@ -143,6 +156,20 @@ class NormalizedSubset(Dataset):
         Returns:
             Tuple of (mean, std) as floats.
         """
+        stats = NormalizedSubset.compute_target_stats_with_metadata(
+            dataset,
+            indices,
+            max_samples=max_samples,
+        )
+        return stats.mean, stats.std
+
+    @staticmethod
+    def compute_target_stats_with_metadata(
+        dataset,
+        indices: list[int],
+        max_samples: int = 10000,
+    ) -> TargetNormalizationStats:
+        """Compute target mean/std and expose shutdown-zero policy metadata."""
         rng = np.random.RandomState(42)
         if len(indices) > max_samples:
             sample_idx = rng.choice(len(indices), max_samples, replace=False)
@@ -156,18 +183,49 @@ class NormalizedSubset(Dataset):
 
         stacked = torch.stack(targets)  # [N, horizon]
         flat = stacked.ravel()
+        zero_mask = flat.abs() <= 1e-8
+        horizon_zero_mask = stacked.abs() <= 1e-8
+        fully_zero_horizons = int(horizon_zero_mask.all(dim=1).sum().item())
+        partial_zero_horizons = int(
+            (horizon_zero_mask.any(dim=1) & ~horizon_zero_mask.all(dim=1)).sum().item()
+        )
 
         # Exclude zeros from stats (shutdown periods)
-        nonzero = flat[flat.abs() > 1e-8]
+        nonzero = flat[~zero_mask]
+        metadata: dict[str, int | str | bool] = {
+            "target_normalization_policy": "exclude_zero_targets",
+            "target_stats_sampled_horizons": int(stacked.shape[0]),
+            "target_stats_sampled_values": int(flat.numel()),
+            "target_stats_zero_values_excluded": int(zero_mask.sum().item()),
+            "target_stats_nonzero_values_used": int(nonzero.numel()),
+            "target_stats_fully_zero_horizons": fully_zero_horizons,
+            "target_stats_partial_zero_horizons": partial_zero_horizons,
+            "target_stats_partial_zero_warning_count": partial_zero_horizons,
+        }
+
         if len(nonzero) < 10:
             # Almost all zeros — no normalization
-            return 0.0, 1.0
+            metadata["target_normalization_enabled"] = False
+            if partial_zero_horizons:
+                logger.warning(
+                    "Found %d partial-zero target horizons after shutdown filtering; "
+                    "target normalization excludes zero target values by policy.",
+                    partial_zero_horizons,
+                )
+            return TargetNormalizationStats(0.0, 1.0, metadata)
 
         mean = float(nonzero.mean())
         std = float(nonzero.std())
         if std < 1e-8:
             std = 1.0
-        return mean, std
+        metadata["target_normalization_enabled"] = True
+        if partial_zero_horizons:
+            logger.warning(
+                "Found %d partial-zero target horizons after shutdown filtering; "
+                "target normalization excludes zero target values by policy.",
+                partial_zero_horizons,
+            )
+        return TargetNormalizationStats(mean, std, metadata)
 
     @staticmethod
     def denormalize_targets(
@@ -293,6 +351,7 @@ class ExperimentRunner:
         self.cfg = cfg
         self.model_kwargs = model_kwargs or {}
         self.runtime_adjustments = runtime_adjustments or {}
+        self.mase_seasonal_period = self._resolve_mase_seasonal_period()
         normalized_profile = (
             normalize_window_profile(forecasting_preprocessing_profile)
             if forecasting_preprocessing_profile
@@ -327,6 +386,18 @@ class ExperimentRunner:
                     "transform_fit_scope": "train_only",
                 }
             )
+
+    def _resolve_mase_seasonal_period(self) -> int:
+        period = OmegaConf.select(
+            self.cfg,
+            "data.forecasting.mase_seasonal_period",
+            default=1,
+        )
+        period_int = int(period)
+        if period_int < 1:
+            msg = "data.forecasting.mase_seasonal_period must be >= 1"
+            raise ValueError(msg)
+        return period_int
 
     @staticmethod
     def _is_mlflow_metric_value(value: Any) -> bool:
@@ -424,6 +495,15 @@ class ExperimentRunner:
         if profile_name is not None:
             kwargs["profile_name"] = str(profile_name)
         return kwargs
+
+    def _raw_zero_shot_model_for_task(self, task: str) -> BaseModel | None:
+        if task not in {"forecasting", "anomaly"}:
+            return None
+        if not getattr(self.model_class, "is_zero_shot", False):
+            return None
+        if task == "anomaly":
+            raise RuntimeError(ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR)
+        return self.model_class(**self.model_kwargs)
 
     def _feature_stats(
         self,
@@ -590,6 +670,7 @@ class ExperimentRunner:
             "cost": self._aggregate_costs(all_costs),
             "experiment_name": experiment_name,
             "n_folds": len(splits),
+            "mase_seasonal_period": self.mase_seasonal_period,
             "runtime_adjustments": self.runtime_adjustments,
         }
 
@@ -713,33 +794,49 @@ class ExperimentRunner:
         retrain_train_idx, retrain_val_idx = self._split_retrain_train_val(
             train_pool_list,
         )
-        retrain_feature_transform = self._fit_feature_transform(
-            retrain_train_idx,
-            task,
-        )
-        mean, std = self._feature_stats(
-            retrain_train_idx,
-            retrain_feature_transform,
-        )
-        use_augment = self._classification_augmentation_enabled(task, mean)
+        model = self._raw_zero_shot_model_for_task(task)
+        is_zero_shot = model is not None
+        if is_zero_shot:
+            retrain_feature_transform = None
+            mean, std = None, None
+            use_augment = False
+        else:
+            retrain_feature_transform = self._fit_feature_transform(
+                retrain_train_idx,
+                task,
+            )
+            mean, std = self._feature_stats(
+                retrain_train_idx,
+                retrain_feature_transform,
+            )
+            use_augment = self._classification_augmentation_enabled(task, mean)
+            model = self.model_class(
+                **self._model_kwargs_for_feature_transform(retrain_feature_transform)
+            )
 
         target_mean, target_std = None, None
-        if task == "forecasting":
-            target_mean, target_std = NormalizedSubset.compute_target_stats(
+        target_normalization_metadata = None
+        if task == "forecasting" and not is_zero_shot:
+            target_stats = NormalizedSubset.compute_target_stats_with_metadata(
                 self.dataset,
                 retrain_train_idx,
             )
+            target_mean, target_std = target_stats.mean, target_stats.std
+            target_normalization_metadata = target_stats.metadata
 
-        train_subset = NormalizedSubset(
-            self.dataset,
-            retrain_train_idx,
-            mean,
-            std,
-            augment=use_augment,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=retrain_feature_transform,
-        )
+        if is_zero_shot and task == "forecasting":
+            train_subset = Subset(self.dataset, retrain_train_idx)
+        else:
+            train_subset = NormalizedSubset(
+                self.dataset,
+                retrain_train_idx,
+                mean,
+                std,
+                augment=use_augment,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=retrain_feature_transform,
+            )
 
         batch_size = (
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
@@ -752,15 +849,18 @@ class ExperimentRunner:
             pin_memory=True,
         )
 
-        retrain_val_subset = NormalizedSubset(
-            self.dataset,
-            retrain_val_idx,
-            mean,
-            std,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=retrain_feature_transform,
-        )
+        if is_zero_shot and task == "forecasting":
+            retrain_val_subset = Subset(self.dataset, retrain_val_idx)
+        else:
+            retrain_val_subset = NormalizedSubset(
+                self.dataset,
+                retrain_val_idx,
+                mean,
+                std,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=retrain_feature_transform,
+            )
         retrain_val_loader = DataLoader(
             retrain_val_subset,
             batch_size=batch_size,
@@ -769,9 +869,6 @@ class ExperimentRunner:
             pin_memory=True,
         )
 
-        model = self.model_class(
-            **self._model_kwargs_for_feature_transform(retrain_feature_transform)
-        )
         if task == "classification":
             n_classes = self.model_kwargs.get("n_classes", None)
             class_weights = self._compute_class_weights(
@@ -783,7 +880,11 @@ class ExperimentRunner:
                 model.set_class_weights(class_weights)
 
         device = getattr(self.cfg, "device", "cpu")
-        trainer = Trainer(cfg=self.cfg, device=device)
+        trainer = Trainer(
+            cfg=self.cfg,
+            device=device,
+            mase_seasonal_period=self.mase_seasonal_period,
+        )
         model.to(trainer.device)
         if getattr(model, "is_zero_shot", False):
             retrain_history = self._zero_epoch_history()
@@ -815,15 +916,18 @@ class ExperimentRunner:
             "═══ Evaluating on held-out test set (%d samples) ═══", len(test_indices)
         )
 
-        test_subset = NormalizedSubset(
-            self.dataset,
-            test_indices.tolist(),
-            mean,
-            std,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=retrain_feature_transform,
-        )
+        if is_zero_shot and task == "forecasting":
+            test_subset = Subset(self.dataset, test_indices.tolist())
+        else:
+            test_subset = NormalizedSubset(
+                self.dataset,
+                test_indices.tolist(),
+                mean,
+                std,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=retrain_feature_transform,
+            )
         test_loader = DataLoader(
             test_subset,
             batch_size=batch_size,
@@ -943,6 +1047,7 @@ class ExperimentRunner:
             task,
             predictions,
             targets,
+            seasonal_period=self.mase_seasonal_period,
             prediction_scores=prediction_scores,
             instance_ids=instance_ids,
             y_train=y_train_for_mase,
@@ -996,8 +1101,10 @@ class ExperimentRunner:
             "n_retrain_train": len(retrain_train_idx),
             "n_retrain_val": len(retrain_val_idx),
             "n_cv_folds": len(inner_splits),
+            "mase_seasonal_period": self.mase_seasonal_period,
             "experiment_name": experiment_name or "unknown",
             "runtime_adjustments": self.runtime_adjustments,
+            "target_normalization_metadata": target_normalization_metadata,
             "preprocessing_metadata": (
                 retrain_feature_transform.metadata()
                 if retrain_feature_transform is not None
@@ -1029,44 +1136,64 @@ class ExperimentRunner:
                 f"LeakageGuard: {len(overlap)} indices overlap between train and val"
             )
 
-        feature_transform = self._fit_feature_transform(train_indices, task)
-        mean, std = self._feature_stats(train_indices, feature_transform)
-        # Disable augmentation for feature-based datasets (short sequences)
-        # — jitter on statistical features would corrupt the signal.
-        use_augment = self._classification_augmentation_enabled(task, mean)
+        model = self._raw_zero_shot_model_for_task(task)
+        is_zero_shot = model is not None
+        if is_zero_shot:
+            feature_transform = None
+            mean, std = None, None
+            use_augment = False
+        else:
+            feature_transform = self._fit_feature_transform(train_indices, task)
+            mean, std = self._feature_stats(train_indices, feature_transform)
+            # Disable augmentation for feature-based datasets (short sequences)
+            # — jitter on statistical features would corrupt the signal.
+            use_augment = self._classification_augmentation_enabled(task, mean)
 
         # ── Target normalization for forecasting ──
         target_mean, target_std = None, None
-        if task == "forecasting":
-            target_mean, target_std = NormalizedSubset.compute_target_stats(
+        target_normalization_metadata = None
+
+        if task == "forecasting" and not is_zero_shot:
+            target_stats = NormalizedSubset.compute_target_stats_with_metadata(
                 self.dataset,
                 train_indices,
             )
+            target_mean, target_std = target_stats.mean, target_stats.std
+            target_normalization_metadata = target_stats.metadata
             logger.info(
                 "  Target normalization: mean=%.4f, std=%.4f",
                 target_mean,
                 target_std,
             )
 
-        train_subset = NormalizedSubset(
-            self.dataset,
-            train_indices,
-            mean,
-            std,
-            augment=use_augment,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=feature_transform,
-        )
-        val_subset = NormalizedSubset(
-            self.dataset,
-            val_indices,
-            mean,
-            std,
-            target_mean=target_mean,
-            target_std=target_std,
-            feature_transform=feature_transform,
-        )
+        if not is_zero_shot:
+            model = self.model_class(
+                **self._model_kwargs_for_feature_transform(feature_transform)
+            )
+
+        if is_zero_shot and task == "forecasting":
+            train_subset = Subset(self.dataset, train_indices)
+            val_subset = Subset(self.dataset, val_indices)
+        else:
+            train_subset = NormalizedSubset(
+                self.dataset,
+                train_indices,
+                mean,
+                std,
+                augment=use_augment,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=feature_transform,
+            )
+            val_subset = NormalizedSubset(
+                self.dataset,
+                val_indices,
+                mean,
+                std,
+                target_mean=target_mean,
+                target_std=target_std,
+                feature_transform=feature_transform,
+            )
 
         batch_size = (
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
@@ -1084,11 +1211,6 @@ class ExperimentRunner:
             shuffle=False,
             num_workers=0,
             pin_memory=True,
-        )
-
-        # Create model
-        model = self.model_class(
-            **self._model_kwargs_for_feature_transform(feature_transform)
         )
 
         # ── Class weights for imbalanced classification ──
@@ -1133,7 +1255,11 @@ class ExperimentRunner:
         try:
             # Train
             device = getattr(self.cfg, "device", "cpu")
-            trainer = Trainer(cfg=self.cfg, device=device)
+            trainer = Trainer(
+                cfg=self.cfg,
+                device=device,
+                mase_seasonal_period=self.mase_seasonal_period,
+            )
             model.to(trainer.device)
             if getattr(model, "is_zero_shot", False):
                 history = self._zero_epoch_history()
@@ -1248,6 +1374,7 @@ class ExperimentRunner:
                 task,
                 predictions,
                 targets,
+                seasonal_period=self.mase_seasonal_period,
                 prediction_scores=prediction_scores,
                 instance_ids=instance_ids,
                 y_train=y_train_for_mase,
@@ -1279,6 +1406,8 @@ class ExperimentRunner:
                     else None,
                 },
                 "cost": history.get("cost", {}),
+                "mase_seasonal_period": self.mase_seasonal_period,
+                "target_normalization_metadata": target_normalization_metadata,
                 "preprocessing_metadata": (
                     feature_transform.metadata()
                     if feature_transform is not None

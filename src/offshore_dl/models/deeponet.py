@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from offshore_dl.models.base import BaseModel, instance_normalize
+from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
 
 def _build_mlp(
@@ -489,7 +489,7 @@ class DeepONetModel(BaseModel):
         # scale to predict matching outputs, so we only normalize for the
         # classification head.
         if self.task == "classification":
-            x = instance_normalize(x)
+            x = normalize_raw_sequence_or_keep_features(x)
 
         # CNN branch processes (batch, window, n_vars) directly
         branch_emb = self.branch(x)  # (batch, rank)
@@ -521,4 +521,3 @@ class DeepONetModel(BaseModel):
             output = output.view(batch_size, self.window_size, self.n_vars)
 
         return output
-

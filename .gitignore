@@ -58,6 +58,11 @@ data/
 # Keep the package data submodule trackable while root runtime data stays ignored.
 !src/offshore_dl/data/
 !src/offshore_dl/data/*.py
+# Keep dataset config sources trackable while runtime data directories stay ignored.
+!configs/data/
+!configs/data/spe_berg.yaml
+!configs/data/volve.yaml
+!configs/data/inner_mongolia.yaml
 
 # ── GSD baseline (auto-generated) ──
 .gsd
@@ -71,6 +76,8 @@ data/
 AGENTS.md
 **/AGENTS.md
 scripts/
+!scripts/
+!scripts/sweep_utils.py
 session-*.md
 docs/
 error_log_runtime/

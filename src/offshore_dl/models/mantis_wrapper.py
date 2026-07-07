@@ -200,13 +200,7 @@ class MantisClassifier:
         Returns:
             Results dict with aggregate metrics matching TiRexClassifier output shape.
         """
-        from sklearn.metrics import (
-            accuracy_score,
-            average_precision_score,
-            confusion_matrix as sk_cm,
-            f1_score,
-        )
-        from sklearn.preprocessing import label_binarize
+        from offshore_dl.evaluation.metrics import MetricRegistry
 
         logger.info(
             "Mantis classification: extracting embeddings "
@@ -222,51 +216,55 @@ class MantisClassifier:
         y_pred = self.predict(X_val)
         y_proba = self.predict_proba(X_val)
 
-        acc = accuracy_score(y_val, y_pred)
-        f1_macro = f1_score(y_val, y_pred, average="macro", zero_division=0)
-        f1_weighted = f1_score(y_val, y_pred, average="weighted", zero_division=0)
-
         classes = sorted(set(y_train) | set(y_val))
-        y_val_bin = label_binarize(y_val, classes=classes)
+        rf_classes = list(self._rf.classes_)
+        proba_aligned = np.zeros((len(y_val), len(classes)))
+        for i, c in enumerate(classes):
+            if c in rf_classes:
+                proba_aligned[:, i] = y_proba[:, rf_classes.index(c)]
 
-        auc_pr = 0.0
-        try:
-            rf_classes = list(self._rf.classes_)
-            proba_aligned = np.zeros((len(y_val), len(classes)))
-            for i, c in enumerate(classes):
-                if c in rf_classes:
-                    proba_aligned[:, i] = y_proba[:, rf_classes.index(c)]
-            auc_pr = average_precision_score(
-                y_val_bin, proba_aligned, average="macro",
-            )
-        except Exception:
-            auc_pr = 0.0
-
-        per_class_f1 = f1_score(y_val, y_pred, average=None, zero_division=0)
-        edr = float(np.mean(per_class_f1 > 0))
-
-        cm = sk_cm(y_val, y_pred, labels=classes)
+        val_instance_ids = []
+        for idx in val_indices:
+            item = dataset[int(idx)]
+            metadata = item[2] if len(item) > 2 else {}
+            val_instance_ids.append(metadata.get("instance_id"))
+        instance_ids = (
+            np.asarray(val_instance_ids)
+            if all(instance_id is not None for instance_id in val_instance_ids)
+            else None
+        )
+        metrics = MetricRegistry.compute(
+            "classification",
+            y_pred,
+            y_val,
+            class_labels=classes,
+            instance_ids=instance_ids,
+            prediction_scores=proba_aligned,
+        )
+        detection_metric_name = "edr" if instance_ids is not None else "class_detection_rate"
+        detection_value = metrics["edr"]
 
         logger.info(
             "Mantis classification: acc=%.4f, f1_macro=%.4f, "
-            "f1_weighted=%.4f, auc_pr=%.4f, edr=%.4f",
-            acc, f1_macro, f1_weighted, auc_pr, edr,
+            "f1_weighted=%.4f, auc_pr=%.4f, %s=%.4f",
+            metrics["accuracy"], metrics["f1_macro"], metrics["f1_weighted"],
+            metrics["auc_pr"], detection_metric_name, detection_value,
         )
 
         return {
             "aggregate": {
-                "accuracy_mean": acc,
+                "accuracy_mean": metrics["accuracy"],
                 "accuracy_std": 0.0,
-                "f1_macro_mean": f1_macro,
+                "f1_macro_mean": metrics["f1_macro"],
                 "f1_macro_std": 0.0,
-                "f1_weighted_mean": f1_weighted,
+                "f1_weighted_mean": metrics["f1_weighted"],
                 "f1_weighted_std": 0.0,
-                "auc_pr_mean": auc_pr,
+                "auc_pr_mean": metrics["auc_pr"],
                 "auc_pr_std": 0.0,
-                "edr_mean": edr,
-                "edr_std": 0.0,
-                "confusion_matrix": cm.tolist(),
-                "class_labels": [int(c) for c in classes],
+                f"{detection_metric_name}_mean": detection_value,
+                f"{detection_metric_name}_std": 0.0,
+                "confusion_matrix": metrics["confusion_matrix"],
+                "class_labels": metrics["class_labels"],
             },
             "n_folds": 1,
             "embedding_dim": self._emb_dim,
