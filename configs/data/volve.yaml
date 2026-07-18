@@ -8,6 +8,71 @@ data:
   cv_gap_policy: "causal_horizon"
   cv_gap: null
   strict_target_column: true
+  preprocessing_contract:
+    preprocessing_schema_version: 1
+    preprocessing_profile:
+      name: "volve_daily_causal"
+      version: 1
+    target:
+      identity: "bore_oil_volume_sm3_daily"
+      column: "BORE_OIL_VOL"
+      kind: "physical_quantity"
+      unit: "Sm3/day"
+      semantics: "daily bore oil production volume"
+    cadence:
+      interval: 1
+      unit: "day"
+      resampling: "calendar_daily"
+    shutdown:
+      applicability: "applicable"
+      column: "BORE_OIL_VOL"
+      threshold: 0.0
+      minimum_consecutive_samples: 2
+      emitted_mask: "shutdown_mask"
+      reason: null
+    raw_target_policy:
+      preserve: true
+      impute: false
+      observed_mask: "observed_target_mask"
+      unobserved_action: "exclude_from_loss_and_evaluation"
+    bounded_causal_fill:
+      method: "forward_fill"
+      max_gap: 7
+      gap_unit: "days"
+      causal: true
+      leading_gap_policy: "preserve_missing"
+    train_input_imputation:
+      strategy: "median_finite_observed"
+      fit_scope: "training_split_only"
+      all_missing_fallback: 0.0
+      fallback_requires_indicator: true
+      fallback_reason: "no_training_observation"
+      preserve_measured_zero: true
+    missingness_profile:
+      name: "forecasting_absent_missing"
+      version: 1
+      emit_missing_indicator: true
+      emit_absent_indicator: true
+      missing_indicator_suffix: "__was_missing"
+      absent_indicator_suffix: "__was_absent"
+    ordered_feature_policy:
+      name: "base_then_missing_then_absent"
+      version: 1
+      include_missing_indicators: true
+      include_absent_indicators: true
+      generated_indicators_in_schema: true
+    excluded_fields: ["DATEPRD"]
+    dropped_fields:
+      - "NPD_*"
+      - "FLOW_KIND"
+      - "WELL_TYPE"
+      - "WELL_BORE_CODE"
+      - "AVG_CHOKE_UOM"
+      - "BORE_WI_VOL"
+    manifest:
+      schema: "offshore_dl.preprocessing_manifest"
+      version: 1
+      deterministic_encoding: "canonical_json_sha256"
   forecasting:
     input_window: 90
     horizons: [7, 14, 30, 90]

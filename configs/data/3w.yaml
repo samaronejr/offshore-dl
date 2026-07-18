@@ -44,6 +44,66 @@ data:
   label_column: "class"
   timestamp_column: "timestamp"
 
+  preprocessing_contract:
+    preprocessing_schema_version: 1
+    preprocessing_profile:
+      name: "3w_causal_sensor"
+      version: 1
+    target:
+      identity: "3w_event_class"
+      column: "class"
+      kind: "classification"
+      unit: null
+      semantics: "categorical operating-state and fault-event class labels 0-9"
+    cadence:
+      interval: 1
+      unit: "second"
+      resampling: "none"
+    shutdown:
+      applicability: "not_applicable"
+      column: null
+      threshold: null
+      minimum_consecutive_samples: null
+      emitted_mask: null
+      reason: "classification target has no physical production shutdown meaning"
+    raw_target_policy:
+      preserve: true
+      impute: false
+      observed_mask: "observed_target_mask"
+      unobserved_action: "exclude_from_loss_and_evaluation"
+    bounded_causal_fill:
+      method: "forward_fill"
+      max_gap: 300
+      gap_unit: "samples"
+      causal: true
+      leading_gap_policy: "preserve_missing"
+    train_input_imputation:
+      strategy: "median_finite_observed"
+      fit_scope: "training_split_only"
+      all_missing_fallback: 0.0
+      fallback_requires_indicator: true
+      fallback_reason: "no_training_observation"
+      preserve_measured_zero: true
+    missingness_profile:
+      name: "3w_absent_missing"
+      version: 1
+      emit_missing_indicator: true
+      emit_absent_indicator: true
+      missing_indicator_suffix: "__was_missing"
+      absent_indicator_suffix: "__was_absent"
+    ordered_feature_policy:
+      name: "base_then_missing_then_absent"
+      version: 1
+      include_missing_indicators: true
+      include_absent_indicators: true
+      generated_indicators_in_schema: true
+    excluded_fields: ["timestamp", "class"]
+    dropped_fields: []
+    manifest:
+      schema: "offshore_dl.preprocessing_manifest"
+      version: 1
+      deterministic_encoding: "canonical_json_sha256"
+
   preprocessing:
     frozen_value_window: 60         # seconds — rolling window for frozen detection
     forward_fill_limit: 300         # seconds — max gap for causal forward fill
