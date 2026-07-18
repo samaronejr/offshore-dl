@@ -2,9 +2,45 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import numpy as np
+
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable
+
+
+def test_make_serializable_preserves_recursive_type_boundary_behavior() -> None:
+    payload = {
+        "study": "filtered",
+        "nested": (np.int64(7), {"enabled": True}),
+    }
+
+    serializable = make_serializable(payload)
+
+    assert serializable == {"nested": [7, {"enabled": True}]}
+
+
+def test_make_serializable_preserves_json_native_object_array_elements() -> None:
+    payload = np.array(["well-a", 3, np.nan, None], dtype=object)
+
+    serializable = make_serializable(payload)
+
+    assert serializable == ["well-a", 3, None, None]
+
+
+def test_serialization_contract_maps_nonfinite_values_to_json_null() -> None:
+    payload = {
+        "nan": np.float64(np.nan),
+        "inf": float("inf"),
+        "array": np.array([1.0, np.inf]),
+    }
+
+    serializable = make_serializable(payload)
+    encoded = json.dumps(serializable, allow_nan=False)
+
+    assert json.loads(encoded) == {"nan": None, "inf": None, "array": [1.0, None]}
 
 
 def test_write_results_default_to_post_fix(monkeypatch) -> None:
