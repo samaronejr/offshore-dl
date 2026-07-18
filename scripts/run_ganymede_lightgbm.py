@@ -27,6 +27,12 @@ except ImportError:
 
 from sklearn.ensemble import HistGradientBoostingRegressor
 
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate,
+    FoldMetrics,
+    FoldResult,
+    aggregate_scalar_fold_metrics,
+)
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
     GroupedTemporalHoldoutSplitter,
@@ -70,6 +76,13 @@ class SampleMeta(TypedDict):
     input_end: int
     target_start: int
     target_end: int
+
+
+class ScalarFoldResult(TypedDict):
+    fold_idx: int
+    metrics: FoldMetrics
+    n_train: int
+    n_val: int
 
 
 @dataclass
@@ -228,25 +241,11 @@ def _predict_multioutput(models: list, X: np.ndarray) -> np.ndarray:
     return np.stack(preds, axis=1).astype(np.float32, copy=False)
 
 
-def _aggregate(fold_results: list[dict]) -> dict:
-    if not fold_results:
-        return {}
-    agg: dict[str, float] = {}
-    metric_keys: set[str] = set()
-    for fold in fold_results:
-        metric_keys.update(fold["metrics"].keys())
-    for key in sorted(metric_keys):
-        values = [
-            fr["metrics"].get(key)
-            for fr in fold_results
-            if isinstance(fr["metrics"].get(key), (int, float))
-            and not isinstance(fr["metrics"].get(key), bool)
-            and np.isfinite(fr["metrics"].get(key))
-        ]
-        if values:
-            agg[f"{key}_mean"] = float(np.mean(values))
-            agg[f"{key}_std"] = float(np.std(values))
-    return agg
+def _aggregate(fold_results: list[ScalarFoldResult]) -> CvAggregate:
+    scalar_folds: list[FoldResult] = [
+        {"metrics": fold["metrics"]} for fold in fold_results
+    ]
+    return aggregate_scalar_fold_metrics(scalar_folds)
 
 
 def _sample_order(data: SupervisedData, indices: np.ndarray) -> np.ndarray:
@@ -317,7 +316,7 @@ def run_horizon(
     )
     inner_splits = cv.get_splits(len(train_pool))
 
-    cv_fold_results = []
+    cv_fold_results: list[ScalarFoldResult] = []
     for fold_idx, (local_train, local_val) in enumerate(inner_splits):
         global_train = train_pool[local_train]
         global_val = train_pool[local_val]

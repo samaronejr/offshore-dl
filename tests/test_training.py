@@ -1148,20 +1148,16 @@ class TestOptunaIntegration:
 
         aggregate = aggregate_cv_fold_metrics(folds)
 
-        assert list(aggregate) == [
-            "late_metric_mean",
-            "late_metric_std",
-            "late_metric_valid_count",
-            "late_metric_invalid_count",
-            "mae_mean",
-            "mae_std",
-            "mae_valid_count",
-            "mae_invalid_count",
-        ]
+        dispersion = aggregate["cv_dispersion_definition"]
+        assert isinstance(dispersion, dict)
+        assert dispersion["ddof"] == 0
         assert aggregate["mae_mean"] == pytest.approx(2.0)
         assert aggregate["mae_std"] == pytest.approx(1.0)
         assert aggregate["late_metric_mean"] == pytest.approx(2.0)
-        assert aggregate["late_metric_std"] == pytest.approx(0.0)
+        assert aggregate["late_metric_std"] is None
+        assert aggregate["late_metric_expected_count"] == 2
+        assert aggregate["late_metric_missing_count"] == 1
+        assert aggregate["late_metric_std_valid"] is False
 
     def test_optuna_objective_reports_fold_intermediates(self) -> None:
         class FakeTrial:
@@ -1201,7 +1197,8 @@ class TestOptunaIntegration:
 
         assert trial.reports == [(0.5, 1)]
         assert trial.user_attrs["cv_aggregate"]["f1_macro_std"] == pytest.approx(0.25)
-        assert trial.user_attrs["cv_aggregate"]["late_metric_std"] == pytest.approx(0.0)
+        assert trial.user_attrs["cv_aggregate"]["late_metric_std"] is None
+        assert "cv_dispersion_definition" in trial.user_attrs["cv_aggregate"]
 
 
 # ═══════════════════════════════════════════════════════════════════

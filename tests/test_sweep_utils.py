@@ -73,7 +73,11 @@ def test_aggregate_keeps_metric_that_first_appears_after_fold_zero() -> None:
     assert metrics["mae_mean"] == pytest.approx(2.0)
     assert metrics["mae_std"] == pytest.approx(1.0)
     assert metrics["r2_mean"] == pytest.approx(0.5)
-    assert metrics["r2_std"] == pytest.approx(0.0)
+    assert metrics["r2_std"] is None
+    assert metrics["r2_valid_count"] == 1
+    assert metrics["r2_missing_count"] == 1
+    assert metrics["r2_expected_count"] == 2
+    assert metrics["r2_std_valid"] is False
     assert "mase_valid_mean" not in metrics
 
 

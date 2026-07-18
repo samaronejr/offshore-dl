@@ -35,6 +35,7 @@ from offshore_dl.data.datasets import (
     ThreeWWaveletDataset,
 )
 from offshore_dl.data.feature_extractor import N_FEATURES
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.deeponet import DeepONetModel
@@ -399,23 +400,7 @@ def _run_rf_model(
                 logger.warning("MLflow log_metric failed: %s", _mlflow_log_err)
                 mlflow = None
 
-    cv_agg = {}
-    if cv_fold_results:
-        metric_keys = set()
-        for fold in cv_fold_results:
-            metric_keys.update(fold["metrics"].keys())
-        for k in sorted(metric_keys):
-            vals = [
-                f["metrics"].get(k)
-                for f in cv_fold_results
-                if isinstance(f["metrics"].get(k), (int, float))
-                and not isinstance(f["metrics"].get(k), bool)
-                and np.isfinite(f["metrics"].get(k))
-            ]
-            if not vals:
-                continue
-            cv_agg[f"{k}_mean"] = float(np.mean(vals))
-            cv_agg[f"{k}_std"] = float(np.std(vals))
+    cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
     # Retrain on full training pool, evaluate on held-out test
     logger.info(
@@ -602,23 +587,7 @@ def _run_hydra_rocket_model(
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
 
-    cv_agg = {}
-    if cv_fold_results:
-        metric_keys = set()
-        for fold in cv_fold_results:
-            metric_keys.update(fold["metrics"].keys())
-        for key in sorted(metric_keys):
-            vals = [
-                fold["metrics"].get(key)
-                for fold in cv_fold_results
-                if isinstance(fold["metrics"].get(key), (int, float))
-                and not isinstance(fold["metrics"].get(key), bool)
-                and np.isfinite(fold["metrics"].get(key))
-            ]
-            if not vals:
-                continue
-            cv_agg[f"{key}_mean"] = float(np.mean(vals))
-            cv_agg[f"{key}_std"] = float(np.std(vals))
+    cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
     logger.info(
         "  ── hydra_rocket: retrain on full train pool (%d samples)", len(train_pool)
@@ -2163,22 +2132,9 @@ def main() -> None:
                     "class_labels": [int(c) for c in classes],
                 }
 
-                tirex_cv_agg = {}
-                tirex_metric_keys = set()
-                for fold in tirex_cv_fold_results:
-                    tirex_metric_keys.update(fold["metrics"].keys())
-                for key in sorted(tirex_metric_keys):
-                    vals = [
-                        fr["metrics"].get(key)
-                        for fr in tirex_cv_fold_results
-                        if isinstance(fr["metrics"].get(key), (int, float))
-                        and not isinstance(fr["metrics"].get(key), bool)
-                        and np.isfinite(fr["metrics"].get(key))
-                    ]
-                    if not vals:
-                        continue
-                    tirex_cv_agg[f"{key}_mean"] = float(np.mean(vals))
-                    tirex_cv_agg[f"{key}_std"] = float(np.std(vals))
+                tirex_cv_agg = aggregate_scalar_fold_metrics(
+                    tirex_cv_fold_results
+                )
 
                 tirex_elapsed = time.time() - tirex_start
 

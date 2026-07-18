@@ -25,6 +25,7 @@ from offshore_dl.data.forecasting_transforms import (
     fit_forecasting_window_transform,
     normalize_window_profile,
 )
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import BaseModel, model_summary
 from offshore_dl.training.trainer import Trainer
@@ -598,7 +599,7 @@ class ExperimentRunner:
             )
             return {
                 "fold_results": [],
-                "aggregate": {},
+                "aggregate": self._aggregate_folds([]),
                 "cost": {},
                 "experiment_name": experiment_name or "unknown",
                 "n_folds": 0,
@@ -780,10 +781,7 @@ class ExperimentRunner:
             cv_fold_results.append(fold_result)
 
         cv_aggregate = self._aggregate_folds(cv_fold_results)
-        logger.info(
-            "Inner CV aggregate: %s",
-            {k: f"{v:.4f}" for k, v in cv_aggregate.items() if k.endswith("_mean")},
-        )
+        logger.info("Inner CV aggregate: %s", cv_aggregate)
 
         # ── Step 2: Retrain on full training pool ──
         logger.info(
@@ -1424,38 +1422,7 @@ class ExperimentRunner:
 
     @staticmethod
     def _aggregate_folds(fold_results: list[dict]) -> dict:
-        """Aggregate per-fold metrics into mean±std."""
-        if not fold_results:
-            return {}
-
-        all_keys = set()
-        for fr in fold_results:
-            if "metrics" in fr:
-                all_keys.update(fr["metrics"].keys())
-
-        agg = {}
-        for key in sorted(all_keys):
-            values = []
-            invalid_count = 0
-            for fr in fold_results:
-                metrics = fr.get("metrics", {})
-                if key not in metrics:
-                    continue
-                v = metrics.get(key)
-                if ExperimentRunner._is_mlflow_metric_value(v):
-                    values.append(v)
-                elif isinstance(v, numbers.Real) and not isinstance(
-                    v, (bool, np.bool_)
-                ):
-                    invalid_count += 1
-            if values:
-                agg[f"{key}_mean"] = float(np.mean(values))
-                agg[f"{key}_std"] = float(np.std(values))
-            if values or invalid_count:
-                agg[f"{key}_valid_count"] = int(len(values))
-                agg[f"{key}_invalid_count"] = int(invalid_count)
-
-        return agg
+        return aggregate_scalar_fold_metrics(fold_results)
 
     @staticmethod
     def _split_retrain_train_val(
