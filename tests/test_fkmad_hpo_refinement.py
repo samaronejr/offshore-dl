@@ -237,6 +237,28 @@ def test_fkmad_run_3w_hpo_records_effective_norm_mode_when_trial_omits_it(
                 "retrain_history": {},
             }
 
+    def fake_run_hpo(**_kwargs: object) -> dict[str, object]:
+        return {
+            "best_params": {"d_model": 128},
+            "best_value": 0.91,
+            "invocation_id": "00000000-0000-4000-8000-000000000001",
+            "n_trials": 2,
+            "n_trials_total": 2,
+            "n_trials_complete": 2,
+            "n_trials_pruned": 0,
+            "n_trials_failed": 0,
+            "n_trials_running": 0,
+            "n_trials_waiting": 0,
+            "n_trials_existing_before_run": 0,
+            "n_trials_started_this_run": 2,
+            "n_trials_foreign_started_during_run": 0,
+            "n_trials_complete_this_run": 2,
+            "n_trials_pruned_this_run": 0,
+            "n_trials_failed_this_run": 0,
+            "n_trials_running_this_run": 0,
+            "n_trials_waiting_this_run": 0,
+        }
+
     monkeypatch.setattr(
         run_optuna_hpo,
         "_get_3w_models",
@@ -253,11 +275,7 @@ def test_fkmad_run_3w_hpo_records_effective_norm_mode_when_trial_omits_it(
     monkeypatch.setattr(run_optuna_hpo, "StratifiedGroupKFoldSKLearn", TinyCv)
     monkeypatch.setattr(
         "offshore_dl.training.optuna_utils.run_hpo",
-        lambda **_kwargs: {
-            "best_params": {"d_model": 128},
-            "best_value": 0.91,
-            "n_trials_completed": 2,
-        },
+        fake_run_hpo,
     )
     monkeypatch.setattr("offshore_dl.training.experiment.ExperimentRunner", TinyRunner)
 

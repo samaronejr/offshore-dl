@@ -27,7 +27,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -50,6 +50,8 @@ from offshore_dl.evaluation.cv import (
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.training.optuna_trial_metrics import TrialWithCvAttrs
+from offshore_dl.training.optuna_utils import copy_trial_state_fields
 from offshore_dl.utils.campaign import (
     attach_campaign_metadata,
     build_campaign_metadata,
@@ -73,6 +75,12 @@ A2_DUAL_BRANCH_PROFILE: Final = "a2_dual_branch_raw_plus_preprocessed"
 A2_BRANCH_MODE: Final = "raw_plus_preprocessed"
 A3_SINGLE_BRANCH_CAMPAIGN_PREFIX: Final = "fkmad-a3-single-branch"
 A3_BRANCH_MODE: Final = "single"
+
+
+class _RandomForestObjectiveTrial(TrialWithCvAttrs, Protocol):
+    def report(self, value: float, step: int) -> None: ...
+
+    def should_prune(self) -> bool: ...
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -959,7 +967,7 @@ def run_3w_hpo(
         "  Best params: %s (value=%.4f, trials=%d)",
         hpo_result["best_params"],
         hpo_result["best_value"],
-        hpo_result["n_trials_completed"],
+        hpo_result["n_trials_started_this_run"],
     )
 
     # ── Final evaluation with best params ──
@@ -1051,7 +1059,7 @@ def run_3w_hpo(
         "hpo": {
             "best_params": result_best_params,
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
             "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "f1_macro",
@@ -1183,7 +1191,7 @@ def run_3w_rf_hpo(
     final_splits = final_cv.get_splits(len(train_pool))
 
     # Optuna objective
-    def objective(trial):
+    def objective(trial: _RandomForestObjectiveTrial) -> float:
         params = {
             name: _suggest_param(trial, name, spec)
             for name, spec in search_space.items()
@@ -1234,9 +1242,13 @@ def run_3w_rf_hpo(
         force=force,
     )
     from offshore_dl.training.optuna_utils import (
+        HpoTrialStateFields,
         aggregate_cv_fold_metrics,
+        attribute_objective_to_invocation,
         create_study,
+        start_optuna_invocation,
         store_trial_cv_aggregate,
+        trial_state_accounting,
         trial_metric_summaries,
     )
 
@@ -1246,16 +1258,27 @@ def run_3w_rf_hpo(
         direction="maximize",
         load_if_exists=resume,
     )
-    study.optimize(objective, n_trials=n_trials)
+
+    def run_attributed_optimization() -> HpoTrialStateFields:
+        if not isinstance(study, optuna.Study):
+            msg = "create_study must return an Optuna Study"
+            raise TypeError(msg)
+        invocation = start_optuna_invocation(study)
+        study.optimize(
+            attribute_objective_to_invocation(objective, invocation),
+            n_trials=n_trials,
+        )
+        return trial_state_accounting(study, invocation).serialized_fields()
+
+    state_fields = run_attributed_optimization()
 
     best_params = study.best_trial.params
     best_value = study.best_value
-    n_completed = len(study.trials)
     logger.info(
         "  Best params: %s (f1_macro=%.4f, trials=%d)",
         best_params,
         best_value,
-        n_completed,
+        state_fields["n_trials_started_this_run"],
     )
 
     # ── Final evaluation with best params ──
@@ -1275,7 +1298,7 @@ def run_3w_rf_hpo(
             "hpo": {
                 "best_params": best_params,
                 "best_value": best_value,
-                "n_trials": n_completed,
+                **state_fields,
                 "trials": trial_metric_summaries(study),
             },
             "selection_metric": "f1_macro",
@@ -1358,7 +1381,7 @@ def run_3w_rf_hpo(
         "hpo": {
             "best_params": best_params,
             "best_value": best_value,
-            "n_trials": n_completed,
+            **state_fields,
             "trials": trial_metric_summaries(study),
         },
         "test_metrics": test_metrics,
@@ -1503,7 +1526,7 @@ def run_ganymede_hpo(
         "hpo": {
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
             "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
@@ -1656,7 +1679,7 @@ def run_spe_berg_hpo(
         "hpo": {
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
             "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
@@ -1809,7 +1832,7 @@ def run_volve_hpo(
         "hpo": {
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
             "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",

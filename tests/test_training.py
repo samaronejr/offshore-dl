@@ -1130,7 +1130,9 @@ class TestOptunaIntegration:
             n_trials=2,
             study_name="test_hpo",
         )
-        assert result["n_trials_completed"] == 2
+        assert result["n_trials"] == result["n_trials_total"] == 2
+        assert result["n_trials_complete"] == 2
+        assert result["n_trials_started_this_run"] == 2
         assert "best_value" in result
         assert "best_params" in result
         assert len(result["trials"]) == 2
