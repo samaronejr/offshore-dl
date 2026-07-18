@@ -17,6 +17,11 @@ import torch
 import torch.nn as nn
 from omegaconf import DictConfig, OmegaConf
 
+from offshore_dl.data.feature_schema import (
+    CheckpointMetadata,
+    normalize_checkpoint_metadata,
+    validate_checkpoint_metadata,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import model_summary
 
@@ -515,6 +520,7 @@ class Trainer:
         optimizer: torch.optim.Optimizer,
         epoch: int,
         path: str | Path,
+        metadata: CheckpointMetadata | None = None,
     ) -> Path:
         """Save model + optimizer state.
 
@@ -523,6 +529,7 @@ class Trainer:
             optimizer: Optimizer state.
             epoch: Current epoch.
             path: Directory or file path.
+            metadata: Optional validated feature-schema metadata.
 
         Returns:
             Path to saved checkpoint.
@@ -532,14 +539,14 @@ class Trainer:
             path.mkdir(parents=True, exist_ok=True)
             path = path / "checkpoint.pt"
 
-        torch.save(
-            {
-                "model_state_dict": model.state_dict(),
-                "optimizer_state_dict": optimizer.state_dict(),
-                "epoch": epoch,
-            },
-            path,
-        )
+        checkpoint = {
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "epoch": epoch,
+        }
+        if metadata is not None:
+            checkpoint["metadata"] = normalize_checkpoint_metadata(metadata)
+        torch.save(checkpoint, path)
 
         logger.info("Checkpoint saved: %s", path)
         return path
@@ -549,6 +556,7 @@ class Trainer:
         model: nn.Module,
         optimizer: torch.optim.Optimizer | None,
         path: str | Path,
+        expected_metadata: CheckpointMetadata | None = None,
     ) -> int:
         """Load model + optimizer state.
 
@@ -556,6 +564,7 @@ class Trainer:
             model: Model to load into.
             optimizer: Optimizer to load into (optional).
             path: Path to checkpoint file.
+            expected_metadata: Optional feature-schema contract required to match.
 
         Returns:
             Epoch number from checkpoint.
@@ -565,6 +574,12 @@ class Trainer:
             path = path / "checkpoint.pt"
 
         checkpoint = torch.load(path, weights_only=True)
+        stored_metadata = checkpoint.get("metadata")
+        if expected_metadata is None:
+            if stored_metadata is not None:
+                normalize_checkpoint_metadata(stored_metadata)
+        else:
+            validate_checkpoint_metadata(stored_metadata, expected_metadata)
         model.load_state_dict(checkpoint["model_state_dict"])
         if optimizer and "optimizer_state_dict" in checkpoint:
             optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
