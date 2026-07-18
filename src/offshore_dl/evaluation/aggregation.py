@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from typing import Final, Never, TypeAlias, TypedDict, assert_never, final
 
@@ -22,7 +23,7 @@ CV_DISPERSION_DEFINITION: Final[CvDispersionDefinition] = {
     "statistic": "population_standard_deviation",
     "ddof": 0,
     "unit": "fold_scores",
-    "interpretation": "descriptive fold dispersion; not a confidence interval",
+    "interpretation": "fold-score population dispersion; not standard error or confidence interval",
 }
 
 JsonPrimitive: TypeAlias = str | int | float | bool | None
@@ -30,7 +31,7 @@ JsonValue: TypeAlias = (
     JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
 )
 MetricInputValue: TypeAlias = (
-    str | int | float | bool | None | np.integer | np.floating
+    JsonValue | numbers.Real | np.integer | np.floating | np.bool_
 )
 FoldMetrics: TypeAlias = Mapping[str, MetricInputValue]
 FoldMetricContainer: TypeAlias = FoldMetrics | None
@@ -86,27 +87,27 @@ def _fold_metrics(fold: FoldResult, metrics_key: str) -> FoldMetrics:
 
 def _is_metric_candidate(value: MetricInputValue) -> bool:
     match value:
-        case bool():
+        case bool() | np.bool_():
             return False
-        case int() | float() | np.integer() | np.floating():
+        case int() | float() | np.integer() | np.floating() | numbers.Real():
             return True
-        case str() | None:
+        case str() | list() | dict() | None:
             return False
-        case unreachable:
-            assert_never(unreachable)
+        case _:
+            return False
 
 
 def _finite_metric(value: MetricInputValue) -> float | None:
     match value:
-        case bool():
+        case bool() | np.bool_():
             return None
-        case int() | float() | np.integer() | np.floating():
+        case int() | float() | np.integer() | np.floating() | numbers.Real():
             numeric = float(value)
             return numeric if math.isfinite(numeric) else None
-        case str() | None:
+        case str() | list() | dict() | None:
             return None
-        case unreachable:
-            assert_never(unreachable)
+        case _:
+            return None
 
 
 def _metric_names(folds: Sequence[FoldResult], metrics_key: str) -> list[str]:
@@ -175,7 +176,7 @@ def aggregate_scalar_fold_metrics(
         "statistic": "population_standard_deviation",
         "ddof": 0,
         "unit": "fold_scores",
-        "interpretation": "descriptive fold dispersion; not a confidence interval",
+        "interpretation": "fold-score population dispersion; not standard error or confidence interval",
     }
     aggregate: CvAggregate = {
         "cv_aggregate_schema_version": CV_AGGREGATE_SCHEMA_VERSION,

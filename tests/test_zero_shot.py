@@ -221,7 +221,10 @@ def test_standalone_classification_renames_class_detection_without_instance_ids(
     aggregate = results["aggregate"]
 
     assert aggregate["class_detection_rate_mean"] == pytest.approx(2 / 3)
-    assert aggregate["class_detection_rate_std"] == pytest.approx(0.0)
+    assert aggregate["class_detection_rate_std"] is None
+    assert aggregate["class_detection_rate_valid_count"] == 1
+    assert aggregate["class_detection_rate_expected_count"] == 1
+    assert aggregate["class_detection_rate_std_valid"] is False
     assert "edr_mean" not in aggregate
     assert "edr_std" not in aggregate
 

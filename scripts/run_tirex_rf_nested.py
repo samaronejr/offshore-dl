@@ -31,6 +31,7 @@ from sklearn.metrics import (
 )
 from sklearn.preprocessing import label_binarize
 
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
 
 logging.basicConfig(
@@ -135,26 +136,9 @@ def main():
                      metrics["accuracy"], metrics["f1_macro"],
                      metrics["auc_pr"], time.time() - t0)
 
-    # CV aggregate
-    cv_agg = {}
-    metric_keys = set()
-    for fold in cv_fold_results:
-        metric_keys.update(fold["metrics"].keys())
-    for key in sorted(metric_keys):
-        vals = [
-            fr["metrics"].get(key)
-            for fr in cv_fold_results
-            if isinstance(fr["metrics"].get(key), (int, float))
-            and not isinstance(fr["metrics"].get(key), bool)
-            and np.isfinite(fr["metrics"].get(key))
-        ]
-        if not vals:
-            continue
-        cv_agg[f"{key}_mean"] = float(np.mean(vals))
-        cv_agg[f"{key}_std"] = float(np.std(vals))
+    cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
-    logger.info("Inner CV aggregate: %s",
-                {k: f"{v:.4f}" for k, v in cv_agg.items() if k.endswith("_mean")})
+    logger.info("Inner CV aggregate: %s", cv_agg)
 
     # ── Retrain RF on full train pool ──
     logger.info("═══ Retraining RF on full train pool (%d samples) ═══", len(train_pool))

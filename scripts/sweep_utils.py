@@ -8,6 +8,11 @@ import numpy as np
 import torch
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate,
+    FoldResult,
+    aggregate_scalar_fold_metrics,
+)
 from offshore_dl.evaluation.cv import GroupedExpandingWindowCV, GroupedTemporalHoldoutSplitter
 from offshore_dl.evaluation.metrics import MetricRegistry
 
@@ -157,25 +162,11 @@ def make_inner_cv(dataset: ForecastDataset, train_pool: Sequence[int]) -> Groupe
     )
 
 
-def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> dict[str, float]:
-    if not fold_results:
-        return {}
-    aggregate_metrics: dict[str, float] = {}
-    metric_keys: set[str] = set()
-    for fold in fold_results:
-        metric_keys.update(fold["metrics"].keys())
-    for key in sorted(metric_keys):
-        values = [
-            fold["metrics"].get(key)
-            for fold in fold_results
-            if isinstance(fold["metrics"].get(key), (int, float))
-            and not isinstance(fold["metrics"].get(key), bool)
-            and np.isfinite(fold["metrics"].get(key))
-        ]
-        if values:
-            aggregate_metrics[f"{key}_mean"] = float(np.mean(values))
-            aggregate_metrics[f"{key}_std"] = float(np.std(values))
-    return aggregate_metrics
+def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> CvAggregate:
+    scalar_folds: list[FoldResult] = [
+        {"metrics": fold["metrics"]} for fold in fold_results
+    ]
+    return aggregate_scalar_fold_metrics(scalar_folds)
 
 
 def _scalar_metrics(metrics: Mapping[str, MetricValue]) -> dict[str, MetricValue]:

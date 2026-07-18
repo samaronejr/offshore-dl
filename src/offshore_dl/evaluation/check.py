@@ -20,6 +20,8 @@ from typing import Sequence, TypeAlias
 
 import numpy as np
 
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+
 logger = logging.getLogger(__name__)
 
 _FALLBACK_FORECAST_GROUP = "__single_series__"
@@ -226,26 +228,9 @@ def _run_cdf_baseline(results_dir: Path) -> dict:
 
 
 def _aggregate_folds(fold_results: list[dict]) -> dict:
-    """Aggregate per-fold metrics into mean±std."""
-    if not fold_results:
-        return {}
-
-    keys = set()
-    for fold in fold_results:
-        keys.update(fold.keys())
-    agg = {}
-    for key in sorted(keys):
-        values = [
-            f.get(key)
-            for f in fold_results
-            if isinstance(f.get(key), (int, float))
-            and not isinstance(f.get(key), bool)
-            and np.isfinite(f.get(key))
-        ]
-        if values:
-            agg[f"{key}_mean"] = float(np.mean(values))
-            agg[f"{key}_std"] = float(np.std(values))
-    return agg
+    return aggregate_scalar_fold_metrics(
+        [{"metrics": fold_metrics} for fold_metrics in fold_results]
+    )
 
 
 def _save_json(data: dict, path: Path) -> None:

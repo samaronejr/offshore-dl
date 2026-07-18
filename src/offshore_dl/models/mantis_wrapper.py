@@ -14,6 +14,8 @@ import time
 
 import numpy as np
 
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+
 logger = logging.getLogger(__name__)
 
 _MANTIS_AVAILABLE = False
@@ -251,21 +253,17 @@ class MantisClassifier:
             metrics["auc_pr"], detection_metric_name, detection_value,
         )
 
+        fold_metrics = {
+            "accuracy": metrics["accuracy"],
+            "f1_macro": metrics["f1_macro"],
+            "f1_weighted": metrics["f1_weighted"],
+            "auc_pr": metrics["auc_pr"],
+            detection_metric_name: detection_value,
+        }
         return {
-            "aggregate": {
-                "accuracy_mean": metrics["accuracy"],
-                "accuracy_std": 0.0,
-                "f1_macro_mean": metrics["f1_macro"],
-                "f1_macro_std": 0.0,
-                "f1_weighted_mean": metrics["f1_weighted"],
-                "f1_weighted_std": 0.0,
-                "auc_pr_mean": metrics["auc_pr"],
-                "auc_pr_std": 0.0,
-                f"{detection_metric_name}_mean": detection_value,
-                f"{detection_metric_name}_std": 0.0,
-                "confusion_matrix": metrics["confusion_matrix"],
-                "class_labels": metrics["class_labels"],
-            },
+            "aggregate": aggregate_scalar_fold_metrics(
+                [{"metrics": fold_metrics}]
+            ),
             "n_folds": 1,
             "embedding_dim": self._emb_dim,
             "n_estimators": self.n_estimators,

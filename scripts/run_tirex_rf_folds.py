@@ -19,6 +19,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
@@ -104,11 +106,7 @@ def main():
 
     elapsed = time.time() - t0
 
-    agg = {}
-    for k in ["accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"]:
-        vs = [fr["metrics"][k] for fr in fold_results]
-        agg[f"{k}_mean"] = float(np.mean(vs))
-        agg[f"{k}_std"] = float(np.std(vs))
+    agg = aggregate_scalar_fold_metrics(fold_results)
 
     result = {
         "fold_results": fold_results,
@@ -122,7 +120,7 @@ def main():
     out_path = Path("results") / "tirex_3w_5fold.json"
     out_path.write_text(json.dumps(result, indent=2))
     logger.info("DONE → %s (%.1fs)", out_path, elapsed)
-    logger.info("Aggregate: %s", {k: f"{v:.4f}" for k, v in agg.items()})
+    logger.info("Aggregate: %s", agg)
 
 
 if __name__ == "__main__":
