@@ -80,12 +80,27 @@ def test_fkmad_hpo_a2_routes_profile_and_records_effective_shape(
                 },
             }
 
-    def fake_run_hpo(**kwargs):
+    def fake_run_hpo(**kwargs: object) -> dict[str, object]:
         hpo_call.update(kwargs)
         return {
             "best_params": {"d_model": 128},
             "best_value": 0.92,
-            "n_trials_completed": 2,
+            "invocation_id": "00000000-0000-4000-8000-000000000001",
+            "n_trials": 2,
+            "n_trials_total": 2,
+            "n_trials_complete": 2,
+            "n_trials_pruned": 0,
+            "n_trials_failed": 0,
+            "n_trials_running": 0,
+            "n_trials_waiting": 0,
+            "n_trials_existing_before_run": 0,
+            "n_trials_started_this_run": 2,
+            "n_trials_foreign_started_during_run": 0,
+            "n_trials_complete_this_run": 2,
+            "n_trials_pruned_this_run": 0,
+            "n_trials_failed_this_run": 0,
+            "n_trials_running_this_run": 0,
+            "n_trials_waiting_this_run": 0,
         }
 
     monkeypatch.setattr(
