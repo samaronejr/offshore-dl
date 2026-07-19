@@ -10,7 +10,7 @@ import logging
 import numbers
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeAlias
 
 import numpy as np
 import torch
@@ -28,13 +28,28 @@ from offshore_dl.data.forecasting_transforms import (
 from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import BaseModel, model_summary
-from offshore_dl.training.trainer import Trainer
+from offshore_dl.training.trainer import (
+    FinalFitConfigurationError,
+    FixedFitBatch,
+    FixedFitDataLoader,
+    Trainer,
+)
 
 logger = logging.getLogger(__name__)
 
 ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR = (
     "Zero-shot anomaly evaluation via ExperimentRunner is unsupported; "
     "use a raw-scale zero-shot sweep path"
+)
+
+
+ModelKwargScalar: TypeAlias = str | int | float | bool | None
+ModelKwarg: TypeAlias = (
+    ModelKwargScalar
+    | list[ModelKwargScalar]
+    | tuple[ModelKwargScalar, ...]
+    | dict[str, ModelKwargScalar]
+    | torch.Tensor
 )
 
 
@@ -341,7 +356,7 @@ class ExperimentRunner:
         dataset: Any,
         cv_strategy: Any,
         cfg: DictConfig,
-        model_kwargs: dict | None = None,
+        model_kwargs: dict[str, ModelKwarg] | None = None,
         runtime_adjustments: dict | None = None,
         forecasting_preprocessing_profile: str | None = None,
         classification_preprocessing_profile: str | None = None,
@@ -444,13 +459,19 @@ class ExperimentRunner:
             "cost": {},
         }
 
-    def _fit_feature_transform(self, indices: list[int], task: str):
+    def _fit_feature_transform(
+        self,
+        indices: list[int],
+        task: str,
+        max_samples: int = 10000,
+    ):
         """Fit an optional task-specific transform from train indices only."""
         if task == "forecasting" and self.forecasting_preprocessing_profile:
             return fit_forecasting_window_transform(
                 self.dataset,
                 indices,
                 profile=self.forecasting_preprocessing_profile,
+                max_samples=max_samples,
             )
         if task == "classification" and self.classification_preprocessing_profile:
             return fit_classification_window_transform(
@@ -458,6 +479,7 @@ class ExperimentRunner:
                 indices,
                 profile=self.classification_preprocessing_profile,
                 sensor_columns=self._classification_sensor_columns(),
+                max_samples=max_samples,
             )
         return None
 
@@ -510,6 +532,7 @@ class ExperimentRunner:
         self,
         indices: list[int],
         feature_transform: Any | None = None,
+        max_samples: int = 10000,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Return feature normalization stats after optional preprocessing."""
         if feature_transform is not None and getattr(
@@ -528,6 +551,7 @@ class ExperimentRunner:
         return NormalizedSubset.compute_stats(
             self.dataset,
             indices,
+            max_samples=max_samples,
             feature_transform=feature_transform,
         )
 
@@ -606,7 +630,7 @@ class ExperimentRunner:
                 "runtime_adjustments": self.runtime_adjustments,
             }
 
-        task = self.model_kwargs.get("task", "classification")
+        task = self._configured_task("classification")
 
         # Determine experiment name
         if experiment_name is None:
@@ -687,10 +711,9 @@ class ExperimentRunner:
         Protocol:
           1. Run inner K-fold CV within ``train_pool`` (for variance
              estimates and model-selection diagnostics).
-          2. Fit a fresh model on a retraining subset from ``train_pool``
-             while reserving a disjoint randomly-sampled validation subset
-             for checkpoint selection (random split avoids temporal bias
-             that caused best_epoch=0 on non-stationary data).
+          2. Fit a fresh trainable model on every ``train_pool`` sample for
+             the lower-median inner-fold best-epoch budget, without another
+             validation or model-selection split. Zero-shot models skip fit.
           3. Evaluate the retrained model on the held-out ``test_indices``.
 
         The **test metrics** are the primary reported numbers. Inner CV
@@ -706,7 +729,7 @@ class ExperimentRunner:
             Dict with 'test_metrics', 'cv_aggregate' (inner CV mean±std),
             'cv_fold_results', 'retrain_history', and metadata.
         """
-        task = self.model_kwargs.get("task", "classification")
+        task = self._configured_task("classification")
 
         # ── MLflow setup ──
         mlflow = None
@@ -730,7 +753,8 @@ class ExperimentRunner:
         # ── Step 1: Inner CV on training pool ──
         # Remap global indices to local [0, len(train_pool)) for the CV
         # strategy, then map back to global for _run_fold.
-        train_pool_list = train_pool.tolist()
+        train_pool_list = [int(index) for index in train_pool.tolist()]
+        test_index_list = [int(index) for index in test_indices.tolist()]
         pool_dataset = Subset(self.dataset, train_pool_list)
 
         cv_strategy = self.cv_strategy
@@ -747,6 +771,7 @@ class ExperimentRunner:
         )
 
         cv_fold_results = []
+        best_epochs: list[int | float | None] = []
         parent_run_ctx = None
         parent_run = None
 
@@ -779,55 +804,86 @@ class ExperimentRunner:
                 parent_run=parent_run,
             )
             cv_fold_results.append(fold_result)
+            match fold_result:
+                case {"history": {"best_epoch": bool() as fold_best_epoch}}:
+                    best_epochs.append(fold_best_epoch)
+                case {"history": {"best_epoch": int() | float() as fold_best_epoch}}:
+                    best_epochs.append(fold_best_epoch)
+                case {"history": {"best_epoch": None}}:
+                    best_epochs.append(None)
+                case dict():
+                    raise FinalFitConfigurationError(
+                        reason="fold best epoch must be numeric or null"
+                    )
 
         cv_aggregate = self._aggregate_folds(cv_fold_results)
         logger.info("Inner CV aggregate: %s", cv_aggregate)
 
         # ── Step 2: Retrain on full training pool ──
-        logger.info(
-            "═══ Retraining with disjoint train/val split from training pool (%d samples) ═══",
-            len(train_pool),
-        )
+        logger.info("═══ Final fit on full training pool (%d samples) ═══", len(train_pool))
 
-        retrain_train_idx, retrain_val_idx = self._split_retrain_train_val(
-            train_pool_list,
-        )
-        model = self._raw_zero_shot_model_for_task(task)
+        model: BaseModel | None = self._raw_zero_shot_model_for_task(task)
         is_zero_shot = model is not None
-        if is_zero_shot:
-            retrain_feature_transform = None
-            mean, std = None, None
-            use_augment = False
-        else:
-            retrain_feature_transform = self._fit_feature_transform(
-                retrain_train_idx,
-                task,
-            )
-            mean, std = self._feature_stats(
-                retrain_train_idx,
-                retrain_feature_transform,
-            )
-            use_augment = self._classification_augmentation_enabled(task, mean)
-            model = self.model_class(
-                **self._model_kwargs_for_feature_transform(retrain_feature_transform)
-            )
-
+        device = getattr(self.cfg, "device", "cpu")
+        trainer = Trainer(
+            cfg=self.cfg,
+            device=device,
+            mase_seasonal_period=self.mase_seasonal_period,
+        )
         target_mean, target_std = None, None
         target_normalization_metadata = None
-        if task == "forecasting" and not is_zero_shot:
-            target_stats = NormalizedSubset.compute_target_stats_with_metadata(
-                self.dataset,
-                retrain_train_idx,
-            )
-            target_mean, target_std = target_stats.mean, target_stats.std
-            target_normalization_metadata = target_stats.metadata
+        batch_size = (
+            self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
+        )
 
-        if is_zero_shot and task == "forecasting":
-            train_subset = Subset(self.dataset, retrain_train_idx)
+        if model is not None:
+            retrain_feature_transform = None
+            mean, std = None, None
+            _ = model.to(trainer.device)
+            retrain_history = None
+            retrain_metadata = {
+                "final_fit_metadata_version": 1,
+                "fit_mode": "zero_shot_no_fit",
+                "train_pool_size": len(train_pool_list),
+                "epoch_budget": None,
+                "epoch_reducer": None,
+                "state_selection": None,
+                "scheduler_identity": None,
+                "scheduler_policy": None,
+                "validation_used": False,
+                "epochs_run": 0,
+                "final_train_loss": None,
+            }
         else:
+            epoch_budget = Trainer.fixed_epoch_budget(best_epochs)
+            scheduler_identity, scheduler_policy = (
+                trainer.fixed_epoch_scheduler_metadata()
+            )
+            retrain_feature_transform = self._fit_feature_transform(
+                train_pool_list,
+                task,
+                max_samples=len(train_pool_list),
+            )
+            mean, std = self._feature_stats(
+                train_pool_list,
+                retrain_feature_transform,
+                max_samples=len(train_pool_list),
+            )
+            use_augment = self._classification_augmentation_enabled(task, mean)
+            model = self._construct_model(
+                self._model_kwargs_for_feature_transform(retrain_feature_transform)
+            )
+            if task == "forecasting":
+                target_stats = NormalizedSubset.compute_target_stats_with_metadata(
+                    self.dataset,
+                    train_pool_list,
+                    max_samples=len(train_pool_list),
+                )
+                target_mean, target_std = target_stats.mean, target_stats.std
+                target_normalization_metadata = target_stats.metadata
             train_subset = NormalizedSubset(
                 self.dataset,
-                retrain_train_idx,
+                train_pool_list,
                 mean,
                 std,
                 augment=use_augment,
@@ -836,78 +892,53 @@ class ExperimentRunner:
                 feature_transform=retrain_feature_transform,
             )
 
-        batch_size = (
-            self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
-        )
-        train_loader = DataLoader(
-            train_subset,
-            batch_size=batch_size,
-            shuffle=True,
-            num_workers=0,
-            pin_memory=True,
-        )
-
-        if is_zero_shot and task == "forecasting":
-            retrain_val_subset = Subset(self.dataset, retrain_val_idx)
-        else:
-            retrain_val_subset = NormalizedSubset(
-                self.dataset,
-                retrain_val_idx,
-                mean,
-                std,
-                target_mean=target_mean,
-                target_std=target_std,
-                feature_transform=retrain_feature_transform,
+            train_loader: FixedFitDataLoader = DataLoader[FixedFitBatch](
+                train_subset,
+                batch_size=batch_size,
+                shuffle=True,
+                num_workers=0,
+                pin_memory=True,
+                drop_last=False,
             )
-        retrain_val_loader = DataLoader(
-            retrain_val_subset,
-            batch_size=batch_size,
-            shuffle=False,
-            num_workers=0,
-            pin_memory=True,
-        )
 
-        if task == "classification":
-            n_classes = self.model_kwargs.get("n_classes", None)
-            class_weights = self._compute_class_weights(
-                self.dataset,
-                retrain_train_idx,
-                n_classes=n_classes,
-            )
-            if class_weights is not None:
-                model.set_class_weights(class_weights)
+            if task == "classification":
+                n_classes = self._configured_n_classes()
+                class_weights = self._compute_class_weights(
+                    self.dataset,
+                    train_pool_list,
+                    max_samples=len(train_pool_list),
+                    n_classes=n_classes,
+                )
+                if class_weights is not None:
+                    model.set_class_weights(class_weights)
 
-        device = getattr(self.cfg, "device", "cpu")
-        trainer = Trainer(
-            cfg=self.cfg,
-            device=device,
-            mase_seasonal_period=self.mase_seasonal_period,
-        )
-        model.to(trainer.device)
-        if getattr(model, "is_zero_shot", False):
-            retrain_history = self._zero_epoch_history()
-        else:
-            retrain_history = trainer.fit(
+            retrain_history = trainer.fit_fixed_epochs(
                 model,
                 train_loader,
-                retrain_val_loader,
-                max_epochs=(
-                    self.cfg.training.max_epochs if hasattr(self.cfg, "training") else 5
-                ),
+                epoch_budget=epoch_budget,
             )
+            retrain_metadata = {
+                "final_fit_metadata_version": 1,
+                "fit_mode": "full_pool_fixed_budget",
+                "train_pool_size": len(train_pool_list),
+                "epoch_budget": epoch_budget,
+                "epoch_reducer": "lower_median_best_epoch_plus_one",
+                "state_selection": "last_epoch",
+                "scheduler_identity": scheduler_identity,
+                "scheduler_policy": scheduler_policy,
+                "validation_used": False,
+                "epochs_run": retrain_history["epochs_run"],
+                "final_train_loss": (
+                    retrain_history["train_loss"][-1]
+                    if retrain_history["train_loss"]
+                    else None
+                ),
+            }
 
         # Log retrain per-epoch curves to MLflow
-        if mlflow is not None:
-            for epoch, (tl, vl) in enumerate(
-                zip(retrain_history["train_loss"], retrain_history["val_loss"])
-            ):
-                mlflow.log_metrics(
-                    {
-                        "retrain_train_loss": tl,
-                        "retrain_val_loss": vl,
-                    },
-                    step=epoch,
-                )
+        if mlflow is not None and retrain_history is not None:
+            for epoch, train_loss in enumerate(retrain_history["train_loss"]):
+                mlflow.log_metric("retrain_train_loss", train_loss, step=epoch)
 
         # ── Step 3: Evaluate on held-out test set ──
         logger.info(
@@ -915,11 +946,12 @@ class ExperimentRunner:
         )
 
         if is_zero_shot and task == "forecasting":
-            test_subset = Subset(self.dataset, test_indices.tolist())
+            test_subset = Subset(self.dataset, test_index_list)
         else:
+            assert mean is not None and std is not None
             test_subset = NormalizedSubset(
                 self.dataset,
-                test_indices.tolist(),
+                test_index_list,
                 mean,
                 std,
                 target_mean=target_mean,
@@ -939,13 +971,13 @@ class ExperimentRunner:
         if final_eval_device:
             eval_device = torch.device(final_eval_device)
             logger.info("Final held-out evaluation device override: %s", eval_device)
-            model.to(eval_device)
+            _ = model.to(eval_device)
 
         eval_progress_every = int(
             os.environ.get("OFFSHORE_DL_EVAL_PROGRESS_EVERY", "0") or 0
         )
 
-        model.eval()
+        _ = model.eval()
         all_preds, all_targets = [], []
         all_scores = []
         all_instance_ids = []
@@ -1079,25 +1111,9 @@ class ExperimentRunner:
             "test_targets": targets,
             "cv_aggregate": cv_aggregate,
             "cv_fold_results": cv_fold_results,
-            "retrain_history": {
-                "epochs_run": retrain_history["epochs_run"],
-                "best_epoch": retrain_history["best_epoch"],
-                "stopped_early": retrain_history["stopped_early"],
-                "final_train_loss": (
-                    retrain_history["train_loss"][-1]
-                    if retrain_history["train_loss"]
-                    else None
-                ),
-                "final_val_loss": (
-                    retrain_history["val_loss"][-1]
-                    if retrain_history["val_loss"]
-                    else None
-                ),
-            },
+            "retrain_history": retrain_metadata,
             "n_train": len(train_pool),
             "n_test": len(test_indices),
-            "n_retrain_train": len(retrain_train_idx),
-            "n_retrain_val": len(retrain_val_idx),
             "n_cv_folds": len(inner_splits),
             "mase_seasonal_period": self.mase_seasonal_period,
             "experiment_name": experiment_name or "unknown",
@@ -1165,8 +1181,8 @@ class ExperimentRunner:
             )
 
         if not is_zero_shot:
-            model = self.model_class(
-                **self._model_kwargs_for_feature_transform(feature_transform)
+            model = self._construct_model(
+                self._model_kwargs_for_feature_transform(feature_transform)
             )
 
         if is_zero_shot and task == "forecasting":
@@ -1213,7 +1229,7 @@ class ExperimentRunner:
 
         # ── Class weights for imbalanced classification ──
         if task == "classification":
-            n_classes = self.model_kwargs.get("n_classes", None)
+            n_classes = self._configured_n_classes()
             class_weights = self._compute_class_weights(
                 self.dataset,
                 train_indices,
@@ -1258,7 +1274,7 @@ class ExperimentRunner:
                 device=device,
                 mase_seasonal_period=self.mase_seasonal_period,
             )
-            model.to(trainer.device)
+            _ = model.to(trainer.device)
             if getattr(model, "is_zero_shot", False):
                 history = self._zero_epoch_history()
             else:
@@ -1284,7 +1300,7 @@ class ExperimentRunner:
                 )
 
             # Collect predictions on val set
-            model.eval()
+            _ = model.eval()
             all_preds = []
             all_targets = []
             all_scores = []
@@ -1413,7 +1429,6 @@ class ExperimentRunner:
                 ),
                 "model_shape_metadata": self._model_shape_metadata(feature_transform),
             }
-
         finally:
             if mlflow and child_run:
                 mlflow.end_run()
@@ -1424,38 +1439,25 @@ class ExperimentRunner:
     def _aggregate_folds(fold_results: list[dict]) -> dict:
         return aggregate_scalar_fold_metrics(fold_results)
 
-    @staticmethod
-    def _split_retrain_train_val(
-        train_pool_indices: list[int],
-        val_ratio: float = 0.1,
-        seed: int = 42,
-    ) -> tuple[list[int], list[int]]:
-        """Split a training pool into disjoint retrain-train / retrain-val subsets.
+    def _configured_task(self, default: str) -> str:
+        task = self.model_kwargs.get("task", default)
+        if isinstance(task, str):
+            return task
+        return default
 
-        Uses a seeded random shuffle instead of a temporal tail split.
-        The previous temporal-tail approach caused the retrain validation set
-        to be maximally distribution-shifted from the training portion in
-        non-stationary forecasting datasets (e.g., Ganymede), leading to
-        best_epoch=0 failures where the model never improved beyond
-        random initialization.
-        """
-        if len(train_pool_indices) < 2:
-            return train_pool_indices[:], train_pool_indices[:]
+    def _configured_n_classes(self) -> int | None:
+        n_classes = self.model_kwargs.get("n_classes")
+        if isinstance(n_classes, bool):
+            return None
+        if isinstance(n_classes, int):
+            return n_classes
+        return None
 
-        rng = np.random.RandomState(seed)
-        n_retrain_val = max(1, int(len(train_pool_indices) * val_ratio))
-
-        shuffled = list(train_pool_indices)
-        rng.shuffle(shuffled)
-
-        retrain_val_idx = shuffled[:n_retrain_val]
-        retrain_train_idx = shuffled[n_retrain_val:]
-
-        if not retrain_train_idx:
-            retrain_train_idx = shuffled[:-1]
-            retrain_val_idx = shuffled[-1:]
-
-        return retrain_train_idx, retrain_val_idx
+    def _construct_model(self, model_kwargs: dict[str, ModelKwarg]) -> BaseModel:
+        if isinstance(model := self.model_class(**model_kwargs), BaseModel):
+            return model
+        msg = "model_class must construct a BaseModel instance"
+        raise TypeError(msg)
 
     def _collect_forecasting_mase_context(
         self,
