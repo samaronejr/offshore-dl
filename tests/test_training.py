@@ -174,6 +174,44 @@ def _make_classification_loaders(
     return train_loader, val_loader
 
 
+class _FixedEpochDataset(torch.utils.data.Dataset):
+    def __len__(self) -> int:
+        return 5
+
+    def __getitem__(self, index: int):
+        return torch.tensor([[float(index)]]), torch.tensor([0.0]), {"index": index}
+
+
+class _FixedEpochModel(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.tensor(0.0))
+        self.seen_indices: list[int] = []
+        self.validation_calls = 0
+        self.optimizer_calls = 0
+        self.to_calls = 0
+
+    def to(self, *args, **kwargs):
+        self.to_calls += 1
+        return super().to(*args, **kwargs)
+
+    def configure_optimizers(self, _cfg=None) -> torch.optim.Optimizer:
+        self.optimizer_calls += 1
+        return torch.optim.SGD(self.parameters(), lr=1.0)
+
+    def training_step(self, batch: tuple) -> torch.Tensor:
+        self.seen_indices.extend(int(index) for index in batch[2]["index"].tolist())
+        return -self.weight
+
+    def validation_step(self, _batch: tuple) -> dict[str, torch.Tensor]:
+        self.validation_calls += 1
+        return {
+            "loss": torch.tensor(0.1 if self.validation_calls == 1 else 10.0),
+            "predictions": torch.zeros(1),
+            "targets": torch.zeros(1),
+        }
+
+
 class TestTrainer:
     """Tests for the Trainer class."""
 
@@ -196,6 +234,110 @@ class TestTrainer:
         assert "cost" in history
         assert history["cost"]["param_count"] > 0
         assert history["cost"]["wall_time_seconds"] >= 0  # tiny model may round to 0
+
+    def test_fixed_epoch_fit_uses_tail_every_epoch_and_retains_last_state(self) -> None:
+        # Given
+        model = _FixedEpochModel()
+        loader = DataLoader(
+            _FixedEpochDataset(),
+            batch_size=2,
+            shuffle=False,
+            drop_last=False,
+        )
+        cfg = OmegaConf.create(
+            {
+                "training": {
+                    "gradient_clip_val": 0.0,
+                    "scheduler": None,
+                },
+            }
+        )
+
+        # When
+        history = Trainer(cfg=cfg, device="cpu").fit_fixed_epochs(
+            model,
+            loader,
+            epoch_budget=3,
+        )
+
+        # Then
+        assert history == {
+            "train_loss": history["train_loss"],
+            "epochs_run": 3,
+            "scheduler_identity": "none",
+            "scheduler_policy": "no_scheduler",
+        }
+        assert len(history["train_loss"]) == 3
+        assert model.seen_indices == [0, 1, 2, 3, 4] * 3
+        assert model.seen_indices.count(4) == 3
+        assert model.validation_calls == 0
+        torch.testing.assert_close(model.weight.detach(), torch.tensor(9.0))
+
+    @pytest.mark.parametrize(
+        "scheduler_name",
+        ["reduce_on_plateau", "reduce_lr_on_plateau"],
+    )
+    def test_fixed_epoch_fit_rejects_validation_scheduler_before_mutation(
+        self,
+        scheduler_name: str,
+    ) -> None:
+        # Given
+        model = _FixedEpochModel()
+        initial_state = model.weight.detach().clone()
+        loader = DataLoader(_FixedEpochDataset(), batch_size=2, drop_last=False)
+        cfg = OmegaConf.create(
+            {
+                "training": {
+                    "gradient_clip_val": 0.0,
+                    "scheduler": scheduler_name,
+                },
+            }
+        )
+
+        # When / Then
+        with pytest.raises(ValueError, match="validation-dependent"):
+            Trainer(cfg=cfg, device="cpu").fit_fixed_epochs(
+                model,
+                loader,
+                epoch_budget=2,
+            )
+        assert model.to_calls == 0
+        assert model.optimizer_calls == 0
+        torch.testing.assert_close(model.weight.detach(), initial_state)
+
+    @pytest.mark.parametrize("epoch_budget", [True, 0, -1, 1.5, np.nan])
+    def test_fixed_epoch_fit_rejects_invalid_budget_before_mutation(
+        self,
+        epoch_budget: object,
+    ) -> None:
+        # Given
+        model = _FixedEpochModel()
+        initial_state = model.weight.detach().clone()
+        loader = DataLoader(_FixedEpochDataset(), batch_size=2, drop_last=False)
+
+        # When / Then
+        with pytest.raises(ValueError, match="epoch budget"):
+            Trainer(device="cpu").fit_fixed_epochs(
+                model,
+                loader,
+                epoch_budget=epoch_budget,
+            )
+        assert model.to_calls == 0
+        assert model.optimizer_calls == 0
+        torch.testing.assert_close(model.weight.detach(), initial_state)
+
+    def test_fixed_epoch_fit_rejects_dropped_tail_before_mutation(self) -> None:
+        # Given
+        model = _FixedEpochModel()
+        initial_state = model.weight.detach().clone()
+        loader = DataLoader(_FixedEpochDataset(), batch_size=2, drop_last=True)
+
+        # When / Then
+        with pytest.raises(ValueError, match="drop_last=False"):
+            Trainer(device="cpu").fit_fixed_epochs(model, loader, epoch_budget=2)
+        assert model.to_calls == 0
+        assert model.optimizer_calls == 0
+        torch.testing.assert_close(model.weight.detach(), initial_state)
 
     def test_early_stopping_triggers(self) -> None:
         es = EarlyStopping(patience=3)
@@ -1005,12 +1147,6 @@ class TestExperimentRunner:
         assert "mae" in results["test_metrics"]
         assert results["n_train"] == 64
         assert results["n_test"] == 16
-
-    def test_nested_retrain_split_is_disjoint(self) -> None:
-        train_idx, val_idx = ExperimentRunner._split_retrain_train_val(list(range(20)))
-        assert set(train_idx).isdisjoint(set(val_idx))
-        assert len(train_idx) == 18
-        assert len(val_idx) == 2
 
     def test_classification_metrics_use_probability_scores_and_instance_ids(
         self,

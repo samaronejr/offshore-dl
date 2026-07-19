@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import copy
 import logging
+import numbers
 import time
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Protocol, TypeAlias, TypedDict, overload
 
 import numpy as np
 import torch
 import torch.nn as nn
 from omegaconf import DictConfig, OmegaConf
+from typing_extensions import override
 
 from offshore_dl.data.feature_schema import (
     CheckpointMetadata,
@@ -26,6 +30,97 @@ from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import model_summary
 
 logger = logging.getLogger(__name__)
+
+
+class _FixedFitConfigSelect(Protocol):
+    @overload
+    def __call__(
+        self,
+        cfg: DictConfig,
+        key: Literal["training"],
+        *,
+        default: None,
+    ) -> DictConfig | None: ...
+
+    @overload
+    def __call__(
+        self,
+        cfg: DictConfig,
+        key: Literal["training.scheduler"],
+        *,
+        default: None,
+    ) -> str | None: ...
+
+    @overload
+    def __call__(
+        self,
+        cfg: DictConfig,
+        key: Literal["training.gradient_clip_val"],
+        *,
+        default: float,
+    ) -> float: ...
+
+
+_fixed_fit_select: _FixedFitConfigSelect = OmegaConf.select
+
+FixedFitMetadata: TypeAlias = Mapping[
+    str,
+    torch.Tensor | Sequence[int | float | str] | int | float | str | bool,
+]
+FixedFitBatch: TypeAlias = tuple[torch.Tensor, torch.Tensor, FixedFitMetadata]
+
+
+class FixedFitDataLoader(Protocol):
+    @property
+    def drop_last(self) -> bool: ...
+
+    def __len__(self) -> int: ...
+
+    def __iter__(self) -> Iterator[FixedFitBatch]: ...
+
+
+class FixedFitModel(Protocol):
+    def to(self, device: torch.device) -> nn.Module: ...
+
+    def train(self, mode: bool = True) -> nn.Module: ...
+
+    def configure_optimizers(
+        self,
+        cfg: DictConfig | None = None,
+    ) -> torch.optim.Optimizer: ...
+
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor: ...
+
+    def parameters(self, recurse: bool = True) -> Iterator[nn.Parameter]: ...
+
+
+class _FixedSchedulerBuilder(Protocol):
+    def __call__(
+        self,
+        optimizer: torch.optim.Optimizer,
+        name: str | None,
+        max_epochs: int,
+        steps_per_epoch: int,
+        cfg_t: DictConfig | None,
+    ) -> torch.optim.lr_scheduler.LRScheduler | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class FinalFitConfigurationError(ValueError):
+    """Invalid fixed-budget final-fit configuration."""
+
+    reason: str
+
+    @override
+    def __str__(self) -> str:
+        return self.reason
+
+
+class FixedEpochHistory(TypedDict):
+    train_loss: list[float]
+    epochs_run: int
+    scheduler_identity: str
+    scheduler_policy: str
 
 
 class CostTracker:
@@ -381,6 +476,151 @@ class Trainer:
         return history
 
     @staticmethod
+    def fixed_epoch_budget(best_epochs: Sequence[int | float | None]) -> int:
+        """Return the lower median of valid fold ``best_epoch + 1`` budgets."""
+        if len(best_epochs) == 0:
+            raise FinalFitConfigurationError(
+                reason="final-fit best-epoch history must not be empty"
+            )
+
+        epoch_budgets: list[int] = []
+        for fold_index, best_epoch in enumerate(best_epochs):
+            if isinstance(best_epoch, (bool, np.bool_)) or not isinstance(
+                best_epoch,
+                numbers.Real,
+            ):
+                raise FinalFitConfigurationError(
+                    reason=(
+                        "final-fit best epoch must be a real non-boolean number "
+                        f"at fold {fold_index}: {best_epoch!r}"
+                    )
+                )
+            numeric_epoch = float(best_epoch)
+            if (
+                not np.isfinite(numeric_epoch)
+                or numeric_epoch < 0
+                or not numeric_epoch.is_integer()
+            ):
+                raise FinalFitConfigurationError(
+                    reason=(
+                        "final-fit best epoch must be finite, non-negative, and "
+                        f"integral at fold {fold_index}: {best_epoch!r}"
+                    )
+                )
+            epoch_budgets.append(int(numeric_epoch) + 1)
+
+        epoch_budgets.sort()
+        return epoch_budgets[(len(epoch_budgets) - 1) // 2]
+
+    def fixed_epoch_scheduler_metadata(self) -> tuple[str, str]:
+        """Return the effective fixed-fit scheduler identity and stepping policy."""
+        _cfg_t, scheduler_name, _configured_clip = self._fixed_fit_training_config()
+        canonical_name = self._canonical_scheduler_name(scheduler_name)
+        if canonical_name in {"reduceonplateau", "reducelronplateau"}:
+            raise FinalFitConfigurationError(
+                reason=(
+                    "fixed-budget final fit cannot use validation-dependent "
+                    "ReduceLROnPlateau"
+                )
+            )
+        if canonical_name == "onecycle":
+            return "onecycle", "per_batch"
+        if canonical_name == "cosine":
+            return "cosine", "per_epoch"
+        return "none", "no_scheduler"
+
+    def fit_fixed_epochs(
+        self,
+        model: FixedFitModel,
+        train_loader: FixedFitDataLoader,
+        epoch_budget: int | float,
+        gradient_clip_val: float | None = None,
+    ) -> FixedEpochHistory:
+        """Fit on one full-pool loader for exactly ``epoch_budget`` epochs."""
+        if isinstance(epoch_budget, (bool, np.bool_)) or not isinstance(
+            epoch_budget,
+            numbers.Real,
+        ):
+            raise FinalFitConfigurationError(
+                reason=f"final-fit epoch budget must be a positive integer: {epoch_budget!r}"
+            )
+        numeric_budget = float(epoch_budget)
+        if (
+            not np.isfinite(numeric_budget)
+            or numeric_budget < 1
+            or not numeric_budget.is_integer()
+        ):
+            raise FinalFitConfigurationError(
+                reason=f"final-fit epoch budget must be a positive integer: {epoch_budget!r}"
+            )
+        if train_loader.drop_last:
+            raise FinalFitConfigurationError(
+                reason="fixed-budget final fit requires drop_last=False"
+            )
+
+        scheduler_identity, scheduler_policy = self.fixed_epoch_scheduler_metadata()
+        epoch_budget_int = int(numeric_budget)
+        cfg_t, scheduler_name, configured_clip = self._fixed_fit_training_config()
+        clip_value = (
+            configured_clip
+            if gradient_clip_val is None
+            else float(gradient_clip_val)
+        )
+
+        _ = model.to(self.device)
+        optimizer = model.configure_optimizers(self.cfg)
+        scheduler = self._fixed_scheduler_builder(
+            optimizer,
+            scheduler_name,
+            epoch_budget_int,
+            len(train_loader),
+            cfg_t,
+        )
+        history: FixedEpochHistory = {
+            "train_loss": [],
+            "epochs_run": epoch_budget_int,
+            "scheduler_identity": scheduler_identity,
+            "scheduler_policy": scheduler_policy,
+        }
+
+        for epoch in range(epoch_budget_int):
+            _ = model.train()
+            train_losses: list[float] = []
+            for features, targets, metadata in train_loader:
+                features = features.to(self.device, dtype=torch.float32)
+                targets = targets.to(
+                    self.device,
+                    dtype=(torch.float32 if targets.is_floating_point() else None),
+                )
+                batch: FixedFitBatch = (features, targets, metadata)
+                optimizer.zero_grad()
+                loss = model.training_step(batch)
+                if torch.isnan(loss) or torch.isinf(loss):
+                    optimizer.zero_grad()
+                    continue
+                torch.autograd.backward(loss)
+                if clip_value > 0:
+                    _ = nn.utils.clip_grad_norm_(model.parameters(), clip_value)
+                optimizer.step()
+                if scheduler is not None and scheduler_policy == "per_batch":
+                    scheduler.step()
+                train_losses.append(float(loss.detach().cpu()))
+
+            history["train_loss"].append(
+                float(np.mean(train_losses)) if train_losses else float("nan")
+            )
+            if scheduler is not None and scheduler_policy == "per_epoch":
+                scheduler.step()
+            logger.info(
+                "Final fit epoch %d/%d — train_loss=%.6f",
+                epoch + 1,
+                epoch_budget_int,
+                history["train_loss"][-1],
+            )
+
+        return history
+
+    @staticmethod
     def _resolve_mase_seasonal_period(
         cfg: DictConfig | None,
         explicit_period: int | None,
@@ -515,6 +755,30 @@ class Trainer:
         return None
 
     @staticmethod
+    def _canonical_scheduler_name(name: str | None) -> str:
+        if not name:
+            return ""
+        return str(name).lower().replace("_", "").replace("-", "")
+
+    def _fixed_fit_training_config(
+        self,
+    ) -> tuple[DictConfig | None, str | None, float]:
+        if self.cfg is None:
+            return None, None, 1.0
+        cfg_t = _fixed_fit_select(self.cfg, "training", default=None)
+        scheduler_name = _fixed_fit_select(
+            self.cfg,
+            "training.scheduler",
+            default=None,
+        )
+        clip_value = _fixed_fit_select(
+            self.cfg,
+            "training.gradient_clip_val",
+            default=1.0,
+        )
+        return cfg_t, scheduler_name, clip_value
+
+    @staticmethod
     def save_checkpoint(
         model: nn.Module,
         optimizer: torch.optim.Optimizer,
@@ -586,3 +850,5 @@ class Trainer:
 
         logger.info("Checkpoint loaded: %s (epoch %d)", path, checkpoint["epoch"])
         return checkpoint["epoch"]
+
+    _fixed_scheduler_builder: _FixedSchedulerBuilder = _build_scheduler
