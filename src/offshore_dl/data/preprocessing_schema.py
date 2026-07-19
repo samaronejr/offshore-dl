@@ -8,31 +8,29 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum, unique
-from typing import Final, NamedTuple, Never, TypeAlias, assert_never
+from typing import Final, NamedTuple, Never, assert_never
 
 import numpy as np
 import numpy.typing as npt
 from omegaconf import DictConfig, OmegaConf
 
+from offshore_dl.data import forecasting_preprocessing_policy as forecasting_policy
 from offshore_dl.data.feature_schema import (
     ALL_MISSING_REASON,
     IMPUTATION_POLICY,
+    FeatureSchemaContractError,
     FittedInputImputer,
     ImputationBatch as ImputationBatch,
     ImputationFitSpec as ImputationFitSpec,
-    FeatureSchemaContractError as PreprocessingContractError,
     fit_train_input_imputer as fit_train_input_imputer,
 )
+from offshore_dl.data.forecasting_preprocessing_policy import JsonObject, JsonPrimitive, JsonValue
+
+PreprocessingContractError = FeatureSchemaContractError
 
 PREPROCESSING_SCHEMA_VERSION: Final = 1
 PREPROCESSING_MANIFEST_SCHEMA: Final = "offshore_dl.preprocessing_manifest"
 PREPROCESSING_MANIFEST_SCHEMA_VERSION: Final = 1
-
-JsonPrimitive: TypeAlias = str | int | float | bool | None
-JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
-JsonObject: TypeAlias = dict[str, JsonValue]
-FloatArray: TypeAlias = npt.NDArray[np.float64]
-
 
 @unique
 class TargetKind(StrEnum):
@@ -69,6 +67,8 @@ class PreprocessingContract:
     imputation_policy: str
     manifest_schema: str
     manifest_schema_version: int
+    preprocessing_node: JsonObject
+    forecasting_policy: forecasting_policy.ForecastingPreprocessingPolicy | None
     contract_hash: str
 
 
@@ -84,22 +84,18 @@ class PreprocessingManifest:
         return {**self.payload, "manifest_hash": self.manifest_hash}
 
     def canonical_json(self) -> str:
-        return _canonical(self.to_payload())
+        return json.dumps(self.to_payload(), allow_nan=False, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-_CONTRACT_FIELDS: Final = frozenset({"preprocessing_schema_version", "preprocessing_profile", "target", "cadence", "shutdown", "raw_target_policy", "bounded_causal_fill", "train_input_imputation", "missingness_profile", "ordered_feature_policy", "excluded_fields", "dropped_fields", "manifest"})
+_CONTRACT_FIELDS: Final[frozenset[str]] = frozenset({"preprocessing_schema_version", "preprocessing_profile", "target", "cadence", "shutdown", "raw_target_policy", "bounded_causal_fill", "train_input_imputation", "missingness_profile", "ordered_feature_policy", "excluded_fields", "dropped_fields", "manifest"})
 
 
 def _fail(code: str, field: str, detail: str) -> Never:
     raise PreprocessingContractError(code, field, detail)
 
 
-def _canonical(payload: JsonObject) -> str:
-    return json.dumps(payload, allow_nan=False, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
-def _digest(payload: JsonObject) -> str:
-    return hashlib.sha256(_canonical(payload).encode()).hexdigest()
+def digest_canonical_payload(payload: JsonObject | list[JsonValue]) -> str:
+    return hashlib.sha256(json.dumps(payload, allow_nan=False, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
 def _object(value: JsonValue | None, field: str, fields: frozenset[str]) -> JsonObject:
@@ -135,9 +131,9 @@ def _expect(value: JsonValue | None, expected: JsonPrimitive, field: str) -> Non
 
 
 def _strings(value: JsonValue | None, field: str) -> tuple[str, ...]:
-    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+    if not isinstance(value, list):
         _fail("invalid_type", field, "expected string list")
-    result = tuple(str(item) for item in value)
+    result = tuple(_text(item, field) for item in value)
     if len(set(result)) != len(result):
         _fail("duplicate_field", field, "expected unique fields")
     return result
@@ -234,13 +230,14 @@ def validate_preprocessing_config(config: DictConfig) -> PreprocessingContract:
     if not isinstance(data_value, dict):
         _fail("invalid_type", "data", "expected object")
     data: JsonObject = data_value
-    node = _object(data.get("preprocessing_contract"), "preprocessing_contract", _CONTRACT_FIELDS)
+    dataset_name = _text(data.get("name"), "data.name")
+    fields: frozenset[str] = _CONTRACT_FIELDS | (forecasting_policy.FORECASTING_CONTRACT_FIELDS if dataset_name != "3w" else frozenset[str]())
+    node = _object(data.get("preprocessing_contract"), "preprocessing_contract", fields)
     version = _integer(node.get("preprocessing_schema_version"), "preprocessing_schema_version")
     if version != PREPROCESSING_SCHEMA_VERSION:
         _fail("unsupported_version", "preprocessing_schema_version", "expected 1")
     profile_node = _object(node.get("preprocessing_profile"), "preprocessing_profile", frozenset({"name", "version"}))
     target = _target(node)
-    dataset_name = _text(data.get("name"), "data.name")
     governed_target = _GOVERNED_TARGETS.get(dataset_name)
     if governed_target is None:
         _fail("unknown_dataset", "data.name", "expected governed dataset")
@@ -249,21 +246,19 @@ def validate_preprocessing_config(config: DictConfig) -> PreprocessingContract:
     declared_target = data.get("label_column") if target.kind is TargetKind.CLASSIFICATION else data.get("target_column")
     if target.column != declared_target:
         _fail("target_mismatch", "target.column", "must match dataset target declaration")
-    match _text(data.get("task"), "data.task"):
-        case "classification":
-            expected_kind = TargetKind.CLASSIFICATION
-        case "forecasting":
-            expected_kind = TargetKind.PHYSICAL_QUANTITY
-        case unsupported:
-            _fail("task", "data.task", f"unsupported {unsupported!r}")
+    task = _text(data.get("task"), "data.task")
+    expected_kind = {"classification": TargetKind.CLASSIFICATION, "forecasting": TargetKind.PHYSICAL_QUANTITY}.get(task)
+    if expected_kind is None:
+        _fail("task", "data.task", f"unsupported {task!r}")
     if target.kind is not expected_kind:
         _fail("target_kind", "target.kind", "must match dataset task")
     missingness, imputation, manifest_schema, manifest_version = _validate_policies(node, target)
-    _canonical(node)
-    return PreprocessingContract(dataset_name, version, _text(profile_node.get("name"), "preprocessing_profile.name"), _integer(profile_node.get("version"), "preprocessing_profile.version"), target, missingness, imputation, manifest_schema, manifest_version, _digest(node))
+    validators = forecasting_policy.ContractValidators(_fail, _object, _text, _integer, _number, _strings)
+    policy = None if dataset_name == "3w" else forecasting_policy.parse_forecasting_preprocessing_policy(node, validators)
+    return PreprocessingContract(dataset_name, version, _text(profile_node.get("name"), "preprocessing_profile.name"), _integer(profile_node.get("version"), "preprocessing_profile.version"), target, missingness, imputation, manifest_schema, manifest_version, node, policy, digest_canonical_payload(node))
 
 
-def build_target_observation_metadata(targets: FloatArray) -> TargetObservationMetadata:
+def build_target_observation_metadata(targets: npt.NDArray[np.float64]) -> TargetObservationMetadata:
     values = np.asarray(targets)
     if values.ndim == 0 or values.shape[0] == 0:
         _fail("shape", "targets", "expected one or more target rows")
@@ -300,4 +295,4 @@ def build_preprocessing_manifest(
         "target_observation_count": targets.observed_count,
         "target_exclusion_count": targets.excluded_count,
     }
-    return PreprocessingManifest(payload, _digest(payload))
+    return PreprocessingManifest(payload, digest_canonical_payload(payload))

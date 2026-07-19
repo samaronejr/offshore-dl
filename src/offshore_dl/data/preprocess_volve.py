@@ -25,11 +25,23 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
-import numpy as np
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_preprocessing_manifest import (
+    ManifestArtifacts,
+    OutputSummary,
+    OutputSummarySpec,
+    build_forecasting_preprocessing_manifest,
+    count_observed_targets,
+    digest_input_file,
+    ordered_output_columns,
+    prepare_forecasting_preprocessing_run,
+    summarize_preprocessing_output,
+    write_forecasting_preprocessing_manifest,
+)
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -39,6 +51,17 @@ from offshore_dl.data.transforms import (
 from offshore_dl.utils.config import load_merged_config
 
 logger = logging.getLogger(__name__)
+
+
+class WellStats(TypedDict):
+    rows: int
+    columns: int
+    date_range: tuple[str, str]
+
+
+class PreprocessingStats(TypedDict):
+    wells: dict[str, WellStats]
+    manifest_hash: NotRequired[str]
 
 # NPD prefix columns to drop (all reference metadata, not features)
 _NPD_PREFIX = "NPD_"
@@ -52,17 +75,21 @@ def _safe_well_name(well_name: str) -> str:
     return well_name.replace("/", "_").replace(" ", "_")
 
 
+def _raw_well_name(well_name: str) -> str:
+    return well_name.replace("NO_15_9-", "NO 15/9-").replace("_", " ")
+
+
 def preprocess_volve(
     cfg: DictConfig | None = None,
     base_config: str = "configs/base.yaml",
     data_config: str = "configs/data/volve.yaml",
-) -> dict:
+) -> PreprocessingStats:
     """Run the Volve preprocessing pipeline.
 
     Steps per well:
         1.  Read 'Daily Production Data' sheet from the single xlsx
         2.  Filter to FLOW_KIND == 'production'
-        3.  Exclude injection wells listed in cfg.data.preprocessing.exclude_wells
+        3.  Exclude wells declared by the validated preprocessing policy
         4.  Per well:
             a.  Slice rows for this well
             b.  Convert DATEPRD to DatetimeIndex, sort, reindex to full daily range
@@ -95,29 +122,34 @@ def preprocess_volve(
     if cfg is None:
         cfg = load_merged_config(base_config, data_config)
 
+    run = prepare_forecasting_preprocessing_run(cfg)
+    policy = run.policy
     # ── Resolve raw xlsx path ─────────────────────────────────────────────────
     # cfg.data.paths.raw resolves to data/raw/volve/Volve production data.xlsx
     # The actual xlsx lives one level deeper (nested directory)
     raw_dir = Path(cfg.data.paths.raw)
-    xlsx_path = raw_dir / raw_dir.name  # nested path quirk
+    xlsx_path = raw_dir / policy.input_path_template
     if not xlsx_path.exists():
         raise FileNotFoundError(
             f"Volve xlsx not found at expected path: {xlsx_path}\n"
             "Expected: data/raw/volve/Volve production data.xlsx/Volve production data.xlsx"
         )
+    input_artifact = digest_input_file(
+        policy.input_logical_identity_template,
+        xlsx_path,
+    )
 
     out_dir = Path(cfg.data.paths.processed)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # ── Preprocessing params ──────────────────────────────────────────────────
-    shutdown_days = int(cfg.data.preprocessing.shutdown_zero_days)
-    shutdown_col = str(cfg.data.preprocessing.shutdown_column)
-    ema_cols_cfg = list(cfg.data.preprocessing.ema_columns)
-    ema_windows = list(cfg.data.preprocessing.ema_windows)
-    log_cols = list(cfg.data.preprocessing.log_transform_columns)
-    log_eps = float(cfg.data.preprocessing.log_eps)
-    drop_cols_cfg = set(cfg.data.preprocessing.drop_columns)
-    exclude_wells = set(cfg.data.preprocessing.exclude_wells)
+    shutdown_days = policy.shutdown_minimum_samples
+    shutdown_col = run.contract.target.column
+    ema_cols_cfg = list(policy.ema_columns)
+    ema_windows = list(policy.ema_windows)
+    log_cols = list(policy.legacy_log_columns)
+    log_eps = policy.legacy_log_epsilon
+    drop_cols_cfg = {column for column in policy.dropped_fields if column != "NPD_*"}
 
     logger.info("Reading Volve xlsx: %s", xlsx_path)
 
@@ -132,20 +164,24 @@ def preprocess_volve(
     logger.info("Production rows: %d (of %d total)", len(prod_df), len(raw_df))
 
     # ── 3: Well list (excluding injection wells) ──────────────────────────────
-    all_wells = prod_df["WELL_BORE_CODE"].unique().tolist()
-    wells = [w for w in all_wells if w not in exclude_wells]
+    wells = [_raw_well_name(well) for well in policy.selected_wells]
     logger.info(
         "Wells: %d production  (excluded: %s)",
         len(wells),
-        sorted(exclude_wells & set(all_wells)),
+        list(policy.excluded_wells),
     )
 
     # ── Identify metadata columns to drop ─────────────────────────────────────
     # NPD_* columns + explicitly configured drops
-    npd_cols = {c for c in prod_df.columns if c.startswith(_NPD_PREFIX)}
+    npd_cols: set[str] = {
+        c
+        for c in prod_df.columns
+        if isinstance(c, str) and c.startswith(_NPD_PREFIX)
+    }
     all_drop = drop_cols_cfg | npd_cols  # does NOT include DATEPRD at this stage
 
-    stats: dict[str, object] = {"wells": {}}
+    stats: PreprocessingStats = {"wells": {}}
+    outputs: list[OutputSummary] = []
 
     for well_raw in wells:
         safe_name = _safe_well_name(well_raw)
@@ -166,6 +202,13 @@ def preprocess_volve(
         full_idx = pd.date_range(wdf.index.min(), wdf.index.max(), freq="D")
         wdf = wdf.reindex(full_idx)
         wdf.index.name = "date"
+
+        def observed_target_count() -> int:
+            if not isinstance(wdf, pd.DataFrame):
+                raise TypeError("Volve well selection must produce a DataFrame")
+            return count_observed_targets(wdf, run.contract.target.column)
+
+        target_observation_count = observed_target_count()
         # ffill gaps up to the max observed gap (12 days), then fill any leading NaN with 0.0
         wdf = wdf.ffill().fillna(0.0)
 
@@ -212,6 +255,18 @@ def preprocess_volve(
         # ── 4k: Save parquet ──────────────────────────────────────────────────
         out_path = out_dir / f"{safe_name}.parquet"
         wdf.to_parquet(out_path)
+        column_index: object = wdf.columns
+        outputs.append(
+            summarize_preprocessing_output(
+                run,
+                OutputSummarySpec(
+                    safe_name,
+                    ordered_output_columns(column_index),
+                    len(wdf),
+                    target_observation_count,
+                ),
+            )
+        )
 
         date_min = wdf.index.min().strftime("%Y-%m-%d")
         date_max = wdf.index.max().strftime("%Y-%m-%d")
@@ -232,6 +287,12 @@ def preprocess_volve(
         )
 
     n_wells = len(stats["wells"])
+    manifest = build_forecasting_preprocessing_manifest(
+        run,
+        ManifestArtifacts((input_artifact,), tuple(outputs)),
+    )
+    _ = write_forecasting_preprocessing_manifest(out_dir, manifest)
+    stats["manifest_hash"] = manifest.manifest_hash
     logger.info("Volve preprocessing complete: %d wells → %s", n_wells, out_dir)
     return stats
 

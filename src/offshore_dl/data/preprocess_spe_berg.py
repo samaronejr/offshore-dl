@@ -12,11 +12,24 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
-import numpy as np
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_preprocessing_manifest import (
+    InputArtifact,
+    ManifestArtifacts,
+    OutputSummary,
+    OutputSummarySpec,
+    build_forecasting_preprocessing_manifest,
+    count_observed_targets,
+    digest_input_file,
+    ordered_output_columns,
+    prepare_forecasting_preprocessing_run,
+    summarize_preprocessing_output,
+    write_forecasting_preprocessing_manifest,
+)
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -26,6 +39,11 @@ from offshore_dl.data.transforms import (
 from offshore_dl.utils.config import load_merged_config
 
 logger = logging.getLogger(__name__)
+
+
+class PreprocessingStats(TypedDict):
+    wells: dict[str, dict[str, object]]
+    manifest_hash: NotRequired[str]
 
 # ── Column rename map: raw xlsx name (stripped) → standardized name ──────────
 COLUMN_RENAME = {
@@ -120,7 +138,7 @@ def preprocess_spe_berg(
     cfg: DictConfig | None = None,
     base_config: str = "configs/base.yaml",
     data_config: str = "configs/data/spe_berg.yaml",
-) -> dict:
+) -> PreprocessingStats:
     """Run the SPE BERG preprocessing pipeline.
 
     Steps per well:
@@ -144,30 +162,33 @@ def preprocess_spe_berg(
     if cfg is None:
         cfg = load_merged_config(base_config, data_config)
 
+    run = prepare_forecasting_preprocessing_run(cfg)
+    policy = run.policy
     raw_dir = Path(cfg.data.paths.raw)
+    input_files: list[tuple[str, Path, InputArtifact]] = []
+    for well_name in policy.selected_wells:
+        xlsx_path = raw_dir / policy.input_path_template.format(well=well_name)
+        identity = policy.input_logical_identity_template.format(well=well_name)
+        input_files.append(
+            (well_name, xlsx_path, digest_input_file(identity, xlsx_path))
+        )
     out_dir = Path(cfg.data.paths.processed)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Preprocessing params from config
-    shutdown_days = int(cfg.data.preprocessing.shutdown_zero_days)
-    ema_cols_cfg = list(cfg.data.preprocessing.ema_columns)
-    ema_windows = list(cfg.data.preprocessing.ema_windows)
-    log_cols = list(cfg.data.preprocessing.log_transform_columns)
-    log_eps = float(cfg.data.preprocessing.log_eps)
+    shutdown_days = policy.shutdown_minimum_samples
+    ema_cols_cfg = list(policy.ema_columns)
+    ema_windows = list(policy.ema_windows)
+    log_cols = list(policy.legacy_log_columns)
+    log_eps = policy.legacy_log_epsilon
 
     # Epoch for synthetic datetime index
     epoch = pd.Timestamp("2000-01-01")
 
-    stats = {"wells": {}}
+    stats: PreprocessingStats = {"wells": {}}
+    outputs: list[OutputSummary] = []
 
-    for well_idx in range(1, 54):
-        xlsx_path = raw_dir / f"dataset_1_well_{well_idx}.xlsx"
-        well_name = f"well_{well_idx}"
-
-        if not xlsx_path.exists():
-            logger.warning("xlsx not found: %s — skipping", xlsx_path)
-            continue
-
+    for well_name, xlsx_path, _input_artifact in input_files:
         logger.info("Processing %s ...", xlsx_path.name)
 
         # ── 1–3: Read production data ─────────────────────────────────────────
@@ -209,6 +230,13 @@ def preprocess_spe_berg(
         df.index.name = "date"
         df = df.drop(columns=["Day"])
 
+        def observed_target_count() -> int:
+            if not isinstance(df, pd.DataFrame):
+                raise TypeError("SPE-BERG reader must produce a DataFrame")
+            return count_observed_targets(df, run.contract.target.column)
+
+        target_observation_count = observed_target_count()
+
         # ── 6–8: Static features ──────────────────────────────────────────────
         static = _read_static_features(xlsx_path)
         for feat_name, feat_val in static.items():
@@ -239,6 +267,18 @@ def preprocess_spe_berg(
         # ── 14: Save parquet ──────────────────────────────────────────────────
         out_path = out_dir / f"{well_name}.parquet"
         df.to_parquet(out_path)
+        column_index: object = df.columns
+        outputs.append(
+            summarize_preprocessing_output(
+                run,
+                OutputSummarySpec(
+                    well_name,
+                    ordered_output_columns(column_index),
+                    len(df),
+                    target_observation_count,
+                ),
+            )
+        )
 
         day_min = (df.index.min() - epoch).days
         day_max = (df.index.max() - epoch).days
@@ -259,6 +299,15 @@ def preprocess_spe_berg(
         )
 
     n_wells = len(stats["wells"])
+    manifest = build_forecasting_preprocessing_manifest(
+        run,
+        ManifestArtifacts(
+            tuple(item[2] for item in input_files),
+            tuple(outputs),
+        ),
+    )
+    _ = write_forecasting_preprocessing_manifest(out_dir, manifest)
+    stats["manifest_hash"] = manifest.manifest_hash
     logger.info("SPE BERG preprocessing complete: %d wells → %s", n_wells, out_dir)
     return stats
 

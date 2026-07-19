@@ -41,6 +41,36 @@ data:
       gap_unit: "days"
       causal: true
       leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns: &volve_dynamic_columns
+          - "ON_STREAM_HRS"
+          - "AVG_DOWNHOLE_PRESSURE"
+          - "AVG_DOWNHOLE_TEMPERATURE"
+          - "AVG_DP_TUBING"
+          - "AVG_ANNULUS_PRESS"
+          - "AVG_CHOKE_SIZE_P"
+          - "AVG_WHP_P"
+          - "AVG_WHT_P"
+          - "DP_CHOKE_SIZE"
+          - "BORE_OIL_VOL"
+          - "BORE_GAS_VOL"
+          - "BORE_WAT_VOL"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns: *volve_dynamic_columns
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: ["BORE_OIL_VOL"]
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: false
+      source_column: null
+      output_column: null
+      epsilon: 1.0e-8
     train_input_imputation:
       strategy: "median_finite_observed"
       fit_scope: "training_split_only"
@@ -69,6 +99,23 @@ data:
       - "WELL_BORE_CODE"
       - "AVG_CHOKE_UOM"
       - "BORE_WI_VOL"
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells: &volve_wells
+        - "NO_15_9-F-1_C"
+        - "NO_15_9-F-5_AH"
+        - "NO_15_9-F-11_H"
+        - "NO_15_9-F-12_H"
+        - "NO_15_9-F-14_H"
+        - "NO_15_9-F-15_D"
+      selected_wells: *volve_wells
+      excluded_wells: ["NO_15_9-F-4_AH"]
+    input_policy:
+      format: "xlsx"
+      logical_identity_template: "volve/daily_production_workbook"
+      path_template: "Volve production data.xlsx/Volve production data.xlsx"
+    minimum_rows_per_well: 1
     manifest:
       schema: "offshore_dl.preprocessing_manifest"
       version: 1
