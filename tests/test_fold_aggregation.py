@@ -214,7 +214,7 @@ def test_optuna_partial_trial_preserves_full_aggregate_and_fold_counts() -> None
     trial = FakeTrial()
 
     class FakeStudy:
-        trials: Sequence[optuna_trial_metrics.TrialWithCvAttrs] = (trial,)
+        trials: Sequence[optuna_trial_metrics.TrialWithCvAttrsRead] = (trial,)
 
     optuna_trial_metrics.store_trial_cv_aggregate(trial, aggregate)
     summary = optuna_trial_metrics.trial_metric_summaries(FakeStudy())[0]
@@ -229,7 +229,7 @@ def test_optuna_partial_trial_preserves_full_aggregate_and_fold_counts() -> None
     json.dumps(summary, allow_nan=False)
 
 
-def test_all_active_fold_aggregate_adapters_emit_identical_strict_json(
+def test_optuna_adapter_uses_explicit_scores_while_other_adapters_remain_stable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     folds: list[FoldResult] = [
@@ -246,13 +246,16 @@ def test_all_active_fold_aggregate_adapters_emit_identical_strict_json(
     from scripts.run_ganymede_lightgbm import _aggregate as lightgbm_aggregate
     from scripts.sweep_utils import aggregate as sweep_aggregate
 
+    optuna_output = aggregate_cv_fold_metrics(folds)
     outputs = [
         ExperimentRunner._aggregate_folds([{"metrics": {"mae": 1.0}}, {"metrics": {"mae": 3.0, "late_metric": 2.0}}]),
-        aggregate_cv_fold_metrics(folds),
         lightgbm_aggregate([{"fold_idx": 0, "metrics": {"mae": 1.0}, "n_train": 2, "n_val": 1}, {"fold_idx": 1, "metrics": {"mae": 3.0, "late_metric": 2.0}, "n_train": 2, "n_val": 1}]),
         sweep_aggregate([{"fold_idx": 0, "metrics": {"mae": 1.0}, "sample_indices": np.array([0])}, {"fold_idx": 1, "metrics": {"mae": 3.0, "late_metric": 2.0}, "sample_indices": np.array([1])}]),
     ]
     assert all(json.dumps(output, allow_nan=False).encode() == expected for output in outputs)
+    assert optuna_output["mae_mean"] == 2.0
+    assert optuna_output["mae_expected_count"] == 2
+    assert "late_metric_mean" not in optuna_output
 
     evaluation_check = importlib.import_module("offshore_dl.evaluation.check")
     root_metrics = [fold["metrics"] for fold in folds]

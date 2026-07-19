@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from typing import Final
 
 import numpy as np
 from sklearn.metrics import (
@@ -27,6 +28,8 @@ from sklearn.metrics import (
 from sklearn.preprocessing import label_binarize
 
 logger = logging.getLogger(__name__)
+
+MASE_DEFINITION_SCHEMA_VERSION: Final = 1
 
 
 class MetricRegistry:
@@ -240,6 +243,7 @@ class MetricRegistry:
 
         results: dict[str, float] = {}
         results["mase_seasonal_period"] = int(seasonal_period)
+        results["mase_definition_schema_version"] = MASE_DEFINITION_SCHEMA_VERSION
 
         results["mae"] = float(mean_absolute_error(targets, predictions))
         results["rmse"] = float(np.sqrt(mean_squared_error(targets, predictions)))
@@ -536,9 +540,11 @@ class MetricRegistry:
         if value is None:
             return True
         try:
-            return bool(np.isnan(value))  # type: ignore[arg-type]
+            if value != value:
+                return True
         except (TypeError, ValueError):
-            return False
+            pass
+        return False
 
     @staticmethod
     def _coerce_order(order: np.ndarray | None, n_samples: int) -> np.ndarray | None:

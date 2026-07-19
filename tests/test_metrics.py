@@ -302,6 +302,7 @@ class TestForecastingMetrics:
         assert results["mase_group_weighted_naive_mae"] == pytest.approx(1.5)
         assert results["mase_scale_n"] == 8
         assert results["mase_uses_y_train"] is True
+        assert results["mase_definition_schema_version"] == 1
 
     def test_mase_flat_fallback_marks_provenance(self) -> None:
         results = MetricRegistry.compute(
