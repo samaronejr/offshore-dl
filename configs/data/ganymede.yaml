@@ -50,6 +50,42 @@ data:
       gap_unit: "days"
       causal: true
       leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns:
+          - "ALLOC_GAS_VOL_SM3"
+          - "ALLOC_GAS_VOL_MMSCF"
+          - "BHP_BARG"
+          - "BHT_DEGC"
+          - "CHOKE"
+          - "HRS_ON"
+          - "WHP_BARG"
+          - "WHT_DEGC"
+          - "GAS_INJ_SM3"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns:
+          - "ALLOC_GAS_VOL_SM3"
+          - "ALLOC_GAS_VOL_MMSCF"
+          - "BHP_BARG"
+          - "BHT_DEGC"
+          - "CHOKE"
+          - "HRS_ON"
+          - "WHP_BARG"
+          - "WHT_DEGC"
+          - "GAS_INJ_SM3"
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: ["ALLOC_GAS_VOL_SM3"]
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: false
+      source_column: null
+      output_column: null
+      epsilon: 1.0e-8
     train_input_imputation:
       strategy: "median_finite_observed"
       fit_scope: "training_split_only"
@@ -84,6 +120,31 @@ data:
       - "GAS_INJ_MMSCF"
       - "H2O_INJ_M3"
       - "H2O_INJ_BBLS"
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells:
+        - "49/22-Z01Z"
+        - "49/22-Z02Z"
+        - "49/22-Z04"
+        - "49/22-Z05Z"
+        - "49/22-Z06"
+        - "49/22-Z07"
+        - "49/22-Z08"
+      selected_wells:
+        - "49/22-Z01Z"
+        - "49/22-Z02Z"
+        - "49/22-Z04"
+        - "49/22-Z05Z"
+        - "49/22-Z06"
+        - "49/22-Z07"
+        - "49/22-Z08"
+      excluded_wells: []
+    input_policy:
+      format: "csv"
+      logical_identity_template: "ganymede/raw_csv"
+      path_template: "."
+    minimum_rows_per_well: 1
     manifest:
       schema: "offshore_dl.preprocessing_manifest"
       version: 1

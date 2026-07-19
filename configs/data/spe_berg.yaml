@@ -41,6 +41,44 @@ data:
       gap_unit: "days"
       causal: true
       leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns:
+          - "Gas_Volume_MMscf"
+          - "Oil_Volume_stb"
+          - "Water_Volume_stb"
+          - "Gas_Lift_Inj_Volume_MMscf"
+          - "Choke_Size"
+          - "Casing_Pressure_psia"
+          - "Tubing_Pressure_psia"
+          - "Active_Pressure_psia"
+          - "Line_Pressure_psia"
+          - "Calculated_Sandface_Pressure_psia"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns:
+          - "Gas_Volume_MMscf"
+          - "Oil_Volume_stb"
+          - "Water_Volume_stb"
+          - "Gas_Lift_Inj_Volume_MMscf"
+          - "Choke_Size"
+          - "Casing_Pressure_psia"
+          - "Tubing_Pressure_psia"
+          - "Active_Pressure_psia"
+          - "Line_Pressure_psia"
+          - "Calculated_Sandface_Pressure_psia"
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: ["Gas_Volume_MMscf"]
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: false
+      source_column: null
+      output_column: null
+      epsilon: 1.0e-8
     train_input_imputation:
       strategy: "median_finite_observed"
       fit_scope: "training_split_only"
@@ -63,6 +101,70 @@ data:
       generated_indicators_in_schema: true
     excluded_fields: ["Day"]
     dropped_fields: ["Lease", "Pressure Source"]
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells: &spe_berg_wells
+        - "well_1"
+        - "well_2"
+        - "well_3"
+        - "well_4"
+        - "well_5"
+        - "well_6"
+        - "well_7"
+        - "well_8"
+        - "well_9"
+        - "well_10"
+        - "well_11"
+        - "well_12"
+        - "well_13"
+        - "well_14"
+        - "well_15"
+        - "well_16"
+        - "well_17"
+        - "well_18"
+        - "well_19"
+        - "well_20"
+        - "well_21"
+        - "well_22"
+        - "well_23"
+        - "well_24"
+        - "well_25"
+        - "well_26"
+        - "well_27"
+        - "well_28"
+        - "well_29"
+        - "well_30"
+        - "well_31"
+        - "well_32"
+        - "well_33"
+        - "well_34"
+        - "well_35"
+        - "well_36"
+        - "well_37"
+        - "well_38"
+        - "well_39"
+        - "well_40"
+        - "well_41"
+        - "well_42"
+        - "well_43"
+        - "well_44"
+        - "well_45"
+        - "well_46"
+        - "well_47"
+        - "well_48"
+        - "well_49"
+        - "well_50"
+        - "well_51"
+        - "well_52"
+        - "well_53"
+      selected_wells: *spe_berg_wells
+      excluded_wells: []
+    input_policy:
+      format: "xlsx"
+      logical_identity_template: "spe_berg/{well}/workbook"
+      path_template: "dataset_1_{well}.xlsx"
+    minimum_rows_per_well: 1
     manifest:
       schema: "offshore_dl.preprocessing_manifest"
       version: 1

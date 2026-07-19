@@ -41,6 +41,33 @@ data:
       gap_unit: "days"
       causal: true
       leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns: &inner_mongolia_dynamic_columns
+          - "wellhead_pressure_mpa"
+          - "casing_pressure_mpa"
+          - "daily_methanol_injection_L"
+          - "inlet_pressure_mpa"
+          - "inlet_temperature_C"
+          - "daily_gas_volume_1e4m3"
+          - "daily_water_volume_m3"
+          - "daily_oil_volume_m3"
+          - "daily_vent_volume_1e4m3"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns: *inner_mongolia_dynamic_columns
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: ["daily_gas_volume_1e4m3"]
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: false
+      source_column: null
+      output_column: null
+      epsilon: 1.0e-8
     train_input_imputation:
       strategy: "median_finite_observed"
       fit_scope: "training_split_only"
@@ -63,6 +90,46 @@ data:
       generated_indicators_in_schema: true
     excluded_fields: ["date"]
     dropped_fields: []
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells: &inner_mongolia_wells
+        - "54-16X"
+        - "54-21X"
+        - "54-22X"
+        - "55-15"
+        - "55-16X"
+        - "55-21"
+        - "55-22"
+        - "56-21"
+        - "56-23"
+        - "57-14X"
+        - "57-15X"
+        - "57-21X"
+        - "57-22X"
+        - "57-23X"
+        - "58-18X"
+        - "58-24X"
+        - "58-25"
+        - "59-18X"
+        - "59-19X"
+        - "59-20"
+        - "59-24X"
+        - "59-31X"
+        - "59-32X"
+        - "60-28X"
+        - "60-29X"
+        - "60-30X"
+        - "60-31"
+        - "60-32"
+        - "60-34H"
+      selected_wells: *inner_mongolia_wells
+      excluded_wells: ["56-14X"]
+    input_policy:
+      format: "xlsx"
+      logical_identity_template: "inner_mongolia/{well}/workbook"
+      path_template: "{well}.xlsx"
+    minimum_rows_per_well: 180
     manifest:
       schema: "offshore_dl.preprocessing_manifest"
       version: 1

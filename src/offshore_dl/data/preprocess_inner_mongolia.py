@@ -1,32 +1,28 @@
-"""Inner Mongolia natural gas well preprocessing pipeline.
-
-Reads 30 xlsx files (one per well) from ``data/raw/inner_mongolia/Natural Gas Dataset/``,
-parses Chinese multi-row headers by positional column index, extracts daily production
-features, merges liquid level severity from Sheet 2, applies EMA/ROC/shutdown/log
-transforms, and saves per-well parquets to ``data/processed/inner_mongolia/``.
-
-Inner Mongolia-specific quirks handled:
-- Chinese multi-row header (Row 0 = group, Row 1 = sub-header) → skip both, read by position
-- Sheet 2 (曲线及积液): Sparse liquid level severity (3-13 rows) → forward-fill to daily index
-- Gas units are 10⁴ m³ (kept as-is; no conversion to MMSCF)
-- Wells with < min_production_days are filtered (57-15X at 181 days is borderline for h90)
-- Column 13 is daily gas (target); cols 17-23 are cumulative (skipped)
-
-Expected output: per-well parquets with ~73 columns
-    (10 base + 4 windows × 9 EMA cols = 36 + 9 ROC + 1 shutdown_flag + liquid_level_severity)
-
-Normalization is NOT applied here — done per-fold at training time.
-"""
+"""Preprocess Inner Mongolia daily gas wells without training normalization."""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 import numpy as np
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_preprocessing_manifest import (
+    InputArtifact,
+    ManifestArtifacts,
+    OutputSummary,
+    OutputSummarySpec,
+    build_forecasting_preprocessing_manifest,
+    count_observed_targets,
+    digest_input_file,
+    ordered_output_columns,
+    prepare_forecasting_preprocessing_run,
+    summarize_preprocessing_output,
+    write_forecasting_preprocessing_manifest,
+)
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -36,6 +32,13 @@ from offshore_dl.data.transforms import (
 from offshore_dl.utils.config import load_merged_config
 
 logger = logging.getLogger(__name__)
+
+
+class PreprocessingStats(TypedDict):
+    wells: dict[str, dict[str, object]]
+    filtered_wells: list[str]
+    skipped_wells: list[str]
+    manifest_hash: NotRequired[str]
 
 # ── Positional column extraction (0-based, matching 2-row header xlsx) ────────
 # These are the daily production columns we keep.
@@ -164,61 +167,44 @@ def preprocess_inner_mongolia(
     cfg: DictConfig | None = None,
     base_config: str = "configs/base.yaml",
     data_config: str = "configs/data/inner_mongolia.yaml",
-) -> dict:
-    """Run the Inner Mongolia preprocessing pipeline.
-
-    Steps per well:
-        1. Read Sheet 1 (skip Chinese 2-row header), extract by column index
-        2. Parse dates, convert numerics to float64
-        3. Read Sheet 2 → sparse liquid level severity → forward-fill onto daily index
-        4. Filter wells below min_production_days
-        5. Detect shutdown periods on daily_gas_volume_1e4m3
-        6. Apply EMA features on dynamic columns (not liquid_level_severity)
-        7. Apply ROC features on dynamic columns
-        8. Apply log transform on daily_gas_volume_1e4m3
-        9. Forward-fill → fillna(0.0)
-       10. Save per-well parquet to data/processed/inner_mongolia/
-
-    Returns:
-        Dict with per-well stats and filtered well list.
-    """
+) -> PreprocessingStats:
+    """Preprocess configured wells and return per-well statistics."""
     if cfg is None:
         cfg = load_merged_config(base_config, data_config)
 
+    run = prepare_forecasting_preprocessing_run(cfg)
+    policy = run.policy
     raw_dir = Path(cfg.data.paths.raw)
+    input_files: list[tuple[str, Path, InputArtifact]] = []
+    for well_name in policy.selected_wells:
+        xlsx_path = raw_dir / policy.input_path_template.format(well=well_name)
+        identity = policy.input_logical_identity_template.format(well=well_name)
+        input_files.append(
+            (well_name, xlsx_path, digest_input_file(identity, xlsx_path))
+        )
     out_dir = Path(cfg.data.paths.processed)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Preprocessing params from config
-    shutdown_days = int(cfg.data.preprocessing.shutdown_zero_days)
-    ema_cols_cfg = list(cfg.data.preprocessing.ema_columns)
-    ema_windows = list(cfg.data.preprocessing.ema_windows)
-    log_cols = list(cfg.data.preprocessing.log_transform_columns)
-    log_eps = float(cfg.data.preprocessing.log_eps)
-    min_days = int(cfg.data.preprocessing.min_production_days)
-    shutdown_col = str(cfg.data.preprocessing.shutdown_column)
+    shutdown_days = policy.shutdown_minimum_samples
+    ema_cols_cfg = list(policy.ema_columns)
+    ema_windows = list(policy.ema_windows)
+    log_cols = list(policy.legacy_log_columns)
+    log_eps = policy.legacy_log_epsilon
+    min_days = policy.minimum_rows_per_well
+    shutdown_col = run.contract.target.column
 
-    stats: dict = {"wells": {}, "filtered_wells": [], "skipped_wells": []}
+    stats: PreprocessingStats = {"wells": {}, "filtered_wells": [], "skipped_wells": []}
+    outputs: list[OutputSummary] = []
 
-    # Discover xlsx files (exclude non-well files like 'number of samples.xls')
-    xlsx_files = sorted(raw_dir.glob("*.xlsx"))
-    if not xlsx_files:
-        logger.error("No xlsx files found in %s", raw_dir)
-        return stats
-
-    logger.info("Found %d xlsx files in %s", len(xlsx_files), raw_dir)
-
-    for xlsx_path in xlsx_files:
-        well_name = xlsx_path.stem  # e.g. "54-16X", "60-34H"
+    for well_name, xlsx_path, _input_artifact in input_files:
         logger.info("Processing %s ...", xlsx_path.name)
 
         # ── 1-2: Read production data ─────────────────────────────────────────
-        try:
-            df = _read_production_sheet(xlsx_path)
-        except Exception as exc:
-            logger.error("Failed to read %s: %s — skipping", xlsx_path.name, exc)
-            stats["skipped_wells"].append(well_name)
-            continue
+        df = _read_production_sheet(xlsx_path)
+        target_observation_count = count_observed_targets(
+            df, run.contract.target.column
+        )
 
         n_days = len(df)
         if n_days < min_days:
@@ -232,21 +218,13 @@ def preprocess_inner_mongolia(
             continue
 
         # ── 3: Merge liquid level severity ────────────────────────────────────
-        try:
-            liq = _read_liquid_level_sheet(xlsx_path)
-            if not liq.empty:
-                liq_reindexed = liq.reindex(df.index, method="ffill")
-                df["liquid_level_severity"] = (
-                    liq_reindexed["liquid_level_severity"].fillna(0).astype("float64")
-                )
-            else:
-                df["liquid_level_severity"] = 0.0
-        except Exception as exc:
-            logger.warning(
-                "Could not read liquid levels for %s: %s — using 0",
-                well_name,
-                exc,
+        liq = _read_liquid_level_sheet(xlsx_path)
+        if not liq.empty:
+            liq_reindexed = liq.reindex(df.index, method="ffill")
+            df["liquid_level_severity"] = (
+                liq_reindexed["liquid_level_severity"].fillna(0).astype("float64")
             )
+        else:
             df["liquid_level_severity"] = 0.0
 
         # ── 4: Detect shutdowns ───────────────────────────────────────────────
@@ -273,6 +251,18 @@ def preprocess_inner_mongolia(
         # ── 9: Save parquet ───────────────────────────────────────────────────
         out_path = out_dir / f"{well_name}.parquet"
         df.to_parquet(out_path)
+        column_index: object = df.columns
+        outputs.append(
+            summarize_preprocessing_output(
+                run,
+                OutputSummarySpec(
+                    well_name,
+                    ordered_output_columns(column_index),
+                    len(df),
+                    target_observation_count,
+                ),
+            )
+        )
 
         date_min = df.index.min().strftime("%Y-%m-%d")
         date_max = df.index.max().strftime("%Y-%m-%d")
@@ -295,6 +285,15 @@ def preprocess_inner_mongolia(
 
     n_wells = len(stats["filtered_wells"])
     n_skipped = len(stats["skipped_wells"])
+    manifest = build_forecasting_preprocessing_manifest(
+        run,
+        ManifestArtifacts(
+            tuple(item[2] for item in input_files),
+            tuple(outputs),
+        ),
+    )
+    _ = write_forecasting_preprocessing_manifest(out_dir, manifest)
+    stats["manifest_hash"] = manifest.manifest_hash
     logger.info(
         "Inner Mongolia preprocessing complete: %d wells → %s (%d skipped)",
         n_wells,
