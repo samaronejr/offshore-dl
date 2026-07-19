@@ -48,7 +48,6 @@ class TinyForecastDataset:
         return torch.zeros(90, 17), torch.zeros(self.horizon), {"well_idx": 0, "target_start": 90}
 
 
-
 def test_forecast_hpo_kwargs_use_actual_dataset_shape() -> None:
     dataset = TinyForecastDataset()
     entry = {

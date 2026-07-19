@@ -151,6 +151,15 @@ def set_trial_aggregate_stage(
     trial.set_user_attr("aggregate_stage", stage.value)
 
 
+def reset_trial_metric_attrs(trial: TrialWithCvAttrs) -> None:
+    for key in (
+        "cv_aggregate", "cv_metric_names", "cv_metric_provenance",
+        "planned_fold_count", "observed_fold_count", "aggregate_stage",
+        "objective_unavailable_reason",
+    ):
+        trial.set_user_attr(key, None)
+
+
 def _invalid_metric_provenance(
     error: MetricProvenanceContractError,
     context: InvalidMetricProvenanceContext,
@@ -188,16 +197,25 @@ def _invalidate_primary_score(
     set_trial_aggregate_stage(trial, AggregateStage.INVALID_PROVENANCE)
 
 
-def _require_primary_metric_provenance(
+def require_primary_metric_provenance(
     primary_metric: str,
     provenance: CvMetricProvenance | None,
 ) -> None:
-    if primary_metric not in MASE_SCORE_KEYS:
-        return
     if provenance is None:
+        if primary_metric not in MASE_SCORE_KEYS:
+            return
         raise MetricProvenanceContractError(
             "missing_provenance", primary_metric, "MASE provenance is required"
         )
+    provenance = parse_cv_metric_provenance(provenance)
+    if provenance.get("status") == "invalid":
+        raise MetricProvenanceContractError(
+            "invalid_provenance",
+            primary_metric,
+            f"{provenance.get('reason_code')}:{provenance.get('reason_field')}",
+        )
+    if primary_metric not in MASE_SCORE_KEYS:
+        return
     inconsistent = [
         field
         for field in MASE_PROVENANCE_KEYS
@@ -225,7 +243,7 @@ def store_trial_metric_snapshot(
     if provenance is not None:
         trial.set_user_attr("cv_metric_provenance", provenance)
     try:
-        _require_primary_metric_provenance(context.primary_metric, provenance)
+        require_primary_metric_provenance(context.primary_metric, provenance)
     except MetricProvenanceContractError as error:
         _invalidate_primary_score(trial, error, context, len(fold_results))
         raise

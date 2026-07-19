@@ -180,7 +180,9 @@ def test_optuna_optimizer_params_reach_kwargs_and_both_config_paths(
 
         def run(self, use_mlflow=False):
             return {
-                "aggregate": aggregate_cv_fold_metrics([{"metrics": {"val_loss": 0.5}}])
+                "aggregate": aggregate_cv_fold_metrics([{"metrics": {"val_loss": 0.5}}]),
+                "planned_fold_count": 1,
+                "observed_fold_count": 1,
             }
 
     monkeypatch.setattr("offshore_dl.training.experiment.ExperimentRunner", _Runner)

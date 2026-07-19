@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import numbers
 from collections.abc import Callable, Sized
 from typing import Any, Protocol, TypedDict, runtime_checkable
 
@@ -9,13 +8,12 @@ from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.evaluation.aggregation import CvAggregate, FoldResult
 from offshore_dl.training.optuna_trial_metrics import (
-    AggregateStage,
-    TrialWithCvAttrs,
-    TrialMetricContext,
-    set_trial_aggregate_stage,
-    store_trial_cv_aggregate,
-    store_trial_metric_snapshot,
+    AggregateStage, TrialMetricContext, TrialWithCvAttrs,
+    reset_trial_metric_attrs, set_trial_aggregate_stage,
+    store_trial_cv_aggregate, store_trial_metric_snapshot,
 )
+import offshore_dl.training.optuna_objective_metric as objective_metric
+from offshore_dl.training.trial_metric_provenance import CvMetricProvenance
 
 
 class ObjectiveTrial(TrialWithCvAttrs, Protocol):
@@ -31,8 +29,11 @@ class CvWithPlannedSplits(Protocol):
 
 class ObjectiveRunResult(TypedDict, total=False):
     aggregate: CvAggregate
+    cv_metric_provenance: CvMetricProvenance
     fold_results: list[FoldResult]
     n_folds: int
+    observed_fold_count: int
+    planned_fold_count: int
 
 
 @runtime_checkable
@@ -81,6 +82,7 @@ class OptunaObjective:
         forecasting_preprocessing_profile: str | None = None,
         classification_preprocessing_profile: str | None = None,
     ) -> None:
+        objective_metric.validate_declared_objective_metric(primary_metric)
         self.model_class = model_class
         self.dataset = dataset
         self.cv_strategy = cv_strategy
@@ -95,10 +97,9 @@ class OptunaObjective:
     TRAINING_PARAMS = {"batch_size", "max_epochs", "scheduler", "gradient_clip_val"}
 
     def __call__(self, trial: ObjectiveTrial) -> float:
+        reset_trial_metric_attrs(trial)
         kwargs = dict(self.model_kwargs)
-        created_cfg = OmegaConf.create(
-            OmegaConf.to_container(self.base_cfg, resolve=True)
-        )
+        created_cfg = OmegaConf.create(OmegaConf.to_container(self.base_cfg, resolve=True))
         if not isinstance(created_cfg, DictConfig):
             msg = "Objective configuration must be a mapping"
             raise TypeError(msg)
@@ -145,46 +146,66 @@ class OptunaObjective:
             if not isinstance(self.cv_strategy, CvWithPlannedSplits):
                 msg = "Objective CV strategy must expose planned splits"
                 raise TypeError(msg)
-            planned_fold_count = len(
-                self.cv_strategy.get_splits(len(self.dataset))
-            )
+            planned_fold_count = len(self.cv_strategy.get_splits(len(self.dataset)))
             results: ObjectiveRunResult = runner.run_with_callback(
                 use_mlflow=False,
-                fold_callback=self._make_fold_callback(
-                    trial,
-                    planned_fold_count,
-                ),
+                fold_callback=self._make_fold_callback(trial, planned_fold_count),
             )
         else:
             results = runner.run(use_mlflow=False)
         fold_results = results.get("fold_results")
         if fold_results is not None:
+            fold_results = objective_metric.canonicalize_objective_folds(fold_results)
+            results["fold_results"] = fold_results
             observed_fold_count = len(fold_results)
-            reported_fold_count = results.get("n_folds")
-            complete_planned_count = (
-                planned_fold_count
-                if planned_fold_count is not None
-                else (
-                    reported_fold_count
-                    if isinstance(reported_fold_count, int)
-                    and not isinstance(reported_fold_count, bool)
-                    else observed_fold_count
-                )
+            coverage = objective_metric.complete_fold_coverage(
+                planned_fold_count,
+                results.get("planned_fold_count"),
+                observed_fold_count,
             )
             aggregate = store_trial_metric_snapshot(
                 trial,
                 fold_results,
                 TrialMetricContext(
                     primary_metric=self.primary_metric,
-                    planned_fold_count=complete_planned_count,
+                    planned_fold_count=coverage.planned_fold_count,
                     aggregate_stage=AggregateStage.COMPLETE,
                 ),
             )
         else:
-            aggregate = results.get("aggregate", {})
+            try:
+                snapshot = objective_metric.aggregate_objective_snapshot(
+                    objective_metric.AggregateObjectiveInput(
+                        aggregate=results.get("aggregate"),
+                        planned_fold_count=results.get("planned_fold_count"),
+                        observed_fold_count=results.get("observed_fold_count"),
+                        metric_provenance=results.get("cv_metric_provenance"),
+                    ),
+                    self.primary_metric,
+                )
+            except objective_metric.ObjectiveMetricUnavailable as error:
+                trial.set_user_attr("planned_fold_count", error.coverage.planned_fold_count)
+                trial.set_user_attr("observed_fold_count", error.coverage.observed_fold_count)
+                trial.set_user_attr("objective_unavailable_reason", str(error))
+                set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+                raise
+            aggregate = snapshot.aggregate
+            coverage = snapshot.coverage
+            trial.set_user_attr("planned_fold_count", coverage.planned_fold_count)
+            trial.set_user_attr("observed_fold_count", coverage.observed_fold_count)
+            set_trial_aggregate_stage(trial, AggregateStage.COMPLETE)
+            if snapshot.metric_provenance is not None:
+                trial.set_user_attr("cv_metric_provenance", snapshot.metric_provenance)
             store_trial_cv_aggregate(trial, aggregate)
 
-        return self._objective_value(results, aggregate)
+        import optuna
+
+        try:
+            return self._objective_value(aggregate, coverage)
+        except optuna.TrialPruned as error:
+            trial.set_user_attr("objective_unavailable_reason", str(error))
+            set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+            raise
 
     def _make_fold_callback(
         self,
@@ -195,26 +216,36 @@ class OptunaObjective:
             if not fold_results:
                 return
 
+            complete_coverage = objective_metric.complete_fold_coverage(
+                planned_fold_count, None, len(fold_results)
+            )
+            fold_results = objective_metric.canonicalize_objective_folds(fold_results)
             aggregate = store_trial_metric_snapshot(
                 trial,
                 fold_results,
                 TrialMetricContext(
                     primary_metric=self.primary_metric,
-                    planned_fold_count=(
-                        planned_fold_count
-                        if planned_fold_count is not None
-                        else len(fold_results)
-                    ),
+                    planned_fold_count=complete_coverage.planned_fold_count,
                     aggregate_stage=AggregateStage.PARTIAL,
                 ),
             )
-            value = self._objective_value({"fold_results": fold_results}, aggregate)
-            if value is None:
-                return
-
             import optuna
 
-            trial.report(float(value), step=fold_idx)
+            try:
+                value = self._objective_value(
+                    aggregate,
+                    objective_metric.ObjectiveMetricCoverage(
+                        complete_coverage.planned_fold_count,
+                        complete_coverage.observed_fold_count,
+                        False,
+                    ),
+                )
+            except optuna.TrialPruned as error:
+                trial.set_user_attr("objective_unavailable_reason", str(error))
+                set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+                raise
+
+            trial.report(value, step=fold_idx)
             if trial.should_prune():
                 set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
                 msg = (
@@ -227,33 +258,12 @@ class OptunaObjective:
 
     def _objective_value(
         self,
-        results: ObjectiveRunResult,
-        aggregate: CvAggregate | None = None,
+        aggregate: CvAggregate | None,
+        coverage: objective_metric.ObjectiveMetricCoverage,
     ) -> float:
-        aggregate = aggregate or {}
-
-        metric_key = f"{self.primary_metric}_mean"
-        if metric_key in aggregate:
-            metric_value = aggregate[metric_key]
-            if isinstance(metric_value, (int, float)) and not isinstance(
-                metric_value, bool
-            ):
-                return float(metric_value)
-            msg = f"Aggregate metric {metric_key!r} must be numeric"
-            raise TypeError(msg)
-
-        val_losses: list[float] = []
-        for fold in results.get("fold_results", []):
-            history = fold.get("history")
-            if history is None:
-                continue
-            value = history.get("final_val_loss")
-            if isinstance(value, bool):
-                continue
-            if isinstance(value, numbers.Real):
-                val_losses.append(float(value))
-
-        return float(sum(val_losses) / max(len(val_losses), 1))
+        return objective_metric.declared_objective_value(
+            self.primary_metric, aggregate, coverage
+        )
 
     @staticmethod
     def _suggest(trial, name: str, spec: dict) -> Any:
