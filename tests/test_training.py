@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 import torch
@@ -9,6 +11,7 @@ import torch.nn as nn
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
+from offshore_dl.evaluation.aggregation import FoldResult
 from offshore_dl.evaluation.cv import ExpandingWindowCV, TemporalSplitCV
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import BaseModel, model_summary
@@ -21,9 +24,20 @@ from offshore_dl.training.optuna_utils import (
     create_study,
     run_hpo,
 )
+from offshore_dl.training.optuna_objective import ObjectiveTrial
+from offshore_dl.training.optuna_trial_metrics import TrialAttributeValue
 from offshore_dl.training.trainer import CostTracker, EarlyStopping, Trainer
 
 import time
+
+
+class _InspectableOptunaObjective(OptunaObjective):
+    def fold_callback(
+        self,
+        trial: ObjectiveTrial,
+        planned_fold_count: int | None = None,
+    ) -> Callable[[int, list[FoldResult]], None]:
+        return self._make_fold_callback(trial, planned_fold_count)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1321,7 +1335,7 @@ class TestOptunaIntegration:
             primary_metric="f1_macro",
         )
         trial = FakeTrial()
-        callback = objective._make_fold_callback(trial)
+        callback = objective._make_fold_callback(trial, planned_fold_count=2)
         callback(
             1,
             [
@@ -1337,6 +1351,120 @@ class TestOptunaIntegration:
         assert trial.user_attrs["cv_aggregate"]["f1_macro_std"] == pytest.approx(0.25)
         assert trial.user_attrs["cv_aggregate"]["late_metric_std"] is None
         assert "cv_dispersion_definition" in trial.user_attrs["cv_aggregate"]
+
+    def test_optuna_objective_does_not_report_substituted_intermediate(self) -> None:
+        import optuna
+
+        # Given: F1 is declared, but the fold exposes only finite validation loss.
+        class SpyTrial:
+            def __init__(self) -> None:
+                self.reports: list[tuple[float, int]] = []
+                self.should_prune_calls: int = 0
+                self.user_attrs: dict[str, TrialAttributeValue] = {}
+
+            def report(self, value: float, step: int) -> None:
+                self.reports.append((value, step))
+
+            def should_prune(self) -> bool:
+                self.should_prune_calls += 1
+                return False
+
+            def set_user_attr(self, key: str, value: TrialAttributeValue) -> None:
+                self.user_attrs[key] = value
+
+        objective = _InspectableOptunaObjective(
+            model_class=DummyModel,
+            dataset=_make_tiny_dataset("classification", n=10, n_classes=3),
+            cv_strategy=TemporalSplitCV(train_ratio=0.7),
+            base_cfg=OmegaConf.create({}),
+            model_kwargs={"task": "classification", "n_vars": 10, "n_classes": 3},
+            primary_metric="f1_macro",
+        )
+        trial = SpyTrial()
+        callback = objective.fold_callback(trial, planned_fold_count=2)
+
+        # When: the unavailable declared intermediate is evaluated.
+        with pytest.raises(optuna.TrialPruned) as raised:
+            callback(
+                0,
+                [
+                    {
+                        "metrics": {"mae": 4.0},
+                        "history": {"final_val_loss": 0.125},
+                    }
+                ],
+            )
+
+        # Then: no substituted value reaches either pruning API.
+        assert "f1_macro" in str(raised.value)
+        assert "1/2" in str(raised.value)
+        assert "available aggregate keys" in str(raised.value)
+        assert trial.reports == []
+        assert trial.should_prune_calls == 0
+
+    def test_optuna_objective_reports_valid_intermediate_before_pruning(self) -> None:
+        import optuna
+
+        # Given: the declared F1 intermediate is finite and fully valid so far.
+        class PruningTrial:
+            def __init__(self) -> None:
+                self.reports: list[tuple[float, int]] = []
+                self.should_prune_calls: int = 0
+                self.user_attrs: dict[str, TrialAttributeValue] = {}
+
+            def report(self, value: float, step: int) -> None:
+                self.reports.append((value, step))
+
+            def should_prune(self) -> bool:
+                self.should_prune_calls += 1
+                return True
+
+            def set_user_attr(self, key: str, value: TrialAttributeValue) -> None:
+                self.user_attrs[key] = value
+
+        objective = _InspectableOptunaObjective(
+            model_class=DummyModel,
+            dataset=_make_tiny_dataset("classification", n=10, n_classes=3),
+            cv_strategy=TemporalSplitCV(train_ratio=0.7),
+            base_cfg=OmegaConf.create({}),
+            model_kwargs={"task": "classification", "n_vars": 10, "n_classes": 3},
+            primary_metric="f1_macro",
+        )
+        trial = PruningTrial()
+        callback = objective.fold_callback(trial, planned_fold_count=3)
+
+        # When: Optuna's pruner rejects the valid reported value.
+        with pytest.raises(optuna.TrialPruned, match="f1_macro=0.750000"):
+            callback(
+                0,
+                [
+                    {
+                        "metrics": {"f1_macro": 0.75},
+                        "history": {"final_val_loss": 0.01},
+                    }
+                ],
+            )
+
+        # Then: reporting happens exactly once before should_prune.
+        assert trial.reports == [(0.75, 0)]
+        assert trial.should_prune_calls == 1
+        assert trial.user_attrs["aggregate_stage"] == "pruned"
+
+    def test_unknown_optuna_objective_metric_is_configuration_error(self) -> None:
+        # Given/When/Then: an undeclared score name fails at configuration time.
+        with pytest.raises(ValueError, match="Unknown primary metric"):
+            _ = OptunaObjective(
+                model_class=DummyModel,
+                dataset=_make_tiny_dataset("classification", n=10, n_classes=3),
+                cv_strategy=TemporalSplitCV(train_ratio=0.7),
+                base_cfg=OmegaConf.create({}),
+                model_kwargs={
+                    "task": "classification",
+                    "n_vars": 10,
+                    "n_classes": 3,
+                },
+                primary_metric="future_score",
+            )
 
 
 # ═══════════════════════════════════════════════════════════════════

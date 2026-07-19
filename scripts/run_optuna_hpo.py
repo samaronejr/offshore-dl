@@ -50,7 +50,16 @@ from offshore_dl.evaluation.cv import (
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.training.optuna_trial_metrics import TrialWithCvAttrs
+from offshore_dl.evaluation.aggregation import FoldResult, MetricInputValue
+from offshore_dl.training import optuna_objective_metric
+from offshore_dl.training.optuna_trial_metrics import (
+    AggregateStage,
+    TrialMetricContext,
+    TrialWithCvAttrs,
+    reset_trial_metric_attrs,
+    set_trial_aggregate_stage,
+    store_trial_metric_snapshot,
+)
 from offshore_dl.training.optuna_utils import copy_trial_state_fields
 from offshore_dl.utils.campaign import (
     attach_campaign_metadata,
@@ -1192,6 +1201,7 @@ def run_3w_rf_hpo(
 
     # Optuna objective
     def objective(trial: _RandomForestObjectiveTrial) -> float:
+        reset_trial_metric_attrs(trial)
         params = {
             name: _suggest_param(trial, name, spec)
             for name, spec in search_space.items()
@@ -1200,8 +1210,8 @@ def run_3w_rf_hpo(
         rf_kwargs = dict(base_arch)
         rf_kwargs.update(params)
 
-        fold_results = []
-        for fold_idx, (local_train, local_val) in enumerate(inner_splits):
+        fold_results: list[FoldResult] = []
+        for local_train, local_val in inner_splits:
             X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
             X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
@@ -1210,20 +1220,52 @@ def run_3w_rf_hpo(
             preds = clf.predict(X_va)
             probs = clf.predict_proba(X_va)
 
-            metrics = MetricRegistry.compute(
+            metrics: dict[str, MetricInputValue] = MetricRegistry.compute(
                 "classification",
                 preds,
                 Y_va,
                 prediction_scores=probs,
             )
-            fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
-            cv_agg = aggregate_cv_fold_metrics(fold_results)
-            store_trial_cv_aggregate(trial, cv_agg)
-            trial.report(float(cv_agg["f1_macro_mean"]), step=fold_idx)
-            if trial.should_prune():
-                raise optuna.TrialPruned(f"RF trial pruned after fold {fold_idx + 1}")
+            fold_results.append({"metrics": metrics})
 
-        return float(aggregate_cv_fold_metrics(fold_results)["f1_macro_mean"])
+        canonical_folds = optuna_objective_metric.canonicalize_objective_folds(
+            fold_results
+        )
+        coverage = optuna_objective_metric.complete_fold_coverage(
+            n_trial_folds, None, len(canonical_folds)
+        )
+        aggregate_stage = (
+            AggregateStage.COMPLETE
+            if coverage.observed_fold_count == coverage.planned_fold_count
+            else AggregateStage.PARTIAL
+        )
+        cv_agg = store_trial_metric_snapshot(
+            trial,
+            canonical_folds,
+            TrialMetricContext(
+                primary_metric="f1_macro",
+                planned_fold_count=coverage.planned_fold_count,
+                aggregate_stage=aggregate_stage,
+            ),
+        )
+
+        try:
+            value = optuna_objective_metric.declared_objective_value(
+                "f1_macro", cv_agg, coverage
+            )
+        except optuna.TrialPruned as error:
+            trial.set_user_attr("objective_unavailable_reason", str(error))
+            if coverage.observed_fold_count == coverage.planned_fold_count:
+                set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+            raise
+
+        trial.report(value, step=coverage.observed_fold_count - 1)
+        if trial.should_prune():
+            set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+            raise optuna.TrialPruned(
+                f"RF trial pruned after fold {coverage.observed_fold_count}"
+            )
+        return value
 
     # Create study and run optimization
     cfg = load_merged_config(
@@ -1247,7 +1289,6 @@ def run_3w_rf_hpo(
         attribute_objective_to_invocation,
         create_study,
         start_optuna_invocation,
-        store_trial_cv_aggregate,
         trial_state_accounting,
         trial_metric_summaries,
     )
