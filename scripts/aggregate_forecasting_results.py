@@ -16,15 +16,23 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import numbers
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.evaluation.aggregation import MetricContainerInput, read_direct_metric
+from offshore_dl.evaluation.scalar_metric import (
+    is_json_object,
+    parse_json_value,
+)
 
 import numpy as np
 import pandas as pd
@@ -56,6 +64,28 @@ METRIC_METADATA = [
     "mase_aggregation",
 ]
 
+
+def _series(frame: pd.DataFrame, column: str) -> pd.Series:
+    return cast(pd.Series, cast(object, frame[column]))
+
+
+def _available_metric(value: MetricContainerInput) -> bool:
+    return read_direct_metric({"metric": value}, "metric").available
+
+
+def _metric_value(value: MetricContainerInput) -> float | None:
+    return read_direct_metric({"metric": value}, "metric").value
+
+
+def _map_series(
+    series: pd.Series, function: Callable[[MetricContainerInput], MetricContainerInput]
+) -> pd.Series:
+    mapper = cast(
+        Callable[[Callable[[MetricContainerInput], MetricContainerInput]], pd.Series],
+        cast(object, getattr(series, "map")),
+    )
+    return mapper(function)
+
 FILENAME_RE = re.compile(
     r"^(?P<dataset>" + "|".join(DATASETS) + r")_h(?P<horizon>\d+)_"
     r"(?P<mode>multi_well|per_well)(?:_(?P<well>.+))?\.json$"
@@ -82,11 +112,15 @@ def collect_rows(results_dir: Path | None = None) -> pd.DataFrame:
         if not m:
             continue
         try:
-            data = json.loads(path.read_text())
-        except (json.JSONDecodeError, OSError) as exc:
+            data = parse_json_value(path.read_text())
+        except (ValueError, OSError) as exc:
             logger.warning("Skipping %s: %s", path, exc)
             continue
-        tm = data.get("test_metrics", {}) or {}
+        if not is_json_object(data):
+            logger.warning("Skipping %s: result root must be an object", path)
+            continue
+        tm_value = data.get("test_metrics")
+        tm = tm_value if isinstance(tm_value, dict) else {}
         context = infer_result_context(path, resolved_dir, data)
         row = {
             "model": context["model"],
@@ -100,7 +134,9 @@ def collect_rows(results_dir: Path | None = None) -> pd.DataFrame:
         for key in CAMPAIGN_METADATA_KEYS:
             row[key] = context.get(key, "")
         for k in METRICS:
-            row[k] = tm.get(k, np.nan)
+            parsed_metric = read_direct_metric(tm, k)
+            row[k] = parsed_metric.value
+            row[f"{k}_unavailable_reason"] = parsed_metric.unavailable_reason
         for k in METRIC_METADATA:
             row[k] = tm.get(k, "")
         rows.append(row)
@@ -135,18 +171,36 @@ def borda_rankings(df: pd.DataFrame) -> dict:
         global_ranks: dict[str, list[float]] = defaultdict(list)
 
         for ds in df["dataset"].unique():
-            sub = df[df["dataset"] == ds].copy()
+            sub = df[(df["dataset"] == ds) & (df["status"] == "ok")].copy()
             scenario_keys = ["horizon", "mode", "well"]
             ranks_per_model: dict[str, list[float]] = defaultdict(list)
             for _, group in sub.groupby(scenario_keys):
-                vals = group.dropna(subset=[metric])
+                group_frame = cast(pd.DataFrame, cast(object, group))
+                usable = _map_series(_series(group_frame, metric), _available_metric)
+                selected = cast(
+                    pd.DataFrame,
+                    cast(object, group_frame.loc[usable]),
+                )
+                vals = selected.copy()
                 if len(vals) < 2:
                     continue
+                vals[metric] = _map_series(_series(vals, metric), _metric_value)
                 ascending = metric not in higher_better
-                ranked = vals[metric].rank(ascending=ascending, method="average")
-                for model, r in zip(vals["model"], ranked, strict=False):
-                    ranks_per_model[model].append(float(r))
-                    global_ranks[model].append(float(r))
+                ranked = _series(vals, metric).rank(
+                    ascending=ascending, method="average"
+                )
+                models = cast(Iterable[object], cast(object, _series(vals, "model")))
+                ranks = cast(Iterable[object], cast(object, ranked))
+                for model, raw_rank in zip(models, ranks, strict=False):
+                    rank = (
+                        _metric_value(raw_rank)
+                        if isinstance(raw_rank, numbers.Real)
+                        else None
+                    )
+                    if not isinstance(model, str) or rank is None:
+                        continue
+                    ranks_per_model[model].append(rank)
+                    global_ranks[model].append(rank)
             per_dataset[ds] = {
                 m: round(float(np.mean(rs)), 3)
                 for m, rs in ranks_per_model.items()
@@ -198,7 +252,9 @@ def main(argv: list[str] | None = None) -> None:
 
     borda = borda_rankings(df)
     args.reports_dir.mkdir(exist_ok=True)
-    (args.reports_dir / "forecasting_borda.json").write_text(json.dumps(borda, indent=2))
+    (args.reports_dir / "forecasting_borda.json").write_text(
+        json.dumps(borda, indent=2, allow_nan=False)
+    )
     logger.info("Wrote %s", args.reports_dir / "forecasting_borda.json")
 
     logger.info("Cross-dataset Borda (lower = better) — MAE:")

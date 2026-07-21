@@ -19,6 +19,7 @@ import logging
 import sys
 import time
 import traceback
+from collections.abc import Mapping
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -35,9 +36,17 @@ from offshore_dl.data.datasets import (
     ThreeWWaveletDataset,
 )
 from offshore_dl.data.feature_extractor import N_FEATURES
-from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.aggregation import (
+    JsonValue,
+    MetricContainerInput,
+    aggregate_scalar_fold_metrics,
+    direct_metric_summary,
+    format_direct_metrics,
+    read_direct_metric,
+)
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
 from offshore_dl.models.patchtst import PatchTSTModel
@@ -283,6 +292,48 @@ ALL_MODELS = list(
 )
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
+CLASSIFICATION_METRICS = (
+    "accuracy",
+    "f1_macro",
+    "f1_weighted",
+    "auc_pr",
+    "edr",
+)
+
+
+class ClassificationMetricContractError(TypeError):
+    __slots__: tuple[str, ...] = ()
+
+
+def _string_mapping(
+    value: MetricContainerInput,
+) -> dict[str, MetricContainerInput] | None:
+    if not isinstance(value, Mapping):
+        return None
+    normalized: dict[str, MetricContainerInput] = {}
+    for name, item in value.items():
+        if not isinstance(name, str):
+            return None
+        normalized[name] = item
+    return normalized
+
+
+def _result_metrics(
+    result: MetricContainerInput,
+) -> dict[str, MetricContainerInput] | None:
+    if not isinstance(result, Mapping):
+        return None
+    return _string_mapping(result.get("test_metrics"))
+
+
+def metric_summary(result: MetricContainerInput) -> dict[str, JsonValue]:
+    return direct_metric_summary(_result_metrics(result), CLASSIFICATION_METRICS)
+
+
+def metric_text(result: MetricContainerInput) -> str:
+    return format_direct_metrics(
+        _result_metrics(result), CLASSIFICATION_METRICS, precision=4
+    )
 
 
 def _compute_class_weights(y_train: np.ndarray, n_classes: int) -> torch.Tensor:
@@ -309,7 +360,7 @@ def _run_rf_model(
     train_pool: np.ndarray,
     test_indices: np.ndarray,
     use_mlflow: bool = True,
-) -> dict:
+) -> dict[str, MetricContainerInput]:
     """Run Random Forest with nested CV: inner stratified-group CV → retrain → test.
 
     Flattens (14, 27) → 378-dim feature vector for sklearn RandomForestClassifier.
@@ -382,20 +433,25 @@ def _run_rf_model(
         preds = clf.predict(X_va)
         probs = clf.predict_proba(X_va)
 
-        metrics = MetricRegistry.compute(
-            "classification", preds, Y_va, prediction_scores=probs
+        metrics = parse_metric_json_object(
+            json.dumps(
+                MetricRegistry.compute(
+                    "classification", preds, Y_va, prediction_scores=probs
+                )
+            )
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         logger.info(
-            "    fold %d: accuracy=%.4f, f1_macro=%.4f",
+            "    fold %d: %s",
             fold_idx,
-            metrics["accuracy"],
-            metrics["f1_macro"],
+            format_direct_metrics(metrics, ("accuracy", "f1_macro"), precision=4),
         )
         if mlflow:
             try:
-                mlflow.log_metric(f"cv_fold_{fold_idx}_accuracy", metrics["accuracy"])
-                mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", metrics["f1_macro"])
+                for name in ("accuracy", "f1_macro"):
+                    metric = read_direct_metric(metrics, name)
+                    if metric.available and metric.value is not None:
+                        mlflow.log_metric(f"cv_fold_{fold_idx}_{name}", metric.value)
             except Exception as _mlflow_log_err:  # noqa: BLE001
                 logger.warning("MLflow log_metric failed: %s", _mlflow_log_err)
                 mlflow = None
@@ -410,22 +466,27 @@ def _run_rf_model(
     final_clf.fit(X_train_pool, Y_train_pool)
     test_preds = final_clf.predict(X_test)
     test_probs = final_clf.predict_proba(X_test)
-    test_metrics = MetricRegistry.compute(
-        "classification", test_preds, Y_test, prediction_scores=test_probs
+    test_metrics = parse_metric_json_object(
+        json.dumps(
+            MetricRegistry.compute(
+                "classification", test_preds, Y_test, prediction_scores=test_probs
+            )
+        )
     )
 
     if mlflow:
         try:
-            for k, v in test_metrics.items():
-                if isinstance(v, (int, float)):
-                    mlflow.log_metric(f"test_{k}", v)
+            for name in CLASSIFICATION_METRICS:
+                metric = read_direct_metric(test_metrics, name)
+                if metric.available and metric.value is not None:
+                    mlflow.log_metric(f"test_{name}", metric.value)
             mlflow.end_run()
         except Exception as _mlflow_log_err:  # noqa: BLE001
             logger.warning(
                 "MLflow final log/end_run failed: %s", _mlflow_log_err
             )
 
-    result = {
+    result: dict[str, MetricContainerInput] = {
         "test_metrics": test_metrics,
         "test_predictions": test_preds.tolist(),
         "test_probabilities": test_probs.tolist(),
@@ -437,10 +498,8 @@ def _run_rf_model(
         "n_cv_folds": len(inner_splits),
     }
 
-    metric_str = ", ".join(
-        f"{k}={v:.4f}"
-        for k, v in sorted(test_metrics.items())
-        if isinstance(v, (int, float))
+    metric_str = format_direct_metrics(
+        test_metrics, CLASSIFICATION_METRICS, precision=4
     )
     print("\n  RANDOM FOREST on 3W features")
     print(f"  TEST: {metric_str}")
@@ -818,19 +877,18 @@ def main() -> None:
 
             out_path = RESULTS_DIR / model_name / "3w.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(_make_serializable(results), indent=2))
+            out_path.write_text(
+                json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+            )
             logger.info("  Results saved: %s", out_path)
 
-            agg = results.get("test_metrics", results.get("aggregate", {}))
-            metric_str = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg.items())
-                if isinstance(v, (int, float))
-            )
+            metric_str = metric_text(results)
+            if "N/A (" in metric_str:
+                logger.warning("  %s has unavailable test metrics: %s", model_name, metric_str)
             summary[model_name] = {
                 "status": "ok",
                 "elapsed": round(elapsed, 1),
-                "test_metrics": results.get("test_metrics", {}),
+                "test_metrics": metric_summary(results),
                 "cv_aggregate": results.get("cv_aggregate", {}),
                 "n_train": results.get("n_train", 0),
                 "n_test": results.get("n_test", 0),
@@ -858,11 +916,13 @@ def main() -> None:
     for model_name, s in summary.items():
         if s["status"] == "ok":
             tm = s.get("test_metrics", {})
-            metric_str = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(tm.items())
-                if isinstance(v, (int, float))
+            metric_str = format_direct_metrics(
+                tm if isinstance(tm, dict) else None,
+                CLASSIFICATION_METRICS,
+                precision=4,
             )
+            if "N/A (" in metric_str:
+                logger.warning("  %s summary has unavailable metrics: %s", model_name, metric_str)
             print(f"    {model_name:12s} ✓ {s['elapsed']:8.1f}s  TEST: {metric_str}")
         else:
             print(
@@ -872,7 +932,9 @@ def main() -> None:
 
     summary_path = RESULTS_DIR / "summary_production_3w_features.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+    summary_path.write_text(
+        json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+    )
     logger.info("Summary saved: %s", summary_path)
 
     run_multiscale = any(
@@ -980,26 +1042,31 @@ def main() -> None:
                 ms_elapsed = time.time() - ms_item_start
                 ms_out = RESULTS_DIR / ms_name / "3w.json"
                 ms_out.parent.mkdir(parents=True, exist_ok=True)
-                ms_out.write_text(json.dumps(_make_serializable(ms_results), indent=2))
-                ms_agg = ms_results.get("test_metrics", {})
-                ms_str = ", ".join(
-                    f"{k}={v:.4f}"
-                    for k, v in sorted(ms_agg.items())
-                    if isinstance(v, (int, float))
+                ms_out.write_text(
+                    json.dumps(
+                        _make_serializable(ms_results), indent=2, allow_nan=False
+                    )
                 )
+                ms_str = metric_text(ms_results)
+                if "N/A (" in ms_str:
+                    logger.warning("  %s has unavailable test metrics: %s", ms_name, ms_str)
                 summary[ms_name] = {
                     "status": "ok",
                     "elapsed": round(ms_elapsed, 1),
-                    "test_metrics": ms_agg,
+                    "test_metrics": metric_summary(ms_results),
                 }
                 logger.info("✓ %s: %s (%.1fs)", ms_name, ms_str, ms_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ multi-scale failed: %s", e)
             traceback.print_exc()
             for ms_name in MULTISCALE_MODELS:
                 summary[ms_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_wavelet = any(
         (args.models is None) or (m in args.models) for m in WAVELET_MODELS
@@ -1113,22 +1180,38 @@ def main() -> None:
                 wavelet_out = RESULTS_DIR / wavelet_name / "3w.json"
                 wavelet_out.parent.mkdir(parents=True, exist_ok=True)
                 wavelet_out.write_text(
-                    json.dumps(_make_serializable(wavelet_results), indent=2)
+                    json.dumps(
+                        _make_serializable(wavelet_results), indent=2, allow_nan=False
+                    )
                 )
-                wavelet_agg = wavelet_results.get("test_metrics", {})
                 summary[wavelet_name] = {
                     "status": "ok",
                     "elapsed": round(wavelet_elapsed, 1),
-                    "test_metrics": wavelet_agg,
+                    "test_metrics": metric_summary(wavelet_results),
                 }
-                logger.info("✓ %s completed (%.1fs)", wavelet_name, wavelet_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+                if "N/A (" in metric_text(wavelet_results):
+                    logger.warning(
+                        "  %s has unavailable test metrics: %s",
+                        wavelet_name,
+                        metric_text(wavelet_results),
+                    )
+                logger.info(
+                    "✓ %s completed (%.1fs): %s",
+                    wavelet_name,
+                    wavelet_elapsed,
+                    metric_text(wavelet_results),
+                )
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ wavelet failed: %s", e)
             traceback.print_exc()
             for wavelet_name in WAVELET_MODELS:
                 summary[wavelet_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_physics = any(
         (args.models is None) or (m in args.models) for m in PHYSICS_MODELS
@@ -1230,22 +1313,38 @@ def main() -> None:
                 physics_out = RESULTS_DIR / physics_name / "3w.json"
                 physics_out.parent.mkdir(parents=True, exist_ok=True)
                 physics_out.write_text(
-                    json.dumps(_make_serializable(physics_results), indent=2)
+                    json.dumps(
+                        _make_serializable(physics_results), indent=2, allow_nan=False
+                    )
                 )
-                physics_agg = physics_results.get("test_metrics", {})
                 summary[physics_name] = {
                     "status": "ok",
                     "elapsed": round(physics_elapsed, 1),
-                    "test_metrics": physics_agg,
+                    "test_metrics": metric_summary(physics_results),
                 }
-                logger.info("✓ %s completed (%.1fs)", physics_name, physics_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+                if "N/A (" in metric_text(physics_results):
+                    logger.warning(
+                        "  %s has unavailable test metrics: %s",
+                        physics_name,
+                        metric_text(physics_results),
+                    )
+                logger.info(
+                    "✓ %s completed (%.1fs): %s",
+                    physics_name,
+                    physics_elapsed,
+                    metric_text(physics_results),
+                )
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ physics failed: %s", e)
             traceback.print_exc()
             for physics_name in PHYSICS_MODELS:
                 summary[physics_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_window = any((args.models is None) or (m in args.models) for m in WINDOW_MODELS)
     if run_window:
@@ -1293,22 +1392,38 @@ def main() -> None:
                 window_out = RESULTS_DIR / window_name / "3w.json"
                 window_out.parent.mkdir(parents=True, exist_ok=True)
                 window_out.write_text(
-                    json.dumps(_make_serializable(window_results), indent=2)
+                    json.dumps(
+                        _make_serializable(window_results), indent=2, allow_nan=False
+                    )
                 )
-                window_agg = window_results.get("test_metrics", {})
                 summary[window_name] = {
                     "status": "ok",
                     "elapsed": round(window_elapsed, 1),
-                    "test_metrics": window_agg,
+                    "test_metrics": metric_summary(window_results),
                 }
-                logger.info("✓ %s completed (%.1fs)", window_name, window_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+                if "N/A (" in metric_text(window_results):
+                    logger.warning(
+                        "  %s has unavailable test metrics: %s",
+                        window_name,
+                        metric_text(window_results),
+                    )
+                logger.info(
+                    "✓ %s completed (%.1fs): %s",
+                    window_name,
+                    window_elapsed,
+                    metric_text(window_results),
+                )
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ window-size sweep failed: %s", e)
             traceback.print_exc()
             for window_name in WINDOW_MODELS:
                 summary[window_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_hydra_rocket = (args.models is None) or ("hydra_rocket" in args.models)
     if run_hydra_rocket:
@@ -1344,18 +1459,27 @@ def main() -> None:
             hydra_path = RESULTS_DIR / "hydra_rocket" / "3w.json"
             hydra_path.parent.mkdir(parents=True, exist_ok=True)
             hydra_path.write_text(
-                json.dumps(_make_serializable(hydra_results), indent=2)
+                json.dumps(_make_serializable(hydra_results), indent=2, allow_nan=False)
             )
             summary["hydra_rocket"] = {
                 "status": "ok",
                 "elapsed": round(hydra_elapsed, 1),
-                "test_metrics": hydra_results.get("test_metrics", {}),
+                "test_metrics": metric_summary(hydra_results),
                 "cv_aggregate": hydra_results.get("cv_aggregate", {}),
                 "n_train": hydra_results.get("n_train", 0),
                 "n_test": hydra_results.get("n_test", 0),
                 "n_cv_folds": hydra_results.get("n_cv_folds", 0),
             }
-            logger.info("✓ hydra_rocket completed (%.1fs)", hydra_elapsed)
+            if "N/A (" in metric_text(hydra_results):
+                logger.warning(
+                    "  hydra_rocket has unavailable test metrics: %s",
+                    metric_text(hydra_results),
+                )
+            logger.info(
+                "✓ hydra_rocket completed (%.1fs): %s",
+                hydra_elapsed,
+                metric_text(hydra_results),
+            )
         except Exception as e:
             hydra_elapsed = time.time() - hydra_start
             summary["hydra_rocket"] = {
@@ -1467,20 +1591,19 @@ def main() -> None:
             out_path_raw = RESULTS_DIR / "fkmad_raw" / "3w.json"
             out_path_raw.parent.mkdir(parents=True, exist_ok=True)
             out_path_raw.write_text(
-                json.dumps(_make_serializable(fkmad_raw_results), indent=2)
+                json.dumps(
+                    _make_serializable(fkmad_raw_results), indent=2, allow_nan=False
+                )
             )
             logger.info("  Results saved: %s", out_path_raw)
 
-            agg_raw = fkmad_raw_results.get("test_metrics", {})
-            metric_str_raw = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg_raw.items())
-                if isinstance(v, (int, float))
-            )
+            metric_str_raw = metric_text(fkmad_raw_results)
+            if "N/A (" in metric_str_raw:
+                logger.warning("  fkmad_raw has unavailable test metrics: %s", metric_str_raw)
             summary["fkmad_raw"] = {
                 "status": "ok",
                 "elapsed": round(fkmad_raw_elapsed, 1),
-                "test_metrics": fkmad_raw_results.get("test_metrics", {}),
+                "test_metrics": metric_summary(fkmad_raw_results),
                 "cv_aggregate": fkmad_raw_results.get("cv_aggregate", {}),
                 "n_train": fkmad_raw_results.get("n_train", 0),
                 "n_test": fkmad_raw_results.get("n_test", 0),
@@ -1489,20 +1612,26 @@ def main() -> None:
             logger.info("✓ fkmad_raw: %s (%.1fs)", metric_str_raw, fkmad_raw_elapsed)
 
             # Re-save summary with fkmad_raw
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
         except Exception as e:
             logger.error("✗ fkmad_raw failed: %s", e)
             traceback.print_exc()
             summary["fkmad_raw"] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
     elif run_fkmad_raw and FKMADModel is None:
         logger.warning("FKMADModel not available (CUDA required) — skipping fkmad_raw")
         summary["fkmad_raw"] = {
             "status": "skipped",
             "error": "FKMADModel import failed (CUDA required)",
         }
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
 
     # ── MambaSL Raw Classification (720×27 windows, single-layer Mamba) ──
     # Uses raw 3W windows instead of feature-extracted data.
@@ -1616,20 +1745,21 @@ def main() -> None:
             out_path_sl_raw = RESULTS_DIR / "mambasl_raw" / "3w.json"
             out_path_sl_raw.parent.mkdir(parents=True, exist_ok=True)
             out_path_sl_raw.write_text(
-                json.dumps(_make_serializable(mambasl_raw_results), indent=2)
+                json.dumps(
+                    _make_serializable(mambasl_raw_results), indent=2, allow_nan=False
+                )
             )
             logger.info("  Results saved: %s", out_path_sl_raw)
 
-            agg_sl_raw = mambasl_raw_results.get("test_metrics", {})
-            metric_str_sl_raw = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg_sl_raw.items())
-                if isinstance(v, (int, float))
-            )
+            metric_str_sl_raw = metric_text(mambasl_raw_results)
+            if "N/A (" in metric_str_sl_raw:
+                logger.warning(
+                    "  mambasl_raw has unavailable test metrics: %s", metric_str_sl_raw
+                )
             summary["mambasl_raw"] = {
                 "status": "ok",
                 "elapsed": round(mambasl_raw_elapsed, 1),
-                "test_metrics": mambasl_raw_results.get("test_metrics", {}),
+                "test_metrics": metric_summary(mambasl_raw_results),
                 "cv_aggregate": mambasl_raw_results.get("cv_aggregate", {}),
                 "n_train": mambasl_raw_results.get("n_train", 0),
                 "n_test": mambasl_raw_results.get("n_test", 0),
@@ -1640,13 +1770,17 @@ def main() -> None:
             )
 
             # Re-save summary with mambasl_raw
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
         except Exception as e:
             logger.error("✗ mambasl_raw failed: %s", e)
             traceback.print_exc()
             summary["mambasl_raw"] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
     elif run_mambasl_raw and MambaSLModel is None:
         logger.warning(
             "MambaSLModel not available (CUDA required) — skipping mambasl_raw"
@@ -1655,7 +1789,9 @@ def main() -> None:
             "status": "skipped",
             "error": "MambaSLModel import failed (CUDA required)",
         }
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
 
     # ── ConvTimeNet Raw Classification (720×27 windows, CPU-native) ──
     # Uses raw 3W windows instead of feature-extracted data.
@@ -1775,20 +1911,24 @@ def main() -> None:
             out_path_ct_raw = RESULTS_DIR / "convtimenet_raw" / "3w.json"
             out_path_ct_raw.parent.mkdir(parents=True, exist_ok=True)
             out_path_ct_raw.write_text(
-                json.dumps(_make_serializable(convtimenet_raw_results), indent=2)
+                json.dumps(
+                    _make_serializable(convtimenet_raw_results),
+                    indent=2,
+                    allow_nan=False,
+                )
             )
             logger.info("  Results saved: %s", out_path_ct_raw)
 
-            agg_ct_raw = convtimenet_raw_results.get("test_metrics", {})
-            metric_str_ct_raw = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg_ct_raw.items())
-                if isinstance(v, (int, float))
-            )
+            metric_str_ct_raw = metric_text(convtimenet_raw_results)
+            if "N/A (" in metric_str_ct_raw:
+                logger.warning(
+                    "  convtimenet_raw has unavailable test metrics: %s",
+                    metric_str_ct_raw,
+                )
             summary["convtimenet_raw"] = {
                 "status": "ok",
                 "elapsed": round(convtimenet_raw_elapsed, 1),
-                "test_metrics": convtimenet_raw_results.get("test_metrics", {}),
+                "test_metrics": metric_summary(convtimenet_raw_results),
                 "cv_aggregate": convtimenet_raw_results.get("cv_aggregate", {}),
                 "n_train": convtimenet_raw_results.get("n_train", 0),
                 "n_test": convtimenet_raw_results.get("n_test", 0),
@@ -1801,20 +1941,26 @@ def main() -> None:
             )
 
             # Re-save summary with convtimenet_raw
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
         except Exception as e:
             logger.error("✗ convtimenet_raw failed: %s", e)
             traceback.print_exc()
             summary["convtimenet_raw"] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
     elif run_convtimenet_raw and ConvTimeNetModel is None:
         logger.warning("ConvTimeNetModel not available — skipping convtimenet_raw")
         summary["convtimenet_raw"] = {
             "status": "skipped",
             "error": "ConvTimeNetModel import failed",
         }
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
 
     # InceptionTime dropped entirely — both feature and raw variants collapse to
     # a single-class predictor under this training setup (val loss never
@@ -1894,26 +2040,29 @@ def main() -> None:
             _elapsed = time.time() - _start
             _out = RESULTS_DIR / raw_name / "3w.json"
             _out.parent.mkdir(parents=True, exist_ok=True)
-            _out.write_text(json.dumps(_make_serializable(_results), indent=2))
-            logger.info("  Results saved: %s", _out)
-            _agg = _results.get("test_metrics", {})
-            _ms = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(_agg.items())
-                if isinstance(v, (int, float))
+            _out.write_text(
+                json.dumps(_make_serializable(_results), indent=2, allow_nan=False)
             )
+            logger.info("  Results saved: %s", _out)
+            _ms = metric_text(_results)
+            if "N/A (" in _ms:
+                logger.warning("  %s has unavailable test metrics: %s", raw_name, _ms)
             summary[raw_name] = {
                 "status": "ok",
                 "elapsed": round(_elapsed, 1),
-                "test_metrics": _results.get("test_metrics", {}),
+                "test_metrics": metric_summary(_results),
             }
             logger.info("✓ %s: %s (%.1fs)", raw_name, _ms, _elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ %s failed: %s", raw_name, e)
             traceback.print_exc()
             summary[raw_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     # ── TiRex Classification (embedding + RF) ──
     # TiRex uses raw windows, not feature-extracted — loads its own dataset.
@@ -2059,7 +2208,16 @@ def main() -> None:
                         }
                     )
                     logger.info(
-                        "    inner: acc=%.4f  f1m=%.4f  auc=%.4f", acc, f1_macro, auc_pr
+                        "    inner: %s",
+                        format_direct_metrics(
+                            {
+                                "accuracy": acc,
+                                "f1_macro": f1_macro,
+                                "auc_pr": auc_pr,
+                            },
+                            ("accuracy", "f1_macro", "auc_pr"),
+                            precision=4,
+                        ),
                     )
 
                 # ── Retrain RF on full train_pool ──
@@ -2152,19 +2310,19 @@ def main() -> None:
                 out_path = RESULTS_DIR / "tirex" / "3w.json"
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_text(
-                    json.dumps(_make_serializable(tirex_results), indent=2)
+                    json.dumps(
+                        _make_serializable(tirex_results), indent=2, allow_nan=False
+                    )
                 )
 
-                metric_str = ", ".join(
-                    f"{k}={v:.4f}"
-                    for k, v in sorted(test_metrics.items())
-                    if isinstance(v, (int, float))
-                )
+                metric_str = metric_text(tirex_results)
+                if "N/A (" in metric_str:
+                    logger.warning("  tirex has unavailable test metrics: %s", metric_str)
                 logger.info("✓ tirex TEST: %s (%.1fs)", metric_str, tirex_elapsed)
                 summary["tirex"] = {
                     "status": "ok",
                     "elapsed": round(tirex_elapsed, 1),
-                    "test_metrics": test_metrics,
+                    "test_metrics": metric_summary(tirex_results),
                     "cv_aggregate": tirex_cv_agg,
                     "n_train": len(tirex_train_pool),
                     "n_test": len(tirex_test_indices),
@@ -2178,7 +2336,9 @@ def main() -> None:
             summary["tirex"] = {"status": "error", "error": str(e)}
 
         # Re-save summary with TiRex
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
         logger.info("Updated summary saved: %s", summary_path)
 
 

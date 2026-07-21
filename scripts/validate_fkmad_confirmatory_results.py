@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             report_stem=args.report_stem,
         )
         print("\nReport written:")
-        print(json.dumps(paths, indent=2, sort_keys=True))
+        print(json.dumps(paths, indent=2, sort_keys=True, allow_nan=False))
 
     invalid = [row for row in report["seeds"] if row["status"] != "ok"]
     if invalid:

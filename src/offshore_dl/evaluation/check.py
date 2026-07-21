@@ -1,13 +1,3 @@
-"""Diagnostic script to run naive baselines through CV and print results.
-
-Usage::
-
-    python -m offshore_dl.evaluation.check
-
-Runs all 3 naive baselines, computes per-fold metrics, saves JSON results,
-and prints formatted summary tables.
-"""
-
 from __future__ import annotations
 
 import json
@@ -16,11 +6,19 @@ import sys
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Sequence, TypeAlias
+from typing import Sequence, TypeAlias, cast
 
 import numpy as np
 
-from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate, FoldMetrics, MetricContainerInput,
+    aggregate_scalar_fold_metrics,
+    format_metric,
+    read_cv_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.utils.serialization import SerializableInput, make_serializable
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +54,7 @@ def _run_3w_baseline(results_dir: Path) -> dict:
     cv_df = folds_df[folds_df["fold"] >= 0].copy()
     n_folds = 5
 
-    fold_results = []
+    fold_results: list[FoldMetrics] = []
     for fold_id in range(n_folds):
         val_mask = cv_df["fold"] == fold_id
         train_mask = cv_df["fold"] != fold_id
@@ -72,12 +70,21 @@ def _run_3w_baseline(results_dir: Path) -> dict:
         preds = baseline.predict(np.zeros(len(y_val)))
 
         metrics = MetricRegistry.compute("classification", preds, y_val)
-        fold_results.append(metrics)
-        print(f"  Fold {fold_id}: F1-macro={metrics['f1_macro']:.4f}, acc={metrics['accuracy']:.4f}")
+        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        fold_results.append(metric_payload)
+        f1_text = format_metric(read_direct_metric(metric_payload, "f1_macro"), precision=4)
+        accuracy_text = format_metric(
+            read_direct_metric(metric_payload, "accuracy"), precision=4
+        )
+        print(f"  Fold {fold_id}: F1-macro={f1_text}, acc={accuracy_text}")
 
     # Aggregate
     agg = _aggregate_folds(fold_results)
-    print(f"  Mean±Std: F1-macro={agg['f1_macro_mean']:.4f}±{agg['f1_macro_std']:.4f}")
+    f1_mean = format_metric(read_cv_metric(agg, "f1_macro"), precision=4)
+    f1_std = format_metric(
+        read_cv_metric(agg, "f1_macro", statistic="std"), precision=4
+    )
+    print(f"  Mean±Std: F1-macro={f1_mean}±{f1_std}")
 
     elapsed = time.time() - t0
     print(f"  Time: {elapsed:.1f}s")
@@ -116,7 +123,7 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
     target_channel_index = int(target_channel)
     horizon = int(ds.horizon)
 
-    fold_results = []
+    fold_results: list[FoldMetrics] = []
     for fold_idx, (train_idx, val_idx) in enumerate(splits):
         train_subset = np.asarray(train_idx[:500], dtype=np.int64)
         val_subset = np.asarray(val_idx[:200], dtype=np.int64)
@@ -145,12 +152,18 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
             y_train_groups=train_groups,
             y_train_order=train_order,
         )
-        fold_results.append(metrics)
-        print(f"  Fold {fold_idx}: MAE={metrics['mae']:.4f}, R²={metrics['r2']:.4f}, MASE={metrics['mase']:.4f}")
+        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        fold_results.append(metric_payload)
+        mae_text = format_metric(read_direct_metric(metric_payload, "mae"), precision=4)
+        r2_text = format_metric(read_direct_metric(metric_payload, "r2"), precision=4)
+        mase_text = format_metric(read_direct_metric(metric_payload, "mase"), precision=4)
+        print(f"  Fold {fold_idx}: MAE={mae_text}, R²={r2_text}, MASE={mase_text}")
 
     agg = _aggregate_folds(fold_results)
     elapsed = time.time() - t0
-    print(f"  Mean±Std: MAE={agg['mae_mean']:.4f}±{agg['mae_std']:.4f}")
+    mae_mean = format_metric(read_cv_metric(agg, "mae"), precision=4)
+    mae_std = format_metric(read_cv_metric(agg, "mae", statistic="std"), precision=4)
+    print(f"  Mean±Std: MAE={mae_mean}±{mae_std}")
     print(f"  Time: {elapsed:.1f}s")
 
     result = {"folds": fold_results, "aggregate": agg, "elapsed": elapsed}
@@ -203,7 +216,7 @@ def _run_cdf_baseline(results_dir: Path) -> dict:
     cv = TemporalSplitCV(train_ratio=0.8)
     splits = cv.get_splits(len(ds))
 
-    fold_results = []
+    fold_results: list[FoldMetrics] = []
     for fold_idx, (train_idx, val_idx) in enumerate(splits):
         # Extract windows
         X_train = np.stack([ds[i][0].numpy() for i in train_idx])
@@ -214,12 +227,23 @@ def _run_cdf_baseline(results_dir: Path) -> dict:
         preds = baseline.predict(X_val)
 
         metrics = MetricRegistry.compute("anomaly", preds, X_val)
-        fold_results.append(metrics)
-        print(f"  Split {fold_idx}: error_mean={metrics['error_mean']:.4f}, p95={metrics['error_p95']:.4f}")
+        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        fold_results.append(metric_payload)
+        error_mean = format_metric(
+            read_direct_metric(metric_payload, "error_mean"), precision=4
+        )
+        error_p95 = format_metric(
+            read_direct_metric(metric_payload, "error_p95"), precision=4
+        )
+        print(f"  Split {fold_idx}: error_mean={error_mean}, p95={error_p95}")
 
     agg = _aggregate_folds(fold_results)
     elapsed = time.time() - t0
-    print(f"  Mean±Std: error_mean={agg['error_mean_mean']:.4f}±{agg['error_mean_std']:.4f}")
+    error_mean_mean = format_metric(read_cv_metric(agg, "error_mean"), precision=4)
+    error_mean_std = format_metric(
+        read_cv_metric(agg, "error_mean", statistic="std"), precision=4
+    )
+    print(f"  Mean±Std: error_mean={error_mean_mean}±{error_mean_std}")
     print(f"  Time: {elapsed:.1f}s")
 
     result = {"folds": fold_results, "aggregate": agg, "elapsed": elapsed}
@@ -227,17 +251,23 @@ def _run_cdf_baseline(results_dir: Path) -> dict:
     return result
 
 
-def _aggregate_folds(fold_results: list[dict]) -> dict:
+def _aggregate_folds(
+    fold_results: list[FoldMetrics],
+) -> CvAggregate:
     return aggregate_scalar_fold_metrics(
         [{"metrics": fold_metrics} for fold_metrics in fold_results]
     )
 
 
-def _save_json(data: dict, path: Path) -> None:
-    """Save results dict as JSON."""
+def _save_json(data: MetricContainerInput, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
-        json.dump(data, f, indent=2, default=str)
+        json.dump(
+            make_serializable(cast(SerializableInput, data)),
+            f,
+            indent=2,
+            allow_nan=False,
+        )
     print(f"  Saved: {path}")
 
 

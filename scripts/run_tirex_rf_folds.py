@@ -19,7 +19,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.aggregation import (
+    aggregate_scalar_fold_metrics,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,7 +60,7 @@ def main():
     splits = cv.get_splits(n)
     classes = np.unique(labels)
 
-    fold_results = []
+    fold_results: list[JsonObject] = []
     t0 = time.time()
 
     for fi, (tr, va) in enumerate(splits):
@@ -89,16 +94,29 @@ def main():
         edr = float(np.mean(pf1 > 0))
         cm = sk_cm(y_val, yp, labels=classes)
 
+        fold_metrics = parse_metric_json_object(
+            json.dumps(
+                {
+                    "accuracy": acc,
+                    "f1_macro": f1m,
+                    "f1_weighted": f1w,
+                    "auc_pr": auc_pr,
+                    "edr": edr,
+                    "confusion_matrix": cm.tolist(),
+                    "class_labels": [int(c) for c in classes],
+                }
+            )
+        )
         fold_results.append({
             "fold_idx": fi,
-            "metrics": {
-                "accuracy": acc, "f1_macro": f1m, "f1_weighted": f1w,
-                "auc_pr": auc_pr, "edr": edr,
-                "confusion_matrix": cm.tolist(),
-                "class_labels": [int(c) for c in classes],
-            },
+            "metrics": fold_metrics,
         })
-        logger.info("  acc=%.4f f1m=%.4f auc=%.4f", acc, f1m, auc_pr)
+        logger.info(
+            "  acc=%s f1m=%s auc=%s",
+            format_metric(read_direct_metric(fold_metrics, "accuracy"), precision=4),
+            format_metric(read_direct_metric(fold_metrics, "f1_macro"), precision=4),
+            format_metric(read_direct_metric(fold_metrics, "auc_pr"), precision=4),
+        )
 
         # Free memory
         del rf, X_train, X_val, yp, yprob
@@ -108,17 +126,21 @@ def main():
 
     agg = aggregate_scalar_fold_metrics(fold_results)
 
-    result = {
-        "fold_results": fold_results,
-        "aggregate": agg,
-        "n_folds": 5,
-        "embedding_dim": EMB_DIM,
-        "n_estimators": 500,
-    }
+    result = parse_metric_json_object(
+        json.dumps(
+            {
+                "fold_results": fold_results,
+                "aggregate": agg,
+                "n_folds": 5,
+                "embedding_dim": EMB_DIM,
+                "n_estimators": 500,
+            }
+        )
+    )
 
     # Handle Docker root-owned directories
     out_path = Path("results") / "tirex_3w_5fold.json"
-    out_path.write_text(json.dumps(result, indent=2))
+    out_path.write_text(json.dumps(result, indent=2, allow_nan=False))
     logger.info("DONE → %s (%.1fs)", out_path, elapsed)
     logger.info("Aggregate: %s", agg)
 

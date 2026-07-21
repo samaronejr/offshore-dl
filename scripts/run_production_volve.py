@@ -38,6 +38,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # for sweep_utils
 import numpy as np
 
 from offshore_dl.data.datasets import VolveDataset
+from offshore_dl.evaluation.aggregation import (
+    direct_metric_summary,
+    format_direct_metrics,
+)
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.campaign import (
     attach_campaign_metadata,
@@ -173,13 +178,15 @@ def _run_trained_model(
         output_path=out_path,
         model_shape_metadata=runner._model_shape_metadata(),
     )
-    out_path.write_text(json.dumps(_make_serializable(results), indent=2))
+    out_path.write_text(
+        json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+    )
     logger.info("  Saved %s", out_path)
 
     # Print summary
-    tm = results.get("test_metrics", {})
-    metric_str = ", ".join(
-        f"{k}={v:.4f}" for k, v in sorted(tm.items()) if isinstance(v, (int, float))
+    tm = parse_metric_json_object(json.dumps(results.get("test_metrics", {})))
+    metric_str = format_direct_metrics(
+        tm, ("mae", "rmse", "mase", "r2", "r2_prod"), precision=4
     )
     print(
         f"\n  {model_name.upper()} on VOLVE h{horizon} {mode}"
@@ -288,7 +295,9 @@ def _run_fm_multi_well(
     out_path = RESULTS_DIR / model_name / f"volve_h{horizon}_multi_well.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     attach_campaign_metadata(result, CAMPAIGN_METADATA, output_path=out_path)
-    out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+    out_path.write_text(
+        json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+    )
     logger.info("  Saved %s", out_path)
 
     return result
@@ -402,7 +411,9 @@ def _run_fm_per_well(
 
         out_path = RESULTS_DIR / model_name / f"volve_h{horizon}_per_well_{safe}.json"
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+        out_path.write_text(
+            json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+        )
         logger.info("  Saved %s", out_path)
 
         per_well_results.append(
@@ -684,7 +695,6 @@ def main() -> None:
                     result = _run_fm_multi_well(
                         model, horizon, max_samples=args.max_samples
                     )
-                    agg = result.get("aggregate", {})
                 else:
                     # per_well individual run
                     set_global_seed(42)
@@ -779,7 +789,9 @@ def main() -> None:
                         result, CAMPAIGN_METADATA, output_path=out_path
                     )
                     out_path.write_text(
-                        json.dumps(_make_serializable(result), indent=2)
+                        json.dumps(
+                            _make_serializable(result), indent=2, allow_nan=False
+                        )
                     )
                     logger.info("  Saved %s", out_path)
             elif is_tree:
@@ -797,20 +809,17 @@ def main() -> None:
                     use_mlflow=not args.no_mlflow,
                 )
 
-            # Extract primary metrics (test_metrics for nested, fall back to aggregate)
-            tm = result.get("test_metrics", result.get("aggregate", {}))
+            tm = parse_metric_json_object(json.dumps(result.get("test_metrics", {})))
             elapsed = time.time() - start
-            metric_str = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(tm.items())
-                if isinstance(v, (int, float))
-            )
+            metric_names = ("mae", "rmse", "mase", "r2", "r2_prod")
+            metric_str = format_direct_metrics(tm, metric_names, precision=4)
+            metric_summary = direct_metric_summary(tm, metric_names)
             all_status[model].append(
                 {
                     "run": run_label,
                     "status": "ok",
                     "elapsed": round(elapsed, 1),
-                    "test_metrics": tm,
+                    "test_metrics": metric_summary,
                 }
             )
             logger.info("✓ %s: %s (%.1fs)", run_label, metric_str, elapsed)
@@ -834,7 +843,7 @@ def main() -> None:
                     stub_path = out_path
                     stub_path.parent.mkdir(parents=True, exist_ok=True)
                     attach_campaign_metadata(stub, CAMPAIGN_METADATA, output_path=stub_path)
-                    stub_path.write_text(json.dumps(stub, indent=2))
+                    stub_path.write_text(json.dumps(stub, indent=2, allow_nan=False))
                     logger.warning(
                         "  UNAVAILABLE %s → stub written: %s", run_label, stub_path
                     )
@@ -867,7 +876,9 @@ def main() -> None:
     for model, statuses in all_status.items():
         summary_path = RESULTS_DIR / model / "summary_production_volve.json"
         summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(json.dumps(_make_serializable(statuses), indent=2))
+        summary_path.write_text(
+            json.dumps(_make_serializable(statuses), indent=2, allow_nan=False)
+        )
         logger.info("Summary saved: %s", summary_path)
 
     # ── Final report ─────────────────────────────────────────────

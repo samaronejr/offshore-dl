@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import scripts.validate_hpo_3w_results as validator
+from tests.fkmad_canonical_fixtures import canonical_cv
 
 
 A2_PROFILE = "a2_dual_branch_raw_plus_preprocessed"
@@ -41,7 +42,7 @@ def test_hpo_validator_rejects_best_kwargs_shape_mismatch_when_required(
                     "profile_n_vars": 27,
                 },
                 "test_metrics": {"f1_macro": 0.738, "accuracy": 0.822},
-                "cv_aggregate": {"f1_macro_mean": 0.726},
+                "cv_aggregate": canonical_cv({"f1_macro": [0.726] * 5}),
                 "split_metadata": {"n_train": 167458, "n_test": 41515, "n_cv_folds": 5},
             }
         )
@@ -98,7 +99,7 @@ def test_hpo_validator_accepts_best_kwargs_shape_match_when_required(tmp_path) -
                     "profile_n_vars": 27,
                 },
                 "test_metrics": {"f1_macro": 0.738, "accuracy": 0.822},
-                "cv_aggregate": {"f1_macro_mean": 0.726},
+                "cv_aggregate": canonical_cv({"f1_macro": [0.726] * 5}),
                 "split_metadata": {"n_train": 167458, "n_test": 41515, "n_cv_folds": 5},
             }
         )

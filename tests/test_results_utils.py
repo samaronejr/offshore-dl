@@ -9,6 +9,7 @@ import numpy as np
 
 from offshore_dl.utils.results import resolve_results_dir
 from offshore_dl.utils.serialization import make_serializable
+from tests.fkmad_canonical_fixtures import canonical_cv
 
 
 def test_make_serializable_preserves_recursive_type_boundary_behavior() -> None:
@@ -128,7 +129,7 @@ def test_hpo_validator_build_summary_reads_profile_scoped_result(tmp_path) -> No
                     "n_trials": 2,
                 },
                 "test_metrics": {"f1_macro": 0.96, "accuracy": 0.97},
-                "cv_aggregate": {"f1_macro_mean": 0.95},
+                "cv_aggregate": canonical_cv({"f1_macro": [0.95] * 2}),
                 "split_metadata": {"n_train": 10, "n_test": 4, "n_cv_folds": 2},
             }
         )
@@ -163,7 +164,7 @@ def test_hpo_validator_requires_named_best_param_only_when_requested(tmp_path) -
                     "n_trials": 30,
                 },
                 "test_metrics": {"f1_macro": 0.962, "accuracy": 0.965},
-                "cv_aggregate": {"f1_macro_mean": 0.953},
+                "cv_aggregate": canonical_cv({"f1_macro": [0.953] * 5}),
                 "split_metadata": {"n_train": 167458, "n_test": 41515, "n_cv_folds": 5},
             }
         )
@@ -208,7 +209,7 @@ def test_hpo_validator_rejects_empty_required_best_param(tmp_path) -> None:
                     "n_trials": 30,
                 },
                 "test_metrics": {"f1_macro": 0.962, "accuracy": 0.965},
-                "cv_aggregate": {"f1_macro_mean": 0.953},
+                "cv_aggregate": canonical_cv({"f1_macro": [0.953] * 5}),
                 "split_metadata": {"n_train": 167458, "n_test": 41515, "n_cv_folds": 5},
             }
         )

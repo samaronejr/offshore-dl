@@ -16,6 +16,20 @@ from typing import Any
 
 from omegaconf import OmegaConf
 
+from offshore_dl.evaluation.aggregation import (
+    AggregationContractError,
+    MetricAvailability,
+    MetricUnavailableContractError,
+    format_metric,
+    parse_cv_aggregate,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+    parse_json_value,
+    parse_metric_json_object,
+)
 
 DEFAULT_OUTPUT_DIR = Path("reports/fkmad_improvement")
 DEFAULT_RESULTS_ROOT = Path("results/pre_fix")
@@ -154,32 +168,36 @@ def result_summary(result_path: Path) -> dict[str, Any]:
             "reason": "missing_result_json",
         }
 
-    data = json.loads(result_path.read_text())
-    metrics = data.get("test_metrics") or {}
-    cv_aggregate = data.get("cv_aggregate") or {}
+    raw = parse_json_value(result_path.read_text())
+    if not is_json_object(raw):
+        return {
+            "available": False,
+            "path": str(result_path),
+            "reason": "result_root_not_object",
+        }
+    data = raw
+    metrics_value = data.get("test_metrics")
+    metrics = metrics_value if is_json_object(metrics_value) else None
+    metric_summary: JsonObject = {}
+    for key in ("f1_macro", "f1_weighted", "accuracy", "auc_pr", "edr"):
+        parsed = read_direct_metric(metrics, key)
+        metric_summary[key] = parsed.value
+        metric_summary[f"{key}_unavailable_reason"] = parsed.unavailable_reason
+    cv_reason = None
+    try:
+        parsed_cv = parse_cv_aggregate(data.get("cv_aggregate"))
+    except (AggregationContractError, MetricUnavailableContractError) as error:
+        parsed_cv = None
+        cv_reason = f"{error.code}:{error.field}"
     return {
         "available": True,
         "path": str(result_path),
         "n_train": data.get("n_train"),
         "n_test": data.get("n_test"),
         "n_cv_folds": data.get("n_cv_folds"),
-        "test_metrics": {
-            key: metrics.get(key)
-            for key in ("f1_macro", "f1_weighted", "accuracy", "auc_pr", "edr")
-            if key in metrics
-        },
-        "cv_aggregate": {
-            key: cv_aggregate.get(key)
-            for key in (
-                "f1_macro_mean",
-                "f1_macro_std",
-                "accuracy_mean",
-                "accuracy_std",
-                "auc_pr_mean",
-                "auc_pr_std",
-            )
-            if key in cv_aggregate
-        },
+        "test_metrics": metric_summary,
+        "cv_aggregate": dict(parsed_cv) if parsed_cv is not None else None,
+        "cv_aggregate_reason": cv_reason,
         "has_predictions": "test_predictions" in data,
         "has_probabilities": "test_probabilities" in data,
         "has_test_indices": "test_indices" in data,
@@ -250,7 +268,7 @@ def write_report(
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "feature_family_variants.json"
     md_path = out_dir / "feature_family_variants.md"
-    json_path.write_text(json.dumps(report, indent=2, sort_keys=True))
+    json_path.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     md_path.write_text(render_markdown(report))
     return json_path, md_path
 
@@ -271,12 +289,24 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Variant | Family | Stage | Scope | Config shape | Result | Macro-F1 | Protocol note |",
         "|---|---|---|---|---|---|---:|---|",
     ]
-    for variant in report["variants"]:
-        cfg = variant["config"]
-        result = variant["result"]
-        metrics = result.get("test_metrics", {})
-        macro_f1 = metrics.get("f1_macro")
-        macro_f1_text = f"{macro_f1:.6f}" if isinstance(macro_f1, (int, float)) else "n/a"
+    payload = parse_metric_json_object(json.dumps(report))
+    variants_value = payload.get("variants")
+    variants = variants_value if isinstance(variants_value, list) else []
+    for variant_value in variants:
+        if not is_json_object(variant_value):
+            continue
+        variant = variant_value
+        cfg_value = variant.get("config")
+        cfg = cfg_value if is_json_object(cfg_value) else {}
+        result_value = variant.get("result")
+        result = result_value if is_json_object(result_value) else {}
+        metrics_value = result.get("test_metrics", {})
+        metrics = metrics_value if is_json_object(metrics_value) else {}
+        macro_f1 = read_direct_metric(metrics, "f1_macro")
+        reason = metrics.get("f1_macro_unavailable_reason")
+        if macro_f1.value is None and isinstance(reason, str) and reason:
+            macro_f1 = MetricAvailability(None, reason)
+        macro_f1_text = format_metric(macro_f1)
         shape = f"{cfg['n_features']}×{cfg['n_vars']}"
         if cfg.get("wavelet_scales"):
             shape += f"; wavelet={cfg['wavelet_scales']}"

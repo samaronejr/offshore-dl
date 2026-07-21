@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, TypeAlias, TypedDict, overload
+from typing import Any, Literal, NotRequired, Protocol, TypeAlias, TypedDict, overload
 
 import numpy as np
 import torch
@@ -27,6 +27,12 @@ from offshore_dl.data.feature_schema import (
     validate_checkpoint_metadata,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.aggregation import (
+    DirectMetricInput,
+    MetricContainerInput,
+    format_metric,
+    read_direct_metric,
+)
 from offshore_dl.models.base import model_summary
 
 logger = logging.getLogger(__name__)
@@ -123,6 +129,27 @@ class FixedEpochHistory(TypedDict):
     scheduler_policy: str
 
 
+class CostResults(TypedDict, total=False):
+    wall_time_seconds: float
+    gpu_memory_peak_mb: float
+    param_count: int
+    trainable_params: int
+    model_size_mb: float
+
+
+class TrainingHistory(TypedDict):
+    train_loss: list[float]
+    val_loss: list[float]
+    val_metrics: list[dict[str, MetricContainerInput]]
+    epochs_run: int
+    best_epoch: int | None
+    best_metric_name: str
+    best_metric_mode: str
+    best_metric: float | None
+    stopped_early: bool
+    cost: NotRequired[CostResults]
+
+
 class CostTracker:
     """Track computational costs during training.
 
@@ -136,7 +163,7 @@ class CostTracker:
     def __init__(self, model: nn.Module) -> None:
         self.model = model
         self._start_time: float = 0.0
-        self._results: dict | None = None
+        self._results: CostResults | None = None
 
     def __enter__(self) -> "CostTracker":
         self._start_time = time.time()
@@ -164,7 +191,7 @@ class CostTracker:
         }
 
     @property
-    def results(self) -> dict:
+    def results(self) -> CostResults:
         """Return cost tracking results after context exit."""
         if self._results is None:
             return {"wall_time_seconds": 0, "gpu_memory_peak_mb": 0, "param_count": 0}
@@ -197,7 +224,7 @@ class EarlyStopping:
         # Backwards-compatible alias used by older code/tests for loss mode.
         self.best_loss: float = self.best_value
         self.counter: int = 0
-        self.best_epoch: int = 0
+        self.best_epoch: int | None = None
         self.should_stop: bool = False
 
     def is_improvement(self, value: float) -> bool:
@@ -266,13 +293,13 @@ class Trainer:
     def fit(
         self,
         model: nn.Module,
-        train_loader,
-        val_loader,
+        train_loader: FixedFitDataLoader,
+        val_loader: FixedFitDataLoader,
         max_epochs: int | None = None,
         patience: int | None = None,
         gradient_clip_val: float | None = None,
         checkpoint_dir: str | Path | None = None,
-    ) -> dict:
+    ) -> TrainingHistory:
         """Run the complete training loop.
 
         Args:
@@ -329,12 +356,12 @@ class Trainer:
         )
         scheduler_per_batch = scheduler_name == "onecycle"
 
-        history = {
+        history: TrainingHistory = {
             "train_loss": [],
             "val_loss": [],
             "val_metrics": [],
             "epochs_run": 0,
-            "best_epoch": 0,
+            "best_epoch": None,
             "best_metric_name": checkpoint_metric,
             "best_metric_mode": checkpoint_mode,
             "best_metric": None,
@@ -403,11 +430,16 @@ class Trainer:
                     val_preds,
                     val_targets,
                 )
-                monitored_value = (
-                    avg_val_loss
+                metric_payload: DirectMetricInput = (
+                    {"val_loss": avg_val_loss}
                     if checkpoint_metric == "val_loss"
-                    else val_metrics.get(checkpoint_metric, float("nan"))
+                    else val_metrics
                 )
+                monitored_metric = read_direct_metric(
+                    metric_payload,
+                    checkpoint_metric,
+                )
+                monitored_value = monitored_metric.value
                 if np.isnan(avg_val_loss):
                     logger.warning(
                         "Epoch %d: all validation losses are NaN — "
@@ -436,25 +468,32 @@ class Trainer:
                     avg_val_loss,
                     checkpoint_metric,
                     (
-                        f"{monitored_value:.6f}"
-                        if np.isfinite(monitored_value)
-                        else "nan"
+                        format_metric(monitored_metric)
                     ),
                     current_lr,
                 )
 
                 # ── Checkpoint best by configured validation metric ──
-                if early_stopping.is_improvement(monitored_value):
+                if monitored_value is not None and early_stopping.is_improvement(
+                    monitored_value
+                ):
                     best_state = copy.deepcopy(model.state_dict())
                     if checkpoint_dir:
                         self.save_checkpoint(model, optimizer, epoch, checkpoint_dir)
 
                 # ── Early stopping ──
-                if early_stopping.step(monitored_value, epoch):
+                if monitored_value is not None and early_stopping.step(
+                    monitored_value, epoch
+                ):
+                    selected_epoch = early_stopping.best_epoch
+                    if selected_epoch is None:
+                        raise FinalFitConfigurationError(
+                            reason="early stopping requires a selected checkpoint epoch"
+                        )
                     logger.info(
                         "Early stopping at epoch %d (best: %d by %s)",
                         epoch + 1,
-                        early_stopping.best_epoch + 1,
+                        selected_epoch + 1,
                         checkpoint_metric,
                     )
                     history["stopped_early"] = True
@@ -462,10 +501,13 @@ class Trainer:
 
             # Restore best model weights
             if best_state is not None:
+                selected_epoch = early_stopping.best_epoch
+                if selected_epoch is None:
+                    raise FinalFitConfigurationError(
+                        reason="checkpoint restoration requires a selected epoch"
+                    )
                 model.load_state_dict(best_state)
-                logger.info(
-                    "Restored best model from epoch %d", early_stopping.best_epoch + 1
-                )
+                logger.info("Restored best model from epoch %d", selected_epoch + 1)
 
             history["epochs_run"] = epoch + 1
             history["best_epoch"] = early_stopping.best_epoch
@@ -485,6 +527,8 @@ class Trainer:
 
         epoch_budgets: list[int] = []
         for fold_index, best_epoch in enumerate(best_epochs):
+            if best_epoch is None:
+                continue
             if isinstance(best_epoch, (bool, np.bool_)) or not isinstance(
                 best_epoch,
                 numbers.Real,
@@ -509,6 +553,10 @@ class Trainer:
                 )
             epoch_budgets.append(int(numeric_epoch) + 1)
 
+        if not epoch_budgets:
+            raise FinalFitConfigurationError(
+                reason="final-fit history must contain at least one valid checkpoint epoch"
+            )
         epoch_budgets.sort()
         return epoch_budgets[(len(epoch_budgets) - 1) // 2]
 
@@ -646,7 +694,7 @@ class Trainer:
         checkpoint_metric: str,
         predictions: list[torch.Tensor],
         targets: list[torch.Tensor],
-    ) -> dict:
+    ) -> dict[str, MetricContainerInput]:
         """Compute epoch validation metrics needed for checkpoint selection."""
         if checkpoint_metric == "val_loss" or not predictions or not targets:
             return {}

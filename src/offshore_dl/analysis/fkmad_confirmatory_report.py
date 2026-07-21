@@ -13,10 +13,10 @@ from offshore_dl.analysis.fkmad_confirmatory_gate import (
     validate_seed_result,
 )
 from offshore_dl.analysis.fkmad_confirmatory_metrics import (
-    metric_stats,
     normal_hydrate_errors,
     per_class_from_confusion,
 )
+from offshore_dl.analysis.fkmad_confirmatory_markdown import render_markdown
 from offshore_dl.analysis.fkmad_confirmatory_paths import (
     DEFAULT_REPORT_DIR,
     DEFAULT_REPORT_STEM,
@@ -26,6 +26,11 @@ from offshore_dl.analysis.fkmad_confirmatory_paths import (
     trusted_fkmad_baseline,
     validate_report_stem,
 )
+from offshore_dl.evaluation.aggregation import (
+    aggregate_scalar_fold_metrics,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.serialization import make_serializable
 
 
@@ -53,8 +58,7 @@ def build_confirmatory_report(
 
     seed_rows: list[dict[str, Any]] = []
     f1_values: list[float] = []
-    accuracy_values: list[float] = []
-    auc_pr_values: list[float] = []
+    aggregate_folds: list[dict[str, dict[str, Any]]] = []
 
     for seed in seeds:
         path = seed_result_path(output_dir, campaign_id, seed)
@@ -66,16 +70,23 @@ def build_confirmatory_report(
             expected_seed=seed,
         )
         test_metrics = data.get("test_metrics", {}) if isinstance(data, dict) else {}
+        test_metrics_input = parse_metric_json_object(json.dumps(test_metrics))
         cv_aggregate = data.get("cv_aggregate", {}) if isinstance(data, dict) else {}
-        f1 = test_metrics.get("f1_macro")
-        accuracy = test_metrics.get("accuracy")
-        auc_pr = test_metrics.get("auc_pr")
-        if valid and f1 is not None:
-            f1_values.append(float(f1))
-        if valid and accuracy is not None:
-            accuracy_values.append(float(accuracy))
-        if valid and auc_pr is not None:
-            auc_pr_values.append(float(auc_pr))
+        parsed_metrics = {
+            name: read_direct_metric(test_metrics_input, name)
+            for name in ("f1_macro", "accuracy", "auc_pr")
+        }
+        f1 = parsed_metrics["f1_macro"]
+        if valid and f1.value is not None:
+            f1_values.append(f1.value)
+        aggregate_folds.append(
+            {
+                "metrics": {
+                    name: result.value if valid else None
+                    for name, result in parsed_metrics.items()
+                }
+            }
+        )
         seed_rows.append(
             {
                 "seed": int(seed),
@@ -93,10 +104,13 @@ def build_confirmatory_report(
             }
         )
 
-    baseline_f1 = float(baseline["test_f1_macro"])
+    baseline_f1 = read_direct_metric(baseline, "test_f1_macro")
+    if not baseline_f1.available or baseline_f1.value is None:
+        msg = f"Trusted baseline has unusable test_f1_macro: {baseline_f1.unavailable_reason}"
+        raise ValueError(msg)
     decision = promotion_decision(
         f1_values=f1_values,
-        baseline_f1=baseline_f1,
+        baseline_f1=baseline_f1.value,
         gate=gate,
     )
     return {
@@ -117,119 +131,9 @@ def build_confirmatory_report(
             "n_test": baseline.get("n_test"),
         },
         "gate": decision,
-        "aggregate": {
-            "f1_macro": metric_stats(f1_values),
-            "accuracy": metric_stats(accuracy_values),
-            "auc_pr": metric_stats(auc_pr_values),
-        },
+        "aggregate": aggregate_scalar_fold_metrics(aggregate_folds),
         "seeds": seed_rows,
     }
-
-
-def _metric(value: Any, digits: int = 6) -> str:
-    if value is None:
-        return "n/a"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        return f"{value:.{digits}f}"
-    return str(value)
-
-
-def render_markdown(report: dict[str, Any]) -> str:
-    """Render a concise Markdown decision report."""
-    gate = report["gate"]
-    agg = report["aggregate"]
-    baseline = report["baseline"]
-    source_metrics = report["source_metrics"]
-    lines = [
-        "# FK-MAD A0 confirmatory multi-seed evidence",
-        "",
-        f"- Campaign: `{report['campaign_id']}`",
-        f"- Source result: `{report['source_result']}`",
-        f"- Source SHA256: `{report['source_result_sha256']}`",
-        f"- Decision: `{gate['decision']}`",
-        f"- Gate reason: `{gate['reason']}`",
-        "",
-        "## Baseline and source candidate",
-        "",
-        "| Artifact | Test macro-F1 | Accuracy | AUC-PR | N test |",
-        "|---|---:|---:|---:|---:|",
-        (
-            "| Trusted pre-fix FK-MAD | {f1} | {acc} | {auc} | {n} |".format(
-                f1=_metric(baseline.get("test_f1_macro")),
-                acc=_metric(baseline.get("test_accuracy")),
-                auc=_metric(baseline.get("test_auc_pr")),
-                n=_metric(baseline.get("n_test"), digits=0),
-            )
-        ),
-        (
-            "| Source A0 HPO | {f1} | {acc} | {auc} | {n} |".format(
-                f1=_metric(source_metrics.get("f1_macro")),
-                acc=_metric(source_metrics.get("accuracy")),
-                auc=_metric(source_metrics.get("auc_pr")),
-                n=_metric(
-                    report.get("source_split_metadata", {}).get("n_test"), digits=0
-                ),
-            )
-        ),
-        "",
-        "## Multi-seed aggregate",
-        "",
-        "| Metric | Mean | Std | Min | Median | Max | Count |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
-    for name, stats in agg.items():
-        lines.append(
-            "| {name} | {mean} | {std} | {min} | {median} | {max} | {count} |".format(
-                name=name,
-                mean=_metric(stats.get("mean")),
-                std=_metric(stats.get("std")),
-                min=_metric(stats.get("min")),
-                median=_metric(stats.get("median")),
-                max=_metric(stats.get("max")),
-                count=_metric(stats.get("count"), digits=0),
-            )
-        )
-
-    lines.extend(
-        [
-            "",
-            "## Per-seed results",
-            "",
-            "| Seed | Status | Test macro-F1 | Accuracy | AUC-PR | CV macro-F1 mean ± std | Normal↔Hydrate errors |",
-            "|---:|---|---:|---:|---:|---:|---:|",
-        ]
-    )
-    for row in report["seeds"]:
-        metrics = row.get("test_metrics", {})
-        cv = row.get("cv_aggregate", {})
-        nh = row.get("normal_hydrate_errors", {})
-        lines.append(
-            "| {seed} | `{status}` | {f1} | {acc} | {auc} | {cv_mean} ± {cv_std} | {nh} |".format(
-                seed=row["seed"],
-                status=row["status"],
-                f1=_metric(metrics.get("f1_macro")),
-                acc=_metric(metrics.get("accuracy")),
-                auc=_metric(metrics.get("auc_pr")),
-                cv_mean=_metric(cv.get("f1_macro_mean")),
-                cv_std=_metric(cv.get("f1_macro_std")),
-                nh=_metric(nh.get("bidirectional_errors"), digits=0),
-            )
-        )
-
-    lines.extend(
-        [
-            "",
-            "## Interpretation guard",
-            "",
-            "- This report is scoped to 3W FK-MAD classification only.",
-            "- It does not support forecasting or protocol-change claims.",
-            "- README/dissertation headline claims remain blocked unless the decision is `promote_candidate` and the evidence is reviewed.",
-            "",
-        ]
-    )
-    return "\n".join(lines)
 
 
 def write_confirmatory_report(
@@ -245,7 +149,12 @@ def write_confirmatory_report(
     json_path = out / f"{stem}.json"
     md_path = out / f"{stem}.md"
     json_path.write_text(
-        json.dumps(make_serializable(report), indent=2, sort_keys=True)
+        json.dumps(
+            make_serializable(report),
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        )
     )
     md_path.write_text(render_markdown(report))
     return {"json": str(json_path), "markdown": str(md_path)}

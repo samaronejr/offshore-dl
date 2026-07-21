@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 from omegaconf import OmegaConf
 
+from offshore_dl.evaluation.aggregation import format_metric, read_cv_metric
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
 from offshore_dl.data.datasets import (
     CDFDataset,
@@ -588,7 +590,7 @@ def run_and_save(
         ),
     )
     serializable = _make_serializable(results)
-    out_path.write_text(json.dumps(serializable, indent=2))
+    out_path.write_text(json.dumps(serializable, indent=2, allow_nan=False))
     logger.info("Results saved to %s", out_path)
 
     # Print summary
@@ -597,8 +599,19 @@ def run_and_save(
     print(f"{'=' * 60}")
     print(f"  Folds: {results['n_folds']}")
     print("  Aggregate metrics:")
-    for key, val in sorted(results.get("aggregate", {}).items()):
-        print(f"    {key}: {val:.6f}")
+    aggregate = parse_metric_json_object(json.dumps(results.get("aggregate", {})))
+    aggregate_keys = sorted(aggregate)
+    for key in aggregate_keys:
+        if not key.endswith("_mean"):
+            continue
+        metric_name = key.removesuffix("_mean")
+        mean_value = read_cv_metric(aggregate, metric_name)
+        std_value = read_cv_metric(
+            aggregate, metric_name, statistic="std"
+        )
+        mean_text = format_metric(mean_value)
+        std_text = format_metric(std_value)
+        print(f"    {metric_name}: {mean_text} ± {std_text}")
     if results.get("cost"):
         print("  Cost:")
         for key, val in sorted(results["cost"].items()):

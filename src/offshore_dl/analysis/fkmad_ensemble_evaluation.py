@@ -16,6 +16,15 @@ from typing import Any
 import numpy as np
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 
+from offshore_dl.evaluation.aggregation import (
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+    parse_metric_json_object,
+)
 
 DEFAULT_RESULTS_ROOT = Path("results/pre_fix")
 DEFAULT_OUTPUT_DIR = Path("reports/fkmad_improvement")
@@ -195,7 +204,7 @@ def build_report(
         name: evaluate_probabilities(artifact.targets, artifact.probabilities)
         for name, artifact in artifacts.items()
     }
-    ensembles = []
+    ensembles: list[JsonObject] = []
     for spec in ensemble_specs:
         if "fkmad" not in spec or any(name not in artifacts for name in spec):
             continue
@@ -209,7 +218,21 @@ def build_report(
             ),
         }
         ensembles.append(ensemble)
-    ensembles.sort(key=lambda item: item["metrics"]["f1_macro"], reverse=True)
+    ranked_ensembles: list[tuple[float, JsonObject]] = []
+    for item in ensembles:
+        metrics_value = item.get("metrics")
+        metrics = metrics_value if is_json_object(metrics_value) else None
+        score = read_direct_metric(metrics, "f1_macro")
+        if score.value is not None:
+            ranked_ensembles.append((score.value, item))
+    ensembles = [
+        item
+        for _, item in sorted(
+            ranked_ensembles,
+            key=lambda ranked: ranked[0],
+            reverse=True,
+        )
+    ]
     return {
         "report": "fkmad_ensemble_evaluation",
         "results_root": str(root),
@@ -237,7 +260,7 @@ def write_report(
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "fkmad_ensemble_evaluation.json"
     md_path = out_dir / "fkmad_ensemble_evaluation.md"
-    json_path.write_text(json.dumps(report, indent=2, sort_keys=True))
+    json_path.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     md_path.write_text(render_markdown(report))
     return json_path, md_path
 
@@ -255,11 +278,12 @@ def render_markdown(report: dict[str, Any]) -> str:
     ]
     baseline = report["baseline"]
     baseline_metrics = baseline["metrics"]
+    baseline_metric_payload = parse_metric_json_object(json.dumps(baseline_metrics))
     lines.append(
-        "| {name} | {f1:.6f} | {acc:.6f} | {nh} |".format(
+        "| {name} | {f1} | {acc} | {nh} |".format(
             name=baseline["name"],
-            f1=baseline_metrics["f1_macro"],
-            acc=baseline_metrics["accuracy"],
+            f1=format_metric(read_direct_metric(baseline_metric_payload, "f1_macro")),
+            acc=format_metric(read_direct_metric(baseline_metric_payload, "accuracy")),
             nh=baseline_metrics["normal_hydrate_slice"]["bidirectional_errors"],
         )
     )
@@ -275,13 +299,20 @@ def render_markdown(report: dict[str, Any]) -> str:
     for ensemble in report["ensembles"]:
         metrics = ensemble["metrics"]
         delta = ensemble["delta_vs_fkmad"]
+        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        delta_payload = parse_metric_json_object(json.dumps(delta))
         lines.append(
-            "| {members} | {f1:.6f} | {df1:+.6f} | {acc:.6f} | {dnh:+d} | {scope} |".format(
+            "| {members} | {f1} | {df1} | {acc} | {dnh} | {scope} |".format(
                 members=" + ".join(ensemble["members"]),
-                f1=metrics["f1_macro"],
-                df1=delta["f1_macro"],
-                acc=metrics["accuracy"],
-                dnh=int(delta["normal_hydrate_bidirectional_errors"]),
+                f1=format_metric(read_direct_metric(metric_payload, "f1_macro")),
+                df1=format_metric(read_direct_metric(delta_payload, "f1_macro")),
+                acc=format_metric(read_direct_metric(metric_payload, "accuracy")),
+                dnh=format_metric(
+                    read_direct_metric(
+                        delta_payload, "normal_hydrate_bidirectional_errors"
+                    ),
+                    precision=0,
+                ),
                 scope=ensemble["claim_scope"],
             )
         )

@@ -1,12 +1,14 @@
 from pathlib import Path
 
 from offshore_dl.analysis import fkmad_3w_inventory as inv
+from offshore_dl.evaluation.scalar_metric import JsonObject
+from tests.fkmad_canonical_fixtures import canonical_cv
 
 
-def _valid_payload() -> dict:
+def _valid_payload() -> JsonObject:
     return {
         "test_metrics": {"f1_macro": 0.9, "accuracy": 0.91},
-        "cv_aggregate": {"f1_macro_mean": 0.88, "f1_macro_std": 0.01},
+        "cv_aggregate": canonical_cv({"f1_macro": (0.87, 0.89)}),
         "n_train": 8,
         "n_test": 2,
         "n_cv_folds": 2,
@@ -23,7 +25,7 @@ def test_validate_direct_heldout_accepts_complete_artifact():
 
 
 def test_validate_direct_heldout_rejects_partial_hpo_artifact():
-    payload = {
+    payload: JsonObject = {
         "hpo": {"best_params": {"lr": 1e-3}, "best_value": 0.95, "n_trials": 30},
         "test_metrics": {},
         "cv_aggregate": {},

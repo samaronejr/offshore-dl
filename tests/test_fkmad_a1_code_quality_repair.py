@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -8,8 +9,11 @@ from typing import Any, TypedDict
 
 import pytest
 
+from offshore_dl.evaluation.aggregation import CvAggregate
+from offshore_dl.evaluation.scalar_metric import JsonValue, is_json_object
+from tests.fkmad_canonical_fixtures import canonical_cv, write_a0_status
+
 ROOT = Path(__file__).resolve().parents[1]
-A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
 
 
 class HpoPayload(TypedDict):
@@ -29,7 +33,7 @@ class ConfirmatoryPayload(TypedDict):
 
 def _write_json(path: Path, payload: HpoPayload | ConfirmatoryPayload) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload))
+    path.write_text(json.dumps(payload, allow_nan=False))
     return path
 
 
@@ -53,17 +57,11 @@ def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
             "confusion_matrix": _confusion(nh),
             "class_labels": list(range(10)),
         },
-        "cv_aggregate": {
-            "f1_macro_mean": 0.952,
-            "f1_macro_std": 0.013,
-            "f1_macro_valid_count": 5,
-        },
+        "cv_aggregate": canonical_cv({"f1_macro": [0.952] * 5}),
     }
 
 
 def _confirm_payload(*, f1_values: list[float]) -> ConfirmatoryPayload:
-    mean_f1 = sum(f1_values) / len(f1_values)
-    median_f1 = sorted(f1_values)[len(f1_values) // 2]
     return {
         "gate": {
             "decision": "promote_candidate",
@@ -71,10 +69,9 @@ def _confirm_payload(*, f1_values: list[float]) -> ConfirmatoryPayload:
             "reason": "multi_seed_gate_passed",
         },
         "baseline": {"test_f1_macro": 0.9522824665859513},
-        "aggregate": {
-            "f1_macro": {"mean": mean_f1, "median": median_f1, "count": len(f1_values)},
-            "auc_pr": {"mean": 0.956, "count": len(f1_values)},
-        },
+        "aggregate": canonical_cv(
+            {"f1_macro": f1_values, "auc_pr": [0.956] * len(f1_values)}
+        ),
         "normal_hydrate_errors": {"mean": 390.0, "median": 390.0},
         "source_hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
         "seeds": [
@@ -91,6 +88,7 @@ def _confirm_payload(*, f1_values: list[float]) -> ConfirmatoryPayload:
 
 def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict[str, Any]:
     output = tmp_path / "decision.json"
+    a0_status = write_a0_status(tmp_path / "a0-status.json")
     subprocess.run(
         [
             sys.executable,
@@ -101,7 +99,7 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict[str, Any]:
             "--source-result",
             str(source),
             "--a0-final-status",
-            str(A0_STATUS),
+            str(a0_status),
             "--output",
             str(output),
         ],
@@ -116,20 +114,34 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict[str, Any]:
     ("cv_patch", "expected_reason"),
     [
         (
-            {"f1_macro_mean": 0.900, "f1_macro_std": 0.013},
+            canonical_cv({"f1_macro": (0.887, 0.913)}),
             "cv_f1_macro_mean_below_a1_source_floor",
         ),
         (
-            {"f1_macro_mean": 0.952, "f1_macro_std": 0.100},
+            canonical_cv({"f1_macro": (0.852, 1.052)}),
             "cv_f1_macro_std_above_a1_stability_ceiling",
         ),
-        ({"f1_macro_std": 0.013}, "missing_required_cv_f1_macro_mean"),
-        ({"f1_macro_mean": 0.952}, "missing_required_cv_f1_macro_std"),
+        (
+            {
+                key: value
+                for key, value in canonical_cv({"f1_macro": (0.939, 0.965)}).items()
+                if key != "f1_macro_mean"
+            },
+            "missing_required_cv_f1_macro_mean",
+        ),
+        (
+            {
+                key: value
+                for key, value in canonical_cv({"f1_macro": (0.939, 0.965)}).items()
+                if key != "f1_macro_std"
+            },
+            "missing_required_cv_f1_macro_std",
+        ),
     ],
 )
 def test_hpo_qualification_rejects_bad_or_missing_cv_thresholds(
     tmp_path: Path,
-    cv_patch: dict[str, float],
+    cv_patch: CvAggregate,
     expected_reason: str,
 ) -> None:
     payload = _hpo_payload(f1=0.962, auc=0.956, nh=390)
@@ -140,8 +152,22 @@ def test_hpo_qualification_rejects_bad_or_missing_cv_thresholds(
 
     assert result["decision"] == "reject_after_hpo"
     assert expected_reason in result["failed_thresholds"]
-    assert result["observed"]["cv_f1_macro_mean"] == cv_patch.get("f1_macro_mean")
-    assert result["observed"]["cv_f1_macro_std"] == cv_patch.get("f1_macro_std")
+    if expected_reason.startswith("missing_required"):
+        assert result["observed"]["cv_f1_macro_mean"] is None
+        assert result["observed"]["cv_f1_macro_std"] is None
+    else:
+        raw_observed: JsonValue = result.get("observed")
+        assert is_json_object(raw_observed)
+        observed_mean = raw_observed.get("cv_f1_macro_mean")
+        observed_std = raw_observed.get("cv_f1_macro_std")
+        expected_mean = cv_patch["f1_macro_mean"]
+        expected_std = cv_patch["f1_macro_std"]
+        assert isinstance(observed_mean, float)
+        assert isinstance(observed_std, float)
+        assert isinstance(expected_mean, float)
+        assert isinstance(expected_std, float)
+        assert math.isclose(observed_mean, expected_mean)
+        assert math.isclose(observed_std, expected_std)
 
 
 def test_confirmatory_promotion_requires_a1_metadata_before_promoting(

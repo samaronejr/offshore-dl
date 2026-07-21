@@ -16,6 +16,12 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import TypeAlias, TypedDict, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from offshore_dl.evaluation.aggregation import JsonValue, read_cv_metric, read_direct_metric
+from offshore_dl.evaluation.scalar_metric import is_json_object
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -38,12 +44,34 @@ DISPLAY_NAMES = {
 FM_MODELS = {"timesfm", "tirex", "chronos"}
 
 
+class ExtractedMetrics(TypedDict):
+    r2_prod: float | None
+    r2_prod_reason: str | None
+    mae: float | None
+    mae_reason: str | None
+    r2_prod_mean: float | None
+    r2_prod_mean_reason: str | None
+    r2_prod_std: float | None
+    r2_prod_std_reason: str | None
+    mae_mean: float | None
+    mae_mean_reason: str | None
+    mae_std: float | None
+    mae_std_reason: str | None
+    r2_prod_available: bool
+    mae_available: bool
+    r2_prod_cv_available: bool
+    mae_cv_available: bool
+
+
+AllMetrics: TypeAlias = dict[str, dict[str, ExtractedMetrics]]
+
+
 # ── Number formatting ─────────────────────────────────────────────────────────
 
-def fmt_r2(v: float | None) -> str:
+def fmt_r2(v: float | None, reason: str | None = None) -> str:
     """Format r2_prod: no leading zero, negative with $-$ prefix."""
     if v is None:
-        return r"$\cdots$"
+        return f"N/A ({reason or 'metric_unavailable'})"
     if abs(v) < 1e-9:
         return ".000"
     if v < 0:
@@ -58,10 +86,10 @@ def fmt_r2(v: float | None) -> str:
     return s
 
 
-def fmt_mae(v: float | None) -> str:
+def fmt_mae(v: float | None, reason: str | None = None) -> str:
     """Format MAE: 3dp, strip leading zero if < 1, negative with $-$."""
     if v is None:
-        return r"$\cdots$"
+        return f"N/A ({reason or 'metric_unavailable'})"
     if v < 0:
         return r"$-$" + f"{abs(v):.3f}"
     s = f"{v:.3f}"
@@ -70,7 +98,12 @@ def fmt_mae(v: float | None) -> str:
     return s
 
 
-def fmt_cv(mean: float | None, std: float | None, is_r2: bool) -> str:
+def fmt_cv(
+    mean: float | None,
+    std: float | None,
+    is_r2: bool,
+    reason: str | None = None,
+) -> str:
     """Format CV aggregate as mean±std.
 
     For r2_prod, values use $-$ prefix for negatives (already formatted by fmt_r2).
@@ -78,7 +111,7 @@ def fmt_cv(mean: float | None, std: float | None, is_r2: bool) -> str:
     The output is wrapped in a single math environment; we must not double-wrap.
     """
     if mean is None or std is None:
-        return r"$\cdots$"
+        return f"N/A ({reason or 'metric_unavailable'})"
     fmt = fmt_r2 if is_r2 else fmt_mae
     m_s = fmt(mean)
     # std: always 2dp, strip leading zero
@@ -107,34 +140,68 @@ def fmt_friedman_p(p: float) -> str:
 
 # ── Data loading ──────────────────────────────────────────────────────────────
 
-def load_result(model: str, horizon: int) -> dict | None:
+def load_result(model: str, horizon: int) -> dict[str, JsonValue] | None:
     """Load result JSON for model×horizon. Returns None if missing."""
     path = RESULTS_DIR / model / f"spe_berg_h{horizon}_multi_well.json"
     if not path.exists():
         return None
     with open(path) as f:
-        return json.load(f)
+        raw = cast(object, json.load(f))
+    if not isinstance(raw, dict):
+        return None
+    return cast(dict[str, JsonValue], raw)
 
 
-def extract_metrics(data: dict | None) -> dict:
+def extract_metrics(data: dict[str, JsonValue] | None) -> ExtractedMetrics:
     """Extract test_metrics and cv_aggregate from result, returning dict with None for missing."""
     if data is None or data.get("status") == "unavailable":
+        unavailable_reason = "missing_result"
+        if data is not None:
+            reason = data.get("reason")
+            unavailable_reason = (
+                reason if isinstance(reason, str) and reason.strip() else "result_unavailable"
+            )
         return {
             "r2_prod": None, "mae": None,
+            "r2_prod_reason": unavailable_reason,
+            "mae_reason": unavailable_reason,
             "r2_prod_mean": None, "r2_prod_std": None,
+            "r2_prod_mean_reason": unavailable_reason,
+            "r2_prod_std_reason": unavailable_reason,
             "mae_mean": None, "mae_std": None,
-            "available": False,
+            "mae_mean_reason": unavailable_reason,
+            "mae_std_reason": unavailable_reason,
+            "r2_prod_available": False,
+            "mae_available": False,
+            "r2_prod_cv_available": False,
+            "mae_cv_available": False,
         }
-    tm = data.get("test_metrics", {})
-    cv = data.get("cv_aggregate", {})
+    tm_value: JsonValue = data.get("test_metrics", {})
+    tm = tm_value if is_json_object(tm_value) else None
+    cv: JsonValue = data.get("cv_aggregate", {})
+    r2_prod = read_direct_metric(tm, "r2_prod")
+    mae = read_direct_metric(tm, "mae")
+    r2_prod_mean = read_cv_metric(cv, "r2_prod")
+    r2_prod_std = read_cv_metric(cv, "r2_prod", statistic="std")
+    mae_mean = read_cv_metric(cv, "mae")
+    mae_std = read_cv_metric(cv, "mae", statistic="std")
     return {
-        "r2_prod": tm.get("r2_prod"),
-        "mae": tm.get("mae"),
-        "r2_prod_mean": cv.get("r2_prod_mean"),
-        "r2_prod_std": cv.get("r2_prod_std"),
-        "mae_mean": cv.get("mae_mean"),
-        "mae_std": cv.get("mae_std"),
-        "available": True,
+        "r2_prod": r2_prod.value,
+        "r2_prod_reason": r2_prod.unavailable_reason,
+        "mae": mae.value,
+        "mae_reason": mae.unavailable_reason,
+        "r2_prod_mean": r2_prod_mean.value,
+        "r2_prod_mean_reason": r2_prod_mean.unavailable_reason,
+        "r2_prod_std": r2_prod_std.value,
+        "r2_prod_std_reason": r2_prod_std.unavailable_reason,
+        "mae_mean": mae_mean.value,
+        "mae_mean_reason": mae_mean.unavailable_reason,
+        "mae_std": mae_std.value,
+        "mae_std_reason": mae_std.unavailable_reason,
+        "r2_prod_available": r2_prod.available,
+        "mae_available": mae.available,
+        "r2_prod_cv_available": r2_prod_mean.available and r2_prod_std.available,
+        "mae_cv_available": mae_mean.available and mae_std.available,
     }
 
 
@@ -142,7 +209,12 @@ def extract_metrics(data: dict | None) -> dict:
 
 def find_best(values: list[float | None], higher_is_better: bool) -> int | None:
     """Return index of best value (ignoring None). Returns None if all missing."""
-    valid = [(i, v) for i, v in enumerate(values) if v is not None]
+    valid = [
+        (i, parsed.value)
+        for i, value in enumerate(values)
+        if (parsed := read_direct_metric({"metric": value}, "metric")).value
+        is not None
+    ]
     if not valid:
         return None
     if higher_is_better:
@@ -160,7 +232,7 @@ def wrap_best(s: str, is_best: bool) -> str:
 
 # ── Table builders ────────────────────────────────────────────────────────────
 
-def build_main_table(all_metrics: dict[str, dict[str, dict]]) -> str:
+def build_main_table(all_metrics: AllMetrics) -> str:
     """Build replacement rows for tab:spe_berg_main.
 
     all_metrics[model][f'h{H}'] = {r2_prod, mae, available, ...}
@@ -181,16 +253,12 @@ def build_main_table(all_metrics: dict[str, dict[str, dict]]) -> str:
         mae_cells = []
         for h in HORIZONS:
             mdata = all_metrics[model][f"h{h}"]
-            if not mdata["available"]:
-                r2_cells.append("N/A")
-                mae_cells.append("N/A")
-            else:
-                r2_s = fmt_r2(mdata["r2_prod"])
-                mae_s = fmt_mae(mdata["mae"])
-                best_idx_r2 = r2_best[h]
-                best_idx_mae = mae_best[h]
-                r2_cells.append(wrap_best(r2_s, best_idx_r2 == i))
-                mae_cells.append(wrap_best(mae_s, best_idx_mae == i))
+            r2_s = fmt_r2(mdata["r2_prod"], mdata["r2_prod_reason"])
+            mae_s = fmt_mae(mdata["mae"], mdata["mae_reason"])
+            best_idx_r2 = r2_best[h]
+            best_idx_mae = mae_best[h]
+            r2_cells.append(wrap_best(r2_s, best_idx_r2 == i))
+            mae_cells.append(wrap_best(mae_s, best_idx_mae == i))
 
         r2_row = " & ".join(r2_cells)
         mae_row = " & ".join(mae_cells)
@@ -203,7 +271,7 @@ def build_main_table(all_metrics: dict[str, dict[str, dict]]) -> str:
     return "\n".join(lines)
 
 
-def build_cv_table(all_metrics: dict[str, dict[str, dict]]) -> str:
+def build_cv_table(all_metrics: AllMetrics) -> str:
     """Build replacement rows for tab:spe_berg_cv."""
     lines = []
 
@@ -217,19 +285,18 @@ def build_cv_table(all_metrics: dict[str, dict[str, dict]]) -> str:
         cells = []
         for h in HORIZONS:
             mdata = all_metrics[model][f"h{h}"]
-            if not mdata["available"]:
-                # Use N/A for unavailable (e.g. TimesFM/TiRex with status=unavailable),
-                # keep $\cdots$ only if file simply doesn't exist yet (None from load).
-                data = load_result(model, h)
-                if data is not None and data.get("status") == "unavailable":
-                    cells.append("N/A")
-                else:
-                    cells.append(r"$\cdots$")
-            else:
-                s = fmt_cv(mdata["r2_prod_mean"], mdata["r2_prod_std"], is_r2=True)
-                if r2_mean_best[h] == i and mdata["r2_prod_mean"] is not None:
-                    s = r"\best{" + s + "}"
-                cells.append(s)
+            reason = mdata["r2_prod_std_reason"]
+            if reason is None:
+                reason = mdata["r2_prod_mean_reason"]
+            s = fmt_cv(
+                mdata["r2_prod_mean"],
+                mdata["r2_prod_std"],
+                is_r2=True,
+                reason=reason,
+            )
+            if r2_mean_best[h] == i and mdata["r2_prod_mean"] is not None:
+                s = r"\best{" + s + "}"
+            cells.append(s)
         lines.append(f"{display:<12}  & $\\rp$ & " + " & ".join(cells) + r" \\")
 
     lines.append(r"\midrule")
@@ -244,17 +311,18 @@ def build_cv_table(all_metrics: dict[str, dict[str, dict]]) -> str:
         cells = []
         for h in HORIZONS:
             mdata = all_metrics[model][f"h{h}"]
-            if not mdata["available"]:
-                data = load_result(model, h)
-                if data is not None and data.get("status") == "unavailable":
-                    cells.append("N/A")
-                else:
-                    cells.append(r"$\cdots$")
-            else:
-                s = fmt_cv(mdata["mae_mean"], mdata["mae_std"], is_r2=False)
-                if mae_mean_best[h] == i and mdata["mae_mean"] is not None:
-                    s = r"\best{" + s + "}"
-                cells.append(s)
+            reason = mdata["mae_std_reason"]
+            if reason is None:
+                reason = mdata["mae_mean_reason"]
+            s = fmt_cv(
+                mdata["mae_mean"],
+                mdata["mae_std"],
+                is_r2=False,
+                reason=reason,
+            )
+            if mae_mean_best[h] == i and mdata["mae_mean"] is not None:
+                s = r"\best{" + s + "}"
+            cells.append(s)
         lines.append(f"{display:<12}  & MAE & " + " & ".join(cells) + r" \\")
 
     lines.append(r"\bottomrule")
@@ -339,7 +407,7 @@ def replace_table_body(tex: str, label: str, new_body: str) -> str:
     return before + new_body + "\n" + after
 
 
-def replace_summary_spe_berg_h7(tex: str, all_metrics: dict[str, dict[str, dict]]) -> str:
+def replace_summary_spe_berg_h7(tex: str, all_metrics: AllMetrics) -> str:
     r"""Replace placeholder cdots in tab:summary_all SPE BERG h=7 columns.
 
     The summary table has columns: ... | rp↑ | MAE↓ | ... for SPE BERG h=7.
@@ -350,7 +418,7 @@ def replace_summary_spe_berg_h7(tex: str, all_metrics: dict[str, dict[str, dict]
     h7_data = {}
     for model in MODEL_ORDER:
         mdata = all_metrics[model]["h7"]
-        if mdata["available"] and mdata["r2_prod"] is not None:
+        if mdata["r2_prod_available"] or mdata["mae_available"]:
             h7_data[DISPLAY_NAMES[model]] = {
                 "r2_prod": mdata["r2_prod"],
                 "mae": mdata["mae"],
@@ -395,9 +463,9 @@ def replace_summary_spe_berg_h7(tex: str, all_metrics: dict[str, dict[str, dict]
                 mae_s = fmt_mae(mae_val)
 
                 # Wrap best
-                if best_r2 is not None and abs(r2_val - best_r2) < 1e-9:
+                if r2_val is not None and best_r2 is not None and abs(r2_val - best_r2) < 1e-9:
                     r2_s = r"\best{" + r2_s + "}"
-                if best_mae is not None and abs(mae_val - best_mae) < 1e-9:
+                if mae_val is not None and best_mae is not None and abs(mae_val - best_mae) < 1e-9:
                     mae_s = r"\best{" + mae_s + "}"
 
                 # Replace: the line has two consecutive $\cdots$ for SPE BERG h7 columns.
@@ -420,15 +488,16 @@ def replace_summary_spe_berg_h7(tex: str, all_metrics: dict[str, dict[str, dict]
 
 def main():
     # Load all metrics
-    all_metrics: dict[str, dict[str, dict]] = {}
+    all_metrics: AllMetrics = {}
     for model in MODEL_ORDER:
         all_metrics[model] = {}
         for h in HORIZONS:
             data = load_result(model, h)
             all_metrics[model][f"h{h}"] = extract_metrics(data)
-            avail = all_metrics[model][f"h{h}"]["available"]
-            logger.info("  %s h%d: available=%s  r2_prod=%s  mae=%s",
-                        model, h, avail,
+            r2_available = all_metrics[model][f"h{h}"]["r2_prod_available"]
+            mae_available = all_metrics[model][f"h{h}"]["mae_available"]
+            logger.info("  %s h%d: r2_available=%s mae_available=%s r2_prod=%s mae=%s",
+                        model, h, r2_available, mae_available,
                         all_metrics[model][f"h{h}"]["r2_prod"],
                         all_metrics[model][f"h{h}"]["mae"])
 

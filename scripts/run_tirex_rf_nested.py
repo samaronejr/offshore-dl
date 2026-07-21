@@ -31,8 +31,13 @@ from sklearn.metrics import (
 )
 from sklearn.preprocessing import label_binarize
 
-from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.aggregation import (
+    aggregate_scalar_fold_metrics,
+    format_metric,
+    read_direct_metric,
+)
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
+from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
 
 logging.basicConfig(
     level=logging.INFO,
@@ -49,7 +54,7 @@ EMB_DIM = 6144
 N_ESTIMATORS = 500
 
 
-def _compute_metrics(y_true, y_pred, y_proba, classes):
+def _compute_metrics(y_true, y_pred, y_proba, classes) -> JsonObject:
     """Compute classification metrics."""
     acc = float(accuracy_score(y_true, y_pred))
     f1_macro = float(f1_score(y_true, y_pred, average="macro", zero_division=0))
@@ -69,15 +74,19 @@ def _compute_metrics(y_true, y_pred, y_proba, classes):
 
     cm = sk_confusion_matrix(y_true, y_pred, labels=classes)
 
-    return {
-        "accuracy": acc,
-        "f1_macro": f1_macro,
-        "f1_weighted": f1_weighted,
-        "auc_pr": auc_pr,
-        "edr": edr,
-        "confusion_matrix": cm.tolist(),
-        "class_labels": [int(c) for c in classes],
-    }
+    return parse_metric_json_object(
+        json.dumps(
+            {
+                "accuracy": acc,
+                "f1_macro": f1_macro,
+                "f1_weighted": f1_weighted,
+                "auc_pr": auc_pr,
+                "edr": edr,
+                "confusion_matrix": cm.tolist(),
+                "class_labels": [int(c) for c in classes],
+            }
+        )
+    )
 
 
 def main():
@@ -112,7 +121,7 @@ def main():
     logger.info("═══ Nested CV: %d inner folds on %d train, %d test ═══",
                 len(inner_splits), len(train_pool), len(test_indices))
 
-    cv_fold_results = []
+    cv_fold_results: list[JsonObject] = []
     for fold_idx, (local_train, local_val) in enumerate(inner_splits):
         global_train = train_pool[local_train]
         global_val = train_pool[local_val]
@@ -132,9 +141,13 @@ def main():
 
         metrics = _compute_metrics(labels[global_val], y_pred, y_proba, classes)
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
-        logger.info("  acc=%.4f  f1m=%.4f  auc=%.4f  (%.1fs)",
-                     metrics["accuracy"], metrics["f1_macro"],
-                     metrics["auc_pr"], time.time() - t0)
+        logger.info(
+            "  acc=%s  f1m=%s  auc=%s  (%.1fs)",
+            format_metric(read_direct_metric(metrics, "accuracy"), precision=4),
+            format_metric(read_direct_metric(metrics, "f1_macro"), precision=4),
+            format_metric(read_direct_metric(metrics, "auc_pr"), precision=4),
+            time.time() - t0,
+        )
 
     cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
@@ -156,20 +169,28 @@ def main():
     y_proba_test = rf_final.predict_proba(embeddings[test_indices])
 
     test_metrics = _compute_metrics(labels[test_indices], y_pred_test, y_proba_test, classes)
-    logger.info("TEST: acc=%.4f  f1m=%.4f  auc=%.4f",
-                test_metrics["accuracy"], test_metrics["f1_macro"], test_metrics["auc_pr"])
+    logger.info(
+        "TEST: acc=%s  f1m=%s  auc=%s",
+        format_metric(read_direct_metric(test_metrics, "accuracy"), precision=4),
+        format_metric(read_direct_metric(test_metrics, "f1_macro"), precision=4),
+        format_metric(read_direct_metric(test_metrics, "auc_pr"), precision=4),
+    )
 
     # ── Save results ──
-    results = {
-        "test_metrics": test_metrics,
-        "cv_aggregate": cv_agg,
-        "cv_fold_results": cv_fold_results,
-        "n_train": len(train_pool),
-        "n_test": len(test_indices),
-        "n_cv_folds": len(inner_splits),
-        "embedding_dim": EMB_DIM,
-        "n_estimators": N_ESTIMATORS,
-    }
+    results = parse_metric_json_object(
+        json.dumps(
+            {
+                "test_metrics": test_metrics,
+                "cv_aggregate": cv_agg,
+                "cv_fold_results": cv_fold_results,
+                "n_train": len(train_pool),
+                "n_test": len(test_indices),
+                "n_cv_folds": len(inner_splits),
+                "embedding_dim": EMB_DIM,
+                "n_estimators": N_ESTIMATORS,
+            }
+        )
+    )
 
     out_path = RESULTS_DIR / "tirex_3w_nested.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -187,7 +208,7 @@ def main():
             return [_ser(v) for v in obj]
         return obj
 
-    out_path.write_text(json.dumps(_ser(results), indent=2))
+    out_path.write_text(json.dumps(_ser(results), indent=2, allow_nan=False))
     logger.info("Results saved: %s", out_path)
 
 

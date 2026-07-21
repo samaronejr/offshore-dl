@@ -12,7 +12,22 @@ import argparse
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
+
+from offshore_dl.evaluation.aggregation import (
+    MetricAvailability,
+    MetricContainerInput,
+    format_metric,
+    read_cv_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_metric_json_object,
+    parse_json_value,
+)
 
 REQUIRED_SPLIT_KEYS = ("n_train", "n_test", "n_cv_folds")
 DEFAULT_OUTPUT_DIR = Path("reports/fkmad_improvement")
@@ -91,49 +106,84 @@ CANDIDATES: tuple[ArtifactCandidate, ...] = (
 )
 
 
-def load_json(path: Path) -> dict[str, Any] | None:
+def load_json(path: Path) -> JsonObject | None:
     try:
-        return json.loads(path.read_text())
+        raw = parse_json_value(path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
+    return raw if is_json_object(raw) else None
 
 
-def nonempty_mapping(value: Any) -> bool:
-    return isinstance(value, dict) and bool(value)
+def nonempty_mapping(value: JsonValue) -> TypeGuard[JsonObject]:
+    return is_json_object(value) and bool(value)
 
 
-def split_metadata(data: dict[str, Any]) -> dict[str, Any]:
+def split_metadata(data: JsonObject) -> JsonObject:
     meta = data.get("split_metadata")
-    if nonempty_mapping(meta):
+    if meta is not None:
+        if not nonempty_mapping(meta):
+            return {}
         return {k: meta.get(k) for k in REQUIRED_SPLIT_KEYS if meta.get(k) is not None}
     return {k: data.get(k) for k in REQUIRED_SPLIT_KEYS if data.get(k) is not None}
 
 
-def sequence_len(data: dict[str, Any], key: str) -> int | None:
+def sequence_len(data: JsonObject, key: str) -> int | None:
     value = data.get(key)
     if isinstance(value, list):
         return len(value)
     return None
 
 
-def validate_direct_heldout(data: dict[str, Any] | None) -> tuple[bool, list[str]]:
+def validate_direct_heldout(data: JsonValue | None) -> tuple[bool, list[str]]:
     if data is None:
         return False, ["missing_or_invalid_json"]
+    if not is_json_object(data):
+        return False, ["invalid_json_root"]
 
     reasons: list[str] = []
     metrics = data.get("test_metrics")
     if not nonempty_mapping(metrics):
         reasons.append("missing_test_metrics")
-    elif metrics.get("f1_macro") is None:
-        reasons.append("missing_test_metrics.f1_macro")
+    else:
+        f1 = read_direct_metric(metrics, "f1_macro")
+        if not f1.available:
+            reasons.append(
+                f"unusable_test_metrics.f1_macro:{f1.unavailable_reason}"
+            )
 
-    if not nonempty_mapping(data.get("cv_aggregate")):
+    cv_aggregate = data.get("cv_aggregate")
+    if not nonempty_mapping(cv_aggregate):
         reasons.append("missing_cv_aggregate")
+    else:
+        declared_folds = split_metadata(data).get("n_cv_folds")
+        observed_fold_count = (
+            declared_folds
+            if isinstance(declared_folds, int)
+            and not isinstance(declared_folds, bool)
+            else None
+        )
+        cv_f1 = read_cv_metric(
+            cv_aggregate,
+            "f1_macro",
+            observed_fold_count=observed_fold_count,
+        )
+        if not cv_f1.available:
+            reasons.append(
+                f"unusable_cv_aggregate.f1_macro_mean:{cv_f1.unavailable_reason}"
+            )
 
     meta = split_metadata(data)
     for key in REQUIRED_SPLIT_KEYS:
-        if meta.get(key) is None:
+        value = meta.get(key)
+        if value is None:
             reasons.append(f"missing_split_metadata.{key}")
+        elif (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+            or (key == "n_cv_folds" and value == 0)
+        ):
+            reasons.append(f"invalid_split_metadata.{key}")
 
     n_test = meta.get("n_test")
     for key in ("test_predictions", "test_targets"):
@@ -149,11 +199,23 @@ def validate_direct_heldout(data: dict[str, Any] | None) -> tuple[bool, list[str
 
 def evaluate_candidate(candidate: ArtifactCandidate) -> dict[str, Any]:
     raw = load_json(candidate.path)
-    payload = raw.get(candidate.nested_key, {}) if raw and candidate.nested_key else raw
-    valid, reasons = validate_direct_heldout(payload if isinstance(payload, dict) else None)
-    metrics = payload.get("test_metrics", {}) if isinstance(payload, dict) else {}
-    cv = payload.get("cv_aggregate", {}) if isinstance(payload, dict) else {}
-    meta = split_metadata(payload) if isinstance(payload, dict) else {}
+    payload_value: JsonValue | None = (
+        raw.get(candidate.nested_key, {})
+        if raw is not None and candidate.nested_key
+        else raw
+    )
+    payload = payload_value if is_json_object(payload_value) else None
+    valid, reasons = validate_direct_heldout(payload)
+    metrics_value = payload.get("test_metrics", {}) if payload is not None else {}
+    metrics = metrics_value if is_json_object(metrics_value) else {}
+    cv_value = payload.get("cv_aggregate", {}) if payload is not None else {}
+    cv = cv_value if is_json_object(cv_value) else {}
+    meta = split_metadata(payload) if payload is not None else {}
+    test_f1 = read_direct_metric(metrics, "f1_macro")
+    test_accuracy = read_direct_metric(metrics, "accuracy")
+    test_auc_pr = read_direct_metric(metrics, "auc_pr")
+    cv_f1_mean = read_cv_metric(cv, "f1_macro")
+    cv_f1_std = read_cv_metric(cv, "f1_macro", statistic="std")
 
     if candidate.claim_scope == "cv_baseline_context_only":
         valid = False
@@ -169,17 +231,22 @@ def evaluate_candidate(candidate: ArtifactCandidate) -> dict[str, Any]:
         "valid_direct_heldout_baseline": valid,
         "reasons": reasons,
         "notes": candidate.notes,
-        "test_f1_macro": metrics.get("f1_macro"),
-        "test_accuracy": metrics.get("accuracy"),
-        "test_auc_pr": metrics.get("auc_pr"),
-        "cv_f1_macro_mean": cv.get("f1_macro_mean"),
-        "cv_f1_macro_std": cv.get("f1_macro_std"),
+        "test_f1_macro": test_f1.value,
+        "test_f1_macro_reason": test_f1.unavailable_reason,
+        "test_accuracy": test_accuracy.value,
+        "test_accuracy_reason": test_accuracy.unavailable_reason,
+        "test_auc_pr": test_auc_pr.value,
+        "test_auc_pr_reason": test_auc_pr.unavailable_reason,
+        "cv_f1_macro_mean": cv_f1_mean.value,
+        "cv_f1_macro_mean_reason": cv_f1_mean.unavailable_reason,
+        "cv_f1_macro_std": cv_f1_std.value,
+        "cv_f1_macro_std_reason": cv_f1_std.unavailable_reason,
         "n_train": meta.get("n_train"),
         "n_test": meta.get("n_test"),
         "n_cv_folds": meta.get("n_cv_folds"),
-        "has_predictions": sequence_len(payload, "test_predictions") if isinstance(payload, dict) else None,
-        "has_probabilities": sequence_len(payload, "test_probabilities") if isinstance(payload, dict) else None,
-        "has_targets": sequence_len(payload, "test_targets") if isinstance(payload, dict) else None,
+        "has_predictions": sequence_len(payload, "test_predictions") if payload is not None else None,
+        "has_probabilities": sequence_len(payload, "test_probabilities") if payload is not None else None,
+        "has_targets": sequence_len(payload, "test_targets") if payload is not None else None,
     }
 
 
@@ -206,14 +273,23 @@ def build_inventory() -> dict[str, Any]:
     }
 
 
-def fmt_float(value: Any) -> str:
-    if isinstance(value, (int, float)):
-        return f"{value:.6f}"
-    return "-"
+def fmt_float(
+    value: MetricContainerInput, reason: MetricContainerInput = None
+) -> str:
+    parsed = read_direct_metric({"metric": value}, "metric")
+    if parsed.value is None and isinstance(reason, str) and reason:
+        parsed = MetricAvailability(None, reason)
+    return format_metric(parsed)
 
 
 def write_markdown(inventory: dict[str, Any], path: Path) -> None:
-    rows = inventory["artifacts"]
+    typed_inventory = parse_metric_json_object(json.dumps(inventory))
+    rows_value = typed_inventory.get("artifacts")
+    rows = (
+        [item for item in rows_value if is_json_object(item)]
+        if isinstance(rows_value, list)
+        else []
+    )
     lines = [
         "# FK-MAD 3W Baseline Inventory",
         "",
@@ -223,17 +299,24 @@ def write_markdown(inventory: dict[str, Any], path: Path) -> None:
         "## Non-goals preserved",
         "",
     ]
-    for item in inventory["non_goals"]:
-        lines.append(f"- {item}")
+    non_goals_value = typed_inventory.get("non_goals")
+    if isinstance(non_goals_value, list):
+        for item in non_goals_value:
+            lines.append(f"- {item}")
     lines.extend(["", "## Trusted local FK-MAD baseline", ""])
-    fkmad_rows = inventory["trusted_local_fkmad_baselines"]
+    fkmad_value = typed_inventory.get("trusted_local_fkmad_baselines")
+    fkmad_rows = (
+        [item for item in fkmad_value if is_json_object(item)]
+        if isinstance(fkmad_value, list)
+        else []
+    )
     if not fkmad_rows:
         lines.append("No trusted local FK-MAD held-out baseline found.")
     else:
         for row in fkmad_rows:
             lines.append(
-                f"- `{row['name']}`: macro-F1 {fmt_float(row['test_f1_macro'])}, "
-                f"accuracy {fmt_float(row['test_accuracy'])}, path `{row['path']}`."
+                f"- `{row['name']}`: macro-F1 {fmt_float(row['test_f1_macro'], row['test_f1_macro_reason'])}, "
+                f"accuracy {fmt_float(row['test_accuracy'], row['test_accuracy_reason'])}, path `{row['path']}`."
             )
     lines.extend(
         [
@@ -245,18 +328,30 @@ def write_markdown(inventory: dict[str, Any], path: Path) -> None:
         ]
     )
     for row in rows:
-        reasons = ", ".join(row["reasons"]) if row["reasons"] else "ok"
+        reason_value = row["reasons"]
+        reason_items = (
+            [
+                item
+                for item in reason_value
+                if isinstance(item, str)
+            ]
+            if isinstance(reason_value, list)
+            else []
+        )
+        reasons = ", ".join(reason_items) if reason_items else "ok"
         lines.append(
             f"| `{row['name']}` | {row['claim_scope']} | {str(row['valid_direct_heldout_baseline']).lower()} | "
-            f"{fmt_float(row['test_f1_macro'])} | {fmt_float(row['test_accuracy'])} | "
-            f"{fmt_float(row['cv_f1_macro_mean'])} | {row['n_test'] or '-'} | {reasons}; {row['notes']} |"
+            f"{fmt_float(row['test_f1_macro'], row['test_f1_macro_reason'])} | "
+            f"{fmt_float(row['test_accuracy'], row['test_accuracy_reason'])} | "
+            f"{fmt_float(row['cv_f1_macro_mean'], row['cv_f1_macro_mean_reason'])} | "
+            f"{row['n_test'] if row['n_test'] is not None else 'N/A'} | {reasons}; {row['notes']} |"
         )
     lines.extend(
         [
             "",
             "## Known external/local gap",
             "",
-            inventory["known_external_gap"],
+            str(typed_inventory.get("known_external_gap", "")),
             "",
             "## Baseline decision",
             "",
@@ -273,7 +368,7 @@ def write_inventory(output_dir: Path, json_name: str, markdown_name: str) -> dic
     inventory = build_inventory()
     json_path = output_dir / json_name
     md_path = output_dir / markdown_name
-    json_path.write_text(json.dumps(inventory, indent=2, sort_keys=True))
+    json_path.write_text(json.dumps(inventory, indent=2, sort_keys=True, allow_nan=False))
     write_markdown(inventory, md_path)
     inventory["json_path"] = str(json_path)
     inventory["markdown_path"] = str(md_path)
@@ -290,9 +385,23 @@ def main(argv: list[str] | None = None) -> int:
     inventory = write_inventory(Path(args.output_dir), args.json_out, args.markdown_out)
     print(f"Inventory JSON: {inventory['json_path']}")
     print(f"Inventory Markdown: {inventory['markdown_path']}")
-    trusted = inventory["trusted_local_fkmad_baselines"]
+    typed_inventory = parse_metric_json_object(json.dumps(inventory))
+    trusted_value = typed_inventory.get("trusted_local_fkmad_baselines")
+    trusted = (
+        [item for item in trusted_value if is_json_object(item)]
+        if isinstance(trusted_value, list)
+        else []
+    )
     if trusted:
-        best = max(trusted, key=lambda row: row.get("test_f1_macro") or float("-inf"))
+        ranked = [
+            (score.value, row)
+            for row in trusted
+            if (score := read_direct_metric(row, "test_f1_macro")).value is not None
+        ]
+        if not ranked:
+            print("Trusted local FK-MAD baseline: none")
+            return 1
+        best = max(ranked, key=lambda item: item[0])[1]
         print(
             "Trusted local FK-MAD baseline: "
             f"{best['name']} f1_macro={fmt_float(best['test_f1_macro'])} path={best['path']}"

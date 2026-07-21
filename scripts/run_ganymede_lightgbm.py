@@ -32,6 +32,8 @@ from offshore_dl.evaluation.aggregation import (
     FoldMetrics,
     FoldResult,
     aggregate_scalar_fold_metrics,
+    format_metric,
+    read_direct_metric,
 )
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
@@ -39,6 +41,7 @@ from offshore_dl.evaluation.cv import (
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
@@ -396,9 +399,18 @@ def run_horizon(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     out_path = output_dir / f"ganymede_h{horizon}_multi_well.json"
-    out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+    out_path.write_text(
+        json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+    )
     logger.info("Saved %s", out_path)
-    logger.info("h=%d test metrics: %s", horizon, result["test_metrics"])
+    metric_payload = parse_metric_json_object(json.dumps(test_metrics))
+    logger.info(
+        "h=%d test metrics: mae=%s rmse=%s r2=%s",
+        horizon,
+        format_metric(read_direct_metric(metric_payload, "mae"), precision=4),
+        format_metric(read_direct_metric(metric_payload, "rmse"), precision=4),
+        format_metric(read_direct_metric(metric_payload, "r2"), precision=4),
+    )
     return result
 
 

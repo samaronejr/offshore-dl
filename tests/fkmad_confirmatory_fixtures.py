@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from offshore_dl.analysis.fkmad_confirmatory_evidence import seed_result_path
+from tests.fkmad_canonical_fixtures import canonical_cv
 
 
 def source_result(path: Path) -> dict[str, Any]:
@@ -25,10 +26,7 @@ def source_result(path: Path) -> dict[str, Any]:
             "accuracy": 0.964,
             "auc_pr": 0.949,
         },
-        "cv_aggregate": {
-            "f1_macro_mean": 0.952,
-            "f1_macro_std": 0.013,
-        },
+        "cv_aggregate": canonical_cv({"f1_macro": [0.952] * 5}),
         "split_metadata": {
             "n_train": 80,
             "n_test": 20,
@@ -36,7 +34,7 @@ def source_result(path: Path) -> dict[str, Any]:
         },
         "preprocessing_profile": "A0_current_baseline",
     }
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data, allow_nan=False))
     return data
 
 
@@ -57,7 +55,8 @@ def baseline_report(path: Path) -> None:
                         "n_test": 20,
                     }
                 ]
-            }
+            },
+            allow_nan=False,
         )
     )
 
@@ -104,10 +103,9 @@ def seed_result(
                     "confusion_matrix": confusion(),
                     "class_labels": list(range(10)),
                 },
-                "cv_aggregate": {
-                    "f1_macro_mean": f1_macro - 0.002,
-                    "f1_macro_std": 0.01,
-                },
+                "cv_aggregate": canonical_cv(
+                    {"f1_macro": [f1_macro - 0.002] * 5}
+                ),
                 "split_metadata": {
                     "n_train": 80,
                     "n_test": 20,
@@ -115,7 +113,8 @@ def seed_result(
                 },
                 "baseline_kwargs": {},
                 "best_kwargs": {"input_norm_mode": source["hpo"]["best_params"]["input_norm_mode"]},
-            }
+            },
+            allow_nan=False,
         )
     )
     return path

@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Validate and summarize Stage 1 3W classification HPO campaign outputs.
-
-A result is accepted only when it contains final benchmark evidence: HPO best
-params/value/trial count, non-empty CV aggregate, held-out test metrics with
-``f1_macro``, and split metadata. This intentionally rejects historical partial
-JSONs that contain tuned params but no final evaluation metrics.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -14,11 +6,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from offshore_dl.utils.serialization import make_serializable
+from offshore_dl.evaluation.aggregation import format_metric, read_cv_metric, read_direct_metric
+from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object, parse_json_value
 
 DEFAULT_OUTPUT_DIR = Path("results/hpo")
 DEFAULT_MANIFEST = Path("scripts/hpo_3w_models.txt")
@@ -26,7 +19,6 @@ REQUIRED_SPLIT_KEYS = ("n_train", "n_test", "n_cv_folds")
 
 
 def load_manifest(path: Path) -> list[str]:
-    """Load model names from a newline manifest, ignoring comments/blanks."""
     models: list[str] = []
     for raw in path.read_text().splitlines():
         line = raw.split("#", 1)[0].strip()
@@ -35,33 +27,35 @@ def load_manifest(path: Path) -> list[str]:
     return models
 
 
-def load_json(path: Path) -> dict[str, Any] | None:
+def load_json(path: Path) -> JsonObject | None:
     try:
-        return json.loads(path.read_text())
+        raw = parse_json_value(path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
+    return raw if is_json_object(raw) else None
 
 
-def nonempty_mapping(value: Any) -> bool:
-    return isinstance(value, dict) and bool(value)
+def nonempty_mapping(value: JsonValue) -> TypeGuard[JsonObject]:
+    return is_json_object(value) and bool(value)
 
 
-def split_metadata(data: dict[str, Any]) -> dict[str, Any]:
+def split_metadata(data: JsonObject) -> JsonObject:
     meta = data.get("split_metadata")
-    if nonempty_mapping(meta):
+    if meta is not None:
+        if not nonempty_mapping(meta):
+            return {}
         return dict(meta)
     return {k: data.get(k) for k in REQUIRED_SPLIT_KEYS if data.get(k) is not None}
 
 
 def validate_result(
-    data: dict[str, Any] | None,
+    data: JsonValue | None,
     required_best_params: tuple[str, ...] = (),
     require_best_kwargs_model_shape: bool = False,
 ) -> tuple[bool, list[str]]:
-    """Return (valid, reasons)."""
     reasons: list[str] = []
-    if data is None:
-        return False, ["missing_or_invalid_json"]
+    if data is None or not is_json_object(data):
+        return False, ["missing_or_invalid_json" if data is None else "invalid_json_root"]
 
     hpo = data.get("hpo")
     if not nonempty_mapping(hpo):
@@ -74,19 +68,35 @@ def validate_result(
             for param in required_best_params:
                 if best_params.get(param) in (None, ""):
                     reasons.append(f"missing_hpo.best_params.{param}")
-        if hpo.get("best_value") is None:
-            reasons.append("missing_hpo.best_value")
-        if hpo.get("n_trials") is None:
-            reasons.append("missing_hpo.n_trials")
+        best_value = read_direct_metric(hpo, "best_value")
+        if not best_value.available:
+            reasons.append(f"unusable_hpo.best_value:{best_value.unavailable_reason}")
+        n_trials = hpo.get("n_trials")
+        if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 0:
+            reasons.append("invalid_hpo.n_trials")
 
     test_metrics = data.get("test_metrics")
     if not nonempty_mapping(test_metrics):
         reasons.append("missing_test_metrics")
-    elif test_metrics.get("f1_macro") is None:
-        reasons.append("missing_test_metrics.f1_macro")
+    else:
+        f1 = read_direct_metric(test_metrics, "f1_macro")
+        if not f1.available:
+            reasons.append(f"unusable_test_metrics.f1_macro:{f1.unavailable_reason}")
 
-    if not nonempty_mapping(data.get("cv_aggregate")):
+    meta = split_metadata(data)
+    cv_aggregate = data.get("cv_aggregate")
+    if not nonempty_mapping(cv_aggregate):
         reasons.append("missing_cv_aggregate")
+    else:
+        observed = meta.get("n_cv_folds")
+        observed_count = observed if isinstance(observed, int) and not isinstance(observed, bool) else None
+        cv_f1 = read_cv_metric(
+            cv_aggregate,
+            "f1_macro",
+            observed_fold_count=observed_count,
+        )
+        if not cv_f1.available:
+            reasons.append(f"unusable_cv_aggregate.f1_macro_mean:{cv_f1.unavailable_reason}")
 
     if require_best_kwargs_model_shape:
         best_kwargs = data.get("best_kwargs")
@@ -104,10 +114,17 @@ def validate_result(
                 elif observed != expected:
                     reasons.append(f"mismatch_best_kwargs.{key}_model_shape_metadata.{key}")
 
-    meta = split_metadata(data)
     for key in REQUIRED_SPLIT_KEYS:
-        if meta.get(key) is None:
+        value = meta.get(key)
+        if value is None:
             reasons.append(f"missing_split_metadata.{key}")
+        elif (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+            or (key == "n_cv_folds" and value == 0)
+        ):
+            reasons.append(f"invalid_split_metadata.{key}")
 
     if data.get("status") == "error":
         reasons.append("status_error")
@@ -136,8 +153,8 @@ def build_summary(
     preprocessing_profile: str | None = None,
     required_best_params: tuple[str, ...] = (),
     require_best_kwargs_model_shape: bool = False,
-) -> tuple[dict[str, Any], bool]:
-    summary: dict[str, Any] = {}
+) -> tuple[dict[str, JsonObject], bool]:
+    summary: dict[str, JsonObject] = {}
     all_valid = True
     for model in models:
         path = result_path(output_dir, campaign_id, model, preprocessing_profile)
@@ -149,56 +166,56 @@ def build_summary(
         )
         if not valid and not allow_incomplete:
             all_valid = False
-        hpo = data.get("hpo", {}) if isinstance(data, dict) else {}
-        test_metrics = data.get("test_metrics", {}) if isinstance(data, dict) else {}
+        hpo_value: JsonValue = data.get("hpo", {}) if data is not None else {}
+        test_value: JsonValue = data.get("test_metrics", {}) if data is not None else {}
+        hpo = hpo_value if is_json_object(hpo_value) else {}
+        test_metrics = test_value if is_json_object(test_value) else {}
+        best_value = read_direct_metric(hpo, "best_value")
+        test_f1 = read_direct_metric(test_metrics, "f1_macro")
+        test_accuracy = read_direct_metric(test_metrics, "accuracy")
         summary[model] = {
             "status": "ok" if valid else "invalid",
             "path": str(path),
-            "reasons": reasons,
-            "best_value": hpo.get("best_value"),
+            "reasons": [reason for reason in reasons],
+            "best_value": best_value.value,
+            "best_value_reason": best_value.unavailable_reason,
             "n_trials": hpo.get("n_trials"),
-            "test_f1_macro": test_metrics.get("f1_macro"),
-            "test_accuracy": test_metrics.get("accuracy"),
+            "test_f1_macro": test_f1.value,
+            "test_f1_macro_reason": test_f1.unavailable_reason,
+            "test_accuracy": test_accuracy.value,
+            "test_accuracy_reason": test_accuracy.unavailable_reason,
             "hpo": hpo,
             "test_metrics": test_metrics,
-            "cv_aggregate": data.get("cv_aggregate", {})
-            if isinstance(data, dict)
-            else {},
-            "split_metadata": split_metadata(data) if isinstance(data, dict) else {},
+            "cv_aggregate": data.get("cv_aggregate", {}) if data is not None else {},
+            "split_metadata": split_metadata(data) if data is not None else {},
         }
     return summary, all_valid
 
 
-def print_table(summary: dict[str, Any]) -> None:
+def print_table(summary: dict[str, JsonObject]) -> None:
     print("model             status   best_value   test_f1    trials  path/reasons")
     print("-" * 100)
     for model, row in summary.items():
-        best = row.get("best_value")
-        f1 = row.get("test_f1_macro")
+        best = read_direct_metric(row, "best_value")
+        f1 = read_direct_metric(row, "test_f1_macro")
         trials = row.get("n_trials")
-        detail = row["path"] if row["status"] == "ok" else ",".join(row["reasons"])
+        reason_values = row.get("reasons")
+        reasons = [reason for reason in reason_values if isinstance(reason, str)] if isinstance(reason_values, list) else []
+        detail = str(row.get("path", "")) if row.get("status") == "ok" else ",".join(reasons)
         print(
             f"{model:<17} {row['status']:<8} "
-            f"{best if best is not None else '-':>10} "
-            f"{f1 if f1 is not None else '-':>9} "
+            f"{format_metric(best):>10} "
+            f"{format_metric(f1):>9} "
             f"{trials if trials is not None else '-':>7}  {detail}"
         )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--campaign-id", required=True, help="Campaign id under results/hpo/3w/"
-    )
-    parser.add_argument(
-        "--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="HPO output root"
-    )
-    parser.add_argument(
-        "--manifest", default=str(DEFAULT_MANIFEST), help="Model manifest path"
-    )
-    parser.add_argument(
-        "--models", nargs="+", default=None, help="Validate only these models"
-    )
+    parser.add_argument("--campaign-id", required=True, help="Campaign id under results/hpo/3w/")
+    parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="HPO output root")
+    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="Model manifest path")
+    parser.add_argument("--models", nargs="+", default=None, help="Validate only these models")
     parser.add_argument(
         "--preprocessing-profile",
         default=None,
@@ -218,11 +235,7 @@ def main() -> int:
             "useful for shape-changing preprocessing profiles."
         ),
     )
-    parser.add_argument(
-        "--write-summary",
-        action="store_true",
-        help="Write summary.json if validation passes",
-    )
+    parser.add_argument("--write-summary", action="store_true", help="Write summary.json if validation passes")
     parser.add_argument(
         "--allow-incomplete",
         action="store_true",
@@ -258,7 +271,9 @@ def main() -> int:
                 summary_dir = summary_dir / args.preprocessing_profile
             summary_path = summary_dir / "summary.json"
             summary_path.parent.mkdir(parents=True, exist_ok=True)
-            summary_path.write_text(json.dumps(make_serializable(summary), indent=2))
+            summary_path.write_text(
+                json.dumps(summary, indent=2, allow_nan=False)
+            )
             print(f"\nSummary written: {summary_path}")
 
     if all_valid or args.allow_incomplete:

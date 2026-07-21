@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from offshore_dl.analysis.fkmad_confirmatory_metrics import metric_stats
+from offshore_dl.evaluation.aggregation import read_cv_metric, read_direct_metric
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,13 +81,32 @@ def validate_seed_result(
     test_metrics = data.get("test_metrics")
     if not nonempty_mapping(test_metrics):
         reasons.append("missing_test_metrics")
-    elif test_metrics.get("f1_macro") is None:
-        reasons.append("missing_test_metrics.f1_macro")
-
-    if not nonempty_mapping(data.get("cv_aggregate")):
-        reasons.append("missing_cv_aggregate")
+    else:
+        f1 = read_direct_metric(test_metrics, "f1_macro")
+        if not f1.available:
+            reasons.append(f"unusable_test_metrics.f1_macro:{f1.unavailable_reason}")
 
     meta = split_metadata(data)
+    cv_aggregate = data.get("cv_aggregate")
+    if not nonempty_mapping(cv_aggregate):
+        reasons.append("missing_cv_aggregate")
+    else:
+        n_cv_folds = meta.get("n_cv_folds")
+        observed = (
+            n_cv_folds
+            if isinstance(n_cv_folds, int) and not isinstance(n_cv_folds, bool)
+            else None
+        )
+        cv_f1 = read_cv_metric(
+            cv_aggregate,
+            "f1_macro",
+            observed_fold_count=observed,
+        )
+        if not cv_f1.available:
+            reasons.append(
+                f"unusable_cv_aggregate.f1_macro_mean:{cv_f1.unavailable_reason}"
+            )
+
     for key in ("n_train", "n_test", "n_cv_folds"):
         if meta.get(key) is None:
             reasons.append(f"missing_split_metadata.{key}")
@@ -103,24 +123,43 @@ def promotion_decision(
     baseline_f1: float,
     gate: PromotionGate,
 ) -> dict[str, Any]:
-    if not f1_values:
+    baseline = read_direct_metric({"f1_macro": baseline_f1}, "f1_macro")
+    parsed_values = [
+        read_direct_metric({"f1_macro": value}, "f1_macro") for value in f1_values
+    ]
+    if not baseline.available:
+        return {
+            "decision": "unstable_candidate",
+            "reason": f"invalid_baseline_metric:{baseline.unavailable_reason}",
+            "passes_gate": False,
+        }
+    if any(not value.available for value in parsed_values):
+        return {
+            "decision": "unstable_candidate",
+            "reason": "invalid_seed_metrics",
+            "passes_gate": False,
+        }
+    usable_values = [value.value for value in parsed_values if value.value is not None]
+    if not usable_values:
         return {
             "decision": "unstable_candidate",
             "reason": "no_valid_seed_metrics",
             "passes_gate": False,
         }
 
-    deltas = [value - baseline_f1 for value in f1_values]
-    win_count = sum(value > baseline_f1 for value in f1_values)
-    stats = metric_stats(f1_values)
-    enough_seeds = len(f1_values) >= gate.minimum_seeds
+    deltas = [value - baseline_f1 for value in usable_values]
+    win_count = sum(value > baseline_f1 for value in usable_values)
+    stats = metric_stats(usable_values)
+    mean = read_direct_metric(stats, "mean").value
+    median = read_direct_metric(stats, "median").value
+    enough_seeds = len(usable_values) >= gate.minimum_seeds
     required_wins = gate.required_wins if enough_seeds else gate.minimum_seeds
-    passes = (
+    passes: bool = (
         enough_seeds
-        and stats["mean"] is not None
-        and stats["median"] is not None
-        and stats["mean"] > baseline_f1
-        and stats["median"] > baseline_f1
+        and mean is not None
+        and median is not None
+        and mean > baseline_f1
+        and median > baseline_f1
         and win_count >= required_wins
         and min(deltas) >= gate.allowed_negative_outlier
     )
@@ -128,9 +167,10 @@ def promotion_decision(
         decision = "promote_candidate"
         reason = "multi_seed_gate_passed"
     elif (
-        stats["mean"] is not None
-        and stats["median"] is not None
-        and (stats["mean"] < baseline_f1 and stats["median"] < baseline_f1)
+        mean is not None
+        and median is not None
+        and mean < baseline_f1
+        and median < baseline_f1
     ):
         decision = "reject_candidate"
         reason = "mean_and_median_below_baseline"
