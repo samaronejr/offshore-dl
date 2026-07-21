@@ -12,10 +12,19 @@ Exit codes:
   1 — Missing files, invalid metrics, or malformed JSON detected
 """
 
-import json
-import math
 import sys
 from pathlib import Path
+from typing import TypeAlias
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from offshore_dl.evaluation.aggregation import (
+    JsonValue,
+    format_metric,
+    read_cv_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -39,20 +48,12 @@ UNAVAILABLE_MODELS = {"timesfm", "tirex"}
 EXPECTED_MULTI_WELL = len(MODELS) * len(HORIZONS)
 EXPECTED_PER_WELL = len(MODELS) * len(HORIZONS) * N_ACTIVE_WELLS
 EXPECTED_TOTAL = EXPECTED_MULTI_WELL + EXPECTED_PER_WELL
+JsonObject: TypeAlias = dict[str, JsonValue]
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-def _is_finite_float(value) -> bool:
-    """Return True iff value is a finite Python float/int (not NaN, not Inf)."""
-    try:
-        f = float(value)
-        return math.isfinite(f)
-    except (TypeError, ValueError):
-        return False
-
-
-def _validate_metrics(data: dict, path: Path) -> list[str]:
+def _validate_metrics(data: JsonObject, path: Path) -> list[str]:
     """
     Validate that data contains a metrics dict with finite mae and r2.
 
@@ -69,55 +70,51 @@ def _validate_metrics(data: dict, path: Path) -> list[str]:
         missing = required_stub_keys - set(data.keys())
         if missing:
             errors.append(f"  INVALID_STUB: missing keys {missing}")
+        reason = data.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append("  INVALID_STUB: reason must be a nonempty string")
         return errors
 
-    # Real result: must have test_metrics or cv_aggregate
-    metrics = data.get("test_metrics") or data.get("cv_aggregate") or {}
-    if not metrics:
+    test_metrics: JsonValue = data.get("test_metrics")
+    cv_aggregate: JsonValue = data.get("cv_aggregate")
+    if isinstance(test_metrics, dict) and test_metrics:
+        mae = read_direct_metric(test_metrics, "mae")
+        r2 = read_direct_metric(test_metrics, "r2")
+    elif test_metrics not in (None, {}):
+        errors.append("  INVALID_METRICS: test_metrics must be an object")
+        return errors
+    elif isinstance(cv_aggregate, dict) and cv_aggregate:
+        mae = read_cv_metric(cv_aggregate, "mae")
+        r2 = read_cv_metric(cv_aggregate, "r2")
+    else:
         errors.append("  NO_METRICS: test_metrics and cv_aggregate both empty or absent")
         return errors
 
-    # For cv_aggregate, metrics are stored as {key_mean: v, key_std: v}
-    # For test_metrics, metrics are stored as {key: v}
-    # Determine which format we have
-    is_aggregate = "mae_mean" in metrics or "r2_mean" in metrics
-
-    if is_aggregate:
-        mae_key, r2_key = "mae_mean", "r2_mean"
-    else:
-        mae_key, r2_key = "mae", "r2"
-
-    # MAE: must be a positive finite float
-    if mae_key not in metrics:
-        errors.append(f"  MISSING_MAE: key '{mae_key}' not in metrics")
-    else:
-        mae = metrics[mae_key]
-        if not _is_finite_float(mae):
-            errors.append(f"  INVALID_MAE: {mae_key}={mae!r} is not finite")
-        elif float(mae) < 0:
-            errors.append(f"  NEGATIVE_MAE: {mae_key}={mae!r} must be >= 0")
-
-    # R²: must be a finite float (can be negative for bad models)
-    if r2_key not in metrics:
-        errors.append(f"  MISSING_R2: key '{r2_key}' not in metrics")
-    else:
-        r2 = metrics[r2_key]
-        if not _is_finite_float(r2):
-            errors.append(f"  INVALID_R2: {r2_key}={r2!r} is not finite")
+    if not mae.available:
+        errors.append(f"  INVALID_MAE: {mae.unavailable_reason}")
+    elif mae.value is not None and mae.value < 0:
+        errors.append(f"  NEGATIVE_MAE: {mae.value!r} must be >= 0")
+    if not r2.available:
+        errors.append(f"  INVALID_R2: {r2.unavailable_reason}")
 
     return errors
 
 
-def _load_json(path: Path):
+validate_metrics = _validate_metrics
+
+
+def _load_json(path: Path) -> tuple[JsonObject | None, str | None]:
     """Load JSON from path. Returns (data, error_str). On failure error_str is non-empty."""
     if not path.exists():
         return None, "MISSING"
     if path.stat().st_size == 0:
         return None, "EMPTY_FILE"
     try:
-        with path.open() as f:
-            return json.load(f), None
-    except (json.JSONDecodeError, OSError) as exc:
+        raw = parse_json_value(path.read_text())
+        if not is_json_object(raw):
+            return None, "MALFORMED_JSON: root must be an object"
+        return raw, None
+    except (ValueError, OSError) as exc:
         return None, f"MALFORMED_JSON: {exc}"
 
 
@@ -146,7 +143,7 @@ def main() -> int:
             path = RESULTS_DIR / model / f"spe_berg_h{h}_multi_well.json"
             data, err = _load_json(path)
 
-            if err:
+            if err is not None or data is None:
                 n_missing += 1
                 missing_files.append(str(path))
                 print(f"  ✗ MISSING  {path.relative_to(RESULTS_DIR)}")
@@ -164,10 +161,19 @@ def main() -> int:
                 if status == "unavailable":
                     label = f"  ✓ STUB     {path.relative_to(RESULTS_DIR)} (unavailable)"
                 else:
-                    tm = data.get("test_metrics") or {}
-                    mae = tm.get("mae", "?")
-                    r2 = tm.get("r2", "?")
-                    label = f"  ✓ OK       {path.relative_to(RESULTS_DIR)}  mae={mae:.4f}  r2={r2:.4f}" if isinstance(mae, float) else f"  ✓ OK       {path.relative_to(RESULTS_DIR)}"
+                    tm: JsonValue = data.get("test_metrics")
+                    if isinstance(tm, dict) and tm:
+                        mae = read_direct_metric(tm, "mae")
+                        r2 = read_direct_metric(tm, "r2")
+                    else:
+                        cv: JsonValue = data.get("cv_aggregate")
+                        mae = read_cv_metric(cv, "mae")
+                        r2 = read_cv_metric(cv, "r2")
+                    label = (
+                        f"  ✓ OK       {path.relative_to(RESULTS_DIR)}  "
+                        f"mae={format_metric(mae, precision=4)}  "
+                        f"r2={format_metric(r2, precision=4)}"
+                    )
                 print(label)
 
     # ── Validate per_well files ────────────────────────────────────────────────
@@ -183,7 +189,7 @@ def main() -> int:
                 path = RESULTS_DIR / model / f"spe_berg_h{h}_per_well_{well_name}.json"
                 data, err = _load_json(path)
 
-                if err:
+                if err is not None or data is None:
                     n_missing += 1
                     per_well_missing += 1
                     missing_files.append(str(path))

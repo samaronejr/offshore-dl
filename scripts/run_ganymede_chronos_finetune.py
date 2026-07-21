@@ -23,7 +23,9 @@ import torch
 
 from offshore_dl.data.datasets import GanymedeDataset
 from offshore_dl.evaluation.cv import GroupedTemporalHoldoutSplitter, resolve_cv_gap
+from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
@@ -395,9 +397,18 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
 
     out_path = RESULTS_DIR / f"ganymede_h{horizon}_multi_well.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+    out_path.write_text(
+        json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+    )
     logger.info("Saved %s", out_path)
-    logger.info("h=%d test metrics: %s", horizon, test_metrics)
+    metric_payload = parse_metric_json_object(json.dumps(test_metrics))
+    logger.info(
+        "h=%d test metrics: mae=%s rmse=%s r2=%s",
+        horizon,
+        format_metric(read_direct_metric(metric_payload, "mae"), precision=4),
+        format_metric(read_direct_metric(metric_payload, "rmse"), precision=4),
+        format_metric(read_direct_metric(metric_payload, "r2"), precision=4),
+    )
     return result
 
 
@@ -433,7 +444,7 @@ def main() -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     all_results = [run_horizon(args, horizon) for horizon in args.horizons]
     summary = {result["horizon"]: result["test_metrics"] for result in all_results}
-    print(json.dumps(_make_serializable(summary), indent=2))
+    print(json.dumps(_make_serializable(summary), indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

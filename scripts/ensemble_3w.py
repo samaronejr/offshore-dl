@@ -20,6 +20,11 @@ from sklearn.model_selection import StratifiedKFold
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.aggregation import (
+    DirectMetricInput,
+    format_metric,
+    read_direct_metric,
+)
 
 DEFAULT_MODELS = ["random_forest", "convtimenet", "fkmad", "mambasl"]
 RESULTS_DIR = Path("results")
@@ -168,12 +173,12 @@ def _compute_metrics(
     )
 
 
-def _print_summary(method_name: str, metrics: dict) -> None:
+def _print_summary(method_name: str, metrics: DirectMetricInput) -> None:
     print(
         f"{method_name:>14}: "
-        f"f1_macro={metrics['f1_macro']:.4f}, "
-        f"accuracy={metrics['accuracy']:.4f}, "
-        f"auc_pr={metrics['auc_pr']:.4f}"
+        f"f1_macro={format_metric(read_direct_metric(metrics, 'f1_macro'), precision=4)}, "
+        f"accuracy={format_metric(read_direct_metric(metrics, 'accuracy'), precision=4)}, "
+        f"auc_pr={format_metric(read_direct_metric(metrics, 'auc_pr'), precision=4)}"
     )
 
 
@@ -255,7 +260,9 @@ def main() -> None:
         }
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    OUTPUT_PATH.write_text(
+        json.dumps(results, indent=2, allow_nan=False), encoding="utf-8"
+    )
 
     print(f"Loaded models: {', '.join(results['models_loaded'])}")
     if skipped:

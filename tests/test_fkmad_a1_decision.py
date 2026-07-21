@@ -4,14 +4,23 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 import pytest
 
 from offshore_dl.analysis.fkmad_a1_decision import decide, load_a0_status
+from offshore_dl.evaluation.scalar_metric import JsonValue
+from tests.fkmad_canonical_fixtures import (
+    A0_AUC_MEAN,
+    A0_F1_MEAN,
+    A0_F1_MEDIAN,
+    A0_F1_STD,
+    A0_PROMOTION_FLOOR,
+    canonical_cv,
+    write_a0_status,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
 
 
 class HpoPayload(TypedDict):
@@ -20,11 +29,16 @@ class HpoPayload(TypedDict):
     cv_aggregate: dict[str, Any]
 
 
+class SourceHpo(TypedDict):
+    best_params: dict[str, JsonValue]
+
+
 class ConfirmatoryPayload(TypedDict):
     gate: dict[str, Any]
     baseline: dict[str, Any]
     aggregate: dict[str, Any]
     normal_hydrate_errors: dict[str, Any]
+    source_hpo: NotRequired[SourceHpo]
     seeds: list[dict[str, Any]]
 
 
@@ -39,7 +53,7 @@ class DecisionPayload(TypedDict, total=False):
 
 def _write_json(path: Path, payload: HpoPayload | ConfirmatoryPayload) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload))
+    path.write_text(json.dumps(payload, allow_nan=False))
     return path
 
 
@@ -63,11 +77,7 @@ def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
             "confusion_matrix": _confusion(nh),
             "class_labels": list(range(10)),
         },
-        "cv_aggregate": {
-            "f1_macro_mean": 0.952,
-            "f1_macro_std": 0.013,
-            "f1_macro_valid_count": 5,
-        },
+        "cv_aggregate": canonical_cv({"f1_macro": (0.939, 0.965)}),
     }
 
 
@@ -77,8 +87,6 @@ def _confirm_payload(
     auc_mean: float = 0.956,
     nh_mean: float = 390.0,
 ) -> ConfirmatoryPayload:
-    mean_f1 = sum(f1_values) / len(f1_values)
-    median_f1 = sorted(f1_values)[len(f1_values) // 2]
     return {
         "gate": {
             "decision": "promote_candidate",
@@ -86,10 +94,12 @@ def _confirm_payload(
             "reason": "multi_seed_gate_passed",
         },
         "baseline": {"test_f1_macro": 0.9522824665859513},
-        "aggregate": {
-            "f1_macro": {"mean": mean_f1, "median": median_f1, "count": len(f1_values)},
-            "auc_pr": {"mean": auc_mean, "count": len(f1_values)},
-        },
+        "aggregate": canonical_cv(
+            {
+                "f1_macro": f1_values,
+                "auc_pr": [auc_mean] * len(f1_values),
+            }
+        ),
         "normal_hydrate_errors": {"mean": nh_mean, "median": nh_mean},
         "source_hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
         "seeds": [
@@ -106,6 +116,7 @@ def _confirm_payload(
 
 def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
     output = tmp_path / "decision.json"
+    a0_status = write_a0_status(tmp_path / "a0-status.json")
     subprocess.run(
         [
             sys.executable,
@@ -116,7 +127,7 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
             "--source-result",
             str(source),
             "--a0-final-status",
-            str(A0_STATUS),
+            str(a0_status),
             "--output",
             str(output),
         ],
@@ -127,17 +138,17 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
     return json.loads(output.read_text())
 
 
-def test_parses_exact_a0_nested_final_status_keys() -> None:
-    status = load_a0_status(A0_STATUS)
+def test_parses_canonical_a0_metric_families(tmp_path: Path) -> None:
+    status = load_a0_status(write_a0_status(tmp_path / "a0-status.json"))
 
-    assert status.f1_mean == pytest.approx(0.9595834640566182)
-    assert status.f1_std == pytest.approx(0.0008903086300956167)
-    assert status.f1_median == pytest.approx(0.9597761497328084)
-    assert status.auc_pr_mean == pytest.approx(0.9543307710305725)
+    assert status.f1_mean == pytest.approx(A0_F1_MEAN)
+    assert status.f1_std == pytest.approx(A0_F1_STD)
+    assert status.f1_median == pytest.approx(A0_F1_MEDIAN)
+    assert status.auc_pr_mean == pytest.approx(A0_AUC_MEAN)
     assert status.normal_hydrate_mean == pytest.approx(415.2)
     assert status.normal_hydrate_median == pytest.approx(397.0)
     assert status.baseline_test_f1_macro == pytest.approx(0.9522824665859513)
-    assert status.a1_min_mean_f1_macro == pytest.approx(0.9613640813168095)
+    assert status.a1_min_mean_f1_macro == pytest.approx(A0_PROMOTION_FLOOR)
 
 
 @pytest.mark.parametrize(
@@ -161,7 +172,7 @@ def test_smoke_rejection_writes_reject_after_smoke(
     result = decide(
         mode="smoke-rejection",
         source_result=source,
-        a0_final_status=A0_STATUS,
+        a0_final_status=write_a0_status(tmp_path / "a0-status.json"),
         validator_log=validator_log,
     )
 
@@ -198,7 +209,7 @@ def test_hpo_qualification_rejects_borderline_f1_with_failed_threshold_reason(
     assert result["decision"] == "reject_after_hpo"
     assert "f1_macro_below_a1_confirmation_floor" in result["failed_thresholds"]
     assert result["thresholds"]["a1_min_mean_f1_macro"] == pytest.approx(
-        0.9613640813168095
+        A0_PROMOTION_FLOOR
     )
 
 
@@ -253,8 +264,6 @@ def test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_str
         "passes_gate": False,
         "reason": "multi_seed_gate_failed_or_insufficient_seeds",
     }
-    payload["aggregate"]["f1_macro"]["count"] = 4
-    payload["aggregate"]["auc_pr"]["count"] = 4
     payload["seeds"][-1]["status"] = "invalid"
     payload["seeds"][-1]["reasons"] = ["hpo.best_params_mismatch"]
     source = _write_json(tmp_path / "confirm.json", payload)
@@ -288,7 +297,8 @@ def test_confirmatory_promotion_is_unstable_when_required_auc_or_nh_evidence_is_
 ) -> None:
     payload = _confirm_payload(f1_values=[0.9620, 0.9621, 0.9619, 0.9622, 0.9623])
     if missing_key == "auc_pr":
-        del payload["aggregate"]["auc_pr"]
+        for key in [key for key in payload["aggregate"] if key.startswith("auc_pr_")]:
+            del payload["aggregate"][key]
     else:
         del payload["normal_hydrate_errors"]
         for row in payload["seeds"]:

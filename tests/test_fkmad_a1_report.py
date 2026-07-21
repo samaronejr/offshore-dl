@@ -9,9 +9,9 @@ from typing import Any, TypedDict
 import pytest
 
 from offshore_dl.analysis.fkmad_a1_decision import decide
+from tests.fkmad_canonical_fixtures import canonical_cv, write_a0_status
 
 ROOT = Path(__file__).resolve().parents[1]
-A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
 
 
 class HpoPayload(TypedDict):
@@ -22,7 +22,7 @@ class HpoPayload(TypedDict):
 
 def _write_json(path: Path, payload: HpoPayload) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload))
+    path.write_text(json.dumps(payload, allow_nan=False))
     return path
 
 
@@ -35,7 +35,7 @@ def _hpo_payload() -> HpoPayload:
             "f1_macro": 0.957994623083556,
             "f1_weighted": 0.9638208656430058,
         },
-        "cv_aggregate": {"f1_macro_valid_count": 5},
+        "cv_aggregate": canonical_cv({"f1_macro": [0.952] * 5}),
     }
 
 
@@ -44,6 +44,7 @@ def test_smoke_rejection_cli_alias_writes_json_and_md_report(tmp_path: Path) -> 
     validator_log = tmp_path / "validator.log"
     validator_log.write_text("validator_ok=True\ninput_norm_mode_allowed=False\n")
     output = tmp_path / "final_status.json"
+    a0_status = write_a0_status(tmp_path / "a0-status.json")
 
     subprocess.run(
         [
@@ -57,7 +58,7 @@ def test_smoke_rejection_cli_alias_writes_json_and_md_report(tmp_path: Path) -> 
             "--smoke-validator-log",
             str(validator_log),
             "--a0-final-status",
-            str(A0_STATUS),
+            str(a0_status),
             "--output",
             str(output),
             "--write-report",
@@ -86,7 +87,7 @@ def test_smoke_rejection_reason_prefers_f1_after_metadata_is_present(
     result = decide(
         mode="smoke-rejection",
         source_result=source,
-        a0_final_status=A0_STATUS,
+        a0_final_status=write_a0_status(tmp_path / "a0-status.json"),
         validator_log=None,
     )
 
@@ -108,7 +109,7 @@ def test_smoke_rejection_provenance_fails_closed_when_task7_artifacts_are_missin
     result = decide(
         mode="smoke-rejection",
         source_result=source,
-        a0_final_status=A0_STATUS,
+        a0_final_status=write_a0_status(tmp_path / "a0-status.json"),
         validator_log=None,
     )
 

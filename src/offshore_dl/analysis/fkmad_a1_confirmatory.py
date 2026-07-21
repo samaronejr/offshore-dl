@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from statistics import mean, median
+from statistics import median
 
 from offshore_dl.analysis.fkmad_a1_common import (
     A1_MAX_CV_F1_MACRO_STD,
@@ -13,7 +13,6 @@ from offshore_dl.analysis.fkmad_a1_common import (
     Mode,
     PREFERRED_NORMAL_HYDRATE_TARGET,
     is_missing_a1_best_param,
-    metric,
     result_payload,
 )
 from offshore_dl.analysis.fkmad_confirmatory_evidence import normal_hydrate_errors
@@ -21,33 +20,32 @@ from offshore_dl.analysis.fkmad_confirmatory_gate import (
     PromotionGate,
     promotion_decision,
 )
+from offshore_dl.evaluation.aggregation import read_cv_metric, read_direct_metric
 
 
-def _as_mapping(value: JsonValue | None) -> JsonMapping | None:
-    return value if isinstance(value, Mapping) else None
+def _as_mapping(value: JsonValue | None) -> JsonObject | None:
+    return value if isinstance(value, dict) else None
 
 
 def _source_nh_errors(data: JsonMapping) -> float | None:
     direct = data.get("normal_hydrate_errors")
-    if isinstance(direct, Mapping):
-        value = direct.get("bidirectional_errors", direct.get("mean"))
-        if isinstance(value, int | float):
-            return float(value)
+    if isinstance(direct, dict):
+        key = "bidirectional_errors" if "bidirectional_errors" in direct else "mean"
+        return read_direct_metric(direct, key).value
     metrics = _as_mapping(data.get("test_metrics"))
     if metrics is not None:
-        derived = normal_hydrate_errors(dict(metrics)).get("bidirectional_errors")
-        if isinstance(derived, int | float):
-            return float(derived)
+        derived = normal_hydrate_errors(dict(metrics))
+        return read_direct_metric(derived, "bidirectional_errors").value
     return None
 
 
 def hpo_decision(source: JsonMapping, a0: A0Status) -> JsonObject:
     metrics = _as_mapping(source.get("test_metrics")) or {}
     cv = _as_mapping(source.get("cv_aggregate")) or {}
-    f1 = metric(metrics, "f1_macro")
-    auc = metric(metrics, "auc_pr")
-    cv_mean = metric(cv, "f1_macro_mean")
-    cv_std = metric(cv, "f1_macro_std")
+    f1 = read_direct_metric(metrics, "f1_macro").value
+    auc = read_direct_metric(metrics, "auc_pr").value
+    cv_mean = read_cv_metric(cv, "f1_macro").value
+    cv_std = read_cv_metric(cv, "f1_macro", statistic="std").value
     nh = _source_nh_errors(source)
     failed: list[str] = []
     if is_missing_a1_best_param(source):
@@ -97,7 +95,7 @@ def _seed_f1_values(report: JsonMapping) -> list[float]:
             and row_mapping.get("status") != "invalid"
             and (metrics := _as_mapping(row_mapping.get("test_metrics"))) is not None
         ):
-            f1 = metric(metrics, "f1_macro")
+            f1 = read_direct_metric(metrics, "f1_macro").value
             if f1 is not None:
                 values.append(f1)
     return values
@@ -156,31 +154,14 @@ def _a1_metadata_failures(report: JsonMapping) -> list[str]:
 
 def _aggregate_metric(report: JsonMapping, metric_name: str) -> float | None:
     aggregate = _as_mapping(report.get("aggregate"))
-    metric_values = (
-        _as_mapping(aggregate.get(metric_name)) if aggregate is not None else None
-    )
-    if metric_values is None:
-        return None
-    return metric(metric_values, "mean")
+    return read_cv_metric(aggregate, metric_name).value
 
 
 def _report_nh_mean(report: JsonMapping) -> float | None:
     nh = report.get("normal_hydrate_errors")
-    if isinstance(nh, Mapping) and isinstance(nh.get("mean"), int | float):
-        return float(nh["mean"])
-    seed_values = []
-    seeds = report.get("seeds")
-    for row in seeds if isinstance(seeds, list) else []:
-        row_mapping = _as_mapping(row)
-        if (
-            row_mapping is not None
-            and (nh_errors := _as_mapping(row_mapping.get("normal_hydrate_errors")))
-            is not None
-        ):
-            value = nh_errors.get("bidirectional_errors")
-            if isinstance(value, int | float):
-                seed_values.append(float(value))
-    return mean(seed_values) if seed_values else None
+    if not isinstance(nh, dict):
+        return None
+    return read_direct_metric(nh, "mean").value
 
 
 def _prefixed_gate_passes(f1_values: list[float], a0: A0Status) -> bool:
@@ -193,8 +174,6 @@ def _prefixed_gate_passes(f1_values: list[float], a0: A0Status) -> bool:
 def confirmatory_decision(report: JsonMapping, a0: A0Status) -> JsonObject:
     f1_values = _seed_f1_values(report)
     f1_mean = _aggregate_metric(report, "f1_macro")
-    if f1_mean is None and f1_values:
-        f1_mean = mean(f1_values)
     f1_median = median(f1_values) if f1_values else None
     auc = _aggregate_metric(report, "auc_pr")
     nh_mean = _report_nh_mean(report)

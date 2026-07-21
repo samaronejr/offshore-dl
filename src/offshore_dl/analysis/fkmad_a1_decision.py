@@ -10,7 +10,6 @@ from offshore_dl.analysis.fkmad_a1_common import (
     A0Status,
     DecisionInputError,
     JsonObject,
-    JsonValue,
     Mode,
     is_missing_a1_best_param,
     load_json_object,
@@ -25,31 +24,48 @@ from offshore_dl.analysis.fkmad_a1_report import (
     smoke_metrics,
     write_markdown,
 )
+from offshore_dl.evaluation.aggregation import (
+    MetricAvailability,
+    read_cv_metric,
+    read_direct_metric,
+)
 
 
-def _number_at(data: JsonObject, keys: tuple[str, ...]) -> float:
-    current: JsonValue = data
-    for key in keys:
-        if not isinstance(current, Mapping) or key not in current:
-            raise DecisionInputError(f"missing required A0 key: {'.'.join(keys)}")
-        current = current[key]
-    if not isinstance(current, int | float):
+def _required(result: MetricAvailability, field: str) -> float:
+    if not result.available or result.value is None:
         raise DecisionInputError(
-            f"required numeric A0 key is not numeric: {'.'.join(keys)}"
+            f"required A0 metric is unavailable: {field}:{result.unavailable_reason}"
         )
-    return float(current)
+    return result.value
 
 
 def load_a0_status(path: str | Path) -> A0Status:
     data = load_json_object(path)
+    aggregate = data.get("aggregate")
+    normal_hydrate = data.get("normal_hydrate_errors")
+    baseline = data.get("baseline")
+    nh = normal_hydrate if isinstance(normal_hydrate, Mapping) else None
+    baseline_metrics = baseline if isinstance(baseline, Mapping) else None
     return A0Status(
-        f1_mean=_number_at(data, ("aggregate", "f1_macro", "mean")),
-        f1_std=_number_at(data, ("aggregate", "f1_macro", "std")),
-        f1_median=_number_at(data, ("aggregate", "f1_macro", "median")),
-        auc_pr_mean=_number_at(data, ("aggregate", "auc_pr", "mean")),
-        normal_hydrate_mean=_number_at(data, ("normal_hydrate_errors", "mean")),
-        normal_hydrate_median=_number_at(data, ("normal_hydrate_errors", "median")),
-        baseline_test_f1_macro=_number_at(data, ("baseline", "test_f1_macro")),
+        f1_mean=_required(read_cv_metric(aggregate, "f1_macro"), "f1_macro_mean"),
+        f1_std=_required(
+            read_cv_metric(aggregate, "f1_macro", statistic="std"),
+            "f1_macro_std",
+        ),
+        f1_median=_required(
+            read_direct_metric(data, "f1_macro_median"), "f1_macro_median"
+        ),
+        auc_pr_mean=_required(read_cv_metric(aggregate, "auc_pr"), "auc_pr_mean"),
+        normal_hydrate_mean=_required(
+            read_direct_metric(nh, "mean"), "normal_hydrate_errors.mean"
+        ),
+        normal_hydrate_median=_required(
+            read_direct_metric(nh, "median"), "normal_hydrate_errors.median"
+        ),
+        baseline_test_f1_macro=_required(
+            read_direct_metric(baseline_metrics, "test_f1_macro"),
+            "baseline.test_f1_macro",
+        ),
     )
 
 
@@ -150,7 +166,9 @@ def main(argv: list[str] | None = None) -> int:
         validator_log=args.validator_log,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2, sort_keys=True))
+    args.output.write_text(
+        json.dumps(result, indent=2, sort_keys=True, allow_nan=False)
+    )
     report = write_markdown(result, args.output) if args.write_report else None
     print(
         json.dumps(
@@ -160,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
                 "report": str(report) if report is not None else None,
             },
             sort_keys=True,
+            allow_nan=False,
         )
     )
     return 0

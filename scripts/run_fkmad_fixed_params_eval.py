@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Run FK-MAD fixed-parameter confirmation for one or more training seeds.
-
-This script confirms an already validated FK-MAD A0 HPO candidate.  It reads
-``hpo.best_params`` from a source result JSON and runs final nested 3W
-classification evaluation directly; it does not create or run an Optuna study.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -50,9 +43,6 @@ def load_source_result(path: str | Path) -> dict[str, Any]:
     valid, reasons = validate_result(data, required_best_params=("input_norm_mode",))
     if not valid:
         msg = f"Source result is not validator-acceptable: {source_path} ({reasons})"
-        raise ValueError(msg)
-    if not data.get("hpo", {}).get("best_params"):
-        msg = f"Source result lacks hpo.best_params: {source_path}"
         raise ValueError(msg)
     return data
 
@@ -176,7 +166,11 @@ def run_one_seed(
     }
     path = result_path(output_dir, campaign_id, seed)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(make_serializable(result), indent=2, sort_keys=True))
+    path.write_text(
+        json.dumps(
+            make_serializable(result), indent=2, sort_keys=True, allow_nan=False
+        )
+    )
     LOGGER.info("Wrote fixed-param seed result: %s", path)
     return result
 
@@ -232,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
                 },
                 indent=2,
                 sort_keys=True,
+                allow_nan=False,
             )
         )
         return 0

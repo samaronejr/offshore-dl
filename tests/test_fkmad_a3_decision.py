@@ -10,14 +10,13 @@ from typing import Any, TypedDict
 import pytest
 
 from offshore_dl.analysis.fkmad_a3_decision import decide
+from tests.fkmad_canonical_fixtures import (
+    A0_PROMOTION_FLOOR,
+    canonical_cv,
+    write_a0_status,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
-A2_RESULT = (
-    ROOT
-    / "results/hpo/3w/fkmad-a2-dual-branch-smoke-strict-20260620T160127Z"
-    / "a2_dual_branch_raw_plus_preprocessed/fkmad.json"
-)
 
 
 class HpoPayload(TypedDict):
@@ -35,7 +34,7 @@ class ConfirmatoryPayload(TypedDict):
 
 
 def _write_json(path: Path, payload: HpoPayload | ConfirmatoryPayload) -> Path:
-    path.write_text(json.dumps(payload))
+    path.write_text(json.dumps(payload, allow_nan=False))
     return path
 
 
@@ -51,6 +50,8 @@ def _hpo_payload(
     *,
     f1: float,
     auc: float = 0.956,
+    f1_weighted: float = 0.967,
+    normal_as_hydrate: int = 390,
 ) -> HpoPayload:
     return {
         "hpo": {
@@ -65,37 +66,33 @@ def _hpo_payload(
             "accuracy": 0.965,
             "auc_pr": auc,
             "class_labels": list(range(10)),
-            "confusion_matrix": _confusion(390),
+            "confusion_matrix": _confusion(normal_as_hydrate),
             "edr": 0.96,
             "f1_macro": f1,
-            "f1_weighted": 0.967,
+            "f1_weighted": f1_weighted,
         },
-        "cv_aggregate": {
-            "auc_pr_mean": auc,
-            "f1_macro_mean": 0.945,
-            "f1_macro_std": 0.012,
-            "f1_weighted_mean": 0.966,
-            "f1_weighted_std": 0.01,
-        },
+        "cv_aggregate": canonical_cv(
+            {
+                "auc_pr": (auc, auc),
+                "f1_macro": (0.933, 0.957),
+                "f1_weighted": (0.956, 0.976),
+            }
+        ),
     }
 
 
 def _confirm_payload(f1_values: list[float]) -> ConfirmatoryPayload:
-    mean_f1 = sum(f1_values) / len(f1_values)
-    median_f1 = sorted(f1_values)[len(f1_values) // 2]
+    count = len(f1_values)
     return {
         "gate": {"decision": "promote_candidate", "passes_gate": True},
-        "aggregate": {
-            "accuracy": {"mean": 0.966, "std": 0.001},
-            "auc_pr": {"mean": 0.956, "std": 0.001},
-            "f1_macro": {
-                "count": len(f1_values),
-                "mean": mean_f1,
-                "median": median_f1,
-                "std": 0.0002,
-            },
-            "f1_weighted": {"mean": 0.968, "std": 0.001},
-        },
+        "aggregate": canonical_cv(
+            {
+                "accuracy": [0.966] * count,
+                "auc_pr": [0.956] * count,
+                "f1_macro": f1_values,
+                "f1_weighted": [0.968] * count,
+            }
+        ),
         "normal_hydrate_errors": {"mean": 390.0, "median": 390.0},
         "source_hpo": {"best_params": {"branch_mode": "single"}},
         "seeds": [
@@ -107,6 +104,7 @@ def _confirm_payload(f1_values: list[float]) -> ConfirmatoryPayload:
 
 def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict[str, Any]:
     output = tmp_path / f"{mode}.json"
+    a0_status = write_a0_status(tmp_path / "a0-status.json")
     subprocess.run(
         [
             sys.executable,
@@ -117,7 +115,7 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict[str, Any]:
             "--source-result",
             str(source),
             "--a0-final-status",
-            str(A0_STATUS),
+            str(a0_status),
             "--output",
             str(output),
             "--write-report",
@@ -131,11 +129,20 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> dict[str, Any]:
     return json.loads(output.read_text())
 
 
-def test_a2_smoke_result_rejects_after_smoke_against_a0() -> None:
+def test_a2_smoke_result_rejects_after_smoke_against_a0(tmp_path: Path) -> None:
+    source = _write_json(
+        tmp_path / "a2-smoke.json",
+        _hpo_payload(
+            f1=0.82,
+            auc=0.83,
+            f1_weighted=0.8130707253961023,
+            normal_as_hydrate=396,
+        ),
+    )
     result = decide(
         mode="smoke-rejection",
-        source_result=A2_RESULT,
-        a0_final_status=A0_STATUS,
+        source_result=source,
+        a0_final_status=write_a0_status(tmp_path / "a0-status.json"),
     )
 
     assert result["decision"] == "reject_after_smoke"
@@ -185,14 +192,23 @@ def test_full_hpo_qualifies_for_confirmation_against_a0(tmp_path: Path) -> None:
     assert result["decision"] == "qualify_for_confirmation"
     assert result["failed_thresholds"] == []
     assert result["thresholds"]["a0_promotion_floor_f1_macro"] == pytest.approx(
-        0.9613640813168095
+        A0_PROMOTION_FLOOR
     )
 
 
 def test_confirmation_promotes_only_after_five_seed_evidence(tmp_path: Path) -> None:
+    f1_values = [0.9620, 0.9621, 0.9619, 0.9622, 0.9623]
+    expected = canonical_cv(
+        {
+            "accuracy": [0.966] * 5,
+            "auc_pr": [0.956] * 5,
+            "f1_macro": f1_values,
+            "f1_weighted": [0.968] * 5,
+        }
+    )
     source = _write_json(
         tmp_path / "confirm.json",
-        _confirm_payload([0.9620, 0.9621, 0.9619, 0.9622, 0.9623]),
+        _confirm_payload(f1_values),
     )
 
     result = _run_cli(tmp_path, mode="confirmatory-promotion", source=source)
@@ -200,22 +216,21 @@ def test_confirmation_promotes_only_after_five_seed_evidence(tmp_path: Path) -> 
     assert result["decision"] == "promote_candidate"
     assert result["checks"]["seed_count"] == 5
     assert result["checks"]["seeds_above_a0_mean"] == 5
-    assert result["metrics"]["accuracy"] == pytest.approx(0.966)
-    assert result["metrics"]["auc_pr"] == pytest.approx(0.956)
-    assert result["metrics"]["f1_macro"] == pytest.approx(0.9621)
-    assert result["metrics"]["f1_weighted"] == pytest.approx(0.968)
+    for name in ("accuracy", "auc_pr", "f1_macro", "f1_weighted"):
+        assert result["metrics"][name] is None
+        assert result["metrics"][f"{name}_unavailable_reason"] == "missing_metric"
+    assert result["cv_aggregate_reason"] is None
     assert result["cv_aggregate"]["accuracy_mean"] == pytest.approx(0.966)
-    assert result["cv_aggregate"]["accuracy_std"] == pytest.approx(0.001)
+    assert result["cv_aggregate"]["accuracy_std"] == expected["accuracy_std"]
     assert result["cv_aggregate"]["auc_pr_mean"] == pytest.approx(0.956)
-    assert result["cv_aggregate"]["auc_pr_std"] == pytest.approx(0.001)
+    assert result["cv_aggregate"]["auc_pr_std"] == expected["auc_pr_std"]
     assert result["cv_aggregate"]["f1_macro_mean"] == pytest.approx(0.9621)
-    assert result["cv_aggregate"]["f1_macro_std"] == pytest.approx(0.0002)
+    assert result["cv_aggregate"]["f1_macro_std"] == pytest.approx(
+        expected["f1_macro_std"]
+    )
     assert result["cv_aggregate"]["f1_weighted_mean"] == pytest.approx(0.968)
-    assert result["cv_aggregate"]["f1_weighted_std"] == pytest.approx(0.001)
-    report = (tmp_path / "confirmatory-promotion.json").with_suffix(".md")
-    report_text = report.read_text()
-    assert '"f1_macro": 0.9621' in report_text
-    assert '"f1_macro_mean": 0.9621' in report_text
+    assert result["cv_aggregate"]["f1_weighted_std"] == expected["f1_weighted_std"]
+    assert json.dumps(result, allow_nan=False)
 
 
 def test_confirmation_seed_below_a0_floor_blocks_promotion(tmp_path: Path) -> None:

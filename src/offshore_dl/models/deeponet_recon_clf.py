@@ -21,6 +21,7 @@ References:
 from __future__ import annotations
 
 import math
+import json
 
 import torch
 import torch.nn as nn
@@ -261,7 +262,9 @@ class DeepONetReconClassifier:
         import torch
         from torch.utils.data import DataLoader, Subset
 
+        from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
         from offshore_dl.evaluation.metrics import MetricRegistry
+        from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
         from offshore_dl.utils.reproducibility import set_global_seed
 
         logger = logging.getLogger(__name__)
@@ -450,11 +453,12 @@ class DeepONetReconClassifier:
         errors_np = torch.cat(all_errors).numpy()
 
         metrics = MetricRegistry.compute("classification", predictions, targets_np)
+        metric_payload = parse_metric_json_object(json.dumps(metrics))
 
         logger.info(
-            "Results: F1-macro=%.4f, Accuracy=%.4f",
-            metrics.get("f1_macro", 0),
-            metrics.get("accuracy", 0),
+            "Results: F1-macro=%s, Accuracy=%s",
+            format_metric(read_direct_metric(metric_payload, "f1_macro"), precision=4),
+            format_metric(read_direct_metric(metric_payload, "accuracy"), precision=4),
         )
 
         return {

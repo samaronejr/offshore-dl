@@ -37,7 +37,9 @@ import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.data.datasets import ThreeWDataset
+from offshore_dl.evaluation.aggregation import format_cv_metrics
 from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
 from offshore_dl.models.patchtst import PatchTSTModel
@@ -200,17 +202,23 @@ def main() -> None:
             # Save results — overwrites baseline (production supersedes)
             out_path = RESULTS_DIR / model_name / "3w.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(_make_serializable(results), indent=2))
+            out_path.write_text(
+                json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+            )
             logger.info("  Results saved: %s", out_path)
 
-            agg = results.get("aggregate", {})
-            metric_str = ", ".join(
-                f"{k}={v:.4f}" for k, v in sorted(agg.items()) if "_mean" in k
+            aggregate_payload = parse_metric_json_object(
+                json.dumps(results.get("aggregate", {}))
+            )
+            metric_str = format_cv_metrics(
+                aggregate_payload,
+                ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"),
+                precision=4,
             )
             summary[model_name] = {
                 "status": "ok",
                 "elapsed": round(elapsed, 1),
-                "aggregate": agg,
+                "aggregate": aggregate_payload,
                 "n_folds": results.get("n_folds", 0),
                 "split_protocol": results.get("split_protocol"),
                 "split_metadata": results.get("split_metadata", {}),
@@ -236,9 +244,13 @@ def main() -> None:
     print(f"  Total time: {total_elapsed:.0f}s ({total_elapsed/60:.1f} min)")
     for model_name, s in summary.items():
         if s["status"] == "ok":
-            agg = s["aggregate"]
-            metric_str = ", ".join(
-                f"{k}={v:.4f}" for k, v in sorted(agg.items()) if "_mean" in k
+            summary_aggregate = parse_metric_json_object(
+                json.dumps(s["aggregate"])
+            )
+            metric_str = format_cv_metrics(
+                summary_aggregate,
+                ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"),
+                precision=4,
             )
             print(f"    {model_name:12s} ✓ {s['elapsed']:8.1f}s  {metric_str}")
         else:
@@ -248,7 +260,9 @@ def main() -> None:
     # Save summary
     summary_path = RESULTS_DIR / "summary_production_3w.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+    summary_path.write_text(
+        json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+    )
     logger.info("Summary saved: %s", summary_path)
 
 

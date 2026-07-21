@@ -41,7 +41,7 @@ def test_confirmatory_report_promotes_stable_five_seed_candidate(tmp_path: Path)
 
     assert report["gate"]["decision"] == "promote_candidate"
     assert report["gate"]["win_count"] == 5
-    assert report["aggregate"]["f1_macro"]["count"] == 5
+    assert report["aggregate"]["f1_macro_valid_count"] == 5
     assert all(row["status"] == "ok" for row in report["seeds"])
 
 

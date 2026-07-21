@@ -27,7 +27,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, Protocol, TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -50,7 +50,22 @@ from offshore_dl.evaluation.cv import (
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.evaluation.aggregation import FoldResult, MetricInputValue
+from offshore_dl.evaluation.aggregation import (
+    FoldResult,
+    JsonValue,
+    MetricInputValue,
+    direct_metric_summary,
+    format_direct_metrics,
+    format_metric,
+    read_cv_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+    parse_metric_json_object,
+    parse_json_value,
+)
 from offshore_dl.training import optuna_objective_metric
 from offshore_dl.training.optuna_trial_metrics import (
     AggregateStage,
@@ -223,20 +238,42 @@ def _campaign_study_name(
     return "_".join(parts)
 
 
-def _has_nonempty_mapping(value: object) -> bool:
-    return isinstance(value, dict) and bool(value)
+def _has_nonempty_mapping(value: JsonValue) -> TypeGuard[JsonObject]:
+    return is_json_object(value) and bool(value)
 
 
-def _is_complete_hpo_result(data: dict, dataset: str = "3w") -> bool:
+def _split_counts(data: JsonObject) -> tuple[int, int, int] | None:
+    raw_metadata = data.get("split_metadata")
+    if raw_metadata is None:
+        metadata = data
+    elif _has_nonempty_mapping(raw_metadata):
+        metadata = raw_metadata
+    else:
+        return None
+    counts: list[int] = []
+    for key in ("n_train", "n_test", "n_cv_folds"):
+        value = metadata.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        if key == "n_cv_folds" and value == 0:
+            return None
+        counts.append(value)
+    return counts[0], counts[1], counts[2]
+
+
+def _is_complete_hpo_result(data: JsonValue, dataset: str = "3w") -> bool:
     """Return True only for final, benchmark-usable HPO JSON artifacts."""
-    if not isinstance(data, dict):
+    if not _has_nonempty_mapping(data):
         return False
     hpo = data.get("hpo")
     if not _has_nonempty_mapping(hpo):
         return False
     if not _has_nonempty_mapping(hpo.get("best_params")):
         return False
-    if hpo.get("best_value") is None or hpo.get("n_trials") is None:
+    if not read_direct_metric(hpo, "best_value").available:
+        return False
+    n_trials = hpo.get("n_trials")
+    if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 0:
         return False
 
     test_metrics = data.get("test_metrics")
@@ -245,27 +282,30 @@ def _is_complete_hpo_result(data: dict, dataset: str = "3w") -> bool:
         cv_aggregate
     ):
         return False
-    required_metric = "f1_macro" if dataset == "3w" else None
-    if required_metric and test_metrics.get(required_metric) is None:
+    required_metric = "f1_macro" if dataset == "3w" else "mae"
+    if not read_direct_metric(test_metrics, required_metric).available:
         return False
 
-    split_meta = data.get("split_metadata", {})
-    if not _has_nonempty_mapping(split_meta):
-        split_meta = {
-            k: data.get(k)
-            for k in ("n_train", "n_test", "n_cv_folds")
-            if data.get(k) is not None
-        }
-    return all(
-        split_meta.get(k) is not None for k in ("n_train", "n_test", "n_cv_folds")
-    )
+    split_counts = _split_counts(data)
+    if split_counts is None:
+        return False
+    observed_fold_count = split_counts[2]
+    return read_cv_metric(
+        cv_aggregate,
+        required_metric,
+        observed_fold_count=observed_fold_count,
+    ).available
 
 
-def _load_json(path: Path) -> dict | None:
+is_complete_hpo_result = _is_complete_hpo_result
+
+
+def _load_json(path: Path) -> JsonObject | None:
     try:
-        return json.loads(path.read_text())
+        raw = parse_json_value(path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
+    return raw if is_json_object(raw) else None
 
 
 def _should_skip_existing(path: Path, dataset: str, skip_existing: bool) -> bool:
@@ -1389,7 +1429,10 @@ def run_3w_rf_hpo(
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         if mlflow:
-            mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", metrics["f1_macro"])
+            metric_payload = parse_metric_json_object(json.dumps(metrics))
+            f1 = read_direct_metric(metric_payload, "f1_macro")
+            if f1.available and f1.value is not None:
+                mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", f1.value)
 
     cv_agg = aggregate_cv_fold_metrics(cv_fold_results)
 
@@ -1404,17 +1447,19 @@ def run_3w_rf_hpo(
         Y_test,
         prediction_scores=test_probs,
     )
+    test_metric_payload = parse_metric_json_object(json.dumps(test_metrics))
 
     if mlflow:
-        for k, v in test_metrics.items():
-            if isinstance(v, (int, float)):
-                mlflow.log_metric(f"test_{k}", v)
+        for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"):
+            metric = read_direct_metric(test_metric_payload, name)
+            if metric.available and metric.value is not None:
+                mlflow.log_metric(f"test_{name}", metric.value)
         mlflow.end_run()
 
-    metric_str = ", ".join(
-        f"{k}={v:.4f}"
-        for k, v in sorted(test_metrics.items())
-        if isinstance(v, (int, float))
+    metric_str = format_direct_metrics(
+        test_metric_payload,
+        ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"),
+        precision=4,
     )
     logger.info("  RF HPO final — TEST: %s", metric_str)
 
@@ -1931,19 +1976,35 @@ def _merge_summary(
                 "error": "incomplete_hpo_result",
                 "path": str(path),
                 "hpo": data.get("hpo", {}),
-                "test_metrics": data.get("test_metrics", {}),
+                "test_metrics": _summary_test_metrics(data, dataset),
             }
             continue
+        raw_hpo = data.get("hpo")
+        hpo = raw_hpo if is_json_object(raw_hpo) else {}
         summary[model_name] = {
             "status": "ok",
             "path": str(path),
-            "best_params": data.get("hpo", {}).get("best_params", {}),
-            "best_value": data.get("hpo", {}).get("best_value"),
-            "n_trials": data.get("hpo", {}).get("n_trials"),
-            "test_metrics": data.get("test_metrics", {}),
+            "best_params": hpo.get("best_params", {}),
+            "best_value": hpo.get("best_value"),
+            "n_trials": hpo.get("n_trials"),
+            "test_metrics": _summary_test_metrics(data, dataset),
             "cv_aggregate": data.get("cv_aggregate", {}),
         }
     return summary
+
+
+def _summary_metric_names(dataset: str) -> tuple[str, ...]:
+    if dataset == "3w":
+        return ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr")
+    return ("mae", "rmse", "mase", "r2", "r2_prod")
+
+
+def _summary_test_metrics(data: JsonObject, dataset: str) -> dict[str, JsonValue]:
+    metrics_value = data.get("test_metrics")
+    metrics = metrics_value if is_json_object(metrics_value) else None
+    return direct_metric_summary(
+        metrics, _summary_metric_names(dataset)
+    )
 
 
 def main():
@@ -2134,7 +2195,9 @@ def main():
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
         logger.info("HPO summary saved: %s", path)
         if any(row.get("status") != "ok" for row in summary.values()):
             raise SystemExit(1)
@@ -2180,13 +2243,15 @@ def main():
             args.skip_existing,
         ):
             data = _load_json(out_path) or {}
+            raw_hpo = data.get("hpo")
+            hpo = raw_hpo if is_json_object(raw_hpo) else {}
             summary[model_name] = {
                 "status": "ok",
                 "elapsed": 0.0,
                 "skipped": True,
                 "path": str(out_path),
-                "best_params": data.get("hpo", {}).get("best_params", {}),
-                "test_metrics": data.get("test_metrics", {}),
+                "best_params": hpo.get("best_params", {}),
+                "test_metrics": _summary_test_metrics(data, args.dataset),
             }
             continue
 
@@ -2262,26 +2327,36 @@ def main():
             # Save per-model result
             out_path.parent.mkdir(parents=True, exist_ok=True)
             attach_campaign_metadata(result, campaign_metadata, output_path=out_path)
-            out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+            out_path.write_text(
+                json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+            )
 
-            tm = result.get("test_metrics", {})
+            tm = parse_metric_json_object(
+                json.dumps(result.get("test_metrics", {}))
+            )
+            hpo_metrics = parse_metric_json_object(
+                json.dumps(result.get("hpo", {}))
+            )
+            best_value = format_metric(
+                read_direct_metric(hpo_metrics, "best_value"), precision=4
+            )
             if args.dataset == "3w":
                 logger.info(
-                    "✓ %s: test acc=%.4f, F1m=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
+                    "✓ %s: %s (best_trial_value=%s, %d trials, %.0fs)",
                     model_name,
-                    tm.get("accuracy", 0),
-                    tm.get("f1_macro", 0),
-                    result["hpo"]["best_value"],
+                    format_direct_metrics(
+                        tm, ("accuracy", "f1_macro"), precision=4
+                    ),
+                    best_value,
                     result["hpo"]["n_trials"],
                     elapsed,
                 )
             else:
                 logger.info(
-                    "✓ %s: test MAE=%.4f, R2p=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
+                    "✓ %s: %s (best_trial_value=%s, %d trials, %.0fs)",
                     model_name,
-                    tm.get("mae", 0),
-                    tm.get("r2_prod", 0),
-                    result["hpo"]["best_value"],
+                    format_direct_metrics(tm, ("mae", "r2_prod"), precision=4),
+                    best_value,
                     result["hpo"]["n_trials"],
                     elapsed,
                 )
@@ -2291,7 +2366,9 @@ def main():
                 "elapsed": round(elapsed, 1),
                 "path": str(out_path),
                 "best_params": result["hpo"]["best_params"],
-                "test_metrics": tm,
+                "test_metrics": direct_metric_summary(
+                    tm, _summary_metric_names(args.dataset)
+                ),
             }
 
         except Exception as e:
@@ -2313,7 +2390,9 @@ def main():
                     error_result, campaign_metadata, output_path=out_path
                 )
                 out_path.write_text(
-                    json.dumps(_make_serializable(error_result), indent=2)
+                    json.dumps(
+                        _make_serializable(error_result), indent=2, allow_nan=False
+                    )
                 )
             except OSError as write_err:
                 logger.warning(
@@ -2332,7 +2411,9 @@ def main():
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
         summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
         logger.info("HPO summary saved: %s", summary_path)
 
     if had_errors:

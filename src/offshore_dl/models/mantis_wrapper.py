@@ -9,12 +9,18 @@ Requires: pip install mantis-fm (or from github.com/vfeofanov/mantis)
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 
 import numpy as np
 
-from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.aggregation import (
+    aggregate_scalar_fold_metrics,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -243,23 +249,29 @@ class MantisClassifier:
             instance_ids=instance_ids,
             prediction_scores=proba_aligned,
         )
+        metric_payload = parse_metric_json_object(json.dumps(metrics))
         detection_metric_name = "edr" if instance_ids is not None else "class_detection_rate"
-        detection_value = metrics["edr"]
+        metric_results = {
+            name: read_direct_metric(metric_payload, name)
+            for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr")
+        }
+        detection_result = read_direct_metric(metric_payload, "edr")
 
         logger.info(
-            "Mantis classification: acc=%.4f, f1_macro=%.4f, "
-            "f1_weighted=%.4f, auc_pr=%.4f, %s=%.4f",
-            metrics["accuracy"], metrics["f1_macro"], metrics["f1_weighted"],
-            metrics["auc_pr"], detection_metric_name, detection_value,
+            "Mantis classification: acc=%s, f1_macro=%s, "
+            "f1_weighted=%s, auc_pr=%s, %s=%s",
+            format_metric(metric_results["accuracy"], precision=4),
+            format_metric(metric_results["f1_macro"], precision=4),
+            format_metric(metric_results["f1_weighted"], precision=4),
+            format_metric(metric_results["auc_pr"], precision=4),
+            detection_metric_name,
+            format_metric(detection_result, precision=4),
         )
 
         fold_metrics = {
-            "accuracy": metrics["accuracy"],
-            "f1_macro": metrics["f1_macro"],
-            "f1_weighted": metrics["f1_weighted"],
-            "auc_pr": metrics["auc_pr"],
-            detection_metric_name: detection_value,
+            name: result.value for name, result in metric_results.items()
         }
+        fold_metrics[detection_metric_name] = detection_result.value
         return {
             "aggregate": aggregate_scalar_fold_metrics(
                 [{"metrics": fold_metrics}]

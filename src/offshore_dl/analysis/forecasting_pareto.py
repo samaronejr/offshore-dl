@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Protocol
 
 import numpy as np
 import pandas as pd
 
+from offshore_dl.evaluation.aggregation import MetricContainerInput, read_direct_metric
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.campaign import VALID_EVALUATION_TRACKS
 
 LOWER_IS_BETTER = ("mae", "rmse", "mase")
@@ -27,6 +29,14 @@ class MetricComparison:
     preserved: bool
 
 
+class _JsonSeries(Protocol):
+    def to_json(self) -> str | None: ...
+
+
+def _finite(value: MetricContainerInput) -> bool:
+    return read_direct_metric({"metric": value}, "metric").available
+
+
 def validate_evaluation_track(track: str) -> str:
     """Validate and return one of the exact campaign track names."""
     if track not in VALID_EVALUATION_TRACKS:
@@ -35,21 +45,14 @@ def validate_evaluation_track(track: str) -> str:
     return track
 
 
-def _finite(value) -> bool:
-    try:
-        return bool(np.isfinite(float(value)))
-    except (TypeError, ValueError):
-        return False
-
-
 def _tolerance(baseline: float, *, rtol: float, atol: float) -> float:
     return max(float(atol), float(rtol) * abs(float(baseline)))
 
 
 def metric_preserved(
     metric: str,
-    baseline,
-    candidate,
+    baseline: MetricContainerInput,
+    candidate: MetricContainerInput,
     *,
     rtol: float = DEFAULT_PRESERVE_RTOL,
     atol: float = DEFAULT_PRESERVE_ATOL,
@@ -57,40 +60,50 @@ def metric_preserved(
     """Return whether candidate preserves/improves a baseline metric."""
     if not _finite(baseline) or not _finite(candidate):
         return False
-    baseline = float(baseline)
-    candidate = float(candidate)
-    tol = _tolerance(baseline, rtol=rtol, atol=atol)
+    baseline_value = read_direct_metric({"metric": baseline}, "metric").value
+    candidate_value = read_direct_metric({"metric": candidate}, "metric").value
+    if baseline_value is None or candidate_value is None:
+        return False
+    tol = _tolerance(baseline_value, rtol=rtol, atol=atol)
     if metric in LOWER_IS_BETTER:
-        return candidate <= baseline + tol
+        return candidate_value <= baseline_value + tol
     if metric in HIGHER_IS_BETTER:
-        return candidate >= baseline - tol
+        return candidate_value >= baseline_value - tol
     msg = f"Unknown forecasting Pareto metric: {metric!r}"
     raise ValueError(msg)
 
 
 def _metric_comparisons(
-    baseline: pd.Series,
-    candidate: pd.Series,
+    baseline: _JsonSeries,
+    candidate: _JsonSeries,
     metrics: Iterable[str],
     *,
     rtol: float,
     atol: float,
 ) -> list[MetricComparison]:
     comparisons: list[MetricComparison] = []
+    baseline_document = baseline.to_json()
+    candidate_document = candidate.to_json()
+    if not isinstance(baseline_document, str) or not isinstance(candidate_document, str):
+        return comparisons
+    baseline_payload = parse_metric_json_object(baseline_document)
+    candidate_payload = parse_metric_json_object(candidate_document)
     for metric in metrics:
-        if metric not in baseline or metric not in candidate:
+        if metric not in baseline_payload or metric not in candidate_payload:
             continue
-        if not _finite(baseline.get(metric)) or not _finite(candidate.get(metric)):
+        baseline_metric = read_direct_metric(baseline_payload, metric)
+        candidate_metric = read_direct_metric(candidate_payload, metric)
+        if baseline_metric.value is None or candidate_metric.value is None:
             continue
         comparisons.append(
             MetricComparison(
                 metric=metric,
-                baseline=float(baseline.get(metric)),
-                candidate=float(candidate.get(metric)),
+                baseline=baseline_metric.value,
+                candidate=candidate_metric.value,
                 preserved=metric_preserved(
                     metric,
-                    baseline.get(metric),
-                    candidate.get(metric),
+                    baseline_metric.value,
+                    candidate_metric.value,
                     rtol=rtol,
                     atol=atol,
                 ),

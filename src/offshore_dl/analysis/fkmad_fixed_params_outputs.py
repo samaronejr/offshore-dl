@@ -52,6 +52,8 @@ def write_summary(
     summary_path = Path(output_dir) / "3w" / campaign_id / "summary.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(
-        json.dumps(make_serializable(summary), indent=2, sort_keys=True)
+        json.dumps(
+            make_serializable(summary), indent=2, sort_keys=True, allow_nan=False
+        )
     )
     return summary_path

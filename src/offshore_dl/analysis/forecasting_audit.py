@@ -11,14 +11,27 @@ import argparse
 import json
 import math
 import re
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any
-from typing import Protocol
+from statistics import median
+from typing import Any, Protocol, TypeAlias, cast
 
 import numpy as np
 import pandas as pd
 from omegaconf import DictConfig, OmegaConf
 
+from offshore_dl.evaluation.aggregation import (
+    MetricAvailability,
+    MetricContainerInput,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_json_value,
+    parse_metric_json_object,
+)
 from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
 
 DATASETS = ("ganymede", "spe_berg", "inner_mongolia", "volve")
@@ -36,10 +49,22 @@ METRIC_METADATA = (
     "mase_group_weighted",
     "mase_aggregation",
 )
+NUMERIC_METRIC_METADATA = frozenset(
+    {
+        "mase_naive_mae",
+        "mase_scale_n",
+        "mase_denominator_sample_size",
+        "mase_flat",
+        "mase_group_macro",
+        "mase_group_weighted",
+    }
+)
 TRAINED_MODELS = frozenset({"lstm", "deeponet", "patchtst", "tcn"})
 FM_MODELS = frozenset({"chronos", "timesfm", "tirex"})
 AD_HOC_MODELS = frozenset({"chronos_finetuned", "ensemble_stack"})
 DEFAULT_FORECAST_MODELS = tuple(sorted(TRAINED_MODELS | FM_MODELS))
+GroupScalar: TypeAlias = str | int | float | bool | None
+GroupKey: TypeAlias = GroupScalar | tuple[GroupScalar, ...]
 
 RESULT_FILENAME_RE = re.compile(
     r"^(?P<dataset>" + "|".join(DATASETS) + r")_h(?P<horizon>\d+)_"
@@ -57,7 +82,7 @@ AD_HOC_PROVENANCE_ROWS = (
     {
         "model": "chronos_finetuned",
         "dataset": "ganymede",
-        "horizon": np.nan,
+        "horizon": None,
         "mode": "multi_well",
         "well": "",
         "fold_or_split": "writer_path",
@@ -70,7 +95,7 @@ AD_HOC_PROVENANCE_ROWS = (
     {
         "model": "ensemble_stack",
         "dataset": "ganymede",
-        "horizon": np.nan,
+        "horizon": None,
         "mode": "multi_well",
         "well": "",
         "fold_or_split": "writer_path",
@@ -336,28 +361,37 @@ def load_expected_scenarios(config_dir: Path = Path("configs/data")) -> pd.DataF
                             "well": "",
                         }
                     )
-    return pd.DataFrame(rows).drop_duplicates().sort_values(
-        ["dataset", "horizon", "mode", "well"]
-    )
+    frame = cast(pd.DataFrame, cast(object, pd.DataFrame(rows).drop_duplicates()))
+    return _sort_frame(frame, ["dataset", "horizon", "mode", "well"])
 
 
-def _flat_metrics(payload: Any) -> tuple[dict[str, Any], bool]:
+def _flat_metrics(
+    payload: MetricContainerInput,
+) -> tuple[dict[str, MetricContainerInput], bool]:
     """Return flat numeric test metrics and whether the payload is malformed."""
     if not isinstance(payload, dict):
         return {}, payload is not None
-    metrics: dict[str, Any] = {}
+    metric_payload = cast(dict[str, MetricContainerInput], payload)
+    metrics: dict[str, MetricContainerInput] = {}
     malformed = False
     for metric in METRICS:
-        value = payload.get(metric, np.nan)
-        if isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool):
-            metrics[metric] = float(value)
-        else:
-            metrics[metric] = np.nan
-            if metric in payload:
-                malformed = True
+        parsed = read_direct_metric(metric_payload, metric)
+        metrics[metric] = parsed.value
+        metrics[f"{metric}_valid"] = parsed.available
+        metrics[f"{metric}_unavailable_reason"] = parsed.unavailable_reason
+        if metric in metric_payload and not parsed.available:
+            malformed = True
     for key in METRIC_METADATA:
-        metrics[key] = payload.get(key, "")
-    if "metrics" in payload:
+        if key in NUMERIC_METRIC_METADATA:
+            parsed = read_direct_metric(metric_payload, key)
+            metrics[key] = parsed.value
+            metrics[f"{key}_valid"] = parsed.available
+            metrics[f"{key}_unavailable_reason"] = parsed.unavailable_reason
+            if key in metric_payload and not parsed.available:
+                malformed = True
+        else:
+            metrics[key] = metric_payload.get(key, "")
+    if "metrics" in metric_payload:
         malformed = True
     return metrics, malformed
 
@@ -409,22 +443,27 @@ def resolve_results_dir(results_dir: Path | None = None) -> Path:
     return root
 
 
-def collect_result_rows(results_dir: Path | None = None) -> pd.DataFrame:
-    """Collect aggregate-ingestable forecasting result rows from JSON files."""
+def collect_result_records(
+    results_dir: Path | None = None,
+) -> list[dict[str, MetricContainerInput]]:
     results_dir = resolve_results_dir(results_dir)
-    rows: list[dict[str, Any]] = []
+    rows: list[dict[str, MetricContainerInput]] = []
     if not results_dir.exists():
-        return pd.DataFrame()
+        return []
 
     for path in _result_json_paths(results_dir):
         parsed = parse_result_filename(path)
         if parsed is None:
             continue
-        data: dict[str, Any] = {}
+        data: JsonObject = {}
         context = infer_result_context(path, results_dir, data)
-        row = {"model": context["model"], **parsed, "file_path": str(path)}
+        row: dict[str, MetricContainerInput] = {
+            "model": context["model"],
+            **parsed,
+            "file_path": str(path),
+        }
         try:
-            data = json.loads(path.read_text())
+            raw = parse_json_value(path.read_text())
         except (json.JSONDecodeError, OSError) as exc:
             row.update(
                 {
@@ -436,9 +475,27 @@ def collect_result_rows(results_dir: Path | None = None) -> pd.DataFrame:
             for key in CAMPAIGN_METADATA_KEYS:
                 row[key] = context.get(key, "")
             for metric in METRICS:
-                row[metric] = np.nan
+                row[metric] = None
             rows.append(row)
             continue
+
+        if not is_json_object(raw):
+            row.update(
+                {
+                    "status": "malformed",
+                    "raw_status": "malformed",
+                    "reason": f"invalid_json_root:{type(raw).__name__}",
+                }
+            )
+            for key in CAMPAIGN_METADATA_KEYS:
+                row[key] = context.get(key, "")
+            for metric in METRICS:
+                row[metric] = None
+                row[f"{metric}_valid"] = False
+                row[f"{metric}_unavailable_reason"] = "invalid_json_root"
+            rows.append(row)
+            continue
+        data = raw
 
         context = infer_result_context(path, results_dir, data)
         row["model"] = context["model"]
@@ -449,25 +506,32 @@ def collect_result_rows(results_dir: Path | None = None) -> pd.DataFrame:
         status = raw_status
         if raw_status == "ok" and malformed_metrics:
             status = "malformed"
-        elif raw_status == "ok" and not any(np.isfinite(metrics[m]) for m in METRICS):
+        elif raw_status == "ok" and not any(metrics[m] is not None for m in METRICS):
             status = "partial"
 
+        raw_folds = data.get("cv_fold_results", [])
         row.update(
             {
                 "status": status,
                 "raw_status": raw_status,
                 "reason": data.get("reason", ""),
-                "n_train": data.get("n_train", np.nan),
-                "n_test": data.get("n_test", np.nan),
-                "n_cv_folds": data.get("n_cv_folds", np.nan),
+                "n_train": data.get("n_train"),
+                "n_test": data.get("n_test"),
+                "n_cv_folds": data.get("n_cv_folds"),
                 "has_test_predictions": "test_predictions" in data,
                 "has_test_targets": "test_targets" in data,
-                "cv_fold_count": len(data.get("cv_fold_results", []) or []),
+                "cv_fold_count": len(raw_folds) if isinstance(raw_folds, list) else 0,
             }
         )
         row.update(metrics)
         rows.append(row)
 
+    return rows
+
+
+def collect_result_rows(results_dir: Path | None = None) -> pd.DataFrame:
+    """Collect aggregate-ingestable forecasting result rows from JSON files."""
+    rows = collect_result_records(results_dir)
     if not rows:
         return pd.DataFrame()
     sort_columns = ["dataset", "horizon", "mode", "well", "model", "campaign_id", "preprocessing_profile", "evaluation_track"]
@@ -539,7 +603,7 @@ def build_coverage_audit(
     ]
     for column in columns:
         if column not in coverage.columns:
-            coverage[column] = np.nan if column in METRICS else ""
+            coverage[column] = None if column in METRICS else ""
     return coverage[columns].sort_values(["dataset", "horizon", "mode", "well", "model"])
 
 
@@ -575,7 +639,9 @@ def denominator_source_for(
 def select_mase_audit_candidates(result_rows: pd.DataFrame, worst_n: int = 25) -> pd.DataFrame:
     """Select ranking-critical rows for Gate 2 denominator auditing."""
     if result_rows.empty:
-        return result_rows.assign(row_type=pd.Series(dtype=str))
+        empty = result_rows.copy()
+        empty["row_type"] = pd.Series(dtype=str)
+        return empty
 
     selected: dict[tuple[Any, ...], set[str]] = {}
     key_cols = ["model", "dataset", "horizon", "mode", "well"]
@@ -584,16 +650,19 @@ def select_mase_audit_candidates(result_rows: pd.DataFrame, worst_n: int = 25) -
         for row in frame[key_cols].itertuples(index=False, name=None):
             selected.setdefault(row, set()).add(reason)
 
-    ok = result_rows[result_rows["status"].eq("ok")].copy()
-    finite = ok[np.isfinite(ok["mase"].astype(float))]
+    ok = _select_rows(
+        result_rows,
+        _map_series(_series(result_rows, "status"), _is_ok_status),
+    ).copy()
+    finite = _select_rows(ok, _finite_metric_mask(_series(ok, "mase")))
     if not finite.empty:
         mark(finite.sort_values("mase", ascending=False).head(worst_n), "worst_finite_mase")
 
-    zero_nonzero = ok[
-        ok["mase"].fillna(np.nan).eq(0)
-        & ok["mae"].notna()
-        & ok["mae"].astype(float).gt(1e-12)
-    ]
+    zero_nonzero = _select_rows(
+        ok,
+        _map_series(_series(ok, "mase"), _is_zero_metric)
+        & _map_series(_series(ok, "mae"), _is_positive_metric)
+    )
     mark(zero_nonzero, "zero_mase_nonzero_mae")
 
     z06 = result_rows[
@@ -602,10 +671,19 @@ def select_mase_audit_candidates(result_rows: pd.DataFrame, worst_n: int = 25) -
     ]
     mark(z06, "ganymede_z06")
 
-    controls = []
-    for _dataset, group in finite[(finite["mase"] > 0) & finite["mase"].lt(100)].groupby("dataset"):
-        median = group["mase"].median()
-        controls.append(group.iloc[(group["mase"] - median).abs().argsort()[:3]])
+    controls: list[pd.DataFrame] = []
+    normal = _select_rows(
+        finite,
+        _map_series(
+            _series(finite, "mase"),
+            lambda value: (
+                (numeric := _metric_scalar(value)) is not None
+                and 0.0 < numeric < 100.0
+            ),
+        ),
+    )
+    for _dataset, group in _group_frames(normal, "dataset"):
+        controls.append(_nearest_to_median(group, "mase", 3))
     if controls:
         mark(pd.concat(controls), "normal_control")
 
@@ -626,28 +704,186 @@ def select_mase_audit_candidates(result_rows: pd.DataFrame, worst_n: int = 25) -
     return pd.DataFrame(rows).sort_values(["dataset", "horizon", "mode", "well", "model"])
 
 
-def _metric_value(metrics: dict[str, Any], key: str) -> float:
-    value = metrics.get(key, np.nan)
-    if isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool):
-        return float(value)
-    return float("nan")
+def _metric_scalar(value: MetricContainerInput) -> float | None:
+    return read_direct_metric({"value": value}, "value").value
 
 
-def _stored_naive_from_metrics(mae: float, mase: float) -> float:
-    if not np.isfinite(mae) or not np.isfinite(mase):
-        return float("nan")
+def _series(frame: pd.DataFrame, column: str) -> pd.Series:
+    return cast(pd.Series, cast(object, frame[column]))
+
+
+def _map_series(
+    series: pd.Series, function: Callable[[MetricContainerInput], MetricContainerInput]
+) -> pd.Series:
+    mapper = cast(
+        Callable[[Callable[[MetricContainerInput], MetricContainerInput]], pd.Series],
+        cast(object, getattr(series, "map")),
+    )
+    return mapper(function)
+
+
+def _is_finite_metric(value: MetricContainerInput) -> bool:
+    return _metric_scalar(value) is not None
+
+
+def _is_positive_metric(value: MetricContainerInput) -> bool:
+    numeric = _metric_scalar(value)
+    return numeric is not None and numeric > 1e-12
+
+
+def _is_zero_metric(value: MetricContainerInput) -> bool:
+    return _metric_scalar(value) == 0.0
+
+
+def _is_ok_status(value: MetricContainerInput) -> bool:
+    return value == "ok"
+
+
+def _finite_metric_mask(values: pd.Series) -> pd.Series:
+    return _map_series(values, _is_finite_metric)
+
+
+def _select_rows(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
+    return cast(pd.DataFrame, cast(object, frame[mask]))
+
+
+def _sort_frame(
+    frame: pd.DataFrame,
+    columns: str | list[str],
+    *,
+    na_position: str | None = None,
+) -> pd.DataFrame:
+    sorter = cast(
+        Callable[..., pd.DataFrame],
+        cast(object, getattr(frame, "sort_values")),
+    )
+    if na_position is not None:
+        return sorter(columns, na_position=na_position)
+    return sorter(columns)
+
+
+def _group_frames(
+    frame: pd.DataFrame, columns: str | list[str]
+) -> Iterable[tuple[GroupKey, pd.DataFrame]]:
+    groupby = cast(
+        Callable[..., Iterable[tuple[GroupKey, pd.DataFrame]]],
+        cast(object, getattr(frame, "groupby")),
+    )
+    for key, group in groupby(columns, dropna=False):
+        yield key, group
+
+
+def _series_values(series: pd.Series) -> list[MetricContainerInput]:
+    to_list = cast(
+        Callable[[], list[MetricContainerInput]],
+        cast(object, getattr(series, "tolist")),
+    )
+    return to_list()
+
+
+def _take_positions(frame: pd.DataFrame, positions: list[int]) -> pd.DataFrame:
+    indexer = cast(object, getattr(frame, "iloc"))
+    get_items = cast(
+        Callable[[list[int]], object],
+        cast(object, getattr(indexer, "__getitem__")),
+    )
+    return cast(pd.DataFrame, get_items(positions))
+
+
+def _nearest_to_median(
+    frame: pd.DataFrame, column: str, count: int
+) -> pd.DataFrame:
+    values = [_metric_scalar(value) for value in _series_values(_series(frame, column))]
+    numeric = [value for value in values if value is not None]
+    if not numeric:
+        return frame.head(0)
+    center = median(numeric)
+    positions = sorted(
+        range(len(values)),
+        key=lambda index: abs(cast(float, values[index]) - center),
+    )[:count]
+    return _take_positions(frame, positions)
+
+
+def _group_metric_mean(
+    frame: pd.DataFrame,
+    group_columns: list[str],
+    metric_column: str,
+    result_column: str,
+) -> pd.DataFrame:
+    groupby = cast(
+        Callable[..., object],
+        cast(object, getattr(frame, "groupby")),
+    )
+    grouped = groupby(group_columns, dropna=False)
+    get_metric = cast(
+        Callable[[str], object],
+        cast(object, getattr(grouped, "__getitem__")),
+    )
+    metric_group = get_metric(metric_column)
+    mean_metric = cast(
+        Callable[[], object],
+        cast(object, getattr(metric_group, "mean")),
+    )()
+    reset_index = cast(
+        Callable[..., object],
+        cast(object, getattr(mean_metric, "reset_index")),
+    )
+    return cast(pd.DataFrame, reset_index(name=result_column))
+
+
+def _rank_metric(series: pd.Series) -> pd.Series:
+    rank = cast(
+        Callable[..., pd.Series],
+        cast(object, getattr(series, "rank")),
+    )
+    return rank(ascending=True, method="average")
+
+
+def _model_mase_summary(frame: pd.DataFrame) -> pd.DataFrame:
+    groupby = cast(
+        Callable[..., object],
+        cast(object, getattr(frame, "groupby")),
+    )
+    grouped = groupby("model")
+    aggregate = cast(
+        Callable[..., object],
+        cast(object, getattr(grouped, "agg")),
+    )
+    aggregated = aggregate(
+        scenario_count=("scenario_mase", "count"),
+        mean_mase=("scenario_mase", "mean"),
+        median_mase=("scenario_mase", "median"),
+        mean_rank=("scenario_rank", "mean"),
+    )
+    reset_index = cast(
+        Callable[[], object],
+        cast(object, getattr(aggregated, "reset_index")),
+    )
+    return cast(pd.DataFrame, reset_index())
+
+
+def _metric_value(
+    metrics: Mapping[str, MetricContainerInput], key: str
+) -> MetricAvailability:
+    return read_direct_metric(metrics, key)
+
+
+def _stored_naive_from_metrics(
+    mae: float | None, mase: float | None
+) -> float | None:
+    if mae is None or mase is None:
+        return None
     if mase > 1e-12:
         return float(mae / mase)
-    if abs(mae) <= 1e-12 and mase == 0:
-        return 0.0
-    return 0.0
+    return None
 
 
 def _failure_flags(
     denominator_source: str,
-    mae: float,
-    stored_mase: float,
-    inferred_naive_mae: float,
+    mae: float | None,
+    stored_mase: float | None,
+    inferred_naive_mae: float | None,
     recompute_error: str = "",
 ) -> list[str]:
     flags: list[str] = []
@@ -668,13 +904,11 @@ def _failure_flags(
     elif denominator_source == "unavailable":
         flags.append("unavailable_result")
 
-    if np.isfinite(mae) and np.isfinite(stored_mase) and stored_mase == 0 and mae > 1e-12:
+    if mae is not None and stored_mase == 0 and mae > 1e-12:
         flags.append("zero_mase_nonzero_mae")
-    if np.isfinite(inferred_naive_mae) and 0 < inferred_naive_mae < 1e-4:
+    if inferred_naive_mae is not None and 0 < inferred_naive_mae < 1e-4:
         flags.append("tiny_inferred_naive_mae")
-    if math.isinf(stored_mase):
-        flags.append("inf_mase_short_scale")
-    if any(not np.isfinite(v) for v in (mae, stored_mase)) and not math.isinf(stored_mase):
+    if mae is None or stored_mase is None:
         flags.append("nonfinite_metric")
     if recompute_error:
         flags.append("missing_recompute_artifacts")
@@ -684,7 +918,7 @@ def _failure_flags(
 def _classification(
     denominator_source: str,
     flags: list[str],
-    recomputed_mase: float,
+    recomputed_mase: float | None,
 ) -> str:
     if denominator_source == "unavailable":
         return "unavailable"
@@ -692,16 +926,16 @@ def _classification(
         return "unknown_blocker"
     severe = {"zero_mase_nonzero_mae", "inf_mase_short_scale", "nonfinite_metric"}
     if severe & set(flags):
-        return "invalid_stored_recomputable" if np.isfinite(recomputed_mase) else "invalid_stored"
+        return "invalid_stored_recomputable" if recomputed_mase is not None else "invalid_stored"
     if denominator_source in {
         "double_denorm_suspect",
         "validation_target_fallback",
         "ad_hoc_validation_fallback",
     }:
-        return "suspect_stored_recomputable" if np.isfinite(recomputed_mase) else "suspect_stored"
+        return "suspect_stored_recomputable" if recomputed_mase is not None else "suspect_stored"
     if denominator_source == "raw_train":
         return "valid_stored"
-    return "valid_recomputed" if np.isfinite(recomputed_mase) else "unknown_blocker"
+    return "valid_recomputed" if recomputed_mase is not None else "unknown_blocker"
 
 
 def audit_mase_denominators(
@@ -719,23 +953,31 @@ def audit_mase_denominators(
         model = str(candidate.get("model", ""))
         status = str(candidate.get("status", "missing"))
         try:
-            data = json.loads(path.read_text()) if path.exists() else {}
+            raw: JsonValue = {}
+            if path.exists():
+                raw = parse_json_value(path.read_text())
+            data: JsonObject = raw if is_json_object(raw) else {}
         except (json.JSONDecodeError, OSError):
             data = {}
 
-        metric_payloads: list[tuple[str, dict[str, Any]]] = []
-        if isinstance(data.get("test_metrics"), dict):
-            metric_payloads.append(("test", data.get("test_metrics", {})))
+        metric_payloads: list[tuple[str, Mapping[str, MetricContainerInput]]] = []
+        test_metrics = data.get("test_metrics")
+        if is_json_object(test_metrics):
+            metric_payloads.append(("test", test_metrics))
         elif status == "ok":
             metric_payloads.append(("test", {}))
 
-        for fold in data.get("cv_fold_results", []) or []:
-            if not isinstance(fold, dict):
+        raw_folds = data.get("cv_fold_results")
+        folds = raw_folds if isinstance(raw_folds, list) else []
+        for fold in folds:
+            if not is_json_object(fold):
                 continue
             fold_idx = fold.get("fold_idx", len(metric_payloads))
-            metrics = fold.get("metrics", {})
-            if isinstance(metrics, dict):
-                metric_payloads.append((f"cv_fold_{fold_idx}", metrics))
+            metrics = fold.get("metrics")
+            if is_json_object(metrics):
+                metric_payloads.append(
+                    (f"cv_fold_{fold_idx}", metrics)
+                )
 
         if not metric_payloads:
             metric_payloads.append(("test", {}))
@@ -749,28 +991,34 @@ def audit_mase_denominators(
                 or ""
             )
             source = denominator_source_for(model, status, stored_source)
-            mae = _metric_value(metrics, "mae")
-            rmse = _metric_value(metrics, "rmse")
-            stored_mase = _metric_value(metrics, "mase")
+            mae_metric = _metric_value(metrics, "mae")
+            rmse_metric = _metric_value(metrics, "rmse")
+            mase_metric = _metric_value(metrics, "mase")
+            mae = mae_metric.value
+            rmse = rmse_metric.value
+            stored_mase = mase_metric.value
             inferred_naive_mae = _stored_naive_from_metrics(mae, stored_mase)
-            raw_naive_mae = float("nan")
-            recomputed_mase = float("nan")
+            raw_naive_mae: float | None = None
+            recomputed_mase: float | None = None
             recompute_error = ""
-            if recompute_raw and status == "ok" and np.isfinite(mae):
+            if recompute_raw and status == "ok" and mae is not None:
                 try:
-                    raw_naive_mae = denominator_computer.naive_mae(
+                    raw_value = denominator_computer.naive_mae(
                         str(candidate["dataset"]),
                         int(candidate["horizon"]),
                         str(candidate["mode"]),
                         str(candidate.get("well", "") or ""),
                         fold_or_split,
                     )
-                    if raw_naive_mae > 1e-12 and np.isfinite(raw_naive_mae):
+                    raw_naive_mae = _metric_scalar(raw_value)
+                    if raw_naive_mae is None:
+                        recompute_error = "invalid_raw_naive_mae"
+                    elif raw_naive_mae > 1e-12:
                         recomputed_mase = float(mae / raw_naive_mae)
                     elif abs(mae) <= 1e-12:
                         recomputed_mase = 0.0
                     else:
-                        recomputed_mase = float("inf")
+                        recompute_error = "nonpositive_raw_naive_mae"
                 except Exception as exc:  # pragma: no cover - depends on local data.
                     recompute_error = f"{type(exc).__name__}: {exc}"
 
@@ -784,8 +1032,8 @@ def audit_mase_denominators(
             classification = _classification(source, flags, recomputed_mase)
             delta = (
                 recomputed_mase - stored_mase
-                if np.isfinite(recomputed_mase) and np.isfinite(stored_mase)
-                else np.nan
+                if recomputed_mase is not None and stored_mase is not None
+                else None
             )
             records.append(
                 {
@@ -797,16 +1045,19 @@ def audit_mase_denominators(
                     "fold_or_split": fold_or_split,
                     "row_type": candidate.get("row_type", "selected"),
                     "mae": mae,
+                    "mae_unavailable_reason": mae_metric.unavailable_reason,
                     "rmse": rmse,
+                    "rmse_unavailable_reason": rmse_metric.unavailable_reason,
                     "naive_mae": raw_naive_mae,
                     "stored_naive_mae_inferred": inferred_naive_mae,
                     "stored_mase": stored_mase,
+                    "stored_mase_unavailable_reason": mase_metric.unavailable_reason,
                     "recomputed_mase": recomputed_mase,
                     "delta": delta,
                     "denominator_source": source,
                     "suspected_failure_mode": ";".join(flags),
                     "classification": classification,
-                    "ranking_delta_if_repaired": np.nan,
+                    "ranking_delta_if_repaired": None,
                     "evidence_path": candidate.get("file_path", ""),
                     "recompute_error": recompute_error,
                 }
@@ -814,14 +1065,17 @@ def audit_mase_denominators(
 
     for row in AD_HOC_PROVENANCE_ROWS:
         complete = {
-            "mae": np.nan,
-            "rmse": np.nan,
-            "naive_mae": np.nan,
-            "stored_naive_mae_inferred": np.nan,
-            "stored_mase": np.nan,
-            "recomputed_mase": np.nan,
-            "delta": np.nan,
-            "ranking_delta_if_repaired": np.nan,
+            "mae": None,
+            "mae_unavailable_reason": "missing_current_artifact",
+            "rmse": None,
+            "rmse_unavailable_reason": "missing_current_artifact",
+            "naive_mae": None,
+            "stored_naive_mae_inferred": None,
+            "stored_mase": None,
+            "stored_mase_unavailable_reason": "missing_current_artifact",
+            "recomputed_mase": None,
+            "delta": None,
+            "ranking_delta_if_repaired": None,
             "recompute_error": "",
             **row,
         }
@@ -837,10 +1091,13 @@ def audit_mase_denominators(
         "fold_or_split",
         "row_type",
         "mae",
+        "mae_unavailable_reason",
         "rmse",
+        "rmse_unavailable_reason",
         "naive_mae",
         "stored_naive_mae_inferred",
         "stored_mase",
+        "stored_mase_unavailable_reason",
         "recomputed_mase",
         "delta",
         "denominator_source",
@@ -864,30 +1121,38 @@ def add_recomputed_test_mase(
     rows = []
     for row in result_rows.to_dict("records"):
         row = dict(row)
-        mae = float(row.get("mae", np.nan)) if row.get("mae", np.nan) == row.get("mae", np.nan) else np.nan
-        row["raw_train_naive_mae"] = np.nan
-        row["recomputed_mase"] = np.nan
-        row["effective_mase"] = row.get("mase", np.nan)
-        row["effective_mase_source"] = "stored_mase"
+        metric_row = parse_metric_json_object(json.dumps(row))
+        mae = _metric_scalar(metric_row.get("mae"))
+        stored_mase = _metric_scalar(metric_row.get("mase"))
+        row["raw_train_naive_mae"] = None
+        row["recomputed_mase"] = None
+        row["effective_mase"] = stored_mase
+        row["effective_mase_source"] = (
+            "stored_mase" if stored_mase is not None else "unavailable"
+        )
         row["recompute_error"] = ""
-        if row.get("status") == "ok" and np.isfinite(mae):
+        if row.get("status") == "ok" and mae is not None:
             try:
-                naive = denominator_computer.naive_mae(
+                naive_value = denominator_computer.naive_mae(
                     str(row["dataset"]),
                     int(row["horizon"]),
                     str(row["mode"]),
                     str(row.get("well", "") or ""),
                     "test",
                 )
+                naive = _metric_scalar(naive_value)
                 row["raw_train_naive_mae"] = naive
-                if naive > 1e-12 and np.isfinite(naive):
+                if naive is None:
+                    row["recompute_error"] = "invalid_raw_naive_mae"
+                elif naive > 1e-12:
                     row["recomputed_mase"] = float(mae / naive)
                 elif abs(mae) <= 1e-12:
                     row["recomputed_mase"] = 0.0
                 else:
-                    row["recomputed_mase"] = float("inf")
-                row["effective_mase"] = row["recomputed_mase"]
-                row["effective_mase_source"] = "raw_train_recomputed"
+                    row["recompute_error"] = "nonpositive_raw_naive_mae"
+                if row["recomputed_mase"] is not None:
+                    row["effective_mase"] = row["recomputed_mase"]
+                    row["effective_mase_source"] = "raw_train_recomputed"
             except Exception as exc:  # pragma: no cover - depends on local data.
                 row["recompute_error"] = f"{type(exc).__name__}: {exc}"
         rows.append(row)
@@ -911,56 +1176,67 @@ def compute_weighted_mase_summary(
         )
 
     work = result_rows.copy()
-    work = work[work["status"].eq("ok")]
-    work = work[np.isfinite(work[metric_col].astype(float))]
+    work = _select_rows(
+        work,
+        _map_series(_series(work, "status"), _is_ok_status),
+    )
+    work = _select_rows(work, _finite_metric_mask(_series(work, metric_col)))
     if work.empty:
         return pd.DataFrame(
             columns=["model", "scenario_count", "mean_mase", "median_mase", "mean_rank"]
         )
 
-    scenario_values = (
-        work.groupby(["dataset", "horizon", "mode", "model"], dropna=False)[metric_col]
-        .mean()
-        .reset_index(name="scenario_mase")
+    scenario_values = _group_metric_mean(
+        work,
+        ["dataset", "horizon", "mode", "model"],
+        metric_col,
+        "scenario_mase",
     )
 
     ranks = []
-    for scenario, group in scenario_values.groupby(["dataset", "horizon", "mode"]):
-        valid = group[np.isfinite(group["scenario_mase"].astype(float))].copy()
+    for scenario, group_frame in _group_frames(
+        scenario_values, ["dataset", "horizon", "mode"]
+    ):
+        valid = _select_rows(
+            group_frame,
+            _finite_metric_mask(_series(group_frame, "scenario_mase")),
+        ).copy()
         if len(valid) < 2:
             continue
-        valid["scenario_rank"] = valid["scenario_mase"].rank(ascending=True, method="average")
-        valid["scenario_key"] = "|".join(map(str, scenario))
+        valid["scenario_rank"] = _rank_metric(_series(valid, "scenario_mase"))
+        scenario_parts = scenario if isinstance(scenario, tuple) else (scenario,)
+        valid["scenario_key"] = "|".join(map(str, scenario_parts))
         ranks.append(valid)
-    ranked = pd.concat(ranks, ignore_index=True) if ranks else scenario_values.assign(
-        scenario_rank=np.nan,
-        scenario_key="",
-    )
+    if ranks:
+        ranked = pd.concat(ranks, ignore_index=True)
+    else:
+        ranked = scenario_values.copy()
+        ranked["scenario_rank"] = None
+        ranked["scenario_key"] = ""
 
-    summary = (
-        ranked.groupby("model")
-        .agg(
-            scenario_count=("scenario_mase", "count"),
-            mean_mase=("scenario_mase", "mean"),
-            median_mase=("scenario_mase", "median"),
-            mean_rank=("scenario_rank", "mean"),
-        )
-        .reset_index()
+    summary = _model_mase_summary(ranked)
+    return _sort_frame(
+        summary,
+        ["mean_rank", "mean_mase", "model"],
+        na_position="last",
     )
-    return summary.sort_values(["mean_rank", "mean_mase", "model"], na_position="last")
 
 
 def scenario_level_mase(result_rows: pd.DataFrame, metric_col: str = "effective_mase") -> pd.DataFrame:
-    work = result_rows[result_rows["status"].eq("ok")].copy()
-    work = work[np.isfinite(work[metric_col].astype(float))]
+    work = _select_rows(
+        result_rows,
+        _map_series(_series(result_rows, "status"), _is_ok_status),
+    ).copy()
+    work = _select_rows(work, _finite_metric_mask(_series(work, metric_col)))
     if work.empty:
         return pd.DataFrame()
-    return (
-        work.groupby(["dataset", "horizon", "mode", "model"], dropna=False)[metric_col]
-        .mean()
-        .reset_index(name="scenario_mase")
-        .sort_values(["dataset", "horizon", "mode", "model"])
+    scenario_values = _group_metric_mean(
+        work,
+        ["dataset", "horizon", "mode", "model"],
+        metric_col,
+        "scenario_mase",
     )
+    return _sort_frame(scenario_values, ["dataset", "horizon", "mode", "model"])
 
 
 def _markdown_table(df: pd.DataFrame, max_rows: int = 20, float_digits: int = 4) -> str:
@@ -1235,8 +1511,8 @@ def run_audit(
         recompute_raw=recompute_raw,
     )
     enriched = add_recomputed_test_mase(result_rows, denominator_computer) if recompute_raw else result_rows.assign(
-        raw_train_naive_mae=np.nan,
-        recomputed_mase=np.nan,
+        raw_train_naive_mae=None,
+        recomputed_mase=None,
         effective_mase=result_rows["mase"],
         effective_mase_source="stored_mase",
     )
@@ -1294,7 +1570,9 @@ def run_audit(
         "raw_recompute_errors": len(denominator_computer.errors),
         "artifacts": {k: str(v) for k, v in artifacts.items() if k != "manifest"},
     }
-    artifacts["manifest"].write_text(json.dumps(manifest, indent=2, sort_keys=True))
+    artifacts["manifest"].write_text(
+        json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False)
+    )
     return artifacts
 
 

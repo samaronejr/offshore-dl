@@ -11,8 +11,18 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from offshore_dl.evaluation.aggregation import (
+    MetricAvailability,
+    MetricContainerInput,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    is_json_object,
+    parse_metric_json_object,
+)
 
 DEFAULT_REPORT_DIR = Path("reports/fkmad_improvement")
 REPORT_FILENAMES = {
@@ -47,23 +57,52 @@ def _load_inputs(report_dir: Path) -> dict[str, dict[str, Any]]:
 
 
 def _trusted_baseline(inventory: dict[str, Any]) -> dict[str, Any]:
-    for artifact in inventory["artifacts"]:
+    artifacts = cast(
+        list[dict[str, object]],
+        cast(object, inventory["artifacts"]),
+    )
+    for artifact in artifacts:
         if artifact.get("valid_direct_heldout_baseline") and artifact.get("name") == "fkmad_feature_pre_fix":
             return artifact
     raise ValueError("No trusted FK-MAD held-out baseline found in baseline inventory")
 
 
-def _worst_classes(diagnostics: dict[str, Any], *, count: int = 4) -> list[dict[str, Any]]:
-    return sorted(diagnostics["per_class"], key=lambda row: row["f1"])[:count]
+def _worst_classes(
+    diagnostics: dict[str, Any], *, count: int = 4
+) -> list[dict[str, MetricContainerInput]]:
+    rows = cast(
+        list[dict[str, MetricContainerInput]],
+        cast(object, diagnostics["per_class"]),
+    )
+    ranked = [
+        (score.value, row)
+        for row in rows
+        if (score := read_direct_metric(row, "f1")).value is not None
+    ]
+    return [row for _, row in sorted(ranked, key=lambda item: item[0])[:count]]
 
 
 def _best_fk_mad_ensemble(ensemble: dict[str, Any]) -> dict[str, Any]:
-    candidates = [
-        row for row in ensemble["ensembles"] if "fkmad" in row["members"] and row["claim_scope"]
-    ]
+    candidates: list[tuple[float, dict[str, MetricContainerInput]]] = []
+    rows = cast(
+        list[dict[str, MetricContainerInput]],
+        cast(object, ensemble["ensembles"]),
+    )
+    for row in rows:
+        metrics_value = row.get("metrics")
+        metrics = metrics_value if is_json_object(metrics_value) else None
+        score = read_direct_metric(metrics, "f1_macro")
+        members = row.get("members")
+        if (
+            isinstance(members, list)
+            and "fkmad" in members
+            and bool(row.get("claim_scope"))
+            and score.value is not None
+        ):
+            candidates.append((score.value, row))
     if not candidates:
         raise ValueError("No FK-MAD-containing ensemble found")
-    return max(candidates, key=lambda row: row["metrics"]["f1_macro"])
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def _promotability_matrix(
@@ -121,7 +160,7 @@ def _promotability_matrix(
 def build_evidence_report(
     *,
     report_dir: str | Path = DEFAULT_REPORT_DIR,
-    quality_gate: dict[str, Any] | None = None,
+    quality_gate: MetricContainerInput | None = None,
 ) -> dict[str, Any]:
     """Build a conservative evidence summary from generated FK-MAD reports."""
     root = Path(report_dir)
@@ -151,10 +190,15 @@ def build_evidence_report(
             "n_train": baseline["n_train"],
             "n_test": baseline["n_test"],
             "test_f1_macro": baseline["test_f1_macro"],
+            "test_f1_macro_reason": baseline.get("test_f1_macro_reason"),
             "test_accuracy": baseline["test_accuracy"],
+            "test_accuracy_reason": baseline.get("test_accuracy_reason"),
             "test_auc_pr": baseline["test_auc_pr"],
+            "test_auc_pr_reason": baseline.get("test_auc_pr_reason"),
             "cv_f1_macro_mean": baseline["cv_f1_macro_mean"],
+            "cv_f1_macro_mean_reason": baseline.get("cv_f1_macro_mean_reason"),
             "cv_f1_macro_std": baseline["cv_f1_macro_std"],
+            "cv_f1_macro_std_reason": baseline.get("cv_f1_macro_std_reason"),
         },
         "diagnostics": {
             "worst_classes_by_f1": _worst_classes(diagnostics),
@@ -209,17 +253,21 @@ def build_evidence_report(
     }
 
 
-def _metric(value: float | int | None, *, digits: int = 6) -> str:
-    if value is None:
-        return "n/a"
-    if isinstance(value, int):
-        return str(value)
-    return f"{value:.{digits}f}"
+def _metric(
+    value: MetricContainerInput,
+    *,
+    digits: int = 6,
+    reason: MetricContainerInput = None,
+) -> str:
+    parsed = read_direct_metric({"metric": value}, "metric")
+    if parsed.value is None and isinstance(reason, str) and reason:
+        parsed = MetricAvailability(None, reason)
+    return format_metric(parsed, precision=digits)
 
 
 def render_markdown(report: dict[str, Any]) -> str:
     """Render the evidence report as a concise Markdown decision packet."""
-    baseline = report["baseline"]
+    baseline = parse_metric_json_object(json.dumps(report["baseline"]))
     lines = [
         "# FK-MAD improvement evidence report",
         "",
@@ -234,10 +282,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         f"- Artifact: `{baseline['artifact']}`",
         f"- Held-out samples: {_metric(baseline['n_test'], digits=0)}",
-        f"- Test macro-F1: {_metric(baseline['test_f1_macro'])}",
-        f"- Test accuracy: {_metric(baseline['test_accuracy'])}",
-        f"- Test AUC-PR: {_metric(baseline['test_auc_pr'])}",
-        f"- CV macro-F1: {_metric(baseline['cv_f1_macro_mean'])} ± {_metric(baseline['cv_f1_macro_std'])}",
+        f"- Test macro-F1: {_metric(baseline['test_f1_macro'], reason=baseline.get('test_f1_macro_reason'))}",
+        f"- Test accuracy: {_metric(baseline['test_accuracy'], reason=baseline.get('test_accuracy_reason'))}",
+        f"- Test AUC-PR: {_metric(baseline['test_auc_pr'], reason=baseline.get('test_auc_pr_reason'))}",
+        f"- CV macro-F1: {_metric(baseline['cv_f1_macro_mean'], reason=baseline.get('cv_f1_macro_mean_reason'))} ± {_metric(baseline['cv_f1_macro_std'], reason=baseline.get('cv_f1_macro_std_reason'))}",
         "",
         "## Error profile",
         "",
@@ -343,7 +391,7 @@ def write_evidence_report(
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "fkmad_improvement_evidence_report.json"
     md_path = out_dir / "fkmad_improvement_evidence_report.md"
-    json_path.write_text(json.dumps(report, indent=2, sort_keys=True))
+    json_path.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     md_path.write_text(render_markdown(report))
     return {"json": str(json_path), "markdown": str(md_path)}
 
@@ -358,7 +406,7 @@ def main(argv: list[str] | None = None) -> None:
     quality_gate = _load_json(Path(args.quality_gate_json)) if args.quality_gate_json else None
     report = build_evidence_report(report_dir=args.report_dir, quality_gate=quality_gate)
     paths = write_evidence_report(report, output_dir=args.output_dir)
-    print(json.dumps(paths, indent=2, sort_keys=True))
+    print(json.dumps(paths, indent=2, sort_keys=True, allow_nan=False))
 
 
 if __name__ == "__main__":

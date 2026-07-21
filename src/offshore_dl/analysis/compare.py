@@ -15,10 +15,22 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import numbers
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Protocol, TypeAlias, TypedDict, cast, runtime_checkable
 
-import numpy as np
+from offshore_dl.evaluation.aggregation import (
+    MetricContainerInput,
+    read_cv_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    finite_json_float,
+    is_json_object,
+    parse_json_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +61,69 @@ ALL_MODELS = [
     "convtimenet",
 ]
 ALL_TRACKS = ["3w", "ganymede", "cdf"]
+BenchmarkResults: TypeAlias = Mapping[
+    str, Mapping[str, Mapping[str, MetricContainerInput]]
+]
+LoadedResults: TypeAlias = dict[str, dict[str, JsonObject]]
 
+
+class ComparisonEntry(TypedDict):
+    model: str
+    primary_value: float
+    all_metrics: dict[str, float]
+    n_folds: int | None
+    rank: int
+
+
+class PairwiseResult(TypedDict, total=False):
+    model_a: str
+    model_b: str
+    fold_indices: list[int]
+    status: str
+    reason: str
+    statistic: float | None
+    p_value: float | None
+    p_value_uncorrected: float
+    significant: bool | None
+    note: str
+    correction: str
+
+
+class FriedmanResult(TypedDict, total=False):
+    status: str
+    reason: str
+    statistic: float | None
+    p_value: float | None
+    significant: bool | None
+    models: list[str]
+    fold_indices: list[int]
+    kendalls_w: float | None
+
+
+class TrackTestResult(TypedDict, total=False):
+    status: str
+    reason: str
+    n_models: int
+    fold_populations: dict[str, list[int]]
+    wilcoxon_pairwise: list[PairwiseResult]
+    friedman: FriedmanResult
+    friedman_warning: str
+    wilcoxon_warning: str
+
+
+@runtime_checkable
+class _StatisticResult(Protocol):
+    @property
+    def statistic(self) -> numbers.Real: ...
+
+    @property
+    def pvalue(self) -> numbers.Real: ...
+
+
+def _statistic_values(
+    result: _StatisticResult,
+) -> tuple[float | None, float | None]:
+    return finite_json_float(result.statistic), finite_json_float(result.pvalue)
 
 def _contains_result_jsons(root: Path) -> bool:
     """Return True when ``root`` looks like a benchmark result directory."""
@@ -84,14 +158,14 @@ def resolve_results_dir(results_dir: str | Path = "results") -> Path:
     return root
 
 
-def load_all_results(results_dir: str | Path = "results") -> dict[str, dict[str, dict]]:
+def load_all_results(results_dir: str | Path = "results") -> LoadedResults:
     """Load all model results from disk.
 
     Returns:
         Nested dict: ``results[model][track] = result_dict``.
     """
     results_dir = resolve_results_dir(results_dir)
-    all_results: dict[str, dict[str, dict]] = {}
+    all_results: LoadedResults = {}
 
     for model in ALL_MODELS:
         all_results[model] = {}
@@ -104,7 +178,9 @@ def load_all_results(results_dir: str | Path = "results") -> dict[str, dict[str,
                     path = alt_path
             if path.exists():
                 with open(path) as f:
-                    all_results[model][track] = json.load(f)
+                    data = parse_json_value(f.read())
+                if is_json_object(data):
+                    all_results[model][track] = data
 
     # Load naive baselines
     all_results["naive"] = {}
@@ -117,77 +193,72 @@ def load_all_results(results_dir: str | Path = "results") -> dict[str, dict[str,
         path = results_dir / "baselines" / filename
         if path.exists():
             with open(path) as f:
-                data = json.load(f)
-            # Normalize baseline format to match model results
-            all_results["naive"][track] = {"aggregate": data, "n_folds": 0}
+                data = parse_json_value(f.read())
+            if is_json_object(data):
+                all_results["naive"][track] = data
 
     return all_results
 
 
-def get_metric_value(result: dict, metric: str) -> float | None:
+def get_metric_value(
+    result: Mapping[str, MetricContainerInput], metric: str
+) -> float | None:
     """Extract a metric value from a result dict."""
-    agg = result.get("aggregate", {})
-
-    # Try aggregate format first (mean suffix)
-    key = f"{metric}_mean"
-    if key in agg:
-        return agg[key]
-
-    # Try direct key (baselines)
-    if metric in agg:
-        return agg[metric]
-
-    # Try test_metrics (holdout test results — preferred over CV aggregate)
-    test_metrics = result.get("test_metrics", {})
-    if metric in test_metrics:
-        return test_metrics[metric]
-
-    # Try fold_results (cv_fold_results is the canonical key)
-    fold_results = result.get("cv_fold_results", result.get("fold_results", []))
-    if fold_results:
-        values = []
-        for fr in fold_results:
-            v = fr.get("metrics", {}).get(metric)
-            if v is not None:
-                values.append(v)
-        if values:
-            return float(np.mean(values))
-
-    return None
+    test_metrics = result.get("test_metrics")
+    if is_json_object(test_metrics) and test_metrics:
+        return read_direct_metric(test_metrics, metric).value
+    cv_aggregate = result.get("cv_aggregate")
+    if is_json_object(cv_aggregate) and cv_aggregate:
+        return read_cv_metric(cv_aggregate, metric).value
+    aggregate = result.get("aggregate")
+    return read_cv_metric(aggregate if is_json_object(aggregate) else None, metric).value
 
 
-def get_fold_values(result: dict, metric: str) -> list[float]:
+def get_fold_values(
+    result: Mapping[str, MetricContainerInput], metric: str
+) -> list[float]:
     """Extract per-fold metric values for statistical testing."""
-    fold_results = result.get("cv_fold_results", result.get("fold_results", []))
-    values = []
-    for fr in fold_results:
-        v = fr.get("metrics", {}).get(metric)
-        if v is not None:
-            values.append(float(v))
-    return values
+    values = get_fold_value_map(result, metric)
+    return [values[fold_idx] for fold_idx in sorted(values)]
 
 
-def get_fold_value_map(result: dict, metric: str) -> dict[int, float]:
+def get_fold_value_map(
+    result: Mapping[str, MetricContainerInput], metric: str
+) -> dict[int, float]:
     fold_results = result.get("cv_fold_results", result.get("fold_results", []))
     values: dict[int, float] = {}
-    for position, fr in enumerate(fold_results):
-        v = fr.get("metrics", {}).get(metric)
-        if v is not None:
-            values[int(fr.get("fold_idx", position))] = float(v)
+    if not isinstance(fold_results, list):
+        return {}
+    for raw_fold in fold_results:
+        if not is_json_object(raw_fold):
+            return {}
+        metrics_value = raw_fold.get("metrics")
+        metrics = metrics_value if is_json_object(metrics_value) else None
+        parsed = read_direct_metric(metrics, metric)
+        if parsed.value is None:
+            return {}
+        fold_index = raw_fold.get("fold_idx")
+        if isinstance(fold_index, bool) or not isinstance(fold_index, int):
+            return {}
+        if fold_index in values:
+            return {}
+        values[fold_index] = parsed.value
     return values
 
 
-def build_comparison_table(all_results: dict) -> dict[str, list[dict]]:
+def build_comparison_table(
+    all_results: BenchmarkResults,
+) -> dict[str, list[ComparisonEntry]]:
     """Build ranked comparison tables per track.
 
     Returns:
         Dict mapping track name to list of model entries, sorted by primary metric.
     """
-    tables: dict[str, list[dict]] = {}
+    tables: dict[str, list[ComparisonEntry]] = {}
 
     for track in ALL_TRACKS:
         metric_name, direction = TRACK_PRIMARY_METRIC[track]
-        entries = []
+        entries: list[ComparisonEntry] = []
 
         for model in ALL_MODELS + ["naive"]:
             if track not in all_results.get(model, {}):
@@ -200,26 +271,43 @@ def build_comparison_table(all_results: dict) -> dict[str, list[dict]]:
                 continue
 
             # Collect all metrics for display
-            all_metrics = {}
-            agg = result.get("aggregate", {})
-            for k, v in agg.items():
-                if k.endswith("_mean") and isinstance(v, (int, float)):
-                    clean_key = k[:-5]  # strip trailing "_mean" only
-                    all_metrics[clean_key] = v
-                elif isinstance(v, (int, float)) and not k.endswith("_std"):
-                    all_metrics[k] = v
+            all_metrics: dict[str, float] = {}
+            test_metrics = result.get("test_metrics")
+            if is_json_object(test_metrics) and test_metrics:
+                metrics_input = test_metrics
+                for key in metrics_input:
+                    parsed = read_direct_metric(metrics_input, key)
+                    if parsed.value is not None:
+                        all_metrics[key] = parsed.value
+            else:
+                aggregate = result.get("cv_aggregate")
+                if aggregate is None:
+                    aggregate = result.get("aggregate")
+                if is_json_object(aggregate):
+                    aggregate_input = aggregate
+                    for key in aggregate_input:
+                        if not key.endswith("_mean"):
+                            continue
+                        metric_key = key.removesuffix("_mean")
+                        parsed = read_cv_metric(aggregate_input, metric_key)
+                        if parsed.value is not None:
+                            all_metrics[metric_key] = parsed.value
 
-            test_metrics = result.get("test_metrics", {})
-            for k, v in test_metrics.items():
-                if isinstance(v, (int, float)) and k not in all_metrics:
-                    all_metrics[k] = v
-
+            raw_n_folds = result.get("n_folds")
+            n_folds = (
+                raw_n_folds
+                if isinstance(raw_n_folds, int)
+                and not isinstance(raw_n_folds, bool)
+                and raw_n_folds > 0
+                else None
+            )
             entries.append(
                 {
                     "model": model,
                     "primary_value": value,
                     "all_metrics": all_metrics,
-                    "n_folds": result.get("n_folds", 0),
+                    "n_folds": n_folds,
+                    "rank": 0,
                 }
             )
 
@@ -236,7 +324,7 @@ def build_comparison_table(all_results: dict) -> dict[str, list[dict]]:
     return tables
 
 
-def run_statistical_tests(all_results: dict) -> dict[str, dict]:
+def run_statistical_tests(all_results: BenchmarkResults) -> dict[str, TrackTestResult]:
     """Run Wilcoxon and Friedman tests where fold data is available.
 
     Returns:
@@ -244,10 +332,10 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
     """
     from scipy import stats
 
-    test_results: dict[str, dict] = {}
+    test_results: dict[str, TrackTestResult] = {}
 
     for track in ALL_TRACKS:
-        metric_name, direction = TRACK_PRIMARY_METRIC[track]
+        metric_name, _direction = TRACK_PRIMARY_METRIC[track]
 
         # Collect fold-level values for each model
         model_folds: dict[str, dict[int, float]] = {}
@@ -264,33 +352,95 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
             }
             continue
 
-        track_tests: dict[str, Any] = {"n_models": len(model_folds)}
+        fold_populations = {
+            model: sorted(folds) for model, folds in model_folds.items()
+        }
+        if len({tuple(indices) for indices in fold_populations.values()}) != 1:
+            test_results[track] = {
+                "status": "unaligned_fold_populations",
+                "reason": "unaligned_fold_populations",
+                "n_models": len(model_folds),
+                "fold_populations": fold_populations,
+                "wilcoxon_pairwise": [],
+                "friedman": {
+                    "status": "unavailable",
+                    "reason": "unaligned_fold_populations",
+                    "statistic": None,
+                    "p_value": None,
+                },
+            }
+            continue
+
+        track_tests: TrackTestResult = {"n_models": len(model_folds)}
+        common_fold_indices = next(iter(fold_populations.values()))
 
         # ── Pairwise Wilcoxon signed-rank tests ──
         model_names = sorted(model_folds.keys())
-        pairwise: list[dict] = []
+        pairwise: list[PairwiseResult] = []
         for i, m1 in enumerate(model_names):
             for m2 in model_names[i + 1 :]:
                 v1 = model_folds[m1]
                 v2 = model_folds[m2]
-                fold_indices = sorted(v1.keys() & v2.keys())
+                fold_indices = common_fold_indices
                 n = len(fold_indices)
                 if n < 2:
                     continue
                 aligned_v1 = [v1[fold_idx] for fold_idx in fold_indices]
                 aligned_v2 = [v2[fold_idx] for fold_idx in fold_indices]
-                try:
-                    stat, p_value = stats.wilcoxon(aligned_v1, aligned_v2)
+                if aligned_v1 == aligned_v2:
                     pairwise.append(
                         {
                             "model_a": m1,
                             "model_b": m2,
                             "fold_indices": fold_indices,
-                            "statistic": float(stat),
-                            "p_value": float(p_value),
-                            "significant": bool(p_value < 0.05),
+                            "statistic": 0.0,
+                            "p_value": 1.0,
+                            "significant": False,
+                            "note": "identical values",
                         }
                     )
+                    continue
+                try:
+                    wilcoxon_result = stats.wilcoxon(aligned_v1, aligned_v2)
+                    if not isinstance(wilcoxon_result, _StatisticResult):
+                        pairwise.append(
+                            {
+                                "model_a": m1,
+                                "model_b": m2,
+                                "fold_indices": fold_indices,
+                                "status": "unavailable",
+                                "reason": "invalid_wilcoxon_result_shape",
+                                "statistic": None,
+                                "p_value": None,
+                                "significant": None,
+                            }
+                        )
+                        continue
+                    statistic, probability = _statistic_values(wilcoxon_result)
+                    if statistic is None or probability is None:
+                        pairwise.append(
+                            {
+                                "model_a": m1,
+                                "model_b": m2,
+                                "fold_indices": fold_indices,
+                                "status": "unavailable",
+                                "reason": "nonfinite_wilcoxon_result",
+                                "statistic": None,
+                                "p_value": None,
+                                "significant": None,
+                            }
+                        )
+                    else:
+                        pairwise.append(
+                            {
+                                "model_a": m1,
+                                "model_b": m2,
+                                "fold_indices": fold_indices,
+                                "statistic": statistic,
+                                "p_value": probability,
+                                "significant": probability < 0.05,
+                            }
+                        )
                 except ValueError:
                     # All differences are zero
                     pairwise.append(
@@ -307,25 +457,45 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
 
         # Apply Holm correction for multiple comparisons
         if pairwise:
-            raw_pvals = [r["p_value"] for r in pairwise]
+            valid_pairs: list[tuple[PairwiseResult, float]] = []
+            for result in pairwise:
+                p_value = result.get("p_value")
+                if isinstance(p_value, float):
+                    valid_pairs.append((result, p_value))
+            raw_pvals = [p_value for _, p_value in valid_pairs]
             try:
                 from statsmodels.stats.multitest import multipletests
 
-                _, corrected_pvals, _, _ = multipletests(raw_pvals, method="holm")
-                for r, cp in zip(pairwise, corrected_pvals):
-                    r["p_value_uncorrected"] = r["p_value"]
-                    r["p_value"] = float(cp)
-                    r["significant"] = bool(cp < 0.05)
+                correction_result = cast(
+                    tuple[object, Sequence[object], object, object],
+                    multipletests(raw_pvals, method="holm"),
+                )
+                corrected_pvals = correction_result[1]
+                for index, (r, uncorrected) in enumerate(valid_pairs):
+                    raw_corrected = corrected_pvals[index]
+                    cp = (
+                        finite_json_float(raw_corrected)
+                        if isinstance(raw_corrected, numbers.Real)
+                        else None
+                    )
+                    if cp is None:
+                        r["status"] = "unavailable"
+                        r["reason"] = "nonfinite_holm_result"
+                        r["p_value"] = None
+                        r["significant"] = None
+                        continue
+                    r["p_value_uncorrected"] = uncorrected
+                    r["p_value"] = cp
+                    r["significant"] = cp < 0.05
                     r["correction"] = "holm"
             except ImportError:
-                for r in pairwise:
+                for r, _ in valid_pairs:
                     r["correction"] = "none"
 
         track_tests["wilcoxon_pairwise"] = pairwise
 
         # ── Sample-size warnings ──
         n_models = len(model_folds)
-        common_fold_indices = sorted(set.intersection(*(set(v) for v in model_folds.values())))
         n_folds = len(common_fold_indices)
 
         # Warn if n_folds < n_models (Friedman chi-sq approximation unreliable)
@@ -352,22 +522,43 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
                     [model_folds[model][fold_idx] for fold_idx in common_fold_indices]
                     for model in matrix_model_names
                 ]
-                try:
-                    stat, p_value = stats.friedmanchisquare(*aligned)
-                    # Kendall's W (coefficient of concordance) = chi2 / (n * (k - 1))
-                    kendalls_w = (
-                        stat / (min_folds * (n_models - 1))
-                        if min_folds > 0 and n_models > 1
-                        else 0.0
-                    )
+                if all(values == aligned[0] for values in aligned[1:]):
                     track_tests["friedman"] = {
-                        "statistic": float(stat),
-                        "p_value": float(p_value),
-                        "significant": bool(p_value < 0.05),
+                        "status": "unavailable",
+                        "reason": "degenerate_friedman_input",
+                        "statistic": None,
+                        "p_value": None,
+                        "significant": None,
                         "models": matrix_model_names,
                         "fold_indices": common_fold_indices,
-                        "kendalls_w": float(kendalls_w),
+                        "kendalls_w": None,
                     }
+                    test_results[track] = track_tests
+                    continue
+                try:
+                    friedman_result = stats.friedmanchisquare(*aligned)
+                    statistic, probability = _statistic_values(friedman_result)
+                    if statistic is None or probability is None:
+                        track_tests["friedman"] = {
+                            "status": "unavailable",
+                            "reason": "nonfinite_friedman_result",
+                            "statistic": None,
+                            "p_value": None,
+                            "significant": None,
+                            "models": matrix_model_names,
+                            "fold_indices": common_fold_indices,
+                            "kendalls_w": None,
+                        }
+                    else:
+                        kendalls_w = statistic / (min_folds * (n_models - 1))
+                        track_tests["friedman"] = {
+                            "statistic": statistic,
+                            "p_value": probability,
+                            "significant": probability < 0.05,
+                            "models": matrix_model_names,
+                            "fold_indices": common_fold_indices,
+                            "kendalls_w": kendalls_w,
+                        }
                 except ValueError:
                     track_tests["friedman"] = {"status": "insufficient_data"}
 
@@ -376,7 +567,7 @@ def run_statistical_tests(all_results: dict) -> dict[str, dict]:
     return test_results
 
 
-def format_comparison_table(track: str, entries: list[dict]) -> str:
+def format_comparison_table(track: str, entries: list[ComparisonEntry]) -> str:
     """Format a comparison table as a readable string."""
     metric_name, direction = TRACK_PRIMARY_METRIC[track]
     display = TRACK_DISPLAY_NAME[track]
@@ -394,14 +585,19 @@ def format_comparison_table(track: str, entries: list[dict]) -> str:
         model = entry["model"]
         val = entry["primary_value"]
         rank = entry["rank"]
-        n_folds = entry.get("n_folds", "—")
+        raw_n_folds = entry["n_folds"]
+        n_folds = (
+            str(raw_n_folds)
+            if raw_n_folds is not None
+            else "N/A (missing_or_invalid_n_folds)"
+        )
 
         # Select a few other metrics to show
         other = entry.get("all_metrics", {})
         other_str = ", ".join(
             f"{k}={v:.4f}"
             for k, v in sorted(other.items())
-            if k != metric_name and isinstance(v, (int, float))
+            if k != metric_name
         )[:50]
 
         lines.append(
@@ -412,7 +608,7 @@ def format_comparison_table(track: str, entries: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def format_test_results(track: str, test_result: dict) -> str:
+def format_test_results(track: str, test_result: TrackTestResult) -> str:
     """Format statistical test results."""
     display = TRACK_DISPLAY_NAME[track]
     lines = [f"\n  Statistical Tests — {display}"]
@@ -426,32 +622,45 @@ def format_test_results(track: str, test_result: dict) -> str:
     if pairwise:
         lines.append("  Wilcoxon signed-rank (pairwise):")
         for pw in pairwise:
-            sig = "✓" if pw["significant"] else "✗"
+            probability = pw.get("p_value")
+            model_a = pw.get("model_a")
+            model_b = pw.get("model_b")
+            if probability is None or model_a is None or model_b is None:
+                reason = pw.get("reason", "unavailable")
+                lines.append(f"    N/A ({reason})")
+                continue
+            sig = "✓" if pw.get("significant") else "✗"
             lines.append(
-                f"    {pw['model_a']:>10s} vs {pw['model_b']:<10s}  p={pw['p_value']:.4f} {sig}"
+                f"    {model_a:>10s} vs {model_b:<10s}  p={probability:.4f} {sig}"
             )
 
     # Friedman
     friedman = test_result.get("friedman")
-    if friedman and "statistic" in friedman:
-        sig = "✓" if friedman["significant"] else "✗"
+    if friedman:
+        statistic = friedman.get("statistic")
+        probability = friedman.get("p_value")
+        if statistic is None or probability is None:
+            reason = friedman.get("reason", "unavailable")
+            lines.append(f"  Friedman N/A ({reason})")
+            return "\n".join(lines)
+        sig = "✓" if friedman.get("significant") else "✗"
         lines.append(
-            f"  Friedman χ²={friedman['statistic']:.4f}, p={friedman['p_value']:.4f} {sig}"
+            f"  Friedman χ²={statistic:.4f}, p={probability:.4f} {sig}"
         )
 
     return "\n".join(lines)
 
 
-def generate_latex_table(track: str, entries: list[dict]) -> str:
+def generate_latex_table(track: str, entries: Sequence[ComparisonEntry]) -> str:
     """Generate a LaTeX table for COPPE thesis format."""
     metric_name, direction = TRACK_PRIMARY_METRIC[track]
     display = TRACK_DISPLAY_NAME[track]
     arrow = r"$\uparrow$" if direction == "max" else r"$\downarrow$"
 
     # Collect all unique metrics across entries
-    all_metric_keys = set()
-    for e in entries:
-        all_metric_keys.update(e.get("all_metrics", {}).keys())
+    all_metric_keys: set[str] = set()
+    for entry in entries:
+        all_metric_keys.update(entry["all_metrics"])
 
     # Select top metrics to include
     if track == "3w":
@@ -488,10 +697,11 @@ def generate_latex_table(track: str, entries: list[dict]) -> str:
     best_vals: dict[str, float] = {}
     for m in show_metrics:
         vals = []
-        for e in entries:
-            v = e.get("all_metrics", {}).get(m)
-            if v is not None:
-                vals.append(v)
+        for raw_entry in entries:
+            entry = raw_entry
+            metric = read_direct_metric(entry.get("all_metrics"), m)
+            if metric.value is not None:
+                vals.append(metric.value)
         if vals:
             _, dir_m = TRACK_PRIMARY_METRIC.get(track, (None, "min"))
             # Use same direction logic for primary; default min for others
@@ -501,12 +711,14 @@ def generate_latex_table(track: str, entries: list[dict]) -> str:
                 best_vals[m] = min(vals)  # lower is better for error metrics
 
     # Data rows
-    for entry in entries:
+    for raw_entry in entries:
+        entry = raw_entry
         model = entry["model"].replace("_", r"\_")
         row = f"    {model}"
         for m in show_metrics:
-            v = entry.get("all_metrics", {}).get(m)
-            if v is not None:
+            metric = read_direct_metric(entry.get("all_metrics"), m)
+            if metric.value is not None:
+                v = metric.value
                 val_str = f"{v:.4f}"
                 if m in best_vals and abs(v - best_vals[m]) < 1e-6:
                     val_str = r"\textbf{" + val_str + "}"
@@ -528,11 +740,13 @@ def generate_latex_table(track: str, entries: list[dict]) -> str:
 
 
 HORIZONS = [7, 14, 30, 90]
+MultiHorizonResults: TypeAlias = dict[str, dict[int, JsonObject]]
+PerWellResults: TypeAlias = dict[str, dict[str, JsonObject]]
 
 
 def load_multihorizon_results(
     results_dir: Path,
-) -> dict[str, dict[int, dict]]:
+) -> MultiHorizonResults:
     """Load multi-horizon result files for all models.
 
     Returns:
@@ -540,14 +754,16 @@ def load_multihorizon_results(
         that have ``ganymede_h{h}_multi_well.json`` files.
     """
     results_dir = resolve_results_dir(results_dir)
-    mh: dict[str, dict[int, dict]] = {}
+    mh: MultiHorizonResults = {}
     for model in ALL_MODELS:
-        model_horizons: dict[int, dict] = {}
+        model_horizons: dict[int, JsonObject] = {}
         for h in HORIZONS:
             path = results_dir / model / f"ganymede_h{h}_multi_well.json"
             if path.exists():
                 with open(path) as f:
-                    model_horizons[h] = json.load(f)
+                    data = parse_json_value(f.read())
+                if is_json_object(data):
+                    model_horizons[h] = data
             else:
                 logger.warning("Missing multi-horizon file: %s", path)
         if model_horizons:
@@ -563,13 +779,14 @@ def load_baseline_mae(results_dir: Path) -> float | None:
         logger.warning("Missing baseline file: %s", path)
         return None
     with open(path) as f:
-        data = json.load(f)
-    agg = data.get("aggregate", {})
-    return agg.get("mae_mean") or agg.get("mae")
+        data = parse_json_value(f.read())
+    if not is_json_object(data):
+        return None
+    return get_metric_value(data, "mae")
 
 
 def generate_multihorizon_table(
-    mh_results: dict[str, dict[int, dict]],
+    mh_results: MultiHorizonResults,
     baseline_mae: float | None,
 ) -> str:
     """Generate a COPPE LaTeX table comparing MAE across forecast horizons.
@@ -590,7 +807,11 @@ def generate_multihorizon_table(
     # Best (min) MAE per horizon column — only over real models, not baseline
     best: dict[int, float] = {}
     for h in HORIZONS:
-        vals = [cells[m][h] for m in cells if cells[m].get(h) is not None]
+        vals = [
+            value
+            for model_cells in cells.values()
+            if (value := model_cells.get(h)) is not None
+        ]
         if vals:
             best[h] = min(vals)
 
@@ -641,7 +862,7 @@ def generate_multihorizon_table(
 
 def load_perwell_results(
     results_dir: Path,
-) -> tuple[dict[str, dict[str, dict]], dict[str, dict]]:
+) -> tuple[PerWellResults, dict[str, JsonObject]]:
     """Load per-well and multi-well results for horizon 30.
 
     Returns:
@@ -650,8 +871,8 @@ def load_perwell_results(
         ``multiwell_results = {model: result_dict}``.
     """
     results_dir = resolve_results_dir(results_dir)
-    perwell: dict[str, dict[str, dict]] = {}
-    multiwell: dict[str, dict] = {}
+    perwell: PerWellResults = {}
+    multiwell: dict[str, JsonObject] = {}
 
     for model in ALL_MODELS:
         model_dir = results_dir / model
@@ -662,14 +883,16 @@ def load_perwell_results(
             mw_path = model_dir / "ganymede.json"
         if mw_path.exists():
             with open(mw_path) as f:
-                multiwell[model] = json.load(f)
+                data = parse_json_value(f.read())
+            if is_json_object(data):
+                multiwell[model] = data
 
         # Per-well: discover via glob
         pw_files = sorted(model_dir.glob("ganymede_h30_per_well_*.json"))
         if not pw_files:
             logger.warning("No per-well files for model %s", model)
             continue
-        wells: dict[str, dict] = {}
+        wells: dict[str, JsonObject] = {}
         for pw_path in pw_files:
             # Extract well name from filename
             # ganymede_h30_per_well_49_22-Z01Z.json → 49_22-Z01Z
@@ -677,15 +900,17 @@ def load_perwell_results(
             prefix = "ganymede_h30_per_well_"
             well_name = stem[len(prefix) :]
             with open(pw_path) as f:
-                wells[well_name] = json.load(f)
+                data = parse_json_value(f.read())
+            if is_json_object(data):
+                wells[well_name] = data
         perwell[model] = wells
 
     return perwell, multiwell
 
 
 def generate_perwell_table(
-    perwell_results: dict[str, dict[str, dict]],
-    multiwell_results: dict[str, dict],
+    perwell_results: PerWellResults,
+    multiwell_results: Mapping[str, JsonObject],
 ) -> str:
     """Generate a COPPE LaTeX table comparing per-well vs multi-well MAE.
 
@@ -904,7 +1129,7 @@ def main() -> None:
 
     # Save test results JSON
     json_path = output_dir / "statistical_tests.json"
-    json_path.write_text(json.dumps(test_results, indent=2))
+    json_path.write_text(json.dumps(test_results, indent=2, allow_nan=False))
     logger.info("Test results saved: %s", json_path)
 
 

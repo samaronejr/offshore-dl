@@ -2,21 +2,87 @@
 
 from __future__ import annotations
 
+import json
 import math
 import numbers
 import statistics
-from collections.abc import Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import TypeAlias, final
+from typing import Callable, Protocol, TypeAlias, TypeGuard, final
 
 import numpy as np
 
 JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
+JsonObject: TypeAlias = dict[str, JsonValue]
+
+
+class MetricJsonObjectError(ValueError):
+    pass
+
+
 MetricInputValue: TypeAlias = (
     JsonValue | numbers.Real | np.integer | np.floating | np.bool_
 )
+MetricContainerInput: TypeAlias = (
+    MetricInputValue
+    | Sequence["MetricContainerInput"]
+    | Mapping[str, "MetricContainerInput"]
+    | Mapping[Hashable, JsonValue]
+)
+
+
+class _JsonLoader(Protocol):
+    def __call__(self, document: str, /) -> JsonValue: ...
+
+
+class _MetricJsonLoader(Protocol):
+    def __call__(
+        self,
+        document: str,
+        /,
+        *,
+        parse_constant: Callable[[str], None],
+    ) -> JsonValue: ...
+
+
+_json_loader: _JsonLoader = json.loads
+_metric_json_loader: _MetricJsonLoader = json.loads
+
+
+def is_json_value(value: MetricContainerInput) -> TypeGuard[JsonValue]:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, list):
+        return all(is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(key, str) and is_json_value(item)
+            for key, item in value.items()
+        )
+    return False
+
+
+def is_json_object(value: MetricContainerInput) -> TypeGuard[JsonObject]:
+    if not isinstance(value, dict):
+        return False
+    return all(
+        isinstance(key, str) and is_json_value(item)
+        for key, item in value.items()
+    )
+
+
+def parse_json_value(document: str) -> JsonValue:
+    return _json_loader(document)
+
+
+def parse_metric_json_object(document: str) -> JsonObject:
+    """Normalize producer non-finite constants to null at the JSON boundary."""
+    value = _metric_json_loader(document, parse_constant=lambda _constant: None)
+    if not is_json_object(value):
+        raise MetricJsonObjectError("metric payload must be a JSON object")
+    return value
 
 
 class ScalarMetricKind(Enum):
@@ -43,14 +109,14 @@ class ScalarMetricSummary:
     unavailable_reason: str | None
 
 
-def classify_scalar_metric(value: MetricInputValue) -> ScalarMetric:
+def classify_scalar_metric(value: MetricContainerInput) -> ScalarMetric:
     """Classify a possible metric without leaking Real conversion overflow."""
     if isinstance(value, (bool, np.bool_)):
         return ScalarMetric(ScalarMetricKind.BOOLEAN)
     if not isinstance(value, (numbers.Real, np.integer, np.floating)):
         return ScalarMetric(ScalarMetricKind.NON_REAL)
     try:
-        numeric = float(value)
+        numeric = value.__float__()
     except OverflowError:
         return ScalarMetric(ScalarMetricKind.UNREPRESENTABLE)
     if math.isnan(numeric):
@@ -60,13 +126,13 @@ def classify_scalar_metric(value: MetricInputValue) -> ScalarMetric:
     return ScalarMetric(ScalarMetricKind.FINITE, numeric)
 
 
-def finite_json_float(value: MetricInputValue) -> float | None:
+def finite_json_float(value: MetricContainerInput) -> float | None:
     """Normalize a finite non-boolean Real to a plain float."""
     classified = classify_scalar_metric(value)
     return classified.value if classified.kind is ScalarMetricKind.FINITE else None
 
 
-def is_scalar_metric_candidate(value: MetricInputValue) -> bool:
+def is_scalar_metric_candidate(value: MetricContainerInput) -> bool:
     """Return whether a value belongs to the scalar Real metric domain."""
     kind = classify_scalar_metric(value).kind
     return kind not in {ScalarMetricKind.BOOLEAN, ScalarMetricKind.NON_REAL}

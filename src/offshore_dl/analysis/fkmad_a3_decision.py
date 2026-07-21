@@ -19,11 +19,13 @@ from offshore_dl.analysis.fkmad_a3_metrics import (
     load_a0_comparator,
     normal_hydrate_value,
     source_cv_aggregate,
+    source_cv_aggregate_state,
     source_metrics,
     source_normal_hydrate,
     source_per_class,
 )
 from offshore_dl.analysis.fkmad_a3_report import render_markdown
+from offshore_dl.evaluation.aggregation import read_cv_metric
 
 SMOKE_MIN_F1_MACRO: Final = 0.94
 SMOKE_MIN_AUC_PR: Final = 0.94
@@ -70,12 +72,19 @@ def _thresholds(a0: A0Comparator) -> JsonObject:
 
 
 def _payload(ctx: DecisionContext, decision: str, failures: list[str]) -> JsonObject:
+    if ctx.mode is Mode.CONFIRMATORY_PROMOTION:
+        cv_aggregate, cv_reason = source_cv_aggregate_state(
+            ctx.source, field="aggregate"
+        )
+    else:
+        cv_aggregate, cv_reason = source_cv_aggregate_state(ctx.source)
     return {
         "mode": ctx.mode.value,
         "decision": decision,
         "failed_thresholds": failures,
         "metrics": source_metrics(ctx.source),
-        "cv_aggregate": source_cv_aggregate(ctx.source),
+        "cv_aggregate": cv_aggregate,
+        "cv_aggregate_reason": cv_reason,
         "normal_hydrate_errors": source_normal_hydrate(ctx.source),
         "per_class": source_per_class(ctx.source),
         "thresholds": _thresholds(ctx.a0),
@@ -96,6 +105,8 @@ def _payload(ctx: DecisionContext, decision: str, failures: list[str]) -> JsonOb
 def _smoke_decision(ctx: DecisionContext) -> JsonObject:
     metrics = source_metrics(ctx.source)
     cv = source_cv_aggregate(ctx.source)
+    cv_mean = read_cv_metric(cv, "f1_macro").value
+    cv_std = read_cv_metric(cv, "f1_macro", statistic="std").value
     failures: list[str] = []
     if metrics["f1_macro"] is None or metrics["f1_macro"] < SMOKE_MIN_F1_MACRO:
         failures.append("smoke_f1_below_full_hpo_floor")
@@ -115,7 +126,7 @@ def _smoke_decision(ctx: DecisionContext) -> JsonObject:
         and metrics["auc_pr"] < SMOKE_MIN_AUC_PR
     ):
         failures.append("smoke_auc_pr_below_a0_confirmatory_mean")
-    if cv["f1_macro_mean"] is None or cv["f1_macro_std"] is None:
+    if cv_mean is None or cv_std is None:
         failures.append("missing_required_cv_f1_macro_evidence")
     if source_normal_hydrate(ctx.source) is None:
         failures.append("missing_required_normal_hydrate_errors")
@@ -127,6 +138,8 @@ def _hpo_decision(ctx: DecisionContext) -> JsonObject:
     metrics = source_metrics(ctx.source)
     cv = source_cv_aggregate(ctx.source)
     nh_value = normal_hydrate_value(source_normal_hydrate(ctx.source))
+    cv_mean = read_cv_metric(cv, "f1_macro").value
+    cv_std = read_cv_metric(cv, "f1_macro", statistic="std").value
     failures: list[str] = []
     if metrics["f1_macro"] is None or (
         metrics["f1_macro"] < ctx.a0.promotion_floor_f1_macro
@@ -136,13 +149,13 @@ def _hpo_decision(ctx: DecisionContext) -> JsonObject:
         failures.append("missing_required_auc_pr")
     elif metrics["auc_pr"] < ctx.a0.auc_pr_mean:
         failures.append("auc_pr_below_a0_confirmatory_mean")
-    if cv["f1_macro_mean"] is None:
+    if cv_mean is None:
         failures.append("missing_required_cv_f1_macro_mean")
-    elif cv["f1_macro_mean"] < ctx.a0.baseline_cv_f1_macro_mean:
+    elif cv_mean < ctx.a0.baseline_cv_f1_macro_mean:
         failures.append("cv_f1_macro_mean_below_a0_reference")
-    if cv["f1_macro_std"] is None:
+    if cv_std is None:
         failures.append("missing_required_cv_f1_macro_std")
-    elif cv["f1_macro_std"] > MAX_CV_F1_MACRO_STD:
+    elif cv_std > MAX_CV_F1_MACRO_STD:
         failures.append("cv_f1_macro_std_above_a3_stability_ceiling")
     if nh_value is None:
         failures.append("missing_required_normal_hydrate_errors")
@@ -206,7 +219,9 @@ def main(argv: list[str] | None = None) -> int:
         a0_final_status=args.a0_final_status,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2, sort_keys=True))
+    args.output.write_text(
+        json.dumps(result, indent=2, sort_keys=True, allow_nan=False)
+    )
     report = None
     if args.write_report:
         report = args.output.with_suffix(".md")
@@ -219,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
                 "report": str(report) if report is not None else None,
             },
             sort_keys=True,
+            allow_nan=False,
         )
     )
     return 0

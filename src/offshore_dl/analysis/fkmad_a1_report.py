@@ -18,6 +18,14 @@ from offshore_dl.analysis.fkmad_confirmatory_evidence import (
     normal_hydrate_errors,
     per_class_from_confusion,
 )
+from offshore_dl.evaluation.aggregation import (
+    AggregationContractError,
+    MetricAvailability,
+    MetricUnavailableContractError,
+    format_metric,
+    parse_cv_aggregate,
+    read_direct_metric,
+)
 
 CLAIM_BOUNDARY_PARAGRAPH: Final = (
     "This report freezes only the A1 normalization-gate campaign decision. "
@@ -44,11 +52,6 @@ class SmokeProvenanceRecord:
     job_id: str
     array_task: str
     evidence_paths: list[str]
-
-
-def _metric(data: JsonMapping, key: str) -> float | None:
-    value = data.get(key)
-    return float(value) if isinstance(value, int | float) else None
 
 
 def _sha256(path: str | Path) -> str:
@@ -104,12 +107,20 @@ def _valid_status_record(campaign: str) -> SmokeProvenanceRecord | None:
 
 def smoke_metrics(source: JsonMapping) -> JsonObject:
     metrics = _as_mapping(source.get("test_metrics")) or {}
-    return {
-        "accuracy": _metric(metrics, "accuracy"),
-        "auc_pr": _metric(metrics, "auc_pr"),
-        "f1_macro": _metric(metrics, "f1_macro"),
-        "f1_weighted": _metric(metrics, "f1_weighted"),
-    }
+    out: JsonObject = {}
+    for name in ("accuracy", "auc_pr", "f1_macro", "f1_weighted"):
+        result = read_direct_metric(metrics, name)
+        out[name] = result.value
+        out[f"{name}_reason"] = result.unavailable_reason
+    return out
+
+
+def _canonical_cv(source: JsonMapping) -> tuple[JsonObject | None, str | None]:
+    try:
+        parsed = parse_cv_aggregate(source.get("cv_aggregate"))
+    except (AggregationContractError, MetricUnavailableContractError) as error:
+        return None, f"{error.code}:{error.field}"
+    return (dict(parsed), None) if parsed is not None else (None, "missing_cv_aggregate")
 
 
 def smoke_diagnostics(source: JsonMapping) -> JsonObject:
@@ -161,12 +172,12 @@ def enrich_smoke_result(
     validator_log: str | Path | None,
     a0_final_status: str | Path,
 ) -> JsonObject:
+    cv_aggregate, cv_reason = _canonical_cv(source)
     result.update(
         {
             "claim_boundary_paragraph": CLAIM_BOUNDARY_PARAGRAPH,
-            "cv_aggregate": source.get("cv_aggregate")
-            if isinstance(source.get("cv_aggregate"), dict)
-            else None,
+            "cv_aggregate": cv_aggregate,
+            "cv_aggregate_reason": cv_reason,
             "future_work": FUTURE_WORK,
             "metrics": smoke_metrics(source),
             "smoke_diagnostics": smoke_diagnostics(source),
@@ -200,16 +211,23 @@ def write_markdown(result: JsonMapping, output: Path) -> Path:
         if isinstance(job_id, str) and isinstance(array_task, str)
         else "`unverified` / `unverified`"
     )
+    rendered_metrics: dict[str, str] = {}
+    for name in ("f1_macro", "accuracy", "auc_pr", "f1_weighted"):
+        parsed = read_direct_metric(metrics, name)
+        reason = metrics.get(f"{name}_reason")
+        if parsed.value is None and isinstance(reason, str) and reason:
+            parsed = MetricAvailability(None, reason)
+        rendered_metrics[name] = format_metric(parsed)
     lines = [
         "# FK-MAD A1 normalization-gate final status",
         "",
         f"- Decision: `{result.get('decision')}`",
         f"- Smoke rejection reason: {result.get('smoke_rejection_reason', 'n/a')}",
         f"- Smoke result SHA256: `{result.get('smoke_result_sha256', 'n/a')}`",
-        f"- F1-macro: `{metrics.get('f1_macro')}`",
-        f"- Accuracy: `{metrics.get('accuracy')}`",
-        f"- AUC-PR: `{metrics.get('auc_pr')}`",
-        f"- Weighted-F1: `{metrics.get('f1_weighted')}`",
+        f"- F1-macro: `{rendered_metrics['f1_macro']}`",
+        f"- Accuracy: `{rendered_metrics['accuracy']}`",
+        f"- AUC-PR: `{rendered_metrics['auc_pr']}`",
+        f"- Weighted-F1: `{rendered_metrics['f1_weighted']}`",
         f"- Smoke job: {smoke_job}",
         "",
         "## Claim boundary",
@@ -221,17 +239,26 @@ def write_markdown(result: JsonMapping, output: Path) -> Path:
         "",
         "## Normal↔Hydrate diagnostics",
         "```json",
-        json.dumps(diagnostics.get("normal_hydrate_errors"), indent=2, sort_keys=True),
+        json.dumps(
+            diagnostics.get("normal_hydrate_errors"),
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        ),
         "```",
         "",
         "## CV aggregate",
         "```json",
-        json.dumps(result.get("cv_aggregate"), indent=2, sort_keys=True),
+        json.dumps(
+            result.get("cv_aggregate"), indent=2, sort_keys=True, allow_nan=False
+        ),
         "```",
         "",
         "## Split metadata",
         "```json",
-        json.dumps(result.get("split_metadata"), indent=2, sort_keys=True),
+        json.dumps(
+            result.get("split_metadata"), indent=2, sort_keys=True, allow_nan=False
+        ),
         "```",
         "",
         "## Future work",
