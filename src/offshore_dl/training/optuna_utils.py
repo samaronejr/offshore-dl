@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from optuna import Study
 from omegaconf import DictConfig
 
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_json_value,
+)
 from offshore_dl.training.optuna_invocation import (
     HpoTrialStateFields,
     OptunaInvocation,
@@ -14,6 +21,10 @@ from offshore_dl.training.optuna_invocation import (
     copy_trial_state_fields,
     start_optuna_invocation,
     trial_state_accounting,
+)
+from offshore_dl.training.hpo_claim_parser import (
+    HpoClaimContractError,
+    parse_complete_trial_evidence,
 )
 from offshore_dl.training.optuna_objective import OptunaObjective
 from offshore_dl.training.optuna_trial_metrics import (
@@ -45,10 +56,10 @@ __all__ = [
 
 class HpoResult(HpoTrialStateFields):
     best_trial: int
-    best_params: dict[str, Any]
+    best_params: JsonObject
     best_value: float
     trials: list[TrialMetricSummary]
-    study: Any
+    study: Study
 
 
 def create_study(
@@ -56,7 +67,7 @@ def create_study(
     study_name: str,
     direction: str = "minimize",
     load_if_exists: bool = True,
-) -> Any:
+) -> Study:
     import optuna
 
     storage = cfg.optuna.storage if hasattr(cfg, "optuna") else None
@@ -127,9 +138,9 @@ def run_hpo(
     dataset: Any,
     cv_strategy: Any,
     cfg: DictConfig,
-    model_kwargs: dict,
+    model_kwargs: dict[str, JsonValue],
     primary_metric: str = "val_loss",
-    search_space: dict | None = None,
+    search_space: dict[str, JsonValue] | None = None,
     n_trials: int | None = None,
     study_name: str | None = None,
     direction: str = "minimize",
@@ -164,9 +175,6 @@ def run_hpo(
     )
 
     def run_attributed_optimization() -> HpoTrialStateFields:
-        if not isinstance(study, Study):
-            msg = "create_study must return an Optuna Study"
-            raise TypeError(msg)
         invocation = start_optuna_invocation(study)
         study.optimize(
             attribute_objective_to_invocation(objective, invocation),
@@ -176,12 +184,34 @@ def run_hpo(
         return trial_state_accounting(study, invocation).serialized_fields()
 
     state_fields = run_attributed_optimization()
+    trial_summaries = trial_metric_summaries(study)
+    _ = parse_complete_trial_evidence(
+        parse_json_value(json.dumps(trial_summaries, allow_nan=False)),
+        primary_metric,
+    )
+    best_trial = study.best_trial
+    best_value = best_trial.value
+    if best_value is None:
+        raise HpoClaimContractError(
+            "missing_best_trial_value",
+            "study.best_trial.value",
+            "claim-grade COMPLETE trial must have a finite value",
+        )
+    best_params_value = parse_json_value(
+        json.dumps(best_trial.params, allow_nan=False)
+    )
+    if not is_json_object(best_params_value):
+        raise HpoClaimContractError(
+            "invalid_best_trial_params",
+            "study.best_trial.params",
+            "claim-grade COMPLETE trial params must be a JSON object",
+        )
 
     return {
         **state_fields,
-        "best_trial": study.best_trial.number,
-        "best_params": study.best_trial.params,
-        "best_value": study.best_value,
-        "trials": trial_metric_summaries(study),
+        "best_trial": best_trial.number,
+        "best_params": best_params_value,
+        "best_value": best_value,
+        "trials": trial_summaries,
         "study": study,
     }

@@ -8,6 +8,10 @@ from typing import Any
 
 from offshore_dl.analysis.fkmad_confirmatory_metrics import metric_stats
 from offshore_dl.evaluation.aggregation import read_cv_metric, read_direct_metric
+from offshore_dl.training.hpo_result_schema import (
+    IncompleteHpoResult,
+    assess_hpo_model_result,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +48,17 @@ def validate_seed_result(
     """Validate one fixed-parameter seed artifact."""
     if data is None:
         return False, ["missing_or_invalid_json"]
+    artifact_kind = data.get("artifact_kind")
+    is_hpo_candidate = artifact_kind in {"hpo_model_result", "hpo_error"} or (
+        "hpo" in data and "fixed_param_evaluation" not in data
+    )
+    if is_hpo_candidate:
+        assessment = assess_hpo_model_result(data, dataset="3w")
+        if isinstance(assessment, IncompleteHpoResult):
+            return False, [
+                f"{issue.code}:{issue.field}" for issue in assessment.issues
+            ]
+        return False, ["unexpected_hpo_model_result"]
     reasons: list[str] = []
 
     hpo = data.get("hpo")

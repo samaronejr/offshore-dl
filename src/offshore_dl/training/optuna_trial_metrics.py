@@ -8,20 +8,21 @@ from typing import Final, NotRequired, Protocol, TypeAlias, TypedDict
 
 from offshore_dl.evaluation.aggregation import (
     CvAggregate,
-    FoldMetrics,
     FoldResult,
     JsonValue,
     aggregate_scalar_fold_metrics,
+    fold_metrics,
     parse_cv_aggregate,
 )
 from offshore_dl.training.trial_metric_provenance import (
     CV_METRIC_PROVENANCE_SCHEMA_VERSION,
     CvMetricProvenance,
-    MASE_PROVENANCE_KEYS,
-    MASE_SCORE_KEYS,
     MetricProvenanceContractError,
     build_cv_metric_provenance,
+)
+from offshore_dl.training.trial_metric_provenance_schema import (
     parse_cv_metric_provenance,
+    require_primary_metric_provenance,
 )
 
 JsonPrimitive: TypeAlias = str | int | float | bool | None
@@ -112,15 +113,10 @@ def _metric_names_from_aggregate(aggregate: Mapping[str, JsonValue]) -> list[str
     return sorted(names)
 
 
-def _fold_metrics(fold: FoldResult) -> FoldMetrics:
-    metrics = fold.get("metrics")
-    return {} if metrics is None else metrics
-
-
 def score_only_fold_results(folds: Sequence[FoldResult]) -> list[FoldResult]:
     selected_folds: list[FoldResult] = []
     for fold in folds:
-        metrics = _fold_metrics(fold)
+        metrics = fold_metrics(fold)
         selected = {
             key: metrics[key]
             for key in sorted(TRIAL_SCORE_METRIC_KEYS)
@@ -197,36 +193,6 @@ def _invalidate_primary_score(
     set_trial_aggregate_stage(trial, AggregateStage.INVALID_PROVENANCE)
 
 
-def require_primary_metric_provenance(
-    primary_metric: str,
-    provenance: CvMetricProvenance | None,
-) -> None:
-    if provenance is None:
-        if primary_metric not in MASE_SCORE_KEYS:
-            return
-        raise MetricProvenanceContractError(
-            "missing_provenance", primary_metric, "MASE provenance is required"
-        )
-    provenance = parse_cv_metric_provenance(provenance)
-    if provenance.get("status") == "invalid":
-        raise MetricProvenanceContractError(
-            "invalid_provenance",
-            primary_metric,
-            f"{provenance.get('reason_code')}:{provenance.get('reason_field')}",
-        )
-    if primary_metric not in MASE_SCORE_KEYS:
-        return
-    inconsistent = [
-        field
-        for field in MASE_PROVENANCE_KEYS
-        if provenance[f"{field}_consistent"] is not True
-    ]
-    if inconsistent:
-        raise MetricProvenanceContractError(
-            "inconsistent_provenance", primary_metric, ",".join(inconsistent)
-        )
-
-
 def store_trial_metric_snapshot(
     trial: TrialWithCvAttrs,
     fold_results: Sequence[FoldResult],
@@ -236,14 +202,24 @@ def store_trial_metric_snapshot(
     trial.set_user_attr("observed_fold_count", len(fold_results))
     set_trial_aggregate_stage(trial, context.aggregate_stage)
     try:
-        provenance = build_cv_metric_provenance(fold_results)
+        provenance = build_cv_metric_provenance(
+            fold_results,
+            context.primary_metric,
+        )
     except MetricProvenanceContractError as error:
         _invalidate_primary_score(trial, error, context, len(fold_results))
         raise
-    if provenance is not None:
-        trial.set_user_attr("cv_metric_provenance", provenance)
+    trial.set_user_attr("cv_metric_provenance", provenance)
+    if provenance.get("primary_metric_consistent") is not True:
+        aggregate = aggregate_cv_fold_metrics(fold_results)
+        store_trial_cv_aggregate(trial, aggregate)
+        return aggregate
     try:
-        require_primary_metric_provenance(context.primary_metric, provenance)
+        require_primary_metric_provenance(
+            context.primary_metric,
+            provenance,
+            observed_fold_count=len(fold_results),
+        )
     except MetricProvenanceContractError as error:
         _invalidate_primary_score(trial, error, context, len(fold_results))
         raise

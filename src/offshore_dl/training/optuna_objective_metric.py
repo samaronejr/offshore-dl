@@ -16,15 +16,17 @@ from offshore_dl.evaluation.aggregation import (
     MetricInputValue,
     parse_cv_aggregate,
     parse_cv_aggregate_state,
+    fold_metrics,
 )
-from offshore_dl.evaluation.scalar_metric import finite_json_float
-from offshore_dl.training.optuna_trial_metrics import (
-    TRIAL_SCORE_METRIC_KEYS,
-    require_primary_metric_provenance,
-)
+from offshore_dl.evaluation.scalar_metric import finite_json_float, is_json_value
+from offshore_dl.training.optuna_trial_metrics import TRIAL_SCORE_METRIC_KEYS
 from offshore_dl.training.trial_metric_provenance import (
     CvMetricProvenance,
+    MASE_SCORE_KEYS,
+)
+from offshore_dl.training.trial_metric_provenance_schema import (
     parse_cv_metric_provenance,
+    require_primary_metric_provenance,
 )
 
 
@@ -81,20 +83,13 @@ def _required_fold_count(value: JsonValue | None, field: str) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     code = "missing_fold_coverage" if value is None else "invalid_fold_coverage"
-    raise AggregationContractError(
-        code,
-        field,
-        "expected an explicit non-negative integer",
-    )
+    raise AggregationContractError(code, field, "expected an explicit non-negative integer")
 
 
 def _validated_coverage(planned: int, observed: int) -> ObjectiveMetricCoverage:
     if observed > planned:
-        raise AggregationContractError(
-            "invalid_fold_coverage",
-            "observed_fold_count",
-            f"observed/planned={observed}/{planned}",
-        )
+        detail = f"observed/planned={observed}/{planned}"
+        raise AggregationContractError("invalid_fold_coverage", "observed_fold_count", detail)
     return ObjectiveMetricCoverage(planned, observed, True)
 
 
@@ -111,11 +106,8 @@ def complete_fold_coverage(
     if reported_planned is not None:
         reported = _required_fold_count(reported_planned, "planned_fold_count")
         if reported != planned:
-            raise AggregationContractError(
-                "inconsistent_fold_coverage",
-                "planned_fold_count",
-                f"independent/reported={planned}/{reported}",
-            )
+            detail = f"independent/reported={planned}/{reported}"
+            raise AggregationContractError("inconsistent_fold_coverage", "planned_fold_count", detail)
     return _validated_coverage(planned, observed)
 
 
@@ -130,7 +122,12 @@ def _snapshot_context(
         if source.metric_provenance is None
         else parse_cv_metric_provenance(source.metric_provenance)
     )
-    require_primary_metric_provenance(primary_metric, provenance)
+    if provenance is not None or primary_metric in MASE_SCORE_KEYS:
+        require_primary_metric_provenance(
+            primary_metric,
+            provenance,
+            observed_fold_count=coverage.observed_fold_count,
+        )
     return coverage, provenance
 
 
@@ -140,11 +137,8 @@ def aggregate_objective_snapshot(
 ) -> AggregateObjectiveSnapshot:
     state = parse_cv_aggregate_state(source.aggregate)
     if state is None:
-        raise AggregationContractError(
-            "missing_aggregate",
-            "cv_aggregate",
-            "declared objective requires a canonical aggregate",
-        )
+        detail = "declared objective requires a canonical aggregate"
+        raise AggregationContractError("missing_aggregate", "cv_aggregate", detail)
     aggregate, unavailable = state
     coverage, provenance = _snapshot_context(source, primary_metric)
     _ = parse_cv_aggregate_state(
@@ -191,12 +185,16 @@ def canonicalize_objective_folds(
     canonical: list[FoldResult] = []
     for fold in fold_results:
         metrics: dict[str, MetricInputValue] = {}
-        for key, value in (fold.get("metrics") or {}).items():
+        for key, value in fold_metrics(fold).items():
             if key == "val_loss":
                 continue
             numeric = finite_json_float(value) if key in TRIAL_SCORE_METRIC_KEYS else None
-            metrics[key] = value if numeric is None else numeric
-        history = fold.get("history") or {}
+            metrics[key] = (
+                numeric
+                if numeric is not None
+                else value if is_json_value(value) else None
+            )
+        history = fold_metrics(fold, "history")
         val_loss = finite_json_float(history.get("final_val_loss"))
         if val_loss is not None:
             metrics["val_loss"] = val_loss

@@ -17,6 +17,7 @@ from offshore_dl.evaluation.aggregation import (
 )
 from offshore_dl.training.optuna_objective import ObjectiveRunResult, OptunaObjective
 from offshore_dl.training.trial_metric_provenance import (
+    build_cv_metric_provenance,
     MetricProvenanceContractError,
 )
 
@@ -44,6 +45,12 @@ def _install_runner(
     monkeypatch: pytest.MonkeyPatch,
     result: ObjectiveRunResult,
 ) -> None:
+    if "cv_metric_provenance" not in result:
+        result["cv_metric_provenance"] = build_cv_metric_provenance(
+            [{"metrics": {"mae": 1.0}}],
+            "mae",
+        )
+
     class AggregateRunner:
         def __init__(
             self,

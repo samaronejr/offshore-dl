@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 import scripts.run_optuna_hpo as hpo_script
 from offshore_dl.evaluation.aggregation import MetricInputValue
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.training.hpo_claim_parser import HpoClaimContractError
 from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
 from offshore_dl.training.trial_metric_provenance import MetricProvenanceContractError
 
@@ -167,7 +168,7 @@ def test_rf_partial_one_of_two_prunes_without_a_rankable_value(
 
     install_rf_seams(monkeypatch, 1, metric)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(HpoClaimContractError, match="no_complete_trials"):
         run_rf_trial(tmp_path)
 
     study = load_rf_study(tmp_path)
@@ -246,7 +247,7 @@ def test_rf_unavailable_declared_values_prune_without_report(
 
     install_rf_seams(monkeypatch, 2, metric)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(HpoClaimContractError, match="no_complete_trials"):
         run_rf_trial(tmp_path)
 
     trial = load_rf_study(tmp_path).trials[0]

@@ -14,6 +14,11 @@ from offshore_dl.evaluation.aggregation import (
     JsonValue,
     parse_cv_aggregate,
 )
+from offshore_dl.evaluation.scalar_metric import is_json_object
+from offshore_dl.training.hpo_claim_parser import (
+    HpoClaimContractError,
+    parse_hpo_claim_fields,
+)
 
 HPO_SCHEMA_VERSION: Final = 2
 TRIAL_METRIC_SCHEMA_VERSION: Final = 1
@@ -92,6 +97,29 @@ class ParsedResultArtifact:
             case unreachable:
                 assert_never(unreachable)
         return payload
+
+
+@dataclass(frozen=True, slots=True)
+class HpoContractIssue:
+    code: str
+    field: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimGradeHpoResult:
+    payload: JsonObject
+    primary_metric: str
+    complete_trial_count: int
+    cv_aggregate: CvAggregate
+    best_params: JsonObject
+    best_value: float
+    trial_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class IncompleteHpoResult:
+    issues: tuple[HpoContractIssue, ...]
 
 
 _BASE_FIELDS: Final = frozenset({"artifact_kind", "validation_status", "claim_grade"})
@@ -224,3 +252,43 @@ def parse_result_artifact(
         hpo_schema_version=hpo_version,
         trial_metric_schema_version=trial_version,
     )
+
+
+def assess_hpo_model_result(
+    value: JsonValue,
+    *,
+    dataset: str,
+) -> ClaimGradeHpoResult | IncompleteHpoResult:
+    if not is_json_object(value):
+        return IncompleteHpoResult(
+            (HpoContractIssue("invalid_json_root", "artifact", "expected object"),)
+        )
+    envelope_fields = _required_fields(ArtifactKind.HPO_MODEL_RESULT)
+    envelope = {key: value[key] for key in envelope_fields if key in value}
+    try:
+        parsed = parse_result_artifact(
+            envelope,
+            expected_kind=ArtifactKind.HPO_MODEL_RESULT,
+        )
+        if parsed.validation_status is not ValidationStatus.COMPLETE:
+            _fail("noncomplete_validation_status", "validation_status", parsed.validation_status.value)
+        if not parsed.claim_grade:
+            _fail("not_claim_grade", "claim_grade", "expected true")
+        fields = parse_hpo_claim_fields(value, dataset)
+    except (ResultContractError, HpoClaimContractError) as error:
+        return IncompleteHpoResult(
+            (HpoContractIssue(error.code, error.field, error.detail),)
+        )
+    return ClaimGradeHpoResult(
+        payload=value,
+        primary_metric=fields.primary_metric,
+        complete_trial_count=len(fields.complete_trials),
+        cv_aggregate=fields.cv_aggregate,
+        best_params=fields.best_params,
+        best_value=fields.best_value,
+        trial_count=fields.trial_count,
+    )
+
+
+def is_claim_grade_hpo_result(value: JsonValue, dataset: str = "3w") -> bool:
+    return isinstance(assess_hpo_model_result(value, dataset=dataset), ClaimGradeHpoResult)

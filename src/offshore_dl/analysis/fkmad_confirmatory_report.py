@@ -32,6 +32,10 @@ from offshore_dl.evaluation.aggregation import (
 )
 from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.serialization import make_serializable
+from offshore_dl.training.hpo_result_schema import (
+    ClaimGradeHpoResult,
+    assess_hpo_model_result,
+)
 
 
 def build_confirmatory_report(
@@ -45,11 +49,16 @@ def build_confirmatory_report(
 ) -> dict[str, Any]:
     """Build the FK-MAD A0 confirmatory evidence report."""
     source_path = Path(source_result)
-    source = load_json(source_path)
-    source_best_params = source.get("hpo", {}).get("best_params", {})
-    if not source_best_params:
-        msg = f"Source result has no hpo.best_params: {source_result}"
+    loaded_source = load_json(source_path)
+    assessment = assess_hpo_model_result(loaded_source, dataset="3w")
+    if not isinstance(assessment, ClaimGradeHpoResult):
+        detail = ",".join(
+            f"{issue.code}:{issue.field}" for issue in assessment.issues
+        )
+        msg = f"invalid claim-grade HPO source: {source_result}: {detail}"
         raise ValueError(msg)
+    source = assessment.payload
+    source_best_params = assessment.best_params
     if source_best_params.get("input_norm_mode") in (None, ""):
         msg = f"Source result lacks hpo.best_params.input_norm_mode: {source_result}"
         raise ValueError(msg)

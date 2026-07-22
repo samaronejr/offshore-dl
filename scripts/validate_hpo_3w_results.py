@@ -5,17 +5,35 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from offshore_dl.evaluation.aggregation import format_metric, read_cv_metric, read_direct_metric
+from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
 from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object, parse_json_value
+from offshore_dl.training.hpo_artifact_writer import existing_claim_grade_path
+from offshore_dl.training.hpo_result_schema import (
+    IncompleteHpoResult,
+    assess_hpo_model_result,
+)
 
 DEFAULT_OUTPUT_DIR = Path("results/hpo")
 DEFAULT_MANIFEST = Path("scripts/hpo_3w_models.txt")
 REQUIRED_SPLIT_KEYS = ("n_train", "n_test", "n_cv_folds")
+
+
+class _Args(argparse.Namespace):
+    campaign_id: str = ""
+    output_dir: str = str(DEFAULT_OUTPUT_DIR)
+    manifest: str = str(DEFAULT_MANIFEST)
+    models: list[str] | None = None
+    preprocessing_profile: str | None = None
+    require_best_param: list[str] = []
+    require_best_kwargs_model_shape: bool = False
+    write_summary: bool = False
+    allow_incomplete: bool = False
 
 
 def load_manifest(path: Path) -> list[str]:
@@ -53,54 +71,24 @@ def validate_result(
     required_best_params: tuple[str, ...] = (),
     require_best_kwargs_model_shape: bool = False,
 ) -> tuple[bool, list[str]]:
+    assessment = assess_hpo_model_result(data, dataset="3w")
+    if isinstance(assessment, IncompleteHpoResult):
+        return False, [
+            f"{issue.code}:{issue.field}" for issue in assessment.issues
+        ]
+    payload = assessment.payload
     reasons: list[str] = []
-    if data is None or not is_json_object(data):
-        return False, ["missing_or_invalid_json" if data is None else "invalid_json_root"]
-
-    hpo = data.get("hpo")
-    if not nonempty_mapping(hpo):
-        reasons.append("missing_hpo")
-    else:
-        best_params = hpo.get("best_params")
-        if not nonempty_mapping(best_params):
-            reasons.append("missing_hpo.best_params")
-        else:
-            for param in required_best_params:
-                if best_params.get(param) in (None, ""):
-                    reasons.append(f"missing_hpo.best_params.{param}")
-        best_value = read_direct_metric(hpo, "best_value")
-        if not best_value.available:
-            reasons.append(f"unusable_hpo.best_value:{best_value.unavailable_reason}")
-        n_trials = hpo.get("n_trials")
-        if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 0:
-            reasons.append("invalid_hpo.n_trials")
-
-    test_metrics = data.get("test_metrics")
-    if not nonempty_mapping(test_metrics):
-        reasons.append("missing_test_metrics")
-    else:
-        f1 = read_direct_metric(test_metrics, "f1_macro")
-        if not f1.available:
-            reasons.append(f"unusable_test_metrics.f1_macro:{f1.unavailable_reason}")
-
-    meta = split_metadata(data)
-    cv_aggregate = data.get("cv_aggregate")
-    if not nonempty_mapping(cv_aggregate):
-        reasons.append("missing_cv_aggregate")
-    else:
-        observed = meta.get("n_cv_folds")
-        observed_count = observed if isinstance(observed, int) and not isinstance(observed, bool) else None
-        cv_f1 = read_cv_metric(
-            cv_aggregate,
-            "f1_macro",
-            observed_fold_count=observed_count,
-        )
-        if not cv_f1.available:
-            reasons.append(f"unusable_cv_aggregate.f1_macro_mean:{cv_f1.unavailable_reason}")
+    hpo_value = payload.get("hpo")
+    hpo = hpo_value if is_json_object(hpo_value) else {}
+    best_params_value = hpo.get("best_params")
+    best_params = best_params_value if is_json_object(best_params_value) else {}
+    for param in required_best_params:
+        if best_params.get(param) in (None, ""):
+            reasons.append(f"missing_hpo.best_params.{param}")
 
     if require_best_kwargs_model_shape:
-        best_kwargs = data.get("best_kwargs")
-        model_shape_metadata = data.get("model_shape_metadata")
+        best_kwargs = payload.get("best_kwargs")
+        model_shape_metadata = payload.get("model_shape_metadata")
         if not nonempty_mapping(best_kwargs):
             reasons.append("missing_best_kwargs")
         if not nonempty_mapping(model_shape_metadata):
@@ -113,21 +101,6 @@ def validate_result(
                     reasons.append(f"missing_model_shape_metadata.{key}")
                 elif observed != expected:
                     reasons.append(f"mismatch_best_kwargs.{key}_model_shape_metadata.{key}")
-
-    for key in REQUIRED_SPLIT_KEYS:
-        value = meta.get(key)
-        if value is None:
-            reasons.append(f"missing_split_metadata.{key}")
-        elif (
-            isinstance(value, bool)
-            or not isinstance(value, int)
-            or value < 0
-            or (key == "n_cv_folds" and value == 0)
-        ):
-            reasons.append(f"invalid_split_metadata.{key}")
-
-    if data.get("status") == "error":
-        reasons.append("status_error")
 
     return not reasons, reasons
 
@@ -154,17 +127,20 @@ def build_summary(
     required_best_params: tuple[str, ...] = (),
     require_best_kwargs_model_shape: bool = False,
 ) -> tuple[dict[str, JsonObject], bool]:
+    _ = allow_incomplete
     summary: dict[str, JsonObject] = {}
     all_valid = True
     for model in models:
-        path = result_path(output_dir, campaign_id, model, preprocessing_profile)
+        source_path = result_path(output_dir, campaign_id, model, preprocessing_profile)
+        claim_path = existing_claim_grade_path(source_path, "3w")
+        path = claim_path if claim_path is not None else source_path
         data = load_json(path)
         valid, reasons = validate_result(
             data,
             required_best_params=required_best_params,
             require_best_kwargs_model_shape=require_best_kwargs_model_shape,
         )
-        if not valid and not allow_incomplete:
+        if not valid:
             all_valid = False
         hpo_value: JsonValue = data.get("hpo", {}) if data is not None else {}
         test_value: JsonValue = data.get("test_metrics", {}) if data is not None else {}
@@ -210,6 +186,28 @@ def print_table(summary: dict[str, JsonObject]) -> None:
         )
 
 
+def _atomic_write_summary(path: Path, summary: dict[str, JsonObject]) -> None:
+    encoded = json.dumps(summary, indent=2, allow_nan=False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            _ = stream.write(encoded)
+        _ = temporary.replace(path)
+    except OSError:
+        if temporary is not None:
+            _ = temporary.unlink(missing_ok=True)
+        raise
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--campaign-id", required=True, help="Campaign id under results/hpo/3w/")
@@ -240,9 +238,10 @@ def main() -> int:
         "--allow-incomplete",
         action="store_true",
         default=os.environ.get("ALLOW_INCOMPLETE") == "1",
-        help="Exit 0 even if some outputs are incomplete (summary marks them invalid)",
+        help="Print incomplete diagnostics without changing validation, writes, or exit status",
     )
-    args = parser.parse_args()
+    args = _Args()
+    _ = parser.parse_args(namespace=args)
 
     output_dir = Path(args.output_dir)
     models = args.models or load_manifest(Path(args.manifest))
@@ -261,7 +260,7 @@ def main() -> int:
     print_table(summary)
 
     if args.write_summary:
-        if not all_valid and not args.allow_incomplete:
+        if not all_valid:
             print(
                 "\nRefusing to write final summary: validation failed", file=sys.stderr
             )
@@ -270,13 +269,10 @@ def main() -> int:
             if args.preprocessing_profile:
                 summary_dir = summary_dir / args.preprocessing_profile
             summary_path = summary_dir / "summary.json"
-            summary_path.parent.mkdir(parents=True, exist_ok=True)
-            summary_path.write_text(
-                json.dumps(summary, indent=2, allow_nan=False)
-            )
+            _atomic_write_summary(summary_path, summary)
             print(f"\nSummary written: {summary_path}")
 
-    if all_valid or args.allow_incomplete:
+    if all_valid:
         return 0
     return 1
 

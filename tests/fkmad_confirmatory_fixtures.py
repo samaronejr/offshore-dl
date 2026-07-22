@@ -5,35 +5,30 @@ from pathlib import Path
 from typing import Any
 
 from offshore_dl.analysis.fkmad_confirmatory_evidence import seed_result_path
-from tests.fkmad_canonical_fixtures import canonical_cv
+from tests.fkmad_canonical_fixtures import canonical_cv, canonical_hpo_result
 
 
 def source_result(path: Path) -> dict[str, Any]:
-    data = {
-        "hpo": {
-            "best_params": {
-                "d_model": 256,
-                "d_state": 32,
-                "dropout": 0.1,
-                "lr": 0.001,
-                "input_norm_mode": "gated",
-            },
-            "best_value": 0.954,
-            "n_trials": 30,
+    data = canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.954,) * 5,
+        final_cv_values=(0.952,) * 5,
+        best_params={
+            "d_model": 256,
+            "d_state": 32,
+            "dropout": 0.1,
+            "lr": 0.001,
+            "input_norm_mode": "gated",
         },
-        "test_metrics": {
+        test_metrics={
             "f1_macro": 0.959,
             "accuracy": 0.964,
             "auc_pr": 0.949,
         },
-        "cv_aggregate": canonical_cv({"f1_macro": [0.952] * 5}),
-        "split_metadata": {
-            "n_train": 80,
-            "n_test": 20,
-            "n_cv_folds": 5,
-        },
-        "preprocessing_profile": "A0_current_baseline",
-    }
+        n_train=80,
+        n_test=20,
+    )
+    data["preprocessing_profile"] = "A0_current_baseline"
     path.write_text(json.dumps(data, allow_nan=False))
     return data
 
