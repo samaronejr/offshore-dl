@@ -24,6 +24,7 @@ from offshore_dl.training.optuna_objective_metric import (
 )
 from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
 from offshore_dl.training.trial_metric_provenance import (
+    build_cv_metric_provenance,
     MetricProvenanceContractError,
 )
 
@@ -51,7 +52,15 @@ def _source(
     aggregate: CvAggregate,
     provenance: JsonValue | None = None,
 ) -> AggregateObjectiveInput:
-    return AggregateObjectiveInput(aggregate, 1, 1, provenance)
+    metric_provenance = (
+        build_cv_metric_provenance(
+            [{"metrics": {"mae": 1.0}}],
+            "mae",
+        )
+        if provenance is None
+        else provenance
+    )
+    return AggregateObjectiveInput(aggregate, 1, 1, metric_provenance)
 
 
 def _resolved_value(
@@ -71,6 +80,10 @@ def _install_runner(
         "aggregate": aggregate,
         "planned_fold_count": 1,
         "observed_fold_count": 1,
+        "cv_metric_provenance": build_cv_metric_provenance(
+            [{"metrics": {"mae": 1.0}}],
+            "mae",
+        ),
     }
     if isinstance(provenance, dict):
         result["cv_metric_provenance"] = provenance

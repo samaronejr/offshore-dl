@@ -12,7 +12,6 @@ from offshore_dl.analysis.fkmad_a1_common import (
     JsonValue,
     Mode,
     PREFERRED_NORMAL_HYDRATE_TARGET,
-    is_missing_a1_best_param,
     result_payload,
 )
 from offshore_dl.analysis.fkmad_confirmatory_evidence import normal_hydrate_errors
@@ -21,6 +20,10 @@ from offshore_dl.analysis.fkmad_confirmatory_gate import (
     promotion_decision,
 )
 from offshore_dl.evaluation.aggregation import read_cv_metric, read_direct_metric
+from offshore_dl.training.hpo_result_schema import (
+    ClaimGradeHpoResult,
+    assess_hpo_model_result,
+)
 
 
 def _as_mapping(value: JsonValue | None) -> JsonObject | None:
@@ -40,15 +43,28 @@ def _source_nh_errors(data: JsonMapping) -> float | None:
 
 
 def hpo_decision(source: JsonMapping, a0: A0Status) -> JsonObject:
-    metrics = _as_mapping(source.get("test_metrics")) or {}
-    cv = _as_mapping(source.get("cv_aggregate")) or {}
+    assessment = assess_hpo_model_result(dict(source), dataset="3w")
+    if not isinstance(assessment, ClaimGradeHpoResult):
+        return result_payload(
+            mode=Mode.HPO_QUALIFICATION,
+            decision="reject_after_hpo",
+            failed=[
+                f"invalid_claim_grade_hpo:{issue.code}:{issue.field}"
+                for issue in assessment.issues
+            ],
+            observed={},
+            a0=a0,
+        )
+    claim_source = assessment.payload
+    metrics = _as_mapping(claim_source.get("test_metrics")) or {}
+    cv = _as_mapping(claim_source.get("cv_aggregate")) or {}
     f1 = read_direct_metric(metrics, "f1_macro").value
     auc = read_direct_metric(metrics, "auc_pr").value
     cv_mean = read_cv_metric(cv, "f1_macro").value
     cv_std = read_cv_metric(cv, "f1_macro", statistic="std").value
-    nh = _source_nh_errors(source)
+    nh = _source_nh_errors(claim_source)
     failed: list[str] = []
-    if is_missing_a1_best_param(source):
+    if assessment.best_params.get("input_norm_mode") in (None, ""):
         failed.append("missing_a1_candidate_param")
     if f1 is None or f1 < a0.a1_min_mean_f1_macro:
         failed.append("f1_macro_below_a1_confirmation_floor")

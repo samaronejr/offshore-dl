@@ -15,16 +15,16 @@ from omegaconf import DictConfig, OmegaConf
 from offshore_dl.evaluation.aggregation import CvAggregate, FoldResult, JsonValue
 from offshore_dl.training.optuna_objective import OptunaObjective
 from offshore_dl.training.optuna_trial_metrics import (
-    aggregate_cv_fold_metrics,
-    trial_metric_summaries,
+    aggregate_cv_fold_metrics, trial_metric_summaries,
 )
-from offshore_dl.training.trial_metric_provenance import (
-    MetricProvenanceContractError,
-)
+from offshore_dl.training.trial_metric_provenance import MetricProvenanceContractError
 
 
 EXPECTED_GROUPED_TRAIN_PROVENANCE = {
     "cv_metric_provenance_schema_version": 1,
+    "primary_metric_values": ["mase"], "primary_metric_consistent": True,
+    "primary_metric_present_count": 2,
+    "observed_fold_count": 2,
     "mase_aggregation_values": ["group_weighted"],
     "mase_aggregation_consistent": True,
     "mase_denominator_source_values": ["grouped_train"],

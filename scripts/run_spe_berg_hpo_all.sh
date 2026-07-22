@@ -16,6 +16,34 @@ HORIZONS=(h7 h14 h30 h90)
 N_TRIALS=30
 DEVICE=cuda
 
+claim_grade_result_paths() {
+  local dataset="$1"
+  shift
+  PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" python -c '
+import sys
+from pathlib import Path
+from offshore_dl.training.hpo_artifact_writer import existing_claim_grade_path
+for raw_path in sys.argv[2:]:
+    if existing_claim_grade_path(Path(raw_path), sys.argv[1]) is not None:
+        print(raw_path)
+' "$dataset" "$@"
+}
+
+has_claim_grade_result() {
+  [ "$(claim_grade_result_paths "spe_berg" "$1")" = "$1" ]
+}
+
+EXPECTED_RESULTS=()
+for model in "${MODELS[@]}"; do
+  for h in "${HORIZONS[@]}"; do
+    EXPECTED_RESULTS+=("results/hpo/spe_berg/${model}_${h}.json")
+  done
+done
+declare -A CLAIM_GRADE_RESULTS=()
+while IFS= read -r result_path; do
+  CLAIM_GRADE_RESULTS["$result_path"]=1
+done < <(claim_grade_result_paths "spe_berg" "${EXPECTED_RESULTS[@]}")
+
 total=0
 done_count=0
 failed_count=0
@@ -26,18 +54,8 @@ for model in "${MODELS[@]}"; do
     total=$((total + 1))
     out="results/hpo/spe_berg/${model}_${h}.json"
     
-    # If file already exists with valid content, skip
-    if [ -f "$out" ] && python -c "
-import json, sys
-try:
-    d = json.load(open('$out'))
-    assert 'best_value' in d.get('hpo', {}), 'missing best_value'
-    assert d['hpo'].get('best_params'), 'empty best_params'
-    sys.exit(0)
-except Exception as e:
-    sys.exit(1)
-" 2>/dev/null; then
-      echo "$(date '+%Y-%m-%d %H:%M:%S') [SKIP] $model $h — valid JSON already exists" | tee -a "$LOGFILE"
+    if [ "${CLAIM_GRADE_RESULTS[$out]:-}" = "1" ]; then
+      echo "$(date '+%Y-%m-%d %H:%M:%S') [SKIP] $model $h — claim-grade result already exists" | tee -a "$LOGFILE"
       done_count=$((done_count + 1))
       continue
     fi
@@ -51,7 +69,7 @@ except Exception as e:
         --horizon "$h" \
         --n-trials $N_TRIALS \
         --device $DEVICE \
-        >> "$LOGFILE" 2>&1; then
+        >> "$LOGFILE" 2>&1 && has_claim_grade_result "$out"; then
       end_ts=$(date +%s)
       elapsed=$((end_ts - start_ts))
       echo "$(date '+%Y-%m-%d %H:%M:%S') [DONE] $model $h in ${elapsed}s" | tee -a "$LOGFILE"
@@ -59,7 +77,7 @@ except Exception as e:
     else
       end_ts=$(date +%s)
       elapsed=$((end_ts - start_ts))
-      echo "$(date '+%Y-%m-%d %H:%M:%S') [FAIL] $model $h after ${elapsed}s — retrying with --device cpu" | tee -a "$LOGFILE"
+      echo "$(date '+%Y-%m-%d %H:%M:%S') [FAIL] $model $h after ${elapsed}s — no claim-grade result" | tee -a "$LOGFILE"
       FAILED_COMBOS+=("${model}_${h}")
       failed_count=$((failed_count + 1))
     fi
@@ -81,10 +99,10 @@ if [ "$failed_count" -gt 0 ]; then
   exit 1
 fi
 
-if [ "$count" -ge 16 ]; then
-  echo "$(date '+%Y-%m-%d %H:%M:%S') PASS: $count files present" | tee -a "$LOGFILE"
+if [ "$done_count" -eq "$total" ]; then
+  echo "$(date '+%Y-%m-%d %H:%M:%S') PASS: $done_count claim-grade results" | tee -a "$LOGFILE"
   exit 0
 else
-  echo "$(date '+%Y-%m-%d %H:%M:%S') FAIL: only $count of 16 files present" | tee -a "$LOGFILE"
+  echo "$(date '+%Y-%m-%d %H:%M:%S') FAIL: only $done_count of $total claim-grade results" | tee -a "$LOGFILE"
   exit 1
 fi

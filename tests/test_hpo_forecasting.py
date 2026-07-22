@@ -14,7 +14,10 @@ from numpy.typing import NDArray
 from omegaconf import OmegaConf
 
 from offshore_dl.evaluation.aggregation import FoldResult, JsonValue
+from offshore_dl.evaluation.scalar_metric import JsonObject
 from offshore_dl.training.optuna_objective import OptunaObjective
+from offshore_dl.training.hpo_claim_parser import HpoClaimContractError
+from offshore_dl.training import optuna_utils
 from scripts.run_optuna_hpo import (
     _forecast_cv_gap,
     _forecast_model_kwargs,
@@ -50,16 +53,20 @@ class TinyForecastDataset:
 
 def test_forecast_hpo_kwargs_use_actual_dataset_shape() -> None:
     dataset = TinyForecastDataset()
-    entry = {
-        "kwargs": {
-            "task": "forecasting",
-            "n_vars": 999,
-            "window_size": 30,
-            "horizon": 30,
-        }
+    base_kwargs: JsonObject = {
+        "task": "forecasting",
+        "n_vars": 999,
+        "window_size": 30,
+        "horizon": 30,
     }
+    sample_x, _sample_y, _metadata = dataset[0]
 
-    kwargs = _forecast_model_kwargs(entry, dataset, horizon_days=dataset.horizon)
+    kwargs = _forecast_model_kwargs(
+        base_kwargs,
+        sample_x.shape,
+        horizon_days=dataset.horizon,
+        target_channel=5,
+    )
 
     assert kwargs["n_vars"] == 17
     assert kwargs["window_size"] == 90
@@ -174,3 +181,67 @@ def test_pruned_mase_trial_preserves_partial_provenance_and_fold_counts(
     ] == ["grouped_train"]
     assert trial.user_attrs["cv_aggregate"]["mase_expected_count"] == 1
     _ = json.dumps(trial.user_attrs, allow_nan=False)
+
+
+def test_claim_grade_hpo_rejects_no_complete_trial_before_best_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given: a real study whose only claim-grade producer trial is PRUNED.
+    def objective_factory(**_kwargs: JsonValue) -> Callable[[optuna.Trial], float]:
+        def always_pruned(_trial: optuna.Trial) -> Never:
+            raise optuna.TrialPruned
+
+        return always_pruned
+
+    monkeypatch.setattr(optuna_utils, "OptunaObjective", objective_factory)
+    cfg = OmegaConf.create(
+        {
+            "optuna": {
+                "storage": None,
+                "pruner": "nop",
+                "convergence_patience": 20,
+                "convergence_threshold": 0.005,
+            }
+        }
+    )
+
+    best_accesses = {"best_trial": 0, "best_value": 0}
+    original_best_trial = optuna.study.Study.best_trial
+    original_best_value = optuna.study.Study.best_value
+
+    def forbidden_best_trial(study: optuna.Study) -> optuna.trial.FrozenTrial:
+        best_accesses["best_trial"] += 1
+        return original_best_trial.__get__(study, optuna.study.Study)
+
+    def forbidden_best_value(study: optuna.Study) -> float:
+        best_accesses["best_value"] += 1
+        return original_best_value.__get__(study, optuna.study.Study)
+
+    monkeypatch.setattr(
+        optuna.study.Study,
+        "best_trial",
+        property(forbidden_best_trial),
+    )
+    monkeypatch.setattr(
+        optuna.study.Study,
+        "best_value",
+        property(forbidden_best_value),
+    )
+
+    # When: mandatory producer selection runs after optimization.
+    with pytest.raises(HpoClaimContractError) as raised:
+        _ = optuna_utils.run_hpo(
+            model_class=type("NoTrainingModel", (), {}),
+            dataset=[],
+            cv_strategy=[],
+            cfg=cfg,
+            model_kwargs={},
+            primary_metric="mae",
+            n_trials=1,
+            study_name="no-complete-claim-grade",
+            resume=False,
+        )
+
+    # Then: the typed completeness error precedes Optuna best-trial access.
+    assert raised.value.code == "no_complete_trials"
+    assert best_accesses == {"best_trial": 0, "best_value": 0}

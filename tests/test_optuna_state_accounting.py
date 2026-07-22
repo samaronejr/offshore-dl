@@ -10,6 +10,11 @@ import pytest
 from omegaconf import DictConfig, OmegaConf
 
 import offshore_dl.training.optuna_utils as optuna_utils
+from offshore_dl.training.optuna_trial_metrics import (
+    AggregateStage,
+    TrialMetricContext,
+    store_trial_metric_snapshot,
+)
 
 
 if TYPE_CHECKING:
@@ -70,7 +75,7 @@ class _ExpectedTrialFailure(RuntimeError):
     pass
 
 
-class _TinyModel:
+class TinyModel:
     pass
 
 
@@ -84,18 +89,33 @@ class _SpyTrial:
         self.user_attrs[key] = value
 
 
-def _constant_objective(_trial: optuna.Trial) -> float:
-    return 0.5
+def _store_complete_trial(trial: optuna.Trial, value: float) -> float:
+    _ = store_trial_metric_snapshot(
+        trial,
+        [{"metrics": {"val_loss": value}}],
+        TrialMetricContext(
+            primary_metric="val_loss",
+            planned_fold_count=1,
+            aggregate_stage=AggregateStage.COMPLETE,
+        ),
+    )
+    return value
 
 
-def _constant_objective_factory(
+def _constant_objective(trial: optuna.Trial) -> float:
+    return _store_complete_trial(trial, 0.5)
+
+
+def constant_objective_factory(
     **_kwargs: object,
 ) -> Callable[[optuna.Trial], float]:
     return _constant_objective
 
 
-def _prior_objective(_trial: optuna.Trial) -> float:
-    return 1.0
+def _prior_objective(trial: optuna.Trial) -> float:
+    return _store_complete_trial(trial, 1.0)
+
+
 
 
 def _state_sum(
@@ -120,41 +140,6 @@ def _state_sum(
     )
 
 
-def test_generic_hpo_baseline_preserves_trial_summary_total(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Given: unchanged generic HPO production with a bounded in-memory study.
-    cfg = OmegaConf.create(
-        {
-            "optuna": {
-                "storage": None,
-                "pruner": "nop",
-                "convergence_patience": 20,
-                "convergence_threshold": 0.005,
-            }
-        }
-    )
-    monkeypatch.setattr(
-        optuna_utils,
-        "OptunaObjective",
-        _constant_objective_factory,
-    )
-
-    # When: two trials complete through the existing run_hpo path.
-    result = typed_optuna_utils.run_hpo(
-        model_class=_TinyModel,
-        dataset=object(),
-        cv_strategy=object(),
-        cfg=cfg,
-        model_kwargs={},
-        n_trials=2,
-        study_name="baseline-generic-accounting",
-        resume=False,
-    )
-
-    # Then: every completed study trial still has one serialized trial summary.
-    assert len(result["trials"]) == 2
-    assert [trial["number"] for trial in result["trials"]] == [0, 1]
 
 
 def test_invocation_stamps_uuid_before_objective_operation() -> None:
@@ -206,12 +191,12 @@ def test_resumed_generic_hpo_counts_only_current_invocation_as_started(
     monkeypatch.setattr(
         optuna_utils,
         "OptunaObjective",
-        _constant_objective_factory,
+        constant_objective_factory,
     )
 
     # When: two more trials run through the real generic optimize path.
     result = typed_optuna_utils.run_hpo(
-        model_class=_TinyModel,
+        model_class=TinyModel,
         dataset=object(),
         cv_strategy=object(),
         cfg=cfg,

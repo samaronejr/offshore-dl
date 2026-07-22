@@ -34,9 +34,7 @@ def test_validate_direct_heldout_rejects_partial_hpo_artifact():
     valid, reasons = inv.validate_direct_heldout(payload)
 
     assert valid is False
-    assert "missing_test_metrics" in reasons
-    assert "missing_cv_aggregate" in reasons
-    assert "missing_split_metadata.n_test" in reasons
+    assert reasons == ["invalid_type:artifact_kind"]
 
 
 def test_evaluate_candidate_supports_nested_summary_key(tmp_path: Path):

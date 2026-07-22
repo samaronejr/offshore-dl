@@ -15,18 +15,15 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from offshore_dl.evaluation.aggregation import (
-    MetricAvailability,
-    MetricContainerInput,
-    format_metric,
-    read_cv_metric,
-    read_direct_metric,
+    MetricAvailability, MetricContainerInput, format_metric,
+    read_cv_metric, read_direct_metric,
 )
 from offshore_dl.evaluation.scalar_metric import (
-    JsonObject,
-    JsonValue,
-    is_json_object,
-    parse_metric_json_object,
-    parse_json_value,
+    JsonObject, JsonValue, is_json_object,
+    parse_metric_json_object, parse_json_value,
+)
+from offshore_dl.training.hpo_result_schema import (
+    IncompleteHpoResult, assess_hpo_model_result,
 )
 
 REQUIRED_SPLIT_KEYS = ("n_train", "n_test", "n_cv_folds")
@@ -139,6 +136,15 @@ def validate_direct_heldout(data: JsonValue | None) -> tuple[bool, list[str]]:
         return False, ["missing_or_invalid_json"]
     if not is_json_object(data):
         return False, ["invalid_json_root"]
+    artifact_kind = data.get("artifact_kind")
+    has_hpo = "hpo" in data and "fixed_param_evaluation" not in data
+    is_hpo_candidate = artifact_kind in {"hpo_model_result", "hpo_error"} or has_hpo
+    if is_hpo_candidate:
+        assessment = assess_hpo_model_result(data, dataset="3w")
+        if isinstance(assessment, IncompleteHpoResult):
+            issues = [f"{issue.code}:{issue.field}" for issue in assessment.issues]
+            return False, issues
+        data = assessment.payload
 
     reasons: list[str] = []
     metrics = data.get("test_metrics")
@@ -147,9 +153,8 @@ def validate_direct_heldout(data: JsonValue | None) -> tuple[bool, list[str]]:
     else:
         f1 = read_direct_metric(metrics, "f1_macro")
         if not f1.available:
-            reasons.append(
-                f"unusable_test_metrics.f1_macro:{f1.unavailable_reason}"
-            )
+            reason = f"unusable_test_metrics.f1_macro:{f1.unavailable_reason}"
+            reasons.append(reason)
 
     cv_aggregate = data.get("cv_aggregate")
     if not nonempty_mapping(cv_aggregate):
@@ -168,9 +173,8 @@ def validate_direct_heldout(data: JsonValue | None) -> tuple[bool, list[str]]:
             observed_fold_count=observed_fold_count,
         )
         if not cv_f1.available:
-            reasons.append(
-                f"unusable_cv_aggregate.f1_macro_mean:{cv_f1.unavailable_reason}"
-            )
+            reason = f"unusable_cv_aggregate.f1_macro_mean:{cv_f1.unavailable_reason}"
+            reasons.append(reason)
 
     meta = split_metadata(data)
     for key in REQUIRED_SPLIT_KEYS:
@@ -330,11 +334,7 @@ def write_markdown(inventory: dict[str, Any], path: Path) -> None:
     for row in rows:
         reason_value = row["reasons"]
         reason_items = (
-            [
-                item
-                for item in reason_value
-                if isinstance(item, str)
-            ]
+            [item for item in reason_value if isinstance(item, str)]
             if isinstance(reason_value, list)
             else []
         )

@@ -26,6 +26,10 @@ from offshore_dl.analysis.fkmad_a3_metrics import (
 )
 from offshore_dl.analysis.fkmad_a3_report import render_markdown
 from offshore_dl.evaluation.aggregation import read_cv_metric
+from offshore_dl.training.hpo_result_schema import (
+    ClaimGradeHpoResult,
+    assess_hpo_model_result,
+)
 
 SMOKE_MIN_F1_MACRO: Final = 0.94
 SMOKE_MIN_AUC_PR: Final = 0.94
@@ -135,9 +139,17 @@ def _smoke_decision(ctx: DecisionContext) -> JsonObject:
 
 
 def _hpo_decision(ctx: DecisionContext) -> JsonObject:
-    metrics = source_metrics(ctx.source)
-    cv = source_cv_aggregate(ctx.source)
-    nh_value = normal_hydrate_value(source_normal_hydrate(ctx.source))
+    assessment = assess_hpo_model_result(dict(ctx.source), dataset="3w")
+    if not isinstance(assessment, ClaimGradeHpoResult):
+        failures = [
+            f"invalid_claim_grade_hpo:{issue.code}:{issue.field}"
+            for issue in assessment.issues
+        ]
+        return _payload(ctx, "reject_after_hpo", failures)
+    source = assessment.payload
+    metrics = source_metrics(source)
+    cv = source_cv_aggregate(source)
+    nh_value = normal_hydrate_value(source_normal_hydrate(source))
     cv_mean = read_cv_metric(cv, "f1_macro").value
     cv_std = read_cv_metric(cv, "f1_macro", statistic="std").value
     failures: list[str] = []

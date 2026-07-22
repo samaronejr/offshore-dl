@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, TypeAlias, TypeGuard, assert_never, final
+from typing import Literal, TypeAlias, TypeGuard, final
 
 from offshore_dl.evaluation.cv_aggregate_parser import (
     CV_AGGREGATE_SCHEMA_VERSION as CV_AGGREGATE_SCHEMA_VERSION,
@@ -53,25 +53,21 @@ def _classified_metric(value: MetricContainerInput) -> MetricAvailability:
     if value is None:
         return _unavailable("null_metric")
     classified = classify_scalar_metric(value)
-    match classified.kind:
-        case ScalarMetricKind.FINITE:
-            if classified.value is None:
-                return _unavailable("invalid_metric")
-            return MetricAvailability(classified.value, None)
-        case ScalarMetricKind.BOOLEAN:
-            return _unavailable("boolean_metric")
-        case ScalarMetricKind.NON_REAL:
-            if isinstance(value, (dict, list)):
-                return _unavailable("nested_metric_payload")
+    if classified.kind is ScalarMetricKind.FINITE:
+        if classified.value is None:
             return _unavailable("invalid_metric")
-        case ScalarMetricKind.NAN:
-            return _unavailable("nan")
-        case ScalarMetricKind.INFINITY:
-            return _unavailable("inf")
-        case ScalarMetricKind.UNREPRESENTABLE:
-            return _unavailable("unrepresentable_metric")
-        case _ as unreachable:
-            assert_never(unreachable)
+        return MetricAvailability(classified.value, None)
+    if classified.kind is ScalarMetricKind.BOOLEAN:
+        return _unavailable("boolean_metric")
+    if classified.kind is ScalarMetricKind.NON_REAL:
+        if isinstance(value, (dict, list)):
+            return _unavailable("nested_metric_payload")
+        return _unavailable("invalid_metric")
+    if classified.kind is ScalarMetricKind.NAN:
+        return _unavailable("nan")
+    if classified.kind is ScalarMetricKind.UNREPRESENTABLE:
+        return _unavailable("unrepresentable_metric")
+    return _unavailable("inf")
 
 
 def read_direct_metric(metrics: DirectMetricInput, metric_name: str) -> MetricAvailability:
@@ -214,7 +210,7 @@ def format_cv_metrics(
     )
 
 
-def _fold_metrics(fold: FoldResult, metrics_key: str) -> FoldMetrics:
+def fold_metrics(fold: FoldResult, metrics_key: str = "metrics") -> FoldMetrics:
     metrics = fold.get(metrics_key)
     if not isinstance(metrics, Mapping):
         return {}
@@ -230,7 +226,7 @@ def _fold_metrics(fold: FoldResult, metrics_key: str) -> FoldMetrics:
 def _metric_names(folds: Sequence[FoldResult], metrics_key: str) -> list[str]:
     names: set[str] = set()
     for fold in folds:
-        for name, value in _fold_metrics(fold, metrics_key).items():
+        for name, value in fold_metrics(fold, metrics_key).items():
             if is_scalar_metric_candidate(value):
                 names.add(name)
     return sorted(names)
@@ -245,7 +241,7 @@ def _metric_family(
     invalid_count = 0
     missing_count = 0
     for fold in folds:
-        metrics = _fold_metrics(fold, metrics_key)
+        metrics = fold_metrics(fold, metrics_key)
         if metric_name not in metrics:
             missing_count += 1
             continue

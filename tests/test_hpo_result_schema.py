@@ -32,7 +32,7 @@ def _cv_aggregate() -> dict[str, Jsonish]:
             "statistic": "population_standard_deviation",
             "ddof": 0,
             "unit": "fold_scores",
-            "interpretation": "descriptive fold dispersion; not a confidence interval",
+            "interpretation": "fold-score population dispersion; not standard error or confidence interval",
         },
         "f1_macro_mean": 0.75,
         "f1_macro_std": 0.05,

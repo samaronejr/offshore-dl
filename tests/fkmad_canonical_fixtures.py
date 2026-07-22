@@ -8,6 +8,7 @@ from typing import Final, final
 
 from offshore_dl.analysis.fkmad_a1_common import JsonMapping, JsonObject
 from offshore_dl.evaluation.aggregation import FoldResult, aggregate_scalar_fold_metrics
+from offshore_dl.training.trial_metric_provenance import build_cv_metric_provenance
 
 A0_F1_VALUES: Final = (
     0.9597761497328084,
@@ -45,6 +46,69 @@ def canonical_cv(metric_values: Mapping[str, Sequence[float]]) -> JsonObject:
         for index in range(count)
     ]
     return dict(aggregate_scalar_fold_metrics(folds))
+
+
+def canonical_hpo_result(
+    primary_metric: str,
+    *,
+    trial_values: Sequence[float],
+    final_cv_values: Sequence[float],
+    best_params: JsonMapping,
+    test_metrics: JsonMapping,
+    n_train: int,
+    n_test: int,
+) -> JsonObject:
+    if not trial_values or not final_cv_values or not best_params:
+        raise CanonicalFixtureError(
+            "HPO fixtures require trial folds, final folds, and best params"
+        )
+    best_value = statistics.fmean(trial_values)
+    params = dict(best_params)
+    trial_fold_count = len(trial_values)
+    trial_folds: list[FoldResult] = [
+        {"metrics": {primary_metric: value}} for value in trial_values
+    ]
+    return {
+        "artifact_kind": "hpo_model_result",
+        "hpo_schema_version": 2,
+        "trial_metric_schema_version": 1,
+        "validation_status": "complete",
+        "claim_grade": True,
+        "hpo": {
+            "best_params": params,
+            "best_value": best_value,
+            "n_trials": 1,
+            "trials": [
+                {
+                    "number": 0,
+                    "state": "COMPLETE",
+                    "value": best_value,
+                    "params": dict(params),
+                    "cv_aggregate": canonical_cv(
+                        {primary_metric: trial_values}
+                    ),
+                    "cv_metric_names": [primary_metric],
+                    "cv_metric_provenance": build_cv_metric_provenance(
+                        trial_folds,
+                        primary_metric,
+                    ),
+                    "planned_fold_count": trial_fold_count,
+                    "observed_fold_count": trial_fold_count,
+                    "aggregate_stage": "complete",
+                }
+            ],
+        },
+        "selection_metric": primary_metric,
+        "test_metrics": dict(test_metrics),
+        "cv_aggregate": canonical_cv(
+            {primary_metric: final_cv_values}
+        ),
+        "split_metadata": {
+            "n_train": n_train,
+            "n_test": n_test,
+            "n_cv_folds": len(final_cv_values),
+        },
+    }
 
 
 def canonical_a0_status() -> JsonObject:

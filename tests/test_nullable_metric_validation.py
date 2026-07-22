@@ -14,6 +14,7 @@ from offshore_dl.evaluation.scalar_metric import JsonValue
 from scripts.run_optuna_hpo import is_complete_hpo_result
 from scripts.validate_hpo_3w_results import validate_result
 from scripts.validate_spe_berg_results import validate_metrics
+from tests.fkmad_canonical_fixtures import canonical_hpo_result
 
 
 def _aggregate(metric: str, values: list[float | None]) -> CvAggregate:
@@ -24,16 +25,15 @@ def _aggregate(metric: str, values: list[float | None]) -> CvAggregate:
 
 def _hpo_payload(dataset: str = "3w") -> JsonObject:
     metric = "f1_macro" if dataset == "3w" else "mae"
-    return {
-        "hpo": {
-            "best_params": {"learning_rate": 0.001},
-            "best_value": 0.8,
-            "n_trials": 3,
-        },
-        "test_metrics": {metric: 0.8},
-        "cv_aggregate": _aggregate(metric, [0.7, 0.9]),
-        "split_metadata": {"n_train": 8, "n_test": 2, "n_cv_folds": 2},
-    }
+    return canonical_hpo_result(
+        metric,
+        trial_values=(0.7, 0.9),
+        final_cv_values=(0.7, 0.9),
+        best_params={"learning_rate": 0.001},
+        test_metrics={metric: 0.8},
+        n_train=8,
+        n_test=2,
+    )
 
 
 def test_hpo_completeness_accepts_valid_classification_and_forecasting() -> None:
@@ -93,7 +93,7 @@ def test_validators_reject_non_object_json_roots_without_exception() -> None:
     inventory_valid, inventory_reasons = validate_direct_heldout([])
 
     assert hpo_valid is False
-    assert hpo_reasons == ["invalid_json_root"]
+    assert hpo_reasons == ["invalid_json_root:artifact"]
     assert inventory_valid is False
     assert inventory_reasons == ["invalid_json_root"]
 
@@ -120,7 +120,7 @@ def test_hpo_validator_rejects_string_declared_fold_count() -> None:
     valid, reasons = validate_result(payload)
 
     assert valid is False
-    assert "invalid_split_metadata.n_cv_folds" in reasons
+    assert reasons == ["invalid_type:split_metadata.n_cv_folds"]
 
 
 @pytest.mark.parametrize("declared", [None, 5])
