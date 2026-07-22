@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import statistics
 from collections.abc import Mapping, Sequence
@@ -8,6 +9,7 @@ from typing import Final, final
 
 from offshore_dl.analysis.fkmad_a1_common import JsonMapping, JsonObject
 from offshore_dl.evaluation.aggregation import FoldResult, aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.scalar_metric import is_json_object
 from offshore_dl.training.trial_metric_provenance import build_cv_metric_provenance
 
 A0_F1_VALUES: Final = (
@@ -75,6 +77,7 @@ def canonical_hpo_result(
         "validation_status": "complete",
         "claim_grade": True,
         "hpo": {
+            "best_trial": 0,
             "best_params": params,
             "best_value": best_value,
             "n_trials": 1,
@@ -109,6 +112,129 @@ def canonical_hpo_result(
             "n_cv_folds": len(final_cv_values),
         },
     }
+
+
+def hpo_section(payload: JsonObject) -> JsonObject:
+    value = payload.get("hpo")
+    if not is_json_object(value):
+        raise CanonicalFixtureError("canonical HPO fixture has no hpo object")
+    return value
+
+
+def summary_integrity_result(
+    selected_params: JsonObject | None = None,
+) -> JsonObject:
+    selected = canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.81, 0.83),
+        final_cv_values=(0.78, 0.80),
+        best_params=selected_params or {"learning_rate": 0.001},
+        test_metrics={"f1_macro": 0.79, "accuracy": 0.84},
+        n_train=80,
+        n_test=20,
+    )
+    other = canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.61, 0.63),
+        final_cv_values=(0.58, 0.60),
+        best_params={"learning_rate": 0.01},
+        test_metrics={"f1_macro": 0.59, "accuracy": 0.64},
+        n_train=80,
+        n_test=20,
+    )
+    selected_trials = hpo_section(selected).get("trials")
+    other_trials = hpo_section(other).get("trials")
+    if not isinstance(selected_trials, list) or not isinstance(other_trials, list):
+        raise CanonicalFixtureError("canonical HPO fixture has no trial array")
+    selected_trial = copy.deepcopy(selected_trials[0])
+    other_trial = copy.deepcopy(other_trials[0])
+    if not is_json_object(selected_trial) or not is_json_object(other_trial):
+        raise CanonicalFixtureError("canonical HPO fixture has a malformed trial")
+    selected_trial["number"] = 17
+    other_trial["number"] = 4
+    pruned_trial: JsonObject = {
+        "number": 11,
+        "state": "PRUNED",
+        "value": None,
+        "params": {"learning_rate": 0.1},
+    }
+    selected_hpo = hpo_section(selected)
+    selected_hpo["best_trial"] = 17
+    selected_hpo["n_trials"] = 3
+    selected_hpo["trials"] = [other_trial, pruned_trial, selected_trial]
+    return selected
+
+
+def single_trial_summary_integrity_result() -> JsonObject:
+    payload = canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.81,),
+        final_cv_values=(0.80,),
+        best_params={"learning_rate": 0.001},
+        test_metrics={"f1_macro": 0.79, "accuracy": 0.84},
+        n_train=80,
+        n_test=20,
+    )
+    hpo = hpo_section(payload)
+    trials = hpo.get("trials")
+    if not isinstance(trials, list) or len(trials) != 1:
+        raise CanonicalFixtureError("single-trial fixture is malformed")
+    trial = trials[0]
+    if not is_json_object(trial):
+        raise CanonicalFixtureError("single-trial fixture has a malformed trial")
+    trial["number"] = 1
+    hpo["best_trial"] = 1
+    return payload
+
+
+def trial_metrics_reference(row: JsonObject) -> JsonObject:
+    value = row.get("trial_metrics")
+    if not is_json_object(value):
+        raise CanonicalFixtureError("summary row has no trial_metrics reference")
+    return value
+
+
+def write_summary_integrity_result(
+    root: Path,
+    payload: JsonObject | None = None,
+) -> tuple[Path, Path]:
+    source = root / "3w" / "campaign" / "fkmad.json"
+    _ = write_json(
+        source,
+        payload if payload is not None else summary_integrity_result(),
+    )
+    return source, source.with_name("summary.json")
+
+
+def merged_summary_row(root: Path) -> JsonObject:
+    from scripts import run_optuna_hpo
+
+    summary, _ = run_optuna_hpo.merge_summary(
+        output_dir=root,
+        dataset="3w",
+        campaign_id="campaign",
+        models=["fkmad"],
+        horizon="h7",
+    )
+    row = summary.get("fkmad")
+    if not is_json_object(row):
+        raise CanonicalFixtureError("producer summary has no fkmad row")
+    return row
+
+
+def validate_summary_source(
+    summary_path: Path,
+    row: JsonObject,
+    source_path: Path | None = None,
+) -> JsonObject:
+    from offshore_dl.training.hpo_summary_integrity import SummaryArtifact
+    from offshore_dl.training.hpo_summary_publication import validate_complete_summary_row
+
+    source = source_path or summary_path.with_name("fkmad.json")
+    return validate_complete_summary_row(
+        SummaryArtifact("fkmad", "3w", summary_path, source),
+        row,
+    )
 
 
 def canonical_a0_status() -> JsonObject:

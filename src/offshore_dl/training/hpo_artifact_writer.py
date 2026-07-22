@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Final
 
 from offshore_dl.evaluation.scalar_metric import (
@@ -23,6 +23,14 @@ from offshore_dl.training.hpo_atomic_writer import (
     PendingJsonPublication as PendingJsonPublication,
     atomic_write_json as atomic_write_json,
 )
+from offshore_dl.training.hpo_artifact_authority import (
+    artifact_authority_exists as artifact_authority_exists,
+    claim_grade_output_path as claim_grade_output_path,
+    current_artifact_path as current_artifact_path,
+)
+from offshore_dl.training.hpo_artifact_history import (
+    base_artifact_path as base_artifact_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +47,19 @@ def resolve_output_dir(output_dir: str | Path) -> Path:
     return Path(output_dir)
 
 
+def path_component(value: str, field: str) -> str:
+    if (
+        not value
+        or value in {".", ".."}
+        or Path(value).is_absolute()
+        or PureWindowsPath(value).is_absolute()
+        or "/" in value
+        or "\\" in value
+    ):
+        raise ResultContractError("invalid_path_component", field, repr(value))
+    return value
+
+
 def result_dir(
     output_dir: Path,
     dataset: str,
@@ -47,13 +68,24 @@ def result_dir(
     evaluation_track: str | None = None,
 ) -> Path:
     base = output_dir / dataset
+    profile = (
+        path_component(preprocessing_profile, "preprocessing_profile")
+        if preprocessing_profile
+        else None
+    )
+    track = (
+        path_component(evaluation_track, "evaluation_track")
+        if evaluation_track
+        else None
+    )
     if not campaign_id:
         return base
-    path = base / campaign_id
-    if dataset == "3w" and preprocessing_profile:
-        return path / preprocessing_profile
-    if preprocessing_profile and evaluation_track:
-        path = path / preprocessing_profile / evaluation_track
+    campaign = path_component(campaign_id, "campaign_id")
+    path = base / campaign
+    if dataset == "3w" and profile:
+        return path / profile
+    if profile and track:
+        path = path / profile / track
     return path
 
 
@@ -148,49 +180,21 @@ def diagnostic_error_path(path: Path) -> Path:
     return path.with_suffix(".error.json")
 
 
-def _versioned_claim_path(path: Path, sequence: int) -> Path:
-    sequence_suffix = "" if sequence == 1 else f"-{sequence}"
-    return path.with_name(
-        f"{path.stem}.hpo-v{HPO_SCHEMA_VERSION}{sequence_suffix}{path.suffix}"
-    )
-
-
 def existing_claim_grade_path(path: Path, dataset: str) -> Path | None:
-    existing = None
-    if path.exists():
-        assessment = assess_hpo_model_result(load_json(path), dataset=dataset)
-        if isinstance(assessment, ClaimGradeHpoResult):
-            existing = path
-
-    sequence = 1
-    while True:
-        candidate = _versioned_claim_path(path, sequence)
-        if not candidate.exists():
-            return existing
-        assessment = assess_hpo_model_result(load_json(candidate), dataset=dataset)
-        if isinstance(assessment, ClaimGradeHpoResult):
-            existing = candidate
-        sequence += 1
-
-
-def claim_grade_output_path(path: Path) -> Path:
-    if not path.exists():
-        return path
-
-    sequence = 1
-    while True:
-        candidate = _versioned_claim_path(path, sequence)
-        if not candidate.exists():
-            return candidate
-        sequence += 1
+    current = current_artifact_path(path)
+    if not current.exists():
+        return None
+    assessment = assess_hpo_model_result(load_json(current), dataset=dataset)
+    return current if isinstance(assessment, ClaimGradeHpoResult) else None
 
 
 def should_skip_existing(path: Path, dataset: str, skip_existing: bool) -> bool:
-    if not skip_existing or not path.exists():
+    inspection_path = current_artifact_path(path)
+    if not skip_existing or not inspection_path.exists():
         return False
-    assessment = assess_hpo_model_result(load_json(path), dataset=dataset)
+    assessment = assess_hpo_model_result(load_json(inspection_path), dataset=dataset)
     if isinstance(assessment, ClaimGradeHpoResult):
-        logger.info("Skipping complete result: %s", path)
+        logger.info("Skipping complete result: %s", inspection_path)
         return True
     diagnostic = ",".join(
         f"{issue.code}:{issue.field}" for issue in assessment.issues
@@ -198,13 +202,13 @@ def should_skip_existing(path: Path, dataset: str, skip_existing: bool) -> bool:
     if os.environ.get("ALLOW_INCOMPLETE") == "1":
         logger.warning(
             "ALLOW_INCOMPLETE=1 diagnostics only; not skipping %s: %s",
-            path,
+            inspection_path,
             diagnostic,
         )
     else:
         logger.warning(
             "Existing artifact is incomplete/invalid; rerunning %s: %s",
-            path,
+            inspection_path,
             diagnostic,
         )
     return False

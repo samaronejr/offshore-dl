@@ -15,7 +15,11 @@ from offshore_dl.evaluation.scalar_metric import (
 )
 from offshore_dl.training import hpo_result_schema as contract
 from offshore_dl.training.hpo_artifact_writer import claim_grade_payload
-from tests.fkmad_canonical_fixtures import canonical_cv, canonical_hpo_result
+from tests.fkmad_canonical_fixtures import (
+    canonical_cv,
+    canonical_hpo_result,
+    merged_summary_row,
+)
 
 def _primary_metric_provenance(
     metric: str = "f1_macro",
@@ -288,3 +292,23 @@ def test_versioned_claim_contract_rejects_wrong_envelope(
 
     # Then: envelope drift cannot remain claim-grade.
     assert complete is False
+
+
+def test_incomplete_merge_row_keeps_trial_evidence_compact(tmp_path: Path) -> None:
+    # Given: a v2-shaped source explicitly marked incomplete and non-claim-grade.
+    artifact = tmp_path / "3w" / "campaign" / "fkmad.json"
+    artifact.parent.mkdir(parents=True)
+    payload = valid_v2_artifact()
+    payload["validation_status"] = "incomplete"
+    payload["claim_grade"] = False
+    _ = artifact.write_text(json.dumps(payload, allow_nan=False))
+
+    # When: the producer builds its summary-only model row.
+    row = merged_summary_row(tmp_path)
+
+    # Then: diagnostics remain visible without copied trial rows or claim promotion.
+    observed_status = (row["status"], row["validation_status"], row["claim_grade"])
+    assert observed_status == ("incomplete", "incomplete", False)
+    assert is_json_object(row["trial_metrics"])
+    assert "hpo" not in row
+    assert "trials" not in row["trial_metrics"]

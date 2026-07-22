@@ -17,6 +17,7 @@ from offshore_dl.evaluation.scalar_metric import (
     JsonValue,
     finite_json_float,
     is_json_object,
+    json_values_equal,
 )
 from offshore_dl.training.trial_metric_provenance import (
     MetricProvenanceContractError,
@@ -50,6 +51,7 @@ class HpoClaimContractError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class CompleteTrialEvidence:
+    number: int
     value: float
     params: JsonObject
 
@@ -115,6 +117,7 @@ def _complete_trial(
     trial: JsonObject,
     primary_metric: str,
     trial_index: int,
+    trial_number: int,
 ) -> CompleteTrialEvidence:
     prefix = f"hpo.trials[{trial_index}]"
     planned = _integer(trial.get("planned_fold_count"), f"{prefix}.planned_fold_count", minimum=1)
@@ -159,7 +162,11 @@ def _complete_trial(
     if value is None or value != metric.value:
         _fail("inconsistent_trial_value", f"{prefix}.value", primary_metric)
     params = _object(trial.get("params"), f"{prefix}.params", nonempty=False)
-    return CompleteTrialEvidence(value=value, params=params)
+    return CompleteTrialEvidence(
+        number=trial_number,
+        value=value,
+        params=params,
+    )
 
 
 def parse_complete_trial_evidence(
@@ -180,7 +187,9 @@ def parse_complete_trial_evidence(
         if not isinstance(state, str) or state not in _TRIAL_STATES:
             _fail("invalid_trial_state", f"hpo.trials[{index}].state", str(state))
         if state == "COMPLETE":
-            complete.append(_complete_trial(trial, primary_metric, index))
+            complete.append(
+                _complete_trial(trial, primary_metric, index, number)
+            )
     if not complete:
         _fail("no_complete_trials", "hpo.trials", "at least one COMPLETE trial is required")
     return tuple(complete)
@@ -198,12 +207,36 @@ def parse_hpo_claim_fields(payload: JsonObject, dataset: str) -> ParsedHpoClaimF
     n_trials = _integer(hpo.get("n_trials"), "hpo.n_trials", minimum=1)
     if n_trials != len(trials_value):
         _fail("inconsistent_trial_count", "hpo.n_trials", f"declared/observed={n_trials}/{len(trials_value)}")
+    if "best_trial" not in hpo:
+        _fail(
+            "missing_best_trial",
+            "hpo.best_trial",
+            "explicit selected COMPLETE trial number is required",
+        )
+    best_trial = _integer(hpo.get("best_trial"), "hpo.best_trial", minimum=0)
     best_params = _object(hpo.get("best_params"), "hpo.best_params", nonempty=True)
     best_value = read_direct_metric(hpo, "best_value")
     if not best_value.available or best_value.value is None:
         _fail("unusable_best_value", "hpo.best_value", best_value.unavailable_reason or "missing")
-    if not any(item.value == best_value.value and item.params == best_params for item in complete):
-        _fail("unproven_best_trial", "hpo.best_value", "no COMPLETE trial matches best value and params")
+    selected = next(
+        (item for item in complete if item.number == best_trial),
+        None,
+    )
+    if selected is None:
+        _fail(
+            "missing_best_trial",
+            "hpo.best_trial",
+            f"selected COMPLETE trial {best_trial} is absent",
+        )
+    if selected.value != best_value.value or not json_values_equal(
+        selected.params,
+        best_params,
+    ):
+        _fail(
+            "unproven_best_trial",
+            "hpo.best_trial",
+            "selected COMPLETE trial does not match best value and params",
+        )
     test_metrics = _object(payload.get("test_metrics"), "test_metrics", nonempty=True)
     test_metric = read_direct_metric(test_metrics, primary_metric)
     if not test_metric.available:

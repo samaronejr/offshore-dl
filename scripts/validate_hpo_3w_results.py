@@ -5,23 +5,30 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
-from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object, parse_json_value
-from offshore_dl.training.hpo_artifact_writer import existing_claim_grade_path
-from offshore_dl.training.hpo_result_schema import (
-    IncompleteHpoResult,
-    assess_hpo_model_result,
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject, JsonValue, is_json_object, parse_json_value,
 )
+from offshore_dl.training.hpo_artifact_writer import current_artifact_path, path_component, result_dir
+from offshore_dl.training.hpo_result_schema import (
+    IncompleteHpoResult, ResultContractError, ValidationStatus, assess_hpo_model_result,
+)
+from offshore_dl.training.hpo_source_state import assess_current_hpo_source
+from offshore_dl.training.hpo_summary_publication import (
+    SummaryPublication,
+    complete_summary_row,
+    diagnostic_summary_row,
+    publish_summary,
+)
+from offshore_dl.training.hpo_summary_integrity import SummaryArtifact
 
 DEFAULT_OUTPUT_DIR = Path("results/hpo")
 DEFAULT_MANIFEST = Path("scripts/hpo_3w_models.txt")
-REQUIRED_SPLIT_KEYS = ("n_train", "n_test", "n_cv_folds")
 
 
 class _Args(argparse.Namespace):
@@ -57,15 +64,6 @@ def nonempty_mapping(value: JsonValue) -> TypeGuard[JsonObject]:
     return is_json_object(value) and bool(value)
 
 
-def split_metadata(data: JsonObject) -> JsonObject:
-    meta = data.get("split_metadata")
-    if meta is not None:
-        if not nonempty_mapping(meta):
-            return {}
-        return dict(meta)
-    return {k: data.get(k) for k in REQUIRED_SPLIT_KEYS if data.get(k) is not None}
-
-
 def validate_result(
     data: JsonValue | None,
     required_best_params: tuple[str, ...] = (),
@@ -73,9 +71,7 @@ def validate_result(
 ) -> tuple[bool, list[str]]:
     assessment = assess_hpo_model_result(data, dataset="3w")
     if isinstance(assessment, IncompleteHpoResult):
-        return False, [
-            f"{issue.code}:{issue.field}" for issue in assessment.issues
-        ]
+        return False, [f"{issue.code}:{issue.field}" for issue in assessment.issues]
     payload = assessment.payload
     reasons: list[str] = []
     hpo_value = payload.get("hpo")
@@ -105,16 +101,35 @@ def validate_result(
     return not reasons, reasons
 
 
-def result_path(
-    output_dir: Path,
-    campaign_id: str,
-    model: str,
-    preprocessing_profile: str | None = None,
+def _campaign_dir(
+    output_dir: Path, campaign_id: str, preprocessing_profile: str | None
 ) -> Path:
-    path = output_dir / "3w" / campaign_id
-    if preprocessing_profile:
-        path = path / preprocessing_profile
-    return path / f"{model}.json"
+    return result_dir(
+        output_dir,
+        "3w",
+        campaign_id,
+        preprocessing_profile=preprocessing_profile,
+    )
+
+
+def result_path(
+    output_dir: Path, campaign_id: str, model: str, preprocessing_profile: str | None = None
+) -> Path:
+    model_name = path_component(model, "model")
+    return _campaign_dir(output_dir, campaign_id, preprocessing_profile) / f"{model_name}.json"
+
+
+def summary_path(
+    output_dir: Path, campaign_id: str, preprocessing_profile: str | None = None
+) -> Path:
+    return _campaign_dir(output_dir, campaign_id, preprocessing_profile) / "summary.json"
+
+
+def current_result_path(
+    output_dir: Path, campaign_id: str, model: str, preprocessing_profile: str | None = None
+) -> Path:
+    source = result_path(output_dir, campaign_id, model, preprocessing_profile)
+    return current_artifact_path(source)
 
 
 def build_summary(
@@ -130,41 +145,35 @@ def build_summary(
     _ = allow_incomplete
     summary: dict[str, JsonObject] = {}
     all_valid = True
+    destination = summary_path(output_dir, campaign_id, preprocessing_profile)
     for model in models:
-        source_path = result_path(output_dir, campaign_id, model, preprocessing_profile)
-        claim_path = existing_claim_grade_path(source_path, "3w")
-        path = claim_path if claim_path is not None else source_path
-        data = load_json(path)
-        valid, reasons = validate_result(
-            data,
-            required_best_params=required_best_params,
-            require_best_kwargs_model_shape=require_best_kwargs_model_shape,
+        source = result_path(
+            output_dir,
+            campaign_id,
+            model,
+            preprocessing_profile,
         )
-        if not valid:
-            all_valid = False
-        hpo_value: JsonValue = data.get("hpo", {}) if data is not None else {}
-        test_value: JsonValue = data.get("test_metrics", {}) if data is not None else {}
-        hpo = hpo_value if is_json_object(hpo_value) else {}
-        test_metrics = test_value if is_json_object(test_value) else {}
-        best_value = read_direct_metric(hpo, "best_value")
-        test_f1 = read_direct_metric(test_metrics, "f1_macro")
-        test_accuracy = read_direct_metric(test_metrics, "accuracy")
-        summary[model] = {
-            "status": "ok" if valid else "invalid",
-            "path": str(path),
-            "reasons": [reason for reason in reasons],
-            "best_value": best_value.value,
-            "best_value_reason": best_value.unavailable_reason,
-            "n_trials": hpo.get("n_trials"),
-            "test_f1_macro": test_f1.value,
-            "test_f1_macro_reason": test_f1.unavailable_reason,
-            "test_accuracy": test_accuracy.value,
-            "test_accuracy_reason": test_accuracy.unavailable_reason,
-            "hpo": hpo,
-            "test_metrics": test_metrics,
-            "cv_aggregate": data.get("cv_aggregate", {}) if data is not None else {},
-            "split_metadata": split_metadata(data) if data is not None else {},
-        }
+        state = assess_current_hpo_source(source, "3w")
+        artifact = SummaryArtifact(model, "3w", destination, state.path)
+        reasons = list(state.reasons)
+        status = state.status
+        if status is ValidationStatus.COMPLETE:
+            valid, reasons = validate_result(
+                state.payload,
+                required_best_params=required_best_params,
+                require_best_kwargs_model_shape=require_best_kwargs_model_shape,
+            )
+            try:
+                if valid:
+                    summary[model] = complete_summary_row(artifact)
+                    continue
+            except ResultContractError as error:
+                reasons.append(f"{error.code}:{error.field}")
+            status = ValidationStatus.INVALID
+        all_valid = False
+        row = diagnostic_summary_row(artifact, status)
+        row["reasons"] = list[JsonValue](reasons)
+        summary[model] = row
     return summary, all_valid
 
 
@@ -173,10 +182,13 @@ def print_table(summary: dict[str, JsonObject]) -> None:
     print("-" * 100)
     for model, row in summary.items():
         best = read_direct_metric(row, "best_value")
-        f1 = read_direct_metric(row, "test_f1_macro")
+        test_metrics = row.get("test_metrics")
+        f1 = read_direct_metric(
+            test_metrics if is_json_object(test_metrics) else None,
+            "f1_macro",
+        )
         trials = row.get("n_trials")
-        reason_values = row.get("reasons")
-        reasons = [reason for reason in reason_values if isinstance(reason, str)] if isinstance(reason_values, list) else []
+        reasons = _row_reasons(row)
         detail = str(row.get("path", "")) if row.get("status") == "ok" else ",".join(reasons)
         print(
             f"{model:<17} {row['status']:<8} "
@@ -186,26 +198,9 @@ def print_table(summary: dict[str, JsonObject]) -> None:
         )
 
 
-def _atomic_write_summary(path: Path, summary: dict[str, JsonObject]) -> None:
-    encoded = json.dumps(summary, indent=2, allow_nan=False)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            _ = stream.write(encoded)
-        _ = temporary.replace(path)
-    except OSError:
-        if temporary is not None:
-            _ = temporary.unlink(missing_ok=True)
-        raise
+def _row_reasons(row: JsonObject) -> list[str]:
+    values = row.get("reasons")
+    return [value for value in values if isinstance(value, str)] if isinstance(values, list) else []
 
 
 def main() -> int:
@@ -261,16 +256,28 @@ def main() -> int:
 
     if args.write_summary:
         if not all_valid:
-            print(
-                "\nRefusing to write final summary: validation failed", file=sys.stderr
-            )
+            details = ";".join(reason for row in summary.values() for reason in _row_reasons(row))
+            print(f"\nRefusing to write final summary: validation failed: {details}", file=sys.stderr)
         else:
-            summary_dir = output_dir / "3w" / args.campaign_id
-            if args.preprocessing_profile:
-                summary_dir = summary_dir / args.preprocessing_profile
-            summary_path = summary_dir / "summary.json"
-            _atomic_write_summary(summary_path, summary)
-            print(f"\nSummary written: {summary_path}")
+            destination = summary_path(
+                output_dir,
+                args.campaign_id,
+                args.preprocessing_profile,
+            )
+            expected_sources = {
+                model: current_result_path(
+                    output_dir,
+                    args.campaign_id,
+                    model,
+                    args.preprocessing_profile,
+                )
+                for model in models
+            }
+            publish_summary(
+                SummaryPublication(destination, "3w", expected_sources),
+                summary,
+            )
+            print(f"\nSummary written: {destination}")
 
     if all_valid:
         return 0

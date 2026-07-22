@@ -77,6 +77,20 @@ def parse_json_value(document: str) -> JsonValue:
     return _json_loader(document)
 
 
+def json_values_equal(left: JsonValue, right: JsonValue) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            json_values_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            json_values_equal(item, right[index]) for index, item in enumerate(left)
+        )
+    return left == right
+
+
 def parse_metric_json_object(document: str) -> JsonObject:
     """Normalize producer non-finite constants to null at the JSON boundary."""
     value = _metric_json_loader(document, parse_constant=lambda _constant: None)

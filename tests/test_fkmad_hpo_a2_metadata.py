@@ -132,6 +132,7 @@ def test_fkmad_hpo_a2_routes_profile_and_records_effective_shape(
     assert runner_calls[0]["classification_preprocessing_profile"] == A2_PROFILE
     assert result["hpo"]["best_params"]["input_norm_mode"] == "instance"
     assert result["hpo"]["best_params"]["branch_mode"] == "raw_plus_preprocessed"
+    assert "best_trial" not in result["hpo"]
     assert result["best_kwargs"]["branch_mode"] == "raw_plus_preprocessed"
     assert result["best_kwargs"]["n_vars"] == 54
     assert result["best_kwargs"]["raw_n_vars"] == 27
