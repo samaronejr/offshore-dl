@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
+from typing import NotRequired
 
 from optuna import Study
 from omegaconf import DictConfig
@@ -55,7 +56,7 @@ __all__ = [
 
 
 class HpoResult(HpoTrialStateFields):
-    best_trial: int
+    best_trial: NotRequired[int]
     best_params: JsonObject
     best_value: float
     trials: list[TrialMetricSummary]

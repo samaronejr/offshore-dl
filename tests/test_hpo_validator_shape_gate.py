@@ -26,6 +26,7 @@ def _claim_grade(payload: JsonObject) -> JsonObject:
     trial_folds: list[FoldResult] = [
         {"metrics": {"f1_macro": metric_value}} for _ in range(5)
     ]
+    hpo["best_trial"] = 0
     hpo["n_trials"] = 1
     hpo["trials"] = [
         {

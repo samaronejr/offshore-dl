@@ -72,11 +72,11 @@ def _write_inputs(
         ("basename", 111, 0),
         ("legacy_plus_versioned", 222, 0),
         ("multiple_with_malformed_middle", 333, 0),
-        ("malformed_newer_uses_prior_valid", 222, 0),
+        ("malformed_newer_rejects_prior_valid", None, 1),
         ("no_valid_claim", None, 1),
     ],
 )
-def test_apply_consumers_resolve_latest_valid_claim_grade_artifact(
+def test_apply_consumers_require_latest_claim_grade_artifact(
     tmp_path: Path,
     script_name: str,
     model: str,
@@ -103,7 +103,7 @@ def test_apply_consumers_resolve_latest_valid_claim_grade_artifact(
             _ = first.write_text(json.dumps(_claim(222), allow_nan=False))
             if layout in {
                 "multiple_with_malformed_middle",
-                "malformed_newer_uses_prior_valid",
+                "malformed_newer_rejects_prior_valid",
             }:
                 _ = artifact.with_name(f"{model}.hpo-v2-2.json").write_text("{")
             if layout == "multiple_with_malformed_middle":

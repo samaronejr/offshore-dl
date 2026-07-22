@@ -52,9 +52,7 @@ from offshore_dl.evaluation.cv import (
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.aggregation import (
     FoldResult,
-    JsonValue,
     MetricInputValue,
-    direct_metric_summary,
     format_direct_metrics,
     format_metric,
     read_direct_metric,
@@ -67,9 +65,19 @@ from offshore_dl.evaluation.scalar_metric import (
 )
 from offshore_dl.training import optuna_objective_metric
 from offshore_dl.training.hpo_result_schema import (
-    IncompleteHpoResult, ResultContractError,
-    assess_hpo_model_result,
+    ResultContractError,
+    ValidationStatus,
     is_claim_grade_hpo_result,
+)
+from offshore_dl.training.hpo_summary_publication import (
+    SummaryPublication as _SummaryPublication,
+    complete_summary_row as _complete_summary_row,
+    diagnostic_summary_row as _diagnostic_summary_row,
+    publish_summary as _publish_summary,
+    skipped_summary_row as _skipped_summary_row,
+)
+from offshore_dl.training.hpo_summary_integrity import (
+    SummaryArtifact as _SummaryArtifact,
 )
 from offshore_dl.training.hpo_claim_parser import (
     HpoClaimContractError,
@@ -77,13 +85,15 @@ from offshore_dl.training.hpo_claim_parser import (
 )
 from offshore_dl.training.hpo_artifact_writer import (
     PendingJsonPublication as _PendingJsonPublication,
+    artifact_authority_exists as _artifact_authority_exists,
     claim_grade_output_path as _claim_grade_output_path,
     claim_grade_payload as _claim_grade_payload,
+    current_artifact_path as _current_artifact_path,
     diagnostic_error_path as _diagnostic_error_path,
-    existing_claim_grade_path as _existing_claim_grade_path,
     hpo_error_payload as _hpo_error_payload,
+    path_component as _path_component,
     resolve_output_dir as _resolve_output_dir,
-    load_json as _load_json, result_dir as _result_dir,
+    result_dir as _result_dir,
     storage_safe as _storage_safe, atomic_write_json, should_skip_existing,
 )
 from offshore_dl.training.hpo_random_forest_schema import (
@@ -113,6 +123,7 @@ from offshore_dl.utils.serialization import make_serializable as _make_serializa
 
 if TYPE_CHECKING:
     from sklearn.ensemble import RandomForestClassifier as _RandomForestClassifier
+    from offshore_dl.training.optuna_utils import HpoResult
 
 __all__ = ("_forecast_model_kwargs", "should_skip_existing")
 
@@ -137,8 +148,6 @@ class _RandomForestObjectiveTrial(TrialWithCvAttrs, Protocol):
     def report(self, value: float, step: int) -> None: ...
 
     def should_prune(self) -> bool: ...
-
-
 
 
 _ModelEntry = TypedDict(
@@ -214,7 +223,15 @@ def _result_path(
     evaluation_track: str | None = None,
 ) -> Path:
     """Path to a per-model result JSON."""
-    suffix = f"_{horizon}" if dataset in {"ganymede", "spe_berg", "volve"} else ""
+    model = _path_component(model_name, "model")
+    checked_horizon = (
+        _path_component(horizon, "horizon") if horizon is not None else None
+    )
+    suffix = (
+        f"_{checked_horizon}"
+        if dataset in {"ganymede", "spe_berg", "volve"}
+        else ""
+    )
     return (
         _result_dir(
             output_dir,
@@ -223,7 +240,7 @@ def _result_path(
             preprocessing_profile=preprocessing_profile,
             evaluation_track=evaluation_track,
         )
-        / f"{model_name}{suffix}.json"
+        / f"{model}{suffix}.json"
     )
 
 
@@ -235,6 +252,10 @@ def _summary_path(
     evaluation_track: str | None = None,
 ) -> Path:
     """Path to a campaign or legacy summary JSON."""
+    if preprocessing_profile:
+        _ = _path_component(preprocessing_profile, "preprocessing_profile")
+    if evaluation_track:
+        _ = _path_component(evaluation_track, "evaluation_track")
     if campaign_id:
         return (
             _result_dir(
@@ -401,6 +422,17 @@ def _required_result_params(
     elif model_name == "fkmad" and _is_a3_single_branch_campaign(campaign_id):
         required.append("branch_mode")
     return tuple(required)
+
+
+def _required_best_trial(result: HpoResult) -> int:
+    best_trial = result.get("best_trial")
+    if best_trial is None:
+        raise ResultContractError(
+            "missing_best_trial",
+            "hpo.best_trial",
+            "complete producer result requires selected trial identity",
+        )
+    return best_trial
 
 
 def _forecast_cv_gap(cfg, dataset) -> int:
@@ -1045,13 +1077,41 @@ def run_3w_hpo(
         preprocessing_metadata = None
         model_shape_metadata = None
 
+    serialized_trials = parse_json_value(
+        json.dumps(hpo_result.get("trials", []), allow_nan=False)
+    )
+    serialized_best_params = parse_json_value(
+        json.dumps(result_best_params, allow_nan=False)
+    )
+    if not is_json_object(serialized_best_params):
+        raise ResultContractError(
+            "invalid_best_params",
+            "hpo.best_params",
+            "expected JSON object",
+        )
+    serialized_state = parse_json_value(
+        json.dumps(copy_trial_state_fields(hpo_result), allow_nan=False)
+    )
+    if not is_json_object(serialized_state):
+        raise ResultContractError(
+            "invalid_trial_state",
+            "hpo",
+            "expected JSON object",
+        )
+    hpo_payload: JsonObject = dict(serialized_state)
+    hpo_payload["best_params"] = serialized_best_params
+    hpo_payload["best_value"] = hpo_result["best_value"]
+    hpo_payload["trials"] = serialized_trials
+    best_trial = hpo_result.get("best_trial")
+    if best_trial is None:
+        logger.warning(
+            "  HPO result has no best_trial; output remains diagnostic-only"
+        )
+    else:
+        hpo_payload["best_trial"] = best_trial
+
     return {
-        "hpo": {
-            "best_params": result_best_params,
-            "best_value": hpo_result["best_value"],
-            **copy_trial_state_fields(hpo_result),
-            "trials": hpo_result.get("trials", []),
-        },
+        "hpo": hpo_payload,
         "selection_metric": "f1_macro",
         "checkpoint_metric": "f1_macro",
         "test_metrics": test_metrics,
@@ -1448,6 +1508,7 @@ def run_3w_rf_hpo(
 
     return {
         "hpo": {
+            "best_trial": best_trial.number,
             "best_params": best_params,
             "best_value": best_value,
             **state_fields,
@@ -1595,6 +1656,7 @@ def run_ganymede_hpo(
 
     return {
         "hpo": {
+            "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             **copy_trial_state_fields(hpo_result),
@@ -1750,6 +1812,7 @@ def run_spe_berg_hpo(
 
     return {
         "hpo": {
+            "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             **copy_trial_state_fields(hpo_result),
@@ -1905,6 +1968,7 @@ def run_volve_hpo(
 
     return {
         "hpo": {
+            "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             **copy_trial_state_fields(hpo_result),
@@ -1929,7 +1993,7 @@ def run_volve_hpo(
     }
 
 
-def _merge_summary(
+def merge_summary(
     *,
     output_dir: Path,
     dataset: str,
@@ -1938,9 +2002,17 @@ def _merge_summary(
     horizon: str,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
-) -> dict:
+) -> tuple[JsonObject, dict[str, Path]]:
     """Merge per-model result JSONs into a compact status summary."""
-    summary = {}
+    summary_path = _summary_path(
+        output_dir,
+        dataset,
+        campaign_id,
+        preprocessing_profile=preprocessing_profile,
+        evaluation_track=evaluation_track,
+    )
+    summary: JsonObject = {}
+    expected_sources: dict[str, Path] = {}
     for model_name in models:
         path = _result_path(
             output_dir,
@@ -1951,56 +2023,25 @@ def _merge_summary(
             preprocessing_profile=preprocessing_profile,
             evaluation_track=evaluation_track,
         )
-        claim_path = _existing_claim_grade_path(path, dataset)
-        if claim_path is not None:
-            path = claim_path
-        data = _load_json(path)
-        if data is None:
-            summary[model_name] = {
-                "status": "error",
-                "error": "missing_or_invalid_json",
-                "path": str(path),
-            }
-            continue
-        assessment = assess_hpo_model_result(data, dataset=dataset)
-        if isinstance(assessment, IncompleteHpoResult):
-            summary[model_name] = {
-                "status": "error",
-                "error": "incomplete_hpo_result",
-                "reasons": [
-                    f"{issue.code}:{issue.field}" for issue in assessment.issues
-                ],
-                "path": str(path),
-                "hpo": data.get("hpo", {}),
-                "test_metrics": _summary_test_metrics(data, dataset),
-            }
-            continue
-        claim = assessment
-        data = claim.payload
-        summary[model_name] = {
-            "status": "ok",
-            "path": str(path),
-            "best_params": claim.best_params,
-            "best_value": claim.best_value,
-            "n_trials": claim.trial_count,
-            "test_metrics": _summary_test_metrics(data, dataset),
-            "cv_aggregate": data.get("cv_aggregate", {}),
-        }
-    return summary
-
-
-def _summary_metric_names(dataset: str) -> tuple[str, ...]:
-    if dataset == "3w":
-        return ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr")
-    return ("mae", "rmse", "mase", "r2", "r2_prod")
-
-
-def _summary_test_metrics(data: JsonObject, dataset: str) -> dict[str, JsonValue]:
-    metrics_value = data.get("test_metrics")
-    metrics = metrics_value if is_json_object(metrics_value) else None
-    return direct_metric_summary(
-        metrics, _summary_metric_names(dataset)
-    )
+        path = _current_artifact_path(path)
+        artifact = _SummaryArtifact(model_name, dataset, summary_path, path)
+        expected_sources[model_name] = path
+        try:
+            summary[model_name] = _complete_summary_row(artifact)
+        except ResultContractError as error:
+            if error.code == "source_missing":
+                status = (
+                    ValidationStatus.INVALID
+                    if _artifact_authority_exists(path)
+                    else ValidationStatus.WAITING
+                )
+            else:
+                status = ValidationStatus.INCOMPLETE
+            row = _diagnostic_summary_row(artifact, status)
+            row["error"] = "incomplete_hpo_result"
+            row["reasons"] = [f"{error.code}:{error.field}"]
+            summary[model_name] = row
+    return summary, expected_sources
 
 
 def main() -> None:
@@ -2174,8 +2215,15 @@ def main() -> None:
             )
         storage_dir = storage_dir / "optuna"
 
+    campaign_summary_path = _summary_path(
+        output_dir,
+        args.dataset,
+        campaign_id,
+        preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+        evaluation_track=campaign_metadata.get("evaluation_track"),
+    )
     if args.summary_only:
-        summary = _merge_summary(
+        summary, expected_sources = merge_summary(
             output_dir=output_dir,
             dataset=args.dataset,
             campaign_id=campaign_id,
@@ -2184,21 +2232,21 @@ def main() -> None:
             preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
-        if any(row.get("status") != "ok" for row in summary.values()):
+        if any(
+            not is_json_object(row) or row.get("status") != "ok"
+            for row in summary.values()
+        ):
             logger.error("Refusing to write HPO summary: one or more artifacts are incomplete")
             raise SystemExit(1)
-        path = _summary_path(
-            output_dir,
-            args.dataset,
-            campaign_id,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
-            evaluation_track=campaign_metadata.get("evaluation_track"),
+        _publish_summary(
+            _SummaryPublication(
+                campaign_summary_path,
+                args.dataset,
+                expected_sources,
+            ),
+            summary,
         )
-        summary_value = _make_serializable(summary)
-        if not is_json_object(summary_value):
-            raise ResultContractError("invalid_json_root", "summary", "expected object")
-        atomic_write_json(path, summary_value)
-        logger.info("HPO summary saved: %s", path)
+        logger.info("HPO summary saved: %s", campaign_summary_path)
         return
 
     logger.info("═" * 70)
@@ -2215,22 +2263,10 @@ def main() -> None:
     )
     logger.info("═" * 70)
 
-    summary = {}
+    summary: JsonObject = {}
+    expected_sources: dict[str, Path] = {}
     had_errors = False
     for model_name in models:
-        if model_name not in valid_models:
-            had_errors = True
-            logger.error("Unknown model: %s", model_name)
-            summary[model_name] = {
-                "status": "error",
-                "error": "unknown_model",
-            }
-            continue
-
-        logger.info("─" * 60)
-        logger.info("HPO: %s", model_name)
-        logger.info("─" * 60)
-        start = time.time()
         source_path = _result_path(
             output_dir,
             args.dataset,
@@ -2240,24 +2276,51 @@ def main() -> None:
             preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
-        existing_claim_path = _existing_claim_grade_path(source_path, args.dataset)
-        inspection_path = existing_claim_path or source_path
+        if model_name not in valid_models:
+            had_errors = True
+            logger.error("Unknown model: %s", model_name)
+            artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                source_path,
+            )
+            row = _diagnostic_summary_row(artifact, ValidationStatus.INVALID)
+            row["status"] = "error"
+            row["error"] = "unknown_model"
+            summary[model_name] = row
+            continue
+
+        logger.info("─" * 60)
+        logger.info("HPO: %s", model_name)
+        logger.info("─" * 60)
+        start = time.time()
+        inspection_path = _current_artifact_path(source_path)
         if not args.force and should_skip_existing(
-            inspection_path,
+            source_path,
             args.dataset,
             args.skip_existing,
         ):
-            data = _load_json(inspection_path) or {}
-            raw_hpo = data.get("hpo")
-            hpo = raw_hpo if is_json_object(raw_hpo) else {}
-            summary[model_name] = {
-                "status": "ok",
-                "elapsed": 0.0,
-                "skipped": True,
-                "path": str(inspection_path),
-                "best_params": hpo.get("best_params", {}),
-                "test_metrics": _summary_test_metrics(data, args.dataset),
-            }
+            artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                inspection_path,
+            )
+            expected_sources[model_name] = inspection_path
+            try:
+                row = _skipped_summary_row(artifact)
+            except ResultContractError as error:
+                had_errors = True
+                row = _diagnostic_summary_row(
+                    artifact,
+                    ValidationStatus.INCOMPLETE,
+                )
+                row["error"] = "incomplete_hpo_result"
+                row["reasons"] = [f"{error.code}:{error.field}"]
+            else:
+                row["elapsed"] = 0.0
+            summary[model_name] = row
             continue
         out_path = _claim_grade_output_path(source_path)
         preserve_existing_on_failure = source_path.exists()
@@ -2367,15 +2430,16 @@ def main() -> None:
                     elapsed,
                 )
 
-            summary[model_name] = {
-                "status": "ok",
-                "elapsed": round(elapsed, 1),
-                "path": str(out_path),
-                "best_params": hpo_metrics.get("best_params", {}),
-                "test_metrics": direct_metric_summary(
-                    tm, _summary_metric_names(args.dataset)
-                ),
-            }
+            artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                out_path,
+            )
+            row = _complete_summary_row(artifact)
+            row["elapsed"] = round(elapsed, 1)
+            summary[model_name] = row
+            expected_sources[model_name] = out_path
             publication.complete()
 
         except (Exception, KeyboardInterrupt) as e:
@@ -2387,6 +2451,16 @@ def main() -> None:
             error_result = _hpo_error_payload(e, elapsed=elapsed, path=out_path)
             error_result["status"] = "error"
             error_result["traceback"] = traceback.format_exc()
+            error_artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                out_path,
+            )
+            error_result["trial_metrics"] = _diagnostic_summary_row(
+                error_artifact,
+                ValidationStatus.INVALID,
+            )["trial_metrics"]
             summary[model_name] = error_result
             try:
                 attach_campaign_metadata(
@@ -2418,18 +2492,15 @@ def main() -> None:
     elif had_errors:
         logger.error("Refusing to write HPO summary: one or more models failed")
     else:
-        summary_path = _summary_path(
-            output_dir,
-            args.dataset,
-            campaign_id,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
-            evaluation_track=campaign_metadata.get("evaluation_track"),
+        _publish_summary(
+            _SummaryPublication(
+                campaign_summary_path,
+                args.dataset,
+                expected_sources,
+            ),
+            summary,
         )
-        summary_value = _make_serializable(summary)
-        if not is_json_object(summary_value):
-            raise ResultContractError("invalid_json_root", "summary", "expected object")
-        atomic_write_json(summary_path, summary_value)
-        logger.info("HPO summary saved: %s", summary_path)
+        logger.info("HPO summary saved: %s", campaign_summary_path)
 
     if had_errors:
         raise SystemExit(1)

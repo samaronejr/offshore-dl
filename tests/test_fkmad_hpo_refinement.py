@@ -288,6 +288,7 @@ def test_fkmad_run_3w_hpo_records_effective_norm_mode_when_trial_omits_it(
 
     assert result["hpo"]["best_params"]["input_norm_mode"] == "instance"
     assert result["best_kwargs"]["input_norm_mode"] == "instance"
+    assert "best_trial" not in result["hpo"]
     assert "branch_mode" not in result["hpo"]["best_params"]
     assert "branch_mode" not in result["best_kwargs"]
 

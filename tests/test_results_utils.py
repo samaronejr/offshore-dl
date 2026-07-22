@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
+import pytest
+import scripts.run_optuna_hpo as producer
 
+from offshore_dl.evaluation.scalar_metric import JsonObject, is_json_object
+from offshore_dl.training.hpo_artifact_writer import atomic_write_json
 from offshore_dl.utils.results import resolve_results_dir
 from offshore_dl.utils.serialization import make_serializable
-from tests.fkmad_canonical_fixtures import canonical_hpo_result
+from tests.fkmad_canonical_fixtures import (
+    canonical_hpo_result,
+    merged_summary_row,
+    summary_integrity_result,
+    trial_metrics_reference,
+    write_summary_integrity_result,
+)
 
 
 def test_make_serializable_preserves_recursive_type_boundary_behavior() -> None:
@@ -143,8 +154,12 @@ def test_hpo_validator_build_summary_reads_profile_scoped_result(tmp_path) -> No
     )
 
     assert all_valid is True
-    assert summary["fkmad"]["status"] == "ok"
-    assert summary["fkmad"]["test_f1_macro"] == 0.96
+    row = summary.get("fkmad")
+    assert is_json_object(row)
+    metrics = row.get("test_metrics")
+    assert is_json_object(metrics)
+    assert row["status"] == "ok"
+    assert metrics["f1_macro"] == 0.96
 
 
 def test_hpo_validator_requires_named_best_param_only_when_requested(tmp_path) -> None:
@@ -223,3 +238,78 @@ def test_hpo_validator_rejects_empty_required_best_param(tmp_path) -> None:
     assert all_valid is False
     assert summary["fkmad"]["status"] == "invalid"
     assert summary["fkmad"]["reasons"] == ["missing_hpo.best_params.input_norm_mode"]
+
+
+def test_hpo_summary_hashes_exact_atomically_published_source_bytes(
+    tmp_path: Path,
+) -> None:
+    # Given: one model artifact published through the production atomic writer.
+    artifact = tmp_path / "3w" / "campaign" / "fkmad.json"
+    payload = canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.71, 0.73),
+        final_cv_values=(0.72, 0.74),
+        best_params={"learning_rate": 0.001},
+        test_metrics={"f1_macro": 0.74, "accuracy": 0.81},
+        n_train=80,
+        n_test=20,
+    )
+    atomic_write_json(artifact, payload)
+    final_bytes = artifact.read_bytes()
+
+    # When: the real producer creates a campaign row from the final path.
+    summary, _ = producer.merge_summary(
+        output_dir=tmp_path,
+        dataset="3w",
+        campaign_id="campaign",
+        models=["fkmad"],
+        horizon="h7",
+    )
+
+    # Then: the reference digest is over those exact durable bytes.
+    row = summary.get("fkmad")
+    assert is_json_object(row)
+    reference = row.get("trial_metrics")
+    assert is_json_object(reference)
+    assert reference["sha256"] == hashlib.sha256(final_bytes).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"validation_status": "incomplete", "claim_grade": False},
+        None,
+        {"hpo_schema_version": 1},
+        {"trial_metric_schema_version": 999},
+        {"artifact_kind": "fixed_parameter_result"},
+    ],
+    ids=["incomplete", "legacy", "wrong_hpo_version", "wrong_trial_version", "wrong_kind"],
+)
+def test_noncanonical_source_cannot_become_ok_or_claim_grade(
+    tmp_path: Path,
+    updates: JsonObject | None,
+) -> None:
+    # Given: trial-bearing source bytes with a noncanonical envelope.
+    payload = summary_integrity_result()
+    if updates is None:
+        for field in (
+            "artifact_kind",
+            "hpo_schema_version",
+            "trial_metric_schema_version",
+            "validation_status",
+            "claim_grade",
+        ):
+            _ = payload.pop(field)
+    else:
+        payload.update(updates)
+    _, _ = write_summary_integrity_result(tmp_path, payload)
+
+    # When: summary-only merging inspects the source.
+    row = merged_summary_row(tmp_path)
+
+    # Then: no invalid source is upgraded or allowed to copy trial rows.
+    assert row["status"] != "ok"
+    assert row["validation_status"] == "incomplete"
+    assert row["claim_grade"] is False
+    assert "hpo" not in row
+    assert "trials" not in trial_metrics_reference(row)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import subprocess
 import sys
 from pathlib import Path
@@ -7,19 +8,23 @@ from pathlib import Path
 import pytest
 from scripts import run_optuna_hpo
 from offshore_dl.evaluation.scalar_metric import (
+    JsonValue,
     is_json_object,
     parse_json_value,
 )
 from offshore_dl.training.trial_metric_provenance import (
     build_cv_metric_provenance,
 )
-from tests.fkmad_canonical_fixtures import canonical_cv
+from offshore_dl.training.hpo_result_schema import ResultContractError
+from tests.fkmad_canonical_fixtures import (
+    canonical_cv,
+    merged_summary_row,
+    trial_metrics_reference,
+    validate_summary_source,
+    write_summary_integrity_result,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _run_main() -> None:
-    run_optuna_hpo.main()
 
 
 class _Unserializable:
@@ -50,8 +55,7 @@ def test_main_routes_3w_preprocessing_profile_to_non_rf_hpo(
         final_eval: bool = True,
         preprocessing_profile: str | None = None,
     ):
-        del n_trials, device, campaign_id, storage_dir
-        del resume, force, trial_folds, final_eval
+        del n_trials, device, campaign_id, storage_dir, resume, force, trial_folds, final_eval
         captured["model_name"] = model_name
         captured["preprocessing_profile"] = preprocessing_profile
         aggregate = canonical_cv({"f1_macro": [1.0, 1.0]})
@@ -62,6 +66,7 @@ def test_main_routes_3w_preprocessing_profile_to_non_rf_hpo(
         best_params = {"branch_mode": preprocessing_profile}
         return {
             "hpo": {
+                "best_trial": 0,
                 "best_params": best_params,
                 "best_value": 1.0,
                 "n_trials": 1,
@@ -111,11 +116,10 @@ def test_main_routes_3w_preprocessing_profile_to_non_rf_hpo(
             str(tmp_path),
             "--preprocessing-profile",
             profile,
-            "--no-summary",
         ],
     )
 
-    _run_main()
+    run_optuna_hpo.main()
 
     assert captured == {
         "model_name": "fkmad",
@@ -127,6 +131,15 @@ def test_main_routes_3w_preprocessing_profile_to_non_rf_hpo(
     assert payload["artifact_kind"] == "hpo_model_result"
     assert payload["validation_status"] == "complete"
     assert payload["claim_grade"] is True
+    summary_path = artifact.parent / "summary.json"
+    summary = parse_json_value(summary_path.read_text())
+    assert is_json_object(summary)
+    summary_row = summary.get("fkmad")
+    assert is_json_object(summary_row)
+    trial_metrics = summary_row.get("trial_metrics")
+    assert is_json_object(trial_metrics)
+    assert "trials" not in trial_metrics
+    assert validate_summary_source(summary_path, summary_row, artifact) == payload
 
 
 def test_summary_only_rejects_legacy_artifact_without_writing_summary(
@@ -200,7 +213,7 @@ def test_final_serialization_failure_writes_typed_error_only(
 
     # When: the real main-loop serialization boundary executes.
     with pytest.raises(SystemExit) as raised:
-        _run_main()
+        run_optuna_hpo.main()
 
     # Then: only a typed error artifact is visible and no summary is emitted.
     artifact = tmp_path / "3w" / "campaign" / "fkmad.json"
@@ -212,3 +225,75 @@ def test_final_serialization_failure_writes_typed_error_only(
     assert payload["claim_grade"] is False
     assert payload["status"] == "error"
     assert not (artifact.parent / "summary.json").exists()
+
+
+def test_one_byte_source_tamper_invalidates_summary_reference(
+    tmp_path: Path,
+) -> None:
+    # Given: a valid summary reference to exact final source bytes.
+    source, summary_path = write_summary_integrity_result(tmp_path)
+    row = merged_summary_row(tmp_path)
+    original = source.read_bytes()
+
+    # When: one byte is appended without changing the parsed JSON value.
+    _ = source.write_bytes(original + b" ")
+
+    # Then: exact-byte digest recomputation rejects the summary.
+    with pytest.raises(ResultContractError) as raised:
+        _ = validate_summary_source(summary_path, row)
+    assert raised.value.code == "source_digest_mismatch"
+    assert raised.value.field == "trial_metrics.sha256"
+
+
+@pytest.mark.parametrize("move_source", [False, True], ids=["missing", "moved"])
+def test_missing_or_moved_source_invalidates_summary_reference(
+    tmp_path: Path,
+    move_source: bool,
+) -> None:
+    # Given: a valid compact reference whose source initially exists.
+    source, summary_path = write_summary_integrity_result(tmp_path)
+    row = merged_summary_row(tmp_path)
+
+    # When: the referenced source is removed or moved away from its bound path.
+    if move_source:
+        _ = source.replace(source.with_name("moved.json"))
+    else:
+        source.unlink()
+
+    # Then: independent validation fails closed.
+    with pytest.raises(ResultContractError) as raised:
+        _ = validate_summary_source(summary_path, row)
+    assert raised.value.code == "source_missing"
+    assert raised.value.field == "trial_metrics.artifact_path"
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value", "expected_code"),
+    [
+        ("complete_trial_count", 99, "summary_reference_mismatch"),
+        ("state_counts", {"COMPLETE": 99}, "invalid_fields"),
+        ("coverage", 0.5, "summary_reference_mismatch"),
+    ],
+    ids=["complete_count", "state_counts", "coverage"],
+)
+def test_forged_summary_counts_or_coverage_are_rejected(
+    tmp_path: Path,
+    field: str,
+    forged_value: JsonValue,
+    expected_code: str,
+) -> None:
+    # Given: valid source bytes and a compact row copied for adversarial mutation.
+    source, summary_path = write_summary_integrity_result(tmp_path)
+    row = copy.deepcopy(merged_summary_row(tmp_path))
+    reference = trial_metrics_reference(row)
+    original = source.read_bytes()
+    reference[field] = forged_value
+
+    # When: the shared validator recomputes evidence from the source.
+    with pytest.raises(ResultContractError) as raised:
+        _ = validate_summary_source(summary_path, row)
+
+    # Then: self-reported values cannot override recomputed truth or mutate source.
+    assert raised.value.code == expected_code
+    assert raised.value.field == f"trial_metrics.{field}"
+    assert source.read_bytes() == original
