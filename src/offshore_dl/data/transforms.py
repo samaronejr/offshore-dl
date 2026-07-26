@@ -95,7 +95,7 @@ def sliding_window_segmentation(
     window_size: int,
     stride: int,
     labels: np.ndarray | None = None,
-) -> list[dict]:
+) -> list[dict[str, int]]:
     """Segment a time series into fixed-size windows.
 
     Args:
@@ -112,10 +112,10 @@ def sliding_window_segmentation(
     if n_timesteps < window_size:
         return []
 
-    windows = []
+    windows: list[dict[str, int]] = []
     for start in range(0, n_timesteps - window_size + 1, stride):
         end = start + window_size
-        entry = {"start": start, "end": end}
+        entry: dict[str, int] = {"start": start, "end": end}
 
         if labels is not None:
             window_labels = labels[start:end]

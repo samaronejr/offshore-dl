@@ -1,41 +1,26 @@
-manifest_schema_version: 1
-prediction_artifact_schema_version: 1
-dataset_contract:
-  dataset_name: 3w
-  dataset_version: "2.0"
-  sample_identity: global_row_index
-split_contract:
-  split_name: stage_1_stacking
-  split_strategy: stratified_group_holdout
-  split_seed: 42
-dataset_fingerprint: b514078d6e799a7c63592daf11da556732fd8871546493c23f73797f106c21d1
-split_fingerprint: 1d17c4db52a60794ca77d977f10379870ae662e64e4872bfc139851cf8950003
+protocol_schema_version: 1
+manifest_schema_version: 2
+prediction_artifact_schema_version: 2
+execution_kind: actual
+claim_grade: true
+seed: 42
+holdout:
+  fraction: 0.2
+  mode: stratified_group
+oof:
+  folds: 5
+  mode: stratified_group
 class_labels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-label_to_probability_column:
-  - {label: 0, column: 0}
-  - {label: 1, column: 1}
-  - {label: 2, column: 2}
-  - {label: 3, column: 3}
-  - {label: 4, column: 4}
-  - {label: 5, column: 5}
-  - {label: 6, column: 6}
-  - {label: 7, column: 7}
-  - {label: 8, column: 8}
-  - {label: 9, column: 9}
+final_fit_policy: full_pool_fixed_budget
+selection_metric: f1_macro
+receipt_path: summary.json
+witness_path: prediction_artifacts/three_w_benchmark_witness.v1.json
 members:
   - name: random_forest
-    artifact_path: 3w/predictions/random_forest.json
-    expected_artifact_kind: prediction_model_result
-    expected_schema_version: 1
+    artifact_path: prediction_artifacts/random_forest.prediction.v2.json
   - name: convtimenet
-    artifact_path: 3w/predictions/convtimenet.json
-    expected_artifact_kind: prediction_model_result
-    expected_schema_version: 1
+    artifact_path: prediction_artifacts/convtimenet.prediction.v2.json
   - name: fkmad
-    artifact_path: 3w/predictions/fkmad.json
-    expected_artifact_kind: prediction_model_result
-    expected_schema_version: 1
+    artifact_path: prediction_artifacts/fkmad.prediction.v2.json
   - name: mambasl
-    artifact_path: 3w/predictions/mambasl.json
-    expected_artifact_kind: prediction_model_result
-    expected_schema_version: 1
+    artifact_path: prediction_artifacts/mambasl.prediction.v2.json

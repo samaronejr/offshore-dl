@@ -43,7 +43,7 @@ producer.atomic_write_json = publish_then_pause
 sys.argv = [
     "run_optuna_hpo.py",
     "--dataset", "3w",
-    "--models", "fkmad",
+    "--models", "lstm",
     "--n-trials", "1",
     "--device", "cpu",
     "--campaign-id", "campaign",
@@ -104,7 +104,7 @@ def test_real_sigint_after_claim_publication_rolls_back_each_new_claim(
     tmp_path: Path,
     attempts: int,
 ) -> None:
-    artifact = tmp_path / "3w" / "campaign" / "fkmad.json"
+    artifact = tmp_path / "3w" / "campaign" / "lstm.json"
     artifact.parent.mkdir(parents=True)
     legacy = b'{"legacy":true,"hpo":{"n_trials":1}}\n'
     _ = artifact.write_bytes(legacy)
@@ -122,7 +122,7 @@ def test_real_sigint_after_claim_publication_rolls_back_each_new_claim(
     assert error["code"] == "producer_interrupted"
     assert error_payload["claim_grade"] is False
     assert artifact.read_bytes() == legacy
-    assert list(artifact.parent.glob("fkmad.hpo-v2*.json")) == []
+    assert list(artifact.parent.glob("lstm.hpo-v2*.json")) == []
     assert list(artifact.parent.glob(".*.tmp")) == []
     assert not (artifact.parent / "summary.json").exists()
 
@@ -130,11 +130,11 @@ def test_real_sigint_after_claim_publication_rolls_back_each_new_claim(
 def test_post_publication_sigint_preserves_preexisting_claim_bytes(
     tmp_path: Path,
 ) -> None:
-    artifact = tmp_path / "3w" / "campaign" / "fkmad.json"
+    artifact = tmp_path / "3w" / "campaign" / "lstm.json"
     artifact.parent.mkdir(parents=True)
     legacy = b'{"legacy":true,"hpo":{"n_trials":1}}\n'
     _ = artifact.write_bytes(legacy)
-    prior_claim = artifact.with_name("fkmad.hpo-v2.json")
+    prior_claim = artifact.with_name("lstm.hpo-v2.json")
     _ = prior_claim.write_text(json.dumps(valid_v2_artifact(), allow_nan=False))
     prior_bytes = prior_claim.read_bytes()
 
@@ -143,5 +143,5 @@ def test_post_publication_sigint_preserves_preexisting_claim_bytes(
     assert completed.returncode == 130
     assert artifact.read_bytes() == legacy
     assert prior_claim.read_bytes() == prior_bytes
-    assert not artifact.with_name("fkmad.hpo-v2-2.json").exists()
+    assert not artifact.with_name("lstm.hpo-v2-2.json").exists()
     assert not (artifact.parent / "summary.json").exists()

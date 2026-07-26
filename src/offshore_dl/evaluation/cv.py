@@ -775,6 +775,30 @@ class HoldoutSplitter:
         return train_idx, test_idx
 
 
+def holdout_index_tuples(
+    splitter: HoldoutSplitter,
+    n_samples: int,
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    training, heldout = splitter.split(n_samples)
+    return (
+        tuple(int(training[index]) for index in range(len(training))),
+        tuple(int(heldout[index]) for index in range(len(heldout))),
+    )
+
+
+def cv_index_tuples(
+    splitter: BaseCVStrategy,
+    n_samples: int,
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]:
+    return tuple(
+        (
+            tuple(int(training[index]) for index in range(len(training))),
+            tuple(int(validation[index]) for index in range(len(validation))),
+        )
+        for training, validation in splitter.get_splits(n_samples)
+    )
+
+
 class GroupedTemporalHoldoutSplitter:
     """Temporal holdout applied independently within each group.
 

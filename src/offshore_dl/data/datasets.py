@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TypedDict
+
 import numpy as np
 import pandas as pd
 import torch
@@ -21,9 +23,31 @@ from omegaconf import DictConfig
 from offshore_dl.data.base import BaseDataset
 from offshore_dl.data.preprocess_3w import SENSOR_COLUMNS
 from offshore_dl.data.transforms import sliding_window_segmentation
+from offshore_dl.evaluation.three_w_identity import (
+    ThreeWPrivateLocator,
+    normalize_source_relative_path,
+)
+from offshore_dl.evaluation.three_w_prediction_contract import (
+    PredictionContractError,
+    SourceTreeKind,
+    ThreeWPredictionMetadata,
+)
 from offshore_dl.utils.config import load_merged_config
 
 logger = logging.getLogger(__name__)
+
+
+class _ThreeWWindow(TypedDict):
+    start: int
+    end: int
+    file: str
+    class_id: int
+    label: int
+    well_id: str
+    source_type: str
+    instance_id: str
+    source_relative_path: str
+    source_tree_kind: SourceTreeKind
 
 
 def _cfg_get(node, key: str, default=None):
@@ -92,7 +116,15 @@ class ThreeWDataset(BaseDataset):
         class_ids: list[int] | None = None,
         max_instances_per_class: int | None = None,
     ) -> None:
+        self._canonical_data_root: Path | None = None
         if isinstance(config, (str, Path)):
+            config_path = Path(config)
+            repository_root = Path(__file__).resolve().parents[3]
+            canonical_config = (
+                repository_root / "configs/data/3w.yaml"
+            ).resolve()
+            if config_path.is_absolute() and config_path.resolve() == canonical_config:
+                self._canonical_data_root = repository_root
             self.cfg = load_merged_config(base_config, config)
         else:
             self.cfg = config
@@ -113,20 +145,29 @@ class ThreeWDataset(BaseDataset):
 
         # Build instance index
         self._instances: list[dict] = []
-        self._windows: list[dict] = []
+        self._windows: list[_ThreeWWindow] = []
         self._data_cache: dict[str, pd.DataFrame] = {}
         self._feature_cache: dict[str, np.ndarray] = {}
+        self.source_tree_kind: SourceTreeKind = "processed"
+        self._source_root = Path()
 
         self._build_index()
 
     def _build_index(self) -> None:
         """Scan processed parquet directory and build window index."""
         processed_dir = Path(self.cfg.data.paths.processed)
+        if self._canonical_data_root is not None and not processed_dir.is_absolute():
+            processed_dir = self._canonical_data_root / processed_dir
+        processed_dir = processed_dir.resolve()
 
         if not processed_dir.exists():
-            # Fall back to raw directory if processed doesn't exist
-            processed_dir = Path(self.cfg.data.paths.raw)
+            raw_dir = Path(self.cfg.data.paths.raw)
+            if self._canonical_data_root is not None and not raw_dir.is_absolute():
+                raw_dir = self._canonical_data_root / raw_dir
+            processed_dir = raw_dir.resolve()
+            self.source_tree_kind = "raw_fallback"
             logger.info("Processed dir not found, using raw: %s", processed_dir)
+        self._source_root = processed_dir
 
         class_range = (
             self._class_ids if self._class_ids else range(self.cfg.data.n_classes)
@@ -142,6 +183,15 @@ class ThreeWDataset(BaseDataset):
                 parquet_files_all = parquet_files_all[: self._max_instances_per_class]
 
             for pf in parquet_files_all:
+                resolved_source = pf.resolve()
+                try:
+                    source_relative_path = normalize_source_relative_path(
+                        resolved_source.relative_to(self._source_root).as_posix()
+                    )
+                except (ValueError, PredictionContractError) as error:
+                    raise ValueError(
+                        f"3W source escapes selected root: {resolved_source}"
+                    ) from error
                 instance_id = pf.stem
                 well_id = (
                     instance_id.split("_")[0] if "_" in instance_id else instance_id
@@ -168,15 +218,30 @@ class ThreeWDataset(BaseDataset):
                     values, self.window_size, self.window_stride, labels=None
                 )
 
-                for w in windows:
-                    w["file"] = str(pf)
-                    w["class_id"] = class_id
-                    w["label"] = class_id  # ground truth from folder
-                    w["well_id"] = well_id
-                    w["source_type"] = source_type
-                    w["instance_id"] = instance_id
-
-                self._windows.extend(windows)
+                for raw_window in windows:
+                    start = raw_window.get("start")
+                    end = raw_window.get("end")
+                    if (
+                        isinstance(start, bool)
+                        or not isinstance(start, int)
+                        or isinstance(end, bool)
+                        or not isinstance(end, int)
+                    ):
+                        raise ValueError("3W window boundaries must be integers")
+                    self._windows.append(
+                        {
+                            "start": start,
+                            "end": end,
+                            "file": str(pf),
+                            "class_id": class_id,
+                            "label": class_id,
+                            "well_id": well_id,
+                            "source_type": source_type,
+                            "instance_id": instance_id,
+                            "source_relative_path": source_relative_path,
+                            "source_tree_kind": self.source_tree_kind,
+                        }
+                    )
 
                 # Cache strategy: feature arrays are always needed for
                 # __getitem__ window slicing.
@@ -244,12 +309,22 @@ class ThreeWDataset(BaseDataset):
         np.nan_to_num(features, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         return features
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict]:
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, int, dict[str, object]]:
         """Return a single windowed sample.
 
         Returns:
             Tuple of (features[w, n_vars], label, metadata).
         """
+        tensor, metadata = self.prediction_item(index)
+        return tensor, self.target_item(index), dict(metadata)
+
+    def prediction_item(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
         w = self._windows[index]
 
         # Load data — use feature cache to avoid re-extracting every call
@@ -269,18 +344,33 @@ class ThreeWDataset(BaseDataset):
         window_data = features[w["start"] : w["end"]]
 
         tensor = torch.from_numpy(window_data)  # [w, n_vars]
-        label = int(w.get("label", w["class_id"]))
-
-        metadata = {
+        metadata: ThreeWPredictionMetadata = {
             "well_id": w["well_id"],
             "class_id": w["class_id"],
             "source_type": w["source_type"],
             "instance_id": w["instance_id"],
             "window_start": w["start"],
             "window_end": w["end"],
+            "source_tree_kind": self.source_tree_kind,
+            "source_relative_path": w["source_relative_path"],
         }
 
-        return tensor, label, metadata
+        return tensor, metadata
+
+    def target_item(self, index: int) -> int:
+        window = self._windows[index]
+        return int(window.get("label", window["class_id"]))
+
+    def sample_locator(self, index: int) -> ThreeWPrivateLocator:
+        window = self._windows[index]
+        return ThreeWPrivateLocator(
+            source_tree_kind=window["source_tree_kind"],
+            source_relative_path=window["source_relative_path"],
+            source_type=window["source_type"],
+            instance_id=window["instance_id"],
+            window_start=int(window["start"]),
+            window_end=int(window["end"]),
+        )
 
     def __len__(self) -> int:
         return len(self._windows)
@@ -326,6 +416,7 @@ class ThreeWFeatureDataset(BaseDataset):
         self,
         config: str | Path | DictConfig,
         base_config: str | Path = "configs/base.yaml",
+        prediction_only: bool = False,
         **kwargs,
     ) -> None:
         from offshore_dl.data.feature_extractor import (
@@ -353,18 +444,19 @@ class ThreeWFeatureDataset(BaseDataset):
             self.n_vars,
         )
         self._feature_cache: list[np.ndarray] = [None] * n
-        self._labels: list[int] = [0] * n
-        self._metadata: list[dict] = [{}] * n
+        self._labels: list[int | None] = [None] * n
+        self._metadata: list[ThreeWPredictionMetadata] = []
 
         import warnings
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             for i in range(n):
-                raw_tensor, label, meta = self._inner[i]
+                raw_tensor, meta = self._inner.prediction_item(i)
                 self._feature_cache[i] = extract_window_features(raw_tensor.numpy())
-                self._labels[i] = label
-                self._metadata[i] = meta
+                if not prediction_only:
+                    self._labels[i] = self._inner.target_item(i)
+                self._metadata.append(meta)
                 if (i + 1) % 50000 == 0:
                     logger.info(
                         "  … extracted %d / %d (%.0f%%)", i + 1, n, 100 * (i + 1) / n
@@ -395,9 +487,33 @@ class ThreeWFeatureDataset(BaseDataset):
         if feature_cache is not None:
             feature_cache.clear()
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict]:
-        features = self._feature_cache[index]  # (14, n_vars) pre-computed
-        return torch.from_numpy(features), self._labels[index], self._metadata[index]
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, int, dict[str, object]]:
+        features, metadata = self.prediction_item(index)
+        return features, self.target_item(index), dict(metadata)
+
+    def prediction_item(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
+        features = self._feature_cache[index]
+        return torch.from_numpy(features), self._metadata[index]
+
+    def target_item(self, index: int) -> int:
+        target = self._labels[index]
+        if target is None:
+            target = self._inner.target_item(index)
+            self._labels[index] = target
+        return target
+
+    def sample_locator(self, index: int) -> ThreeWPrivateLocator:
+        return self._inner.sample_locator(index)
+
+    @property
+    def source_tree_kind(self) -> SourceTreeKind:
+        return self._inner.source_tree_kind
 
     def __len__(self) -> int:
         return len(self._inner)

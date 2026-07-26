@@ -6,7 +6,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal, assert_never
+from typing import Literal
 
 import pytest
 
@@ -16,7 +16,6 @@ import offshore_dl.evaluation.prediction_artifacts as contract
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 LEGACY_ENSEMBLE = REPOSITORY_ROOT / "scripts" / "ensemble_3w.py"
 EXPECTED_MEMBERS = ["random_forest", "convtimenet", "fkmad", "mambasl"]
-MANIFEST_PATH = REPOSITORY_ROOT / "configs" / "ensembles" / "3w_stacking.yaml"
 EXPECTED_PATHS = [f"3w/predictions/{member}.json" for member in EXPECTED_MEMBERS]
 ArtifactCase = Literal[
     "boolean_count", "boolean_index", "duplicate", "inf", "legacy",
@@ -28,8 +27,46 @@ ArtifactCase = Literal[
 MemberCase = Literal["altered_target", "class_mapping", "split_mismatch", "valid"]
 
 
+def _parent_manifest_path(result_root: Path) -> Path:
+    dataset_split = contract.DatasetSplitContract(
+        dataset_name="3w",
+        dataset_version="todo3-v1",
+        sample_identity="window-source",
+        split_name="heldout",
+        split_strategy="stratified_group",
+        split_seed=42,
+    )
+    payload = {
+        "manifest_schema_version": 1,
+        "prediction_artifact_schema_version": 1,
+        "dataset_contract": dataset_split.dataset_payload(),
+        "split_contract": dataset_split.split_payload(),
+        "dataset_fingerprint": contract.compute_dataset_fingerprint(dataset_split),
+        "split_fingerprint": contract.compute_split_fingerprint(dataset_split),
+        "class_labels": list(range(10)),
+        "label_to_probability_column": [
+            {"label": label, "column": label} for label in range(10)
+        ],
+        "members": [
+            {
+                "name": member,
+                "artifact_path": path,
+                "expected_artifact_kind": "prediction_model_result",
+                "expected_schema_version": 1,
+            }
+            for member, path in zip(EXPECTED_MEMBERS, EXPECTED_PATHS, strict=True)
+        ],
+    }
+    path = result_root / "todo3-v1-manifest.json"
+    _ = path.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
+    return path
+
+
 def _manifest(result_root: Path) -> contract.EnsembleManifest:
-    return contract.load_ensemble_manifest(MANIFEST_PATH, result_root=result_root)
+    return contract.load_ensemble_manifest(
+        _parent_manifest_path(result_root),
+        result_root=result_root,
+    )
 
 
 def _rows(
@@ -64,8 +101,6 @@ def _artifact(
             dataset_split = replace(dataset_split, split_seed=43)
         case "valid":
             pass
-        case unreachable:
-            assert_never(unreachable)
     return contract.build_prediction_artifact(
         contract.PredictionArtifactInput(
             dataset_split_contract=dataset_split,
@@ -120,7 +155,7 @@ def _mutate_payload(payload: contract.JsonObject, case: ArtifactCase) -> None:
             for key in ("indices", "targets", "probabilities"):
                 values = oof[key]
                 assert isinstance(values, list)
-                values.pop()
+                _ = values.pop()
         case "overlap":
             test["indices"] = [104, 202]
         case "stale_alignment":
@@ -144,9 +179,7 @@ def _mutate_payload(payload: contract.JsonObject, case: ArtifactCase) -> None:
             assert isinstance(probabilities, list)
             row = probabilities[0]
             assert isinstance(row, list)
-            row.pop()
-        case unreachable:
-            assert_never(unreachable)
+            _ = row.pop()
 
 
 def _assert_member_validation_aborts(
@@ -155,12 +188,12 @@ def _assert_member_validation_aborts(
 ) -> None:
     with pytest.raises(contract.PredictionContractError):
         validated = contract.validate_manifest_members(manifest)
-        output_marker.write_text(str(validated), encoding="utf-8")
+        _ = output_marker.write_text(str(validated), encoding="utf-8")
     assert not output_marker.exists()
 
 
-def test_legacy_boundary_uses_exact_default_model_order(tmp_path: Path) -> None:
-    # Given: unversioned model outputs at the legacy implicit result paths.
+def test_implicit_output_is_superseded_by_explicit_cli(tmp_path: Path) -> None:
+    # Given: unversioned model outputs at the obsolete implicit result paths.
     legacy_payload = {
         "test_predictions": [0, 1, 0, 1],
         "test_targets": [0, 1, 0, 1],
@@ -168,9 +201,9 @@ def test_legacy_boundary_uses_exact_default_model_order(tmp_path: Path) -> None:
     for member in EXPECTED_MEMBERS:
         artifact_path = tmp_path / "results" / member / "3w.json"
         artifact_path.parent.mkdir(parents=True)
-        artifact_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+        _ = artifact_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
 
-    # When: the unchanged legacy script runs with its default model list.
+    # When: the exact route is invoked without its four explicit authorities.
     completed = subprocess.run(
         [sys.executable, str(LEGACY_ENSEMBLE)],
         cwd=tmp_path,
@@ -181,14 +214,14 @@ def test_legacy_boundary_uses_exact_default_model_order(tmp_path: Path) -> None:
         timeout=30,
     )
 
-    # Then: all four implicit artifacts are accepted in the exact declared order.
+    # Then: implicit artifacts cannot enter the claim route or create output.
     output_path = tmp_path / "results" / "ensemble" / "3w_ensemble.json"
-    assert completed.returncode == 0, completed.stderr
-    output = json.loads(output_path.read_text(encoding="utf-8"))
-    assert output["requested_models"] == EXPECTED_MEMBERS
-    assert output["models_loaded"] == EXPECTED_MEMBERS
-    assert output["models_with_probabilities"] == []
-    assert output["skipped_models"] == []
+    assert completed.returncode != 0
+    assert "--manifest" in completed.stderr
+    assert "--result-root" in completed.stderr
+    assert "--witness" in completed.stderr
+    assert "--output" in completed.stderr
+    assert not output_path.exists()
 
 
 def test_prediction_artifact_round_trip_uses_strict_json(tmp_path: Path) -> None:
@@ -202,7 +235,10 @@ def test_prediction_artifact_round_trip_uses_strict_json(tmp_path: Path) -> None
 
     # Then: the typed value is identical and remains standards-compliant JSON.
     assert reloaded == artifact
-    json.dumps(json.loads(artifact_path.read_text(encoding="utf-8")), allow_nan=False)
+    _ = json.dumps(
+        json.loads(artifact_path.read_text(encoding="utf-8")),
+        allow_nan=False,
+    )
 
 
 def test_manifest_validates_exact_alignment_for_four_members(tmp_path: Path) -> None:
@@ -262,13 +298,13 @@ def test_untrusted_artifact_rejects_malformed_or_stale_payload(
     payload = _artifact(_manifest(tmp_path), "valid").to_payload()
     _mutate_payload(payload, case)
     artifact_path = tmp_path / f"{case}.json"
-    artifact_path.write_text(json.dumps(payload), encoding="utf-8")
+    _ = artifact_path.write_text(json.dumps(payload), encoding="utf-8")
     output_marker = tmp_path / f"{case}.output"
 
     # When: the strict untrusted loader validates before caller output.
     with pytest.raises(contract.PredictionContractError):
         loaded = contract.load_prediction_artifact(artifact_path)
-        output_marker.write_text(str(loaded), encoding="utf-8")
+        _ = output_marker.write_text(str(loaded), encoding="utf-8")
 
     # Then: malformed, legacy, and stale self-reports never produce output.
     assert not output_marker.exists()
@@ -308,18 +344,18 @@ def test_manifest_rejects_unapproved_artifact_paths(
     invalid_path: str,
 ) -> None:
     # Given: an otherwise checked-in manifest with one unapproved artifact path.
-    manifest_text = MANIFEST_PATH.read_text(encoding="utf-8").replace(
+    manifest_text = _parent_manifest_path(tmp_path).read_text(encoding="utf-8").replace(
         EXPECTED_PATHS[0],
         invalid_path,
     )
     unsafe_manifest = tmp_path / "unsafe.yaml"
-    unsafe_manifest.write_text(manifest_text, encoding="utf-8")
+    _ = unsafe_manifest.write_text(manifest_text, encoding="utf-8")
     output_marker = tmp_path / "unsafe.output"
 
     # When: the manifest boundary parses exact paths before member reads or output.
     with pytest.raises(contract.PredictionContractError):
         loaded = contract.load_ensemble_manifest(unsafe_manifest, result_root=tmp_path)
-        output_marker.write_text(str(loaded), encoding="utf-8")
+        _ = output_marker.write_text(str(loaded), encoding="utf-8")
 
     # Then: traversal, absolute, and unapproved paths cannot create output.
     assert not output_marker.exists()
