@@ -54,8 +54,19 @@ def test_main_routes_3w_preprocessing_profile_to_non_rf_hpo(
         trial_folds: int | None = None,
         final_eval: bool = True,
         preprocessing_profile: str | None = None,
+        prediction_plan: object | None = None,
     ):
-        del n_trials, device, campaign_id, storage_dir, resume, force, trial_folds, final_eval
+        del (
+            n_trials,
+            device,
+            campaign_id,
+            storage_dir,
+            resume,
+            force,
+            trial_folds,
+            final_eval,
+            prediction_plan,
+        )
         captured["model_name"] = model_name
         captured["preprocessing_profile"] = preprocessing_profile
         aggregate = canonical_cv({"f1_macro": [1.0, 1.0]})
@@ -97,6 +108,7 @@ def test_main_routes_3w_preprocessing_profile_to_non_rf_hpo(
         }
 
     monkeypatch.setattr(run_optuna_hpo, "run_3w_hpo", fake_run_3w_hpo)
+    monkeypatch.setattr(run_optuna_hpo, "REQUIRED_MEMBER_NAMES", ())
     monkeypatch.setattr(
         sys,
         "argv",
@@ -191,6 +203,7 @@ def test_final_serialization_failure_writes_typed_error_only(
         return {"unsupported": _Unserializable()}
 
     monkeypatch.setattr(run_optuna_hpo, "run_3w_hpo", unserializable_result)
+    monkeypatch.setattr(run_optuna_hpo, "REQUIRED_MEMBER_NAMES", ())
     monkeypatch.setattr(
         sys,
         "argv",

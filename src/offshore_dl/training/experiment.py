@@ -9,13 +9,24 @@ from __future__ import annotations
 import logging
 import numbers
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, TypeAlias
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    NotRequired,
+    Protocol,
+    TypeAlias,
+    TypedDict,
+    final,
+)
 
 import numpy as np
 import torch
+from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset, Subset
+from typing_extensions import override
 
 from offshore_dl.data.classification_transforms import (
     fit_classification_window_transform,
@@ -27,6 +38,18 @@ from offshore_dl.data.forecasting_transforms import (
 )
 from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import JsonValue
+from offshore_dl.evaluation.three_w_prediction_builder import (
+    sorted_fold_prediction,
+    sorted_heldout_prediction_with_targets,
+    validated_probability_rows,
+)
+from offshore_dl.evaluation.three_w_prediction_contract import (
+    CLASS_LABELS,
+    ProbabilityRows,
+    ThreeWPredictionMetadata,
+    ThreeWPredictionMaterial,
+)
 from offshore_dl.models.base import BaseModel, model_summary
 from offshore_dl.training.trainer import (
     FinalFitConfigurationError,
@@ -34,6 +57,9 @@ from offshore_dl.training.trainer import (
     FixedFitDataLoader,
     Trainer,
 )
+
+if TYPE_CHECKING:
+    from offshore_dl.evaluation.three_w_split_authority import ThreeWProducerPlan
 
 logger = logging.getLogger(__name__)
 
@@ -45,12 +71,31 @@ ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR = (
 
 ModelKwargScalar: TypeAlias = str | int | float | bool | None
 ModelKwarg: TypeAlias = (
-    ModelKwargScalar
-    | list[ModelKwargScalar]
+    JsonValue
     | tuple[ModelKwargScalar, ...]
-    | dict[str, ModelKwargScalar]
     | torch.Tensor
 )
+
+
+class NestedRunResult(TypedDict):
+    test_metrics: dict[str, object]
+    test_indices: object
+    test_predictions: object
+    test_probabilities: object
+    test_targets: object
+    cv_aggregate: dict[str, object]
+    cv_fold_results: object
+    retrain_history: object
+    n_train: int
+    n_test: int
+    n_cv_folds: int
+    mase_seasonal_period: int
+    experiment_name: str
+    runtime_adjustments: object
+    target_normalization_metadata: object
+    preprocessing_metadata: object
+    model_shape_metadata: dict[str, ModelKwarg] | None
+    prediction_material: NotRequired[ThreeWPredictionMaterial]
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +202,7 @@ class NormalizedSubset(Dataset):
             x[:, drop_idx] = 0.0
 
         return x
+
 
     @staticmethod
     def compute_target_stats(
@@ -309,6 +355,49 @@ class NormalizedSubset(Dataset):
         return mean, std
 
 
+class PredictionItemDataset(Protocol):
+    def prediction_item(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]: ...
+
+
+class PredictionFeatureTransform(Protocol):
+    def transform_tensor(self, features: torch.Tensor) -> torch.Tensor: ...
+
+
+@final
+class PredictionNormalizedSubset(
+    Dataset[tuple[torch.Tensor, ThreeWPredictionMetadata]]
+):
+    def __init__(
+        self,
+        dataset: PredictionItemDataset,
+        indices: list[int],
+        mean: torch.Tensor,
+        std: torch.Tensor,
+        feature_transform: PredictionFeatureTransform | None = None,
+    ) -> None:
+        self.dataset = dataset
+        self.indices = indices
+        self.mean = mean
+        self.std = std
+        self.feature_transform = feature_transform
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    @override
+    def __getitem__(
+        self,
+        offset: int,
+    ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
+        features, metadata = self.dataset.prediction_item(self.indices[offset])
+        if self.feature_transform is not None:
+            features = self.feature_transform.transform_tensor(features)
+        return (features - self.mean) / self.std, metadata
+
+
 def _setup_mlflow(cfg: DictConfig) -> bool:
     """Configure MLflow tracking. Returns True if available."""
     try:
@@ -356,7 +445,7 @@ class ExperimentRunner:
         dataset: Any,
         cv_strategy: Any,
         cfg: DictConfig,
-        model_kwargs: dict[str, ModelKwarg] | None = None,
+        model_kwargs: Mapping[str, ModelKwarg] | None = None,
         runtime_adjustments: dict | None = None,
         forecasting_preprocessing_profile: str | None = None,
         classification_preprocessing_profile: str | None = None,
@@ -365,7 +454,7 @@ class ExperimentRunner:
         self.dataset = dataset
         self.cv_strategy = cv_strategy
         self.cfg = cfg
-        self.model_kwargs = model_kwargs or {}
+        self.model_kwargs: dict[str, ModelKwarg] = dict(model_kwargs or {})
         self.runtime_adjustments = runtime_adjustments or {}
         self.mase_seasonal_period = self._resolve_mase_seasonal_period()
         normalized_profile = (
@@ -558,13 +647,16 @@ class ExperimentRunner:
     def _model_shape_metadata(
         self,
         feature_transform: Any | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, ModelKwarg]:
         """Return shape-sensitive model metadata for result JSONs."""
-        sample_features, _target, _metadata = self.dataset[0]
+        if hasattr(self.dataset, "prediction_item"):
+            sample_features, _metadata = self.dataset.prediction_item(0)
+        else:
+            sample_features, _target, _metadata = self.dataset[0]
         if feature_transform is not None:
             sample_features = feature_transform.transform_tensor(sample_features)
         effective_kwargs = self._model_kwargs_for_feature_transform(feature_transform)
-        metadata = {
+        metadata: dict[str, ModelKwarg] = {
             "n_vars": int(effective_kwargs.get("n_vars", sample_features.shape[-1])),
             "input_n_vars": int(
                 getattr(feature_transform, "input_n_vars", sample_features.shape[-1])
@@ -701,11 +793,12 @@ class ExperimentRunner:
 
     def run_nested(
         self,
-        train_pool: np.ndarray,
-        test_indices: np.ndarray,
+        train_pool: NDArray[np.int64],
+        test_indices: NDArray[np.int64],
         experiment_name: str | None = None,
         use_mlflow: bool = False,
-    ) -> dict:
+        prediction_plan: ThreeWProducerPlan | None = None,
+    ) -> NestedRunResult:
         """Nested evaluation: inner CV on training pool → retrain → test.
 
         Protocol:
@@ -757,11 +850,23 @@ class ExperimentRunner:
         test_index_list = [int(index) for index in test_indices.tolist()]
         pool_dataset = Subset(self.dataset, train_pool_list)
 
-        cv_strategy = self.cv_strategy
-        if hasattr(cv_strategy, "subset"):
-            cv_strategy = cv_strategy.subset(train_pool)
-
-        inner_splits = cv_strategy.get_splits(len(pool_dataset))
+        if prediction_plan is not None:
+            if tuple(train_pool_list) != prediction_plan.training_indices:
+                raise ValueError("prediction plan training indices differ")
+            if tuple(test_index_list) != prediction_plan.heldout_indices:
+                raise ValueError("prediction plan heldout indices differ")
+            inner_splits = [
+                (
+                    np.asarray(fold.training_indices, dtype=np.int64),
+                    np.asarray(fold.validation_indices, dtype=np.int64),
+                )
+                for fold in prediction_plan.folds
+            ]
+        else:
+            cv_strategy = self.cv_strategy
+            if hasattr(cv_strategy, "subset"):
+                cv_strategy = cv_strategy.subset(train_pool)
+            inner_splits = cv_strategy.get_splits(len(pool_dataset))
         logger.info(
             "═══ Nested CV: %d inner folds on %d training samples, "
             "%d held-out test samples ═══",
@@ -792,9 +897,12 @@ class ExperimentRunner:
 
         for fold_idx, (local_train, local_val) in enumerate(inner_splits):
             logger.info("── Inner fold %d/%d ──", fold_idx + 1, len(inner_splits))
-            # Map local indices back to global dataset indices
-            global_train = train_pool[local_train]
-            global_val = train_pool[local_val]
+            if prediction_plan is not None:
+                global_train = local_train
+                global_val = local_val
+            else:
+                global_train = train_pool[local_train]
+                global_val = train_pool[local_val]
             fold_result = self._run_fold(
                 fold_idx,
                 global_train,
@@ -802,6 +910,7 @@ class ExperimentRunner:
                 task,
                 mlflow=mlflow,
                 parent_run=parent_run,
+                retain_prediction_evidence=prediction_plan is not None,
             )
             cv_fold_results.append(fold_result)
             match fold_result:
@@ -945,8 +1054,18 @@ class ExperimentRunner:
             "═══ Evaluating on held-out test set (%d samples) ═══", len(test_indices)
         )
 
+        prediction_only = prediction_plan is not None and task == "classification"
         if is_zero_shot and task == "forecasting":
             test_subset = Subset(self.dataset, test_index_list)
+        elif prediction_only:
+            assert mean is not None and std is not None
+            test_subset = PredictionNormalizedSubset(
+                self.dataset,
+                test_index_list,
+                mean,
+                std,
+                feature_transform=retrain_feature_transform,
+            )
         else:
             assert mean is not None and std is not None
             test_subset = NormalizedSubset(
@@ -987,7 +1106,11 @@ class ExperimentRunner:
             batch = tuple(
                 t.to(eval_device) if isinstance(t, torch.Tensor) else t for t in batch
             )
-            features, targets, metadata = batch
+            if prediction_only:
+                features, metadata = batch
+                targets = None
+            else:
+                features, targets, metadata = batch
             with torch.no_grad():
                 outputs = model.forward(features)
             preds = model._extract_predictions(outputs)
@@ -1006,7 +1129,7 @@ class ExperimentRunner:
                     all_orders.append(order_ids)
             if isinstance(targets, torch.Tensor):
                 all_targets.append(targets.cpu())
-            else:
+            elif targets is not None:
                 all_targets.append(torch.tensor(targets))
             if eval_progress_every and (
                 batch_idx % eval_progress_every == 0 or batch_idx == len(test_loader)
@@ -1018,9 +1141,15 @@ class ExperimentRunner:
                 )
 
         predictions = torch.cat(all_preds).numpy()
-        targets = torch.cat(all_targets).numpy()
-        logger.info("Held-out prediction loop complete: %d samples", len(predictions))
         prediction_scores = torch.cat(all_scores).numpy() if all_scores else None
+        logger.info("Held-out prediction loop complete: %d samples", len(predictions))
+        if prediction_only:
+            targets = np.asarray(
+                [self.dataset.target_item(index) for index in test_index_list],
+                dtype=np.int64,
+            )
+        else:
+            targets = torch.cat(all_targets).numpy()
         instance_ids = (
             np.concatenate(all_instance_ids)
             if all_instance_ids
@@ -1103,7 +1232,7 @@ class ExperimentRunner:
             if parent_run_ctx is not None:
                 parent_run_ctx.__exit__(None, None, None)
 
-        return {
+        result: NestedRunResult = {
             "test_metrics": test_metrics,
             "test_indices": test_indices.copy(),
             "test_predictions": predictions,
@@ -1128,6 +1257,15 @@ class ExperimentRunner:
                 retrain_feature_transform
             ),
         }
+        if prediction_plan is not None:
+            result["prediction_material"] = self._three_w_prediction_material(
+                prediction_plan,
+                cv_fold_results,
+                test_index_list,
+                prediction_scores,
+                targets,
+            )
+        return result
 
     def _run_fold(
         self,
@@ -1137,6 +1275,7 @@ class ExperimentRunner:
         task: str,
         mlflow: Any = None,
         parent_run: Any = None,
+        retain_prediction_evidence: bool = False,
     ) -> dict:
         """Train and evaluate on a single fold."""
         # Compute normalization stats from training data only
@@ -1429,11 +1568,109 @@ class ExperimentRunner:
                 ),
                 "model_shape_metadata": self._model_shape_metadata(feature_transform),
             }
+            if task == "classification" and retain_prediction_evidence:
+                fold_result["validation_indices"] = val_idx.copy()
+                fold_result["validation_targets"] = targets.copy()
+                fold_result["validation_probabilities"] = (
+                    prediction_scores.copy()
+                    if prediction_scores is not None
+                    else None
+                )
+                fold_result["validation_probability_columns"] = np.arange(
+                    prediction_scores.shape[1]
+                    if prediction_scores is not None
+                    else 0,
+                    dtype=np.int64,
+                )
         finally:
             if mlflow and child_run:
                 mlflow.end_run()
 
         return fold_result
+
+    @staticmethod
+    def _probability_rows(value: object, field: str) -> ProbabilityRows:
+        matrix = np.asarray(value, dtype=np.float64)
+        if matrix.ndim != 2:
+            raise ValueError(f"{field} must be a probability matrix")
+        return tuple(
+            tuple(
+                float(matrix[row_index, column_index])
+                for column_index in range(matrix.shape[1])
+            )
+            for row_index in range(matrix.shape[0])
+        )
+
+    @classmethod
+    def _three_w_prediction_material(
+        cls,
+        plan: ThreeWProducerPlan,
+        fold_results: list[dict[str, object]],
+        heldout_indices: list[int],
+        heldout_probabilities: object,
+        heldout_targets: object,
+    ) -> ThreeWPredictionMaterial:
+        if len(fold_results) != len(plan.folds):
+            raise ValueError("prediction fold count differs from witness")
+        folds = []
+        for expected, fold_result in zip(plan.folds, fold_results, strict=True):
+            index_values = np.asarray(
+                fold_result["validation_indices"],
+                dtype=np.int64,
+            ).reshape(-1)
+            indices = tuple(
+                int(index_values[index]) for index in range(index_values.size)
+            )
+            if indices != expected.validation_indices:
+                raise ValueError("validation indices differ from witness")
+            target_values = np.asarray(
+                fold_result["validation_targets"],
+                dtype=np.int64,
+            ).reshape(-1)
+            targets = tuple(
+                int(target_values[index]) for index in range(target_values.size)
+            )
+            rows = cls._probability_rows(
+                fold_result["validation_probabilities"],
+                "validation_probabilities",
+            )
+            folds.append(
+                sorted_fold_prediction(
+                    expected.fold_index,
+                    tuple(plan.sample_ids_by_index[index] for index in indices),
+                    targets,
+                    validated_probability_rows(
+                        rows,
+                        CLASS_LABELS,
+                        "validation_probabilities",
+                    ),
+                    CLASS_LABELS,
+                )
+            )
+        if tuple(heldout_indices) != plan.heldout_indices:
+            raise ValueError("heldout indices differ from witness")
+        rows = cls._probability_rows(
+            heldout_probabilities,
+            "heldout_probabilities",
+        )
+        heldout_target_values = np.asarray(
+            heldout_targets,
+            dtype=np.int64,
+        ).reshape(-1)
+        heldout, targets = sorted_heldout_prediction_with_targets(
+            tuple(plan.sample_ids_by_index[index] for index in heldout_indices),
+            tuple(
+                int(heldout_target_values[index])
+                for index in range(heldout_target_values.size)
+            ),
+            validated_probability_rows(
+                rows,
+                CLASS_LABELS,
+                "heldout_probabilities",
+            ),
+            CLASS_LABELS,
+        )
+        return ThreeWPredictionMaterial(tuple(folds), heldout, targets)
 
     @staticmethod
     def _aggregate_folds(fold_results: list[dict]) -> dict:

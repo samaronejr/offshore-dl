@@ -221,6 +221,7 @@ def test_summary_publication_failure_leaves_prior_summary_stale(
         atomic_write_json(path, payload)
 
     monkeypatch.setattr(producer, "run_3w_hpo", replacement_result)
+    monkeypatch.setattr(producer, "REQUIRED_MEMBER_NAMES", ())
     monkeypatch.setattr(
         summary_publication,
         "atomic_write_json",

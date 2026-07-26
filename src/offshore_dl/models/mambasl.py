@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+from typing import ClassVar
 
 import torch
 import torch.nn as nn
@@ -371,6 +372,8 @@ class MambaSLModel(BaseModel):
         loss_type: ``"ce"`` or ``"focal"``.
         focal_gamma: Focusing exponent for focal loss.
     """
+
+    runtime_available: ClassVar[bool] = _MAMBASL_AVAILABLE
 
     def __init__(
         self,

@@ -8,6 +8,21 @@ from typing import Final, Never, final
 
 from offshore_dl.evaluation.aggregation import AggregationContractError, MetricUnavailableContractError, direct_metric_summary, parse_cv_aggregate
 from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object, json_values_equal
+from offshore_dl.evaluation.three_w_prediction_contract import (
+    REQUIRED_MEMBER_NAMES,
+    PredictionArtifactReceipt,
+)
+from offshore_dl.evaluation.three_w_effective_execution import (
+    effective_execution_payload,
+    parse_effective_execution,
+)
+from offshore_dl.evaluation.three_w_summary_receipt import (
+    build_selection_receipt,
+    parse_prediction_artifact_receipt,
+)
+from offshore_dl.evaluation.three_w_wire_payload import (
+    prediction_receipt_payload,
+)
 from offshore_dl.training.hpo_artifact_writer import atomic_write_json
 from offshore_dl.training.hpo_result_schema import HPO_SCHEMA_VERSION, TRIAL_METRIC_SCHEMA_VERSION, ResultContractError, ValidationStatus
 from offshore_dl.training.hpo_summary_integrity import (
@@ -18,6 +33,9 @@ from offshore_dl.training.trial_metric_provenance import MetricProvenanceContrac
 from offshore_dl.training.trial_metric_provenance_schema import parse_cv_metric_provenance
 
 _COMPLETE_FIELDS: Final = frozenset({"status", "validation_status", "claim_grade", "path", "best_params", "best_value", "n_trials", "test_metrics", "cv_aggregate", "trial_metrics"})
+_PREDICTION_FIELDS: Final = frozenset(
+    {"prediction_artifact", "effective_execution"}
+)
 _DIAGNOSTIC_FIELDS: Final = frozenset({"status", "validation_status", "claim_grade", "path", "trial_metrics"})
 _OPERATIONAL_FIELDS: Final = frozenset({"elapsed", "error", "reasons", "skipped"})
 _DIAGNOSTIC_STATUSES: Final = {
@@ -157,16 +175,25 @@ def _test_metrics(payload: JsonObject, dataset: str) -> JsonObject:
     return direct_metric_summary(metrics, _metric_names(dataset))
 
 
-def complete_summary_row(artifact: SummaryArtifact) -> JsonObject:
+def complete_summary_row(
+    artifact: SummaryArtifact,
+    prediction_artifact: PredictionArtifactReceipt | None = None,
+) -> JsonObject:
     validate_summary_artifact_identity(artifact)
     resolved = build_trial_metrics_reference(artifact)
-    return {
+    row: JsonObject = {
         "status": "ok", "validation_status": "complete", "claim_grade": True,
         "path": str(artifact.source_path), "best_params": resolved.best_params,
         "best_value": resolved.best_value, "n_trials": resolved.trial_count,
         "test_metrics": _test_metrics(resolved.payload, artifact.dataset),
         "cv_aggregate": resolved.cv_aggregate, "trial_metrics": resolved.reference,
     }
+    if prediction_artifact is not None:
+        row["prediction_artifact"] = prediction_receipt_payload(prediction_artifact)
+        row["effective_execution"] = effective_execution_payload(
+            build_selection_receipt(artifact).effective_execution
+        )
+    return row
 
 
 def skipped_summary_row(artifact: SummaryArtifact) -> JsonObject:
@@ -202,12 +229,45 @@ def _resolved_complete_row(artifact: SummaryArtifact, row: JsonObject) -> JsonOb
         observed = row.get(field)
         if observed is None or not json_values_equal(observed, expected_value):
             _fail("summary_row_mismatch", field, "recomputed source value differs")
+    has_prediction = "prediction_artifact" in row
+    if has_prediction != ("effective_execution" in row):
+        _fail(
+            "missing_fields",
+            "summary_row",
+            "prediction_artifact and effective_execution must be paired",
+        )
+    if has_prediction:
+        _ = parse_prediction_artifact_receipt(row.get("prediction_artifact"))
+        observed_execution = parse_effective_execution(
+            row.get("effective_execution")
+        )
+        expected_execution = build_selection_receipt(artifact).effective_execution
+        if observed_execution != expected_execution:
+            _fail(
+                "summary_row_mismatch",
+                "effective_execution",
+                "recomputed source value differs",
+            )
     return resolved.payload
 
 
-def validate_complete_summary_row(artifact: SummaryArtifact, value: JsonValue) -> JsonObject:
+def validate_complete_summary_row(
+    artifact: SummaryArtifact,
+    value: JsonValue,
+    *,
+    require_prediction_artifact: bool = False,
+) -> JsonObject:
     row = _object(value, "summary_row")
-    _keys(row, _COMPLETE_FIELDS, _COMPLETE_FIELDS | {"elapsed", "skipped"})
+    required = (
+        _COMPLETE_FIELDS | _PREDICTION_FIELDS
+        if require_prediction_artifact
+        else _COMPLETE_FIELDS
+    )
+    _keys(
+        row,
+        required,
+        _COMPLETE_FIELDS | _PREDICTION_FIELDS | {"elapsed", "skipped"},
+    )
     if row.get("status") != "ok" or row.get("validation_status") != "complete":
         _fail("noncomplete_summary_row", "status", str(row.get("status")))
     if row.get("claim_grade") is not True:
@@ -274,12 +334,25 @@ def validated_summary_payload(
     expected_models = frozenset(publication.expected_sources)
     if frozenset(summary) != expected_models:
         _fail("summary_model_mismatch", "summary", "model keys differ")
+    exact_three_w = (
+        publication.dataset == "3w"
+        and expected_models == frozenset(REQUIRED_MEMBER_NAMES)
+    )
+    if exact_three_w and (
+        tuple(publication.expected_sources) != REQUIRED_MEMBER_NAMES
+        or tuple(summary) != REQUIRED_MEMBER_NAMES
+    ):
+        _fail("summary_model_mismatch", "summary", "member order differs")
     for model, source_path in publication.expected_sources.items():
         artifact = SummaryArtifact(model, publication.dataset, publication.summary_path, source_path)
         row = _object(summary.get(model), f"summary.{model}")
         status = row.get("status")
         if status == "ok":
-            _ = validate_complete_summary_row(artifact, row)
+            _ = validate_complete_summary_row(
+                artifact,
+                row,
+                require_prediction_artifact=exact_three_w,
+            )
         elif status == "skipped":
             _validate_skipped_summary_row(artifact, row)
         else:

@@ -12,7 +12,9 @@ Supported tasks:
 from __future__ import annotations
 
 import logging
+import warnings
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Final
 
 import numpy as np
@@ -26,6 +28,8 @@ from sklearn.metrics import (
     r2_score,
 )
 from sklearn.preprocessing import label_binarize
+
+from offshore_dl.evaluation.three_w_prediction_contract import ConfusionMatrix
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +51,7 @@ class MetricRegistry:
         predictions: np.ndarray,
         targets: np.ndarray,
         *,
-        class_labels: list[int] | None = None,
+        class_labels: Sequence[int] | None = None,
         seasonal_period: int = 7,
         instance_ids: np.ndarray | None = None,
         y_train: np.ndarray | None = None,
@@ -107,7 +111,7 @@ class MetricRegistry:
     def _classification_metrics(
         predictions: np.ndarray,
         targets: np.ndarray,
-        class_labels: list[int] | None = None,
+        class_labels: Sequence[int] | None = None,
         instance_ids: np.ndarray | None = None,
         prediction_scores: np.ndarray | None = None,
     ) -> dict[str, float]:
@@ -119,24 +123,49 @@ class MetricRegistry:
         predictions = np.asarray(predictions)
         targets = np.asarray(targets)
 
+        if class_labels is None:
+            inferred: set[int] = {
+                int(value) for value in np.asarray(targets).reshape(-1)
+            }
+            inferred.update(
+                int(value) for value in np.asarray(predictions).reshape(-1)
+            )
+            if prediction_scores is not None:
+                scores_arr = np.asarray(prediction_scores)
+                if scores_arr.ndim == 2:
+                    inferred.update(range(scores_arr.shape[1]))
+            class_labels = tuple(sorted(inferred))
+        else:
+            class_labels = tuple(class_labels)
+
         results: dict[str, float] = {}
 
-        results["f1_macro"] = float(f1_score(targets, predictions, average="macro", zero_division=0))
-        results["f1_weighted"] = float(f1_score(targets, predictions, average="weighted", zero_division=0))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            results["f1_macro"] = float(
+                f1_score(
+                    targets,
+                    predictions,
+                    labels=class_labels,
+                    average="macro",
+                    zero_division="warn",
+                )
+            )
+            results["f1_weighted"] = float(
+                f1_score(
+                    targets,
+                    predictions,
+                    labels=class_labels,
+                    average="weighted",
+                    zero_division="warn",
+                )
+            )
         results["accuracy"] = float(accuracy_score(targets, predictions))
 
         # AUC-PR (macro-averaged, one-vs-rest).  Class labels must cover the
         # full label space, not just classes seen in this fold's val set —
         # otherwise rare-class folds end up with shape-mismatched scores and
         # silently fall back to auc_pr=0.0.
-        if class_labels is None:
-            inferred = set(np.asarray(targets).tolist())
-            inferred.update(np.asarray(predictions).tolist())
-            if prediction_scores is not None:
-                scores_arr = np.asarray(prediction_scores)
-                if scores_arr.ndim == 2:
-                    inferred.update(range(scores_arr.shape[1]))
-            class_labels = sorted(inferred)
 
         if len(class_labels) > 2:
             try:
@@ -186,7 +215,6 @@ class MetricRegistry:
         results["class_labels"] = [int(c) for c in class_labels]
 
         return results
-
     @staticmethod
     def compute_class_detection_rate(predictions: np.ndarray, targets: np.ndarray) -> float:
         predictions = np.asarray(predictions)
@@ -642,6 +670,35 @@ class MetricRegistry:
             )
 
         return results
+
+
+def declared_classification_summary(
+    predictions: tuple[int, ...],
+    targets: tuple[int, ...],
+    class_labels: tuple[int, ...],
+) -> tuple[float, ConfusionMatrix]:
+    prediction_array = np.asarray(predictions, dtype=np.int64)
+    target_array = np.asarray(targets, dtype=np.int64)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        macro_f1 = float(
+            f1_score(
+                target_array,
+                prediction_array,
+                labels=class_labels,
+                average="macro",
+                zero_division="warn",
+            )
+        )
+    matrix = confusion_matrix(
+        target_array,
+        prediction_array,
+        labels=class_labels,
+    )
+    return macro_f1, tuple(
+        tuple(int(matrix[row, column]) for column in range(len(class_labels)))
+        for row in range(len(class_labels))
+    )
 
 
 def pd_unique(values: np.ndarray) -> np.ndarray:
