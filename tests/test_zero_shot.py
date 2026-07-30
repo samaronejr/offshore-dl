@@ -17,7 +17,7 @@ from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
 from offshore_dl.models.tirex_classifier import TiRexClassifier
 from offshore_dl.models.tirex_wrapper import TiRexWrapper
 from offshore_dl.models.tirex_wrapper import is_available as tirex_available
-from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
+from offshore_dl.training.experiment import ExperimentRunner
 
 
 class _DummyChronosPipeline:
@@ -565,8 +565,6 @@ def test_generic_zero_shot_forecasting_uses_raw_scale_predictions() -> None:
 
 def test_generic_zero_shot_forecasting_threads_raw_scale_mase_period() -> None:
     ds = _RawScaleMaseForecastDataset()
-    train_indices = list(range(int(len(ds) * 0.7)))
-    target_mean, target_std = NormalizedSubset.compute_target_stats(ds, train_indices)
     runner = ExperimentRunner(
         model_class=_RawScaleZeroShotModel,
         dataset=ds,
@@ -596,20 +594,10 @@ def test_generic_zero_shot_forecasting_threads_raw_scale_mase_period() -> None:
 
     expected_predictions = np.array([3.0, 3.0, 3.0, 3.0, 3.0])
     expected_targets = np.array([121.0, 144.0, 169.0, 196.0, 225.0])
-    denormalized_predictions = NormalizedSubset.denormalize_targets(
-        expected_predictions,
-        target_mean,
-        target_std,
-    )
-    denormalized_mae = np.mean(np.abs(denormalized_predictions - expected_targets))
 
-    assert target_mean != pytest.approx(0.0)
-    assert target_std != pytest.approx(1.0)
     np.testing.assert_allclose(predictions.reshape(-1), expected_predictions)
     np.testing.assert_allclose(targets.reshape(-1), expected_targets)
-    assert not np.allclose(denormalized_predictions, predictions.reshape(-1))
     assert metrics["mae"] == pytest.approx(168.0)
-    assert metrics["mae"] != pytest.approx(float(denormalized_mae))
     assert metrics["mase_seasonal_period"] == 2
     assert fold["mase_seasonal_period"] == 2
     assert results["mase_seasonal_period"] == 2

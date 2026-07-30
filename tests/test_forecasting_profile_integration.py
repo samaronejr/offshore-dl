@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
 import torch
 from omegaconf import OmegaConf
 
@@ -65,8 +64,6 @@ def test_normalized_subset_applies_prefit_transform_without_refitting() -> None:
         [3],
         mean,
         std,
-        target_mean=None,
-        target_std=None,
         feature_transform=transform,
     )
 

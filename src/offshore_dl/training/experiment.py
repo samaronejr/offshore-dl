@@ -10,7 +10,6 @@ import logging
 import numbers
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -98,13 +97,6 @@ class NestedRunResult(TypedDict):
     prediction_material: NotRequired[ThreeWPredictionMaterial]
 
 
-@dataclass(frozen=True, slots=True)
-class TargetNormalizationStats:
-    mean: float
-    std: float
-    metadata: dict[str, int | str | bool]
-
-
 class NormalizedSubset(Dataset):
     """Subset with per-feature z-score normalization.
 
@@ -112,9 +104,7 @@ class NormalizedSubset(Dataset):
     train and val subsets with the same statistics.  Optionally applies
     training-time augmentation (jitter + magnitude scaling).
 
-    When ``target_mean`` and ``target_std`` are provided, targets are
-    also z-score normalized.  Use ``denormalize_targets()`` to invert
-    before computing metrics.
+    Forecasting targets remain on their raw physical scale.
     """
 
     def __init__(
@@ -124,8 +114,6 @@ class NormalizedSubset(Dataset):
         mean: torch.Tensor,
         std: torch.Tensor,
         augment: bool = False,
-        target_mean: float | None = None,
-        target_std: float | None = None,
         feature_transform: Any | None = None,
     ) -> None:
         self.dataset = dataset
@@ -133,8 +121,6 @@ class NormalizedSubset(Dataset):
         self.mean = mean
         self.std = std
         self.augment = augment
-        self.target_mean = target_mean
-        self.target_std = target_std
         self.feature_transform = feature_transform
 
     def __len__(self) -> int:
@@ -149,17 +135,12 @@ class NormalizedSubset(Dataset):
         # 0 and 1 respectively, so the raw value passes through unchanged.
         features = (features - self.mean) / self.std
 
-        # z-score normalize targets (forecasting)
-        if self.target_mean is not None and self.target_std is not None:
-            target = (target - self.target_mean) / self.target_std
-
         # For anomaly task, target is the same window as input —
         # normalize with the same per-sensor stats so the reconstruction
         # error is scale-invariant.
         if (
             isinstance(target, torch.Tensor)
             and target.shape == features.shape
-            and self.target_mean is None
         ):
             target = (target - self.mean) / self.std
 
@@ -203,100 +184,6 @@ class NormalizedSubset(Dataset):
 
         return x
 
-
-    @staticmethod
-    def compute_target_stats(
-        dataset,
-        indices: list[int],
-        max_samples: int = 10000,
-    ) -> tuple[float, float]:
-        """Compute target mean/std from training samples (for forecasting).
-
-        Excludes all-zero targets (shutdown windows) from statistics to
-        prevent diluting the scale with non-productive periods.
-
-        Returns:
-            Tuple of (mean, std) as floats.
-        """
-        stats = NormalizedSubset.compute_target_stats_with_metadata(
-            dataset,
-            indices,
-            max_samples=max_samples,
-        )
-        return stats.mean, stats.std
-
-    @staticmethod
-    def compute_target_stats_with_metadata(
-        dataset,
-        indices: list[int],
-        max_samples: int = 10000,
-    ) -> TargetNormalizationStats:
-        """Compute target mean/std and expose shutdown-zero policy metadata."""
-        rng = np.random.RandomState(42)
-        if len(indices) > max_samples:
-            sample_idx = rng.choice(len(indices), max_samples, replace=False)
-        else:
-            sample_idx = np.arange(len(indices))
-
-        targets = []
-        for i in sample_idx:
-            _, target, _ = dataset[indices[i]]
-            targets.append(target)
-
-        stacked = torch.stack(targets)  # [N, horizon]
-        flat = stacked.ravel()
-        zero_mask = flat.abs() <= 1e-8
-        horizon_zero_mask = stacked.abs() <= 1e-8
-        fully_zero_horizons = int(horizon_zero_mask.all(dim=1).sum().item())
-        partial_zero_horizons = int(
-            (horizon_zero_mask.any(dim=1) & ~horizon_zero_mask.all(dim=1)).sum().item()
-        )
-
-        # Exclude zeros from stats (shutdown periods)
-        nonzero = flat[~zero_mask]
-        metadata: dict[str, int | str | bool] = {
-            "target_normalization_policy": "exclude_zero_targets",
-            "target_stats_sampled_horizons": int(stacked.shape[0]),
-            "target_stats_sampled_values": int(flat.numel()),
-            "target_stats_zero_values_excluded": int(zero_mask.sum().item()),
-            "target_stats_nonzero_values_used": int(nonzero.numel()),
-            "target_stats_fully_zero_horizons": fully_zero_horizons,
-            "target_stats_partial_zero_horizons": partial_zero_horizons,
-            "target_stats_partial_zero_warning_count": partial_zero_horizons,
-        }
-
-        if len(nonzero) < 10:
-            # Almost all zeros — no normalization
-            metadata["target_normalization_enabled"] = False
-            if partial_zero_horizons:
-                logger.warning(
-                    "Found %d partial-zero target horizons after shutdown filtering; "
-                    "target normalization excludes zero target values by policy.",
-                    partial_zero_horizons,
-                )
-            return TargetNormalizationStats(0.0, 1.0, metadata)
-
-        mean = float(nonzero.mean())
-        std = float(nonzero.std())
-        if std < 1e-8:
-            std = 1.0
-        metadata["target_normalization_enabled"] = True
-        if partial_zero_horizons:
-            logger.warning(
-                "Found %d partial-zero target horizons after shutdown filtering; "
-                "target normalization excludes zero target values by policy.",
-                partial_zero_horizons,
-            )
-        return TargetNormalizationStats(mean, std, metadata)
-
-    @staticmethod
-    def denormalize_targets(
-        predictions: np.ndarray,
-        target_mean: float,
-        target_std: float,
-    ) -> np.ndarray:
-        """Invert target z-score normalization."""
-        return predictions * target_std + target_mean
 
     @staticmethod
     def compute_stats(
@@ -503,6 +390,27 @@ class ExperimentRunner:
             msg = "data.forecasting.mase_seasonal_period must be >= 1"
             raise ValueError(msg)
         return period_int
+
+    def _target_scale_metadata(
+        self,
+        task: str,
+    ) -> dict[str, str | bool | None] | None:
+        if task != "forecasting":
+            return None
+        return {
+            "policy": "raw_physical_target",
+            "target_column": OmegaConf.select(self.cfg, "data.target_column"),
+            "target_identity": OmegaConf.select(
+                self.cfg,
+                "data.preprocessing_contract.target.identity",
+            ),
+            "target_unit": OmegaConf.select(
+                self.cfg,
+                "data.preprocessing_contract.target.unit",
+            ),
+            "target_normalization_enabled": False,
+            "inverse_transform": False,
+        }
 
     @staticmethod
     def _is_mlflow_metric_value(value: Any) -> bool:
@@ -939,8 +847,7 @@ class ExperimentRunner:
             device=device,
             mase_seasonal_period=self.mase_seasonal_period,
         )
-        target_mean, target_std = None, None
-        target_normalization_metadata = None
+        target_normalization_metadata = self._target_scale_metadata(task)
         batch_size = (
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
         )
@@ -982,22 +889,12 @@ class ExperimentRunner:
             model = self._construct_model(
                 self._model_kwargs_for_feature_transform(retrain_feature_transform)
             )
-            if task == "forecasting":
-                target_stats = NormalizedSubset.compute_target_stats_with_metadata(
-                    self.dataset,
-                    train_pool_list,
-                    max_samples=len(train_pool_list),
-                )
-                target_mean, target_std = target_stats.mean, target_stats.std
-                target_normalization_metadata = target_stats.metadata
             train_subset = NormalizedSubset(
                 self.dataset,
                 train_pool_list,
                 mean,
                 std,
                 augment=use_augment,
-                target_mean=target_mean,
-                target_std=target_std,
                 feature_transform=retrain_feature_transform,
             )
 
@@ -1073,8 +970,6 @@ class ExperimentRunner:
                 test_index_list,
                 mean,
                 std,
-                target_mean=target_mean,
-                target_std=target_std,
                 feature_transform=retrain_feature_transform,
             )
         test_loader = DataLoader(
@@ -1166,18 +1061,6 @@ class ExperimentRunner:
             if all_orders and sum(len(x) for x in all_orders) == len(predictions)
             else None
         )
-
-        if target_mean is not None and target_std is not None:
-            predictions = NormalizedSubset.denormalize_targets(
-                predictions,
-                target_mean,
-                target_std,
-            )
-            targets = NormalizedSubset.denormalize_targets(
-                targets,
-                target_mean,
-                target_std,
-            )
 
         # Collect training targets for MASE denominator deterministically.
         y_train_for_mase = None
@@ -1302,22 +1185,7 @@ class ExperimentRunner:
             # — jitter on statistical features would corrupt the signal.
             use_augment = self._classification_augmentation_enabled(task, mean)
 
-        # ── Target normalization for forecasting ──
-        target_mean, target_std = None, None
-        target_normalization_metadata = None
-
-        if task == "forecasting" and not is_zero_shot:
-            target_stats = NormalizedSubset.compute_target_stats_with_metadata(
-                self.dataset,
-                train_indices,
-            )
-            target_mean, target_std = target_stats.mean, target_stats.std
-            target_normalization_metadata = target_stats.metadata
-            logger.info(
-                "  Target normalization: mean=%.4f, std=%.4f",
-                target_mean,
-                target_std,
-            )
+        target_normalization_metadata = self._target_scale_metadata(task)
 
         if not is_zero_shot:
             model = self._construct_model(
@@ -1334,8 +1202,6 @@ class ExperimentRunner:
                 mean,
                 std,
                 augment=use_augment,
-                target_mean=target_mean,
-                target_std=target_std,
                 feature_transform=feature_transform,
             )
             val_subset = NormalizedSubset(
@@ -1343,8 +1209,6 @@ class ExperimentRunner:
                 val_indices,
                 mean,
                 std,
-                target_mean=target_mean,
-                target_std=target_std,
                 feature_transform=feature_transform,
             )
 
@@ -1492,19 +1356,6 @@ class ExperimentRunner:
                 if all_orders and sum(len(x) for x in all_orders) == len(predictions)
                 else None
             )
-
-            # ── Denormalize targets and predictions (forecasting) ──
-            if target_mean is not None and target_std is not None:
-                predictions = NormalizedSubset.denormalize_targets(
-                    predictions,
-                    target_mean,
-                    target_std,
-                )
-                targets = NormalizedSubset.denormalize_targets(
-                    targets,
-                    target_mean,
-                    target_std,
-                )
 
             y_train_for_mase = None
             y_train_groups_for_mase = None
@@ -1706,10 +1557,8 @@ class ExperimentRunner:
         the denominator from the exact split's training indices in dataset order
         so repeated runs produce the same MASE provenance.
 
-        The dataset returns raw targets.  Do not apply the retraining
-        ``target_mean``/``target_std`` here: validation/test predictions are
-        denormalized before metrics, and denormalizing raw training targets a
-        second time corrupts the MASE denominator.
+        The dataset returns raw targets, so the denominator uses those values
+        directly without a target transformation.
         """
         train_targets = []
         train_groups = []

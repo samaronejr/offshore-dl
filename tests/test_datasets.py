@@ -250,14 +250,18 @@ class TestGanymedeDatasetMultiWell:
 )
 def test_forecasting_datasets_honor_gap(dataset_cls, well_name: str) -> None:
     dataset = dataset_cls.__new__(dataset_cls)
+    predictor_array = np.arange(30, dtype=np.float32).reshape(10, 3)
+    raw_target = predictor_array[:, 1].copy()
     dataset._samples = [(0, 0)]
     dataset._well_data = [(well_name, None)]
-    dataset._arrays = [np.arange(30, dtype=np.float32).reshape(10, 3)]
+    dataset._arrays = [predictor_array]
+    dataset._raw_targets = [raw_target]
     dataset.input_window = 3
     dataset.gap = 1
     dataset.horizon = 2
     dataset._target_col_idx = 1
     dataset.mode = "multi_well"
+    predictor_array[4:6, 1] = -999.0
 
     inp, target, meta = dataset[0]
 
@@ -265,7 +269,7 @@ def test_forecasting_datasets_honor_gap(dataset_cls, well_name: str) -> None:
         inp,
         torch.tensor([[0, 1, 2], [3, 4, 5], [6, 7, 8]], dtype=torch.float32),
     )
-    assert torch.equal(target, torch.tensor([13, 16], dtype=torch.float32))
+    assert torch.equal(target, torch.from_numpy(raw_target[4:6].copy()))
     assert meta["target_start"] == 4
     assert meta["target_end"] == 6
     assert meta["gap"] == 1

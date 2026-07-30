@@ -186,7 +186,7 @@ def _validate_policies(node: JsonObject, target: TargetContract) -> tuple[Missin
                 _fail("target_mismatch", "shutdown.column", "must equal target column")
             _number(shutdown.get("threshold"), "shutdown.threshold")
             _integer(shutdown.get("minimum_consecutive_samples"), "shutdown.minimum_consecutive_samples")
-            _expect(shutdown.get("emitted_mask"), "shutdown_mask", "shutdown.emitted_mask")
+            _expect(shutdown.get("emitted_mask"), "is_shutdown", "shutdown.emitted_mask")
             _expect(shutdown.get("reason"), None, "shutdown.reason")
         case ShutdownApplicability.NOT_APPLICABLE:
             for field in ("column", "threshold", "minimum_consecutive_samples", "emitted_mask"):
@@ -254,7 +254,7 @@ def validate_preprocessing_config(config: DictConfig) -> PreprocessingContract:
         _fail("target_kind", "target.kind", "must match dataset task")
     missingness, imputation, manifest_schema, manifest_version = _validate_policies(node, target)
     validators = forecasting_policy.ContractValidators(_fail, _object, _text, _integer, _number, _strings)
-    policy = None if dataset_name == "3w" else forecasting_policy.parse_forecasting_preprocessing_policy(node, validators)
+    policy = None if dataset_name == "3w" else forecasting_policy.parse_forecasting_preprocessing_policy(node, target.column, validators)
     return PreprocessingContract(dataset_name, version, _text(profile_node.get("name"), "preprocessing_profile.name"), _integer(profile_node.get("version"), "preprocessing_profile.version"), target, missingness, imputation, manifest_schema, manifest_version, node, policy, digest_canonical_payload(node))
 
 

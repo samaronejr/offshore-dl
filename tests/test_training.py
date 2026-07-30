@@ -672,37 +672,27 @@ class TestExperimentRunner:
         assert train_item.shape == torch.Size([1, 1])
         assert torch.allclose(val_item, expected, atol=1e-5)
 
-    def test_target_stats_exclude_fully_zero_shutdown_values_by_policy(self) -> None:
+    def test_normalized_subset_preserves_fully_zero_shutdown_targets(self) -> None:
         ds = _ShutdownTargetForecastDataset()
+        indices = list(range(len(ds)))
+        mean, std = NormalizedSubset.compute_stats(ds, indices)
+        subset = NormalizedSubset(ds, indices, mean, std)
 
-        stats = NormalizedSubset.compute_target_stats_with_metadata(ds, list(range(len(ds))))
+        for index in indices:
+            _features, target, _metadata = subset[index]
+            torch.testing.assert_close(target, ds.y[index])
 
-        nonzero = torch.arange(1.0, 15.0)
-        assert stats.mean == pytest.approx(float(nonzero.mean()))
-        assert stats.std == pytest.approx(float(nonzero.std()))
-        assert stats.metadata["target_normalization_policy"] == "exclude_zero_targets"
-        assert stats.metadata["target_stats_fully_zero_horizons"] == 1
-        assert stats.metadata["target_stats_zero_values_excluded"] == 6
-
-    def test_target_stats_metadata_counts_partial_zero_horizons_after_shutdown_filtering(
-        self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
+    def test_normalized_subset_preserves_partial_zero_horizons(self) -> None:
         ds = _ShutdownTargetForecastDataset()
         filtered_indices = [0, 1, 3, 4]
+        mean, std = NormalizedSubset.compute_stats(ds, filtered_indices)
+        subset = NormalizedSubset(ds, filtered_indices, mean, std)
 
-        with caplog.at_level("WARNING", logger="offshore_dl.training.experiment"):
-            stats = NormalizedSubset.compute_target_stats_with_metadata(
-                ds,
-                filtered_indices,
-            )
+        for subset_index, dataset_index in enumerate(filtered_indices):
+            _features, target, _metadata = subset[subset_index]
+            torch.testing.assert_close(target, ds.y[dataset_index])
 
-        assert stats.metadata["target_stats_fully_zero_horizons"] == 0
-        assert stats.metadata["target_stats_partial_zero_horizons"] == 2
-        assert stats.metadata["target_stats_partial_zero_warning_count"] == 2
-        assert "partial-zero target horizons after shutdown filtering" in caplog.text
-
-    def test_forecasting_fold_exposes_target_stats_metadata(self) -> None:
+    def test_forecasting_fold_exposes_raw_target_scale_metadata(self) -> None:
         ds = _ShutdownTargetForecastDataset()
         runner = ExperimentRunner(
             model_class=DummyModel,
@@ -710,6 +700,15 @@ class TestExperimentRunner:
             cv_strategy=TemporalSplitCV(train_ratio=0.8),
             cfg=OmegaConf.create(
                 {
+                    "data": {
+                        "target_column": "physical_target",
+                        "preprocessing_contract": {
+                            "target": {
+                                "identity": "physical_identity",
+                                "unit": "unit/day",
+                            }
+                        },
+                    },
                     "training": {
                         "batch_size": 2,
                         "max_epochs": 1,
@@ -724,9 +723,14 @@ class TestExperimentRunner:
         results = runner.run(use_mlflow=False)
         metadata = results["fold_results"][0]["target_normalization_metadata"]
 
-        assert metadata["target_normalization_policy"] == "exclude_zero_targets"
-        assert metadata["target_stats_fully_zero_horizons"] == 1
-        assert metadata["target_stats_partial_zero_warning_count"] == 2
+        assert metadata == {
+            "policy": "raw_physical_target",
+            "target_column": "physical_target",
+            "target_identity": "physical_identity",
+            "target_unit": "unit/day",
+            "target_normalization_enabled": False,
+            "inverse_transform": False,
+        }
 
     def test_classification_experiment(self) -> None:
         ds = _make_tiny_dataset("classification", n_classes=3)

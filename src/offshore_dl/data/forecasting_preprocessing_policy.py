@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Final, NamedTuple, Never, TypeAlias
 
+from offshore_dl.data.forecasting_target_scale import TargetLogPolicySpec, validate_target_log_policy
+
 JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
 JsonObject: TypeAlias = dict[str, JsonValue]
@@ -18,12 +20,8 @@ class ContractValidators(NamedTuple):
 
 FORECASTING_CONTRACT_FIELDS: Final[frozenset[str]] = frozenset(
     {
-        "causal_features",
-        "legacy_in_place_log",
-        "separate_log1p_feature",
-        "well_policy",
-        "input_policy",
-        "minimum_rows_per_well",
+        "causal_features", "legacy_in_place_log", "separate_log1p_feature",
+        "well_policy", "input_policy", "minimum_rows_per_well",
     }
 )
 TRANSFORM_FIELDS: Final[tuple[str, ...]] = (
@@ -57,6 +55,7 @@ class ForecastingPreprocessingPolicy:
     input_format: str
     input_logical_identity_template: str
     input_path_template: str
+    shutdown_threshold: float
     shutdown_minimum_samples: int
     dropped_fields: tuple[str, ...]
     minimum_rows_per_well: int
@@ -158,6 +157,7 @@ def _parse_features(node: JsonObject, validators: ContractValidators) -> tuple[
 
 def _parse_log_policies(
     node: JsonObject,
+    target_column: str,
     validators: ContractValidators,
 ) -> tuple[tuple[str, ...], float, bool, str | None, str | None, float]:
     legacy = validators.object(
@@ -177,12 +177,16 @@ def _parse_log_policies(
     output = _optional_text(
         separate.get("output_column"), "separate_log1p_feature.output_column", validators
     )
-    if enabled and (source is None or output != f"{source}__log1p"):
-        validators.fail("log1p_identity", "separate_log1p_feature.output_column", "expected <source>__log1p")
-    if not enabled and (source is not None or output is not None):
-        validators.fail("invalid_policy", "separate_log1p_feature", "disabled policy requires null columns")
+    legacy_columns = validators.strings(
+        legacy.get("columns"),
+        "legacy_in_place_log.columns",
+    )
+    validate_target_log_policy(
+        TargetLogPolicySpec(target_column, legacy_columns, enabled, source, output),
+        validators.fail,
+    )
     return (
-        validators.strings(legacy.get("columns"), "legacy_in_place_log.columns"),
+        legacy_columns,
         _positive_number(legacy.get("epsilon"), "legacy_in_place_log.epsilon", validators),
         enabled,
         source,
@@ -223,10 +227,11 @@ def _parse_wells(
 
 def parse_forecasting_preprocessing_policy(
     node: JsonObject,
+    target_column: str,
     validators: ContractValidators,
 ) -> ForecastingPreprocessingPolicy:
     features = _parse_features(node, validators)
-    logs = _parse_log_policies(node, validators)
+    logs = _parse_log_policies(node, target_column, validators)
     wells = _parse_wells(node, validators)
     input_policy = validators.object(
         node.get("input_policy"),
@@ -261,6 +266,7 @@ def parse_forecasting_preprocessing_policy(
         input_format,
         identity,
         path_template,
+        validators.number(shutdown.get("threshold"), "shutdown.threshold"),
         validators.integer(shutdown.get("minimum_consecutive_samples"), "shutdown.minimum_consecutive_samples"),
         validators.strings(node.get("dropped_fields"), "dropped_fields"),
         validators.integer(node.get("minimum_rows_per_well"), "minimum_rows_per_well"),

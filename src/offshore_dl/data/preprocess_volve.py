@@ -30,17 +30,20 @@ from typing import NotRequired, TypedDict
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_manifest_builder import build_forecasting_preprocessing_manifest
 from offshore_dl.data.forecasting_preprocessing_manifest import (
     ManifestArtifacts,
     OutputSummary,
     OutputSummarySpec,
-    build_forecasting_preprocessing_manifest,
-    count_observed_targets,
     digest_input_file,
     ordered_output_columns,
     prepare_forecasting_preprocessing_run,
     summarize_preprocessing_output,
     write_forecasting_preprocessing_manifest,
+)
+from offshore_dl.data.forecasting_target_scale import (
+    restore_raw_target_and_add_log1p,
+    snapshot_raw_target,
 )
 from offshore_dl.data.transforms import (
     compute_ema_features,
@@ -201,14 +204,24 @@ def preprocess_volve(
         # ── 4c: Reindex to full daily range (handles F-12/14 gaps) ───────────
         full_idx = pd.date_range(wdf.index.min(), wdf.index.max(), freq="D")
         wdf = wdf.reindex(full_idx)
+        if not isinstance(wdf, pd.DataFrame):
+            raise TypeError("Volve daily reindex must produce a DataFrame")
         wdf.index.name = "date"
 
-        def observed_target_count() -> int:
-            if not isinstance(wdf, pd.DataFrame):
-                raise TypeError("Volve well selection must produce a DataFrame")
-            return count_observed_targets(wdf, run.contract.target.column)
-
-        target_observation_count = observed_target_count()
+        raw_target = snapshot_raw_target(wdf, run.contract.target.column)
+        if shutdown_col in wdf.columns:
+            wdf = detect_shutdowns(
+                wdf,
+                gas_column=shutdown_col,
+                zero_days_threshold=shutdown_days,
+                shutdown_threshold=policy.shutdown_threshold,
+            )
+        else:
+            logger.warning(
+                "shutdown_column '%s' not found in well %s; skipping shutdown detection",
+                shutdown_col,
+                safe_name,
+            )
         # ffill gaps up to the max observed gap (12 days), then fill any leading NaN with 0.0
         wdf = wdf.ffill().fillna(0.0)
 
@@ -218,24 +231,12 @@ def preprocess_volve(
 
         # ── 4e: Convert all to float64 ────────────────────────────────────────
         for col in wdf.columns:
+            if col == "is_shutdown":
+                continue
             try:
                 wdf[col] = pd.to_numeric(wdf[col], errors="coerce").astype("float64")
             except Exception:
                 pass
-
-        # ── 4f: Detect shutdowns on BORE_OIL_VOL ─────────────────────────────
-        if shutdown_col in wdf.columns:
-            wdf = detect_shutdowns(
-                wdf,
-                gas_column=shutdown_col,
-                zero_days_threshold=shutdown_days,
-            )
-        else:
-            logger.warning(
-                "shutdown_column '%s' not found in well %s; skipping shutdown detection",
-                shutdown_col,
-                safe_name,
-            )
 
         # ── 4g: EMA features ──────────────────────────────────────────────────
         ema_cols_avail = [c for c in ema_cols_cfg if c in wdf.columns]
@@ -251,6 +252,8 @@ def preprocess_volve(
 
         # ── 4j: Fill remaining NaN ────────────────────────────────────────────
         wdf = wdf.ffill().fillna(0.0)
+        target_scale = restore_raw_target_and_add_log1p(wdf, raw_target, policy)
+        wdf = target_scale.frame
 
         # ── 4k: Save parquet ──────────────────────────────────────────────────
         out_path = out_dir / f"{safe_name}.parquet"
@@ -263,7 +266,8 @@ def preprocess_volve(
                     safe_name,
                     ordered_output_columns(column_index),
                     len(wdf),
-                    target_observation_count,
+                    raw_target.observation_count,
+                    target_scale.clipping_count,
                 ),
             )
         )

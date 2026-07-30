@@ -21,7 +21,18 @@ import torch
 from omegaconf import DictConfig
 
 from offshore_dl.data.base import BaseDataset
+from offshore_dl.data.forecasting_target_scale import (
+    ForecastingTargetContractError,
+    ForecastWindowSpec,
+    complete_target_samples,
+    non_shutdown_target_samples,
+    snapshot_dataset_raw_targets,
+)
 from offshore_dl.data.preprocess_3w import SENSOR_COLUMNS
+from offshore_dl.data.preprocessing_schema import (
+    PreprocessingContractError,
+    validate_preprocessing_config,
+)
 from offshore_dl.data.transforms import sliding_window_segmentation
 from offshore_dl.evaluation.three_w_identity import (
     ThreeWPrivateLocator,
@@ -63,30 +74,33 @@ def _cfg_get(node, key: str, default=None):
     return getattr(node, key, default)
 
 
-def _strict_target_column_enabled(cfg) -> bool:
-    data_cfg = _cfg_get(cfg, "data")
-    return bool(_cfg_get(data_cfg, "strict_target_column", True))
-
-
 def _resolve_target_col_idx(
     *,
     dataset_name: str,
     target_col: str,
     common_columns: list[str],
-    strict: bool,
 ) -> int:
     """Resolve a forecasting target column without silently changing target."""
     if target_col in common_columns:
         return common_columns.index(target_col)
 
-    msg = (
-        f"{dataset_name}: target column {target_col!r} not found in aligned "
-        f"columns; available columns={common_columns!r}"
+    raise ForecastingTargetContractError(
+        dataset_name,
+        "<aligned schema>",
+        target_col,
+        tuple(common_columns),
     )
-    if strict:
-        raise ValueError(msg)
-    logger.warning("%s; using col 0 because strict_target_column=false", msg)
-    return 0
+
+
+def _validated_shutdown_threshold(cfg: DictConfig) -> float:
+    policy = validate_preprocessing_config(cfg).forecasting_policy
+    if policy is None:
+        raise PreprocessingContractError(
+            "missing_policy",
+            "data.preprocessing_contract",
+            "forecasting dataset requires a forecasting preprocessing policy",
+        )
+    return policy.shutdown_threshold
 
 
 class ThreeWDataset(BaseDataset):
@@ -867,7 +881,7 @@ class GanymedeDataset(BaseDataset):
         self.input_window = input_window or self.cfg.data.forecasting.input_window
         self.gap = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -897,6 +911,12 @@ class GanymedeDataset(BaseDataset):
                 name = path.stem.replace("_", "/", 1)  # restore well name
                 self._well_data.append((name, df))
 
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
 
@@ -919,7 +939,16 @@ class GanymedeDataset(BaseDataset):
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
+        )
+        target_window = ForecastWindowSpec(
+            self.input_window,
+            self.gap,
+            self.horizon,
+        )
+        self._samples = complete_target_samples(
+            self._samples,
+            self._raw_targets,
+            target_window,
         )
 
         # Precompute numpy arrays with aligned columns
@@ -933,25 +962,19 @@ class GanymedeDataset(BaseDataset):
         self.n_vars = len(self._common_columns)
 
         # ── Filter shutdown windows ──
-        # If requested, drop windows where the target is all-zero
-        # (well offline). These add no forecasting signal and poison R².
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "  Filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -978,7 +1001,7 @@ class GanymedeDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only the gas production column over the horizon
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
 
         metadata = {
@@ -1035,8 +1058,8 @@ class SPEBergDataset(BaseDataset):
             e.g. ``"well_1"``).
         horizon: Override forecast horizon from config.
         input_window: Override input window size from config.
-        filter_shutdowns: If True, drop samples whose target window is all-zero
-            (well offline / shutdown).
+        filter_shutdowns: If True, drop samples whose target window entirely
+            equals the configured shutdown threshold.
     """
 
     def __init__(
@@ -1060,7 +1083,7 @@ class SPEBergDataset(BaseDataset):
         self.input_window = input_window or self.cfg.data.forecasting.input_window
         self.gap = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -1095,6 +1118,12 @@ class SPEBergDataset(BaseDataset):
                 df = pd.read_parquet(path)
                 self._well_data.append((path.stem, df))
 
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
         total_needed = self.input_window + self.gap + self.horizon
@@ -1116,7 +1145,16 @@ class SPEBergDataset(BaseDataset):
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
+        )
+        target_window = ForecastWindowSpec(
+            self.input_window,
+            self.gap,
+            self.horizon,
+        )
+        self._samples = complete_target_samples(
+            self._samples,
+            self._raw_targets,
+            target_window,
         )
 
         # Precompute numpy arrays with aligned columns (avoids per-getitem reindex)
@@ -1130,24 +1168,19 @@ class SPEBergDataset(BaseDataset):
         self.n_vars = len(self._common_columns)
 
         # ── Filter shutdown windows ──
-        # Drop samples where the entire target horizon is zero (well offline).
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "  Filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -1178,7 +1211,7 @@ class SPEBergDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only Gas_Volume_MMscf over the forecast horizon
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
 
         metadata = {
@@ -1241,8 +1274,8 @@ class VolveDataset(BaseDataset):
             e.g. ``"NO_15_9-F-1_C"``).
         horizon: Override forecast horizon from config.
         input_window: Override input window size from config.
-        filter_shutdowns: If True, drop samples whose target window is all-zero
-            (well offline / shutdown).
+        filter_shutdowns: If True, drop samples whose target window entirely
+            equals the configured shutdown threshold.
     """
 
     def __init__(
@@ -1266,7 +1299,7 @@ class VolveDataset(BaseDataset):
         self.input_window = input_window or self.cfg.data.forecasting.input_window
         self.gap = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -1302,6 +1335,12 @@ class VolveDataset(BaseDataset):
                 df = pd.read_parquet(path)
                 self._well_data.append((path.stem, df))
 
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
         total_needed = self.input_window + self.gap + self.horizon
@@ -1323,7 +1362,16 @@ class VolveDataset(BaseDataset):
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
+        )
+        target_window = ForecastWindowSpec(
+            self.input_window,
+            self.gap,
+            self.horizon,
+        )
+        self._samples = complete_target_samples(
+            self._samples,
+            self._raw_targets,
+            target_window,
         )
 
         # Precompute numpy arrays with aligned columns (avoids per-getitem reindex)
@@ -1337,24 +1385,19 @@ class VolveDataset(BaseDataset):
         self.n_vars = len(self._common_columns)
 
         # ── Filter shutdown windows ──
-        # Drop samples where the entire target horizon is zero (well offline).
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "VolveDataset: filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -1385,7 +1428,7 @@ class VolveDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only BORE_OIL_VOL over the forecast horizon
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
 
         metadata = {
@@ -1448,8 +1491,8 @@ class InnerMongoliaDataset(BaseDataset):
             e.g. ``"54-16X"``).
         horizon: Override forecast horizon from config.
         input_window: Override input window size from config.
-        filter_shutdowns: If True, drop samples whose target window is all-zero
-            (well offline / shutdown).
+        filter_shutdowns: If True, drop samples whose target window entirely
+            equals the configured shutdown threshold.
     """
 
     def __init__(
@@ -1473,7 +1516,7 @@ class InnerMongoliaDataset(BaseDataset):
         self.input_window = input_window or self.cfg.data.forecasting.input_window
         self.gap = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -1510,6 +1553,12 @@ class InnerMongoliaDataset(BaseDataset):
                 df = pd.read_parquet(path)
                 self._well_data.append((path.stem, df))
 
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
         total_needed = self.input_window + self.gap + self.horizon
@@ -1531,7 +1580,16 @@ class InnerMongoliaDataset(BaseDataset):
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
+        )
+        target_window = ForecastWindowSpec(
+            self.input_window,
+            self.gap,
+            self.horizon,
+        )
+        self._samples = complete_target_samples(
+            self._samples,
+            self._raw_targets,
+            target_window,
         )
 
         # Precompute numpy arrays with aligned columns
@@ -1547,21 +1605,17 @@ class InnerMongoliaDataset(BaseDataset):
         # Filter shutdown windows
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "InnerMongoliaDataset: filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -1586,7 +1640,7 @@ class InnerMongoliaDataset(BaseDataset):
         input_data = arr[start:input_end]
         input_tensor = torch.from_numpy(input_data.copy())
 
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
 
         metadata = {

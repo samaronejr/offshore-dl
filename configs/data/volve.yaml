@@ -7,7 +7,6 @@ data:
   target_column: "BORE_OIL_VOL"
   cv_gap_policy: "causal_horizon"
   cv_gap: null
-  strict_target_column: true
   preprocessing_contract:
     preprocessing_schema_version: 1
     preprocessing_profile:
@@ -28,7 +27,7 @@ data:
       column: "BORE_OIL_VOL"
       threshold: 0.0
       minimum_consecutive_samples: 2
-      emitted_mask: "shutdown_mask"
+      emitted_mask: "is_shutdown"
       reason: null
     raw_target_policy:
       preserve: true
@@ -64,12 +63,12 @@ data:
         periods: 1
         causal: true
     legacy_in_place_log:
-      columns: ["BORE_OIL_VOL"]
+      columns: []
       epsilon: 1.0e-8
     separate_log1p_feature:
-      enabled: false
-      source_column: null
-      output_column: null
+      enabled: true
+      source_column: "BORE_OIL_VOL"
+      output_column: "BORE_OIL_VOL__log1p"
       epsilon: 1.0e-8
     train_input_imputation:
       strategy: "median_finite_observed"
