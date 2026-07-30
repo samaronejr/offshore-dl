@@ -199,7 +199,7 @@ def assert_manifest_matches_output(
     assert value.ordered_feature_schema_hash == expected_schema_hash
     assert value.ema_adjust is False
     assert value.fill_causal is True
-    assert value.separate_log_enabled is False
+    assert value.separate_log_enabled is policy.separate_log1p_enabled
     assert value.transform_fields == TRANSFORM_FIELDS
     decoded = data.decode()
     assert str(parent.parent) not in decoded and all(token not in decoded for token in ("timestamp", "process_id", "created_at"))

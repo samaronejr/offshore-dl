@@ -7,7 +7,6 @@ data:
   target_column: "daily_gas_volume_1e4m3"
   cv_gap_policy: "causal_horizon"
   cv_gap: null
-  strict_target_column: true
   preprocessing_contract:
     preprocessing_schema_version: 1
     preprocessing_profile:
@@ -28,7 +27,7 @@ data:
       column: "daily_gas_volume_1e4m3"
       threshold: 0.0
       minimum_consecutive_samples: 2
-      emitted_mask: "shutdown_mask"
+      emitted_mask: "is_shutdown"
       reason: null
     raw_target_policy:
       preserve: true
@@ -61,12 +60,12 @@ data:
         periods: 1
         causal: true
     legacy_in_place_log:
-      columns: ["daily_gas_volume_1e4m3"]
+      columns: []
       epsilon: 1.0e-8
     separate_log1p_feature:
-      enabled: false
-      source_column: null
-      output_column: null
+      enabled: true
+      source_column: "daily_gas_volume_1e4m3"
+      output_column: "daily_gas_volume_1e4m3__log1p"
       epsilon: 1.0e-8
     train_input_imputation:
       strategy: "median_finite_observed"
@@ -148,8 +147,7 @@ data:
       - "daily_oil_volume_m3"
       - "daily_vent_volume_1e4m3"
     ema_windows: [7, 14, 30, 90]
-    log_transform_columns:
-      - "daily_gas_volume_1e4m3"
+    log_transform_columns: []
     log_eps: 1.0e-8
     min_production_days: 180
   forecasting:

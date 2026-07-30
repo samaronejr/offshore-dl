@@ -14,7 +14,7 @@ from offshore_dl.data.forecasting_transforms import (
 )
 from offshore_dl.evaluation.cv import TemporalSplitCV
 from offshore_dl.models.base import BaseModel
-from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
+from offshore_dl.training.experiment import ExperimentRunner
 
 
 class _FinalForecastDataset(torch.utils.data.Dataset):
@@ -119,7 +119,7 @@ def test_dct_window_features_shape_and_constant_signal_energy() -> None:
     assert coeffs[5] == pytest.approx(0.0, abs=1e-6)
 
 
-def test_final_retrain_fits_forecasting_transform_and_targets_on_full_pool(
+def test_final_retrain_fits_forecasting_transform_on_full_pool_with_raw_targets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given
@@ -150,18 +150,6 @@ def test_final_retrain_fits_forecasting_transform_and_targets_on_full_pool(
             "history": {"best_epoch": 0},
         },
     )
-    target_stat_indices: list[int] = []
-    compute_target_stats = NormalizedSubset.compute_target_stats_with_metadata
-
-    def record_target_stats(dataset, indices, max_samples=10000):
-        target_stat_indices.extend(indices)
-        return compute_target_stats(dataset, indices, max_samples=max_samples)
-
-    monkeypatch.setattr(
-        NormalizedSubset,
-        "compute_target_stats_with_metadata",
-        staticmethod(record_target_stats),
-    )
     _RecordingForecastModel.instances.clear()
 
     # When
@@ -172,9 +160,15 @@ def test_final_retrain_fits_forecasting_transform_and_targets_on_full_pool(
     assert sorted(model.seen_indices) == list(range(10))
     assert model.seen_indices.count(9) == 1
     assert model.validation_calls == 0
-    assert target_stat_indices == list(range(10))
     assert result["retrain_history"]["epoch_budget"] == 1
-    assert result["target_normalization_metadata"]["target_stats_sampled_horizons"] == 10
+    assert result["target_normalization_metadata"] == {
+        "policy": "raw_physical_target",
+        "target_column": None,
+        "target_identity": None,
+        "target_unit": None,
+        "target_normalization_enabled": False,
+        "inverse_transform": False,
+    }
     metadata = result["preprocessing_metadata"]
     assert metadata["fit_indices_count"] == 10
     assert metadata["scaler"]["columns"]["v0"]["median"] == pytest.approx(5.5)

@@ -10,19 +10,19 @@ import numpy as np
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_manifest_builder import build_forecasting_preprocessing_manifest
 from offshore_dl.data.forecasting_preprocessing_manifest import (
     InputArtifact,
     ManifestArtifacts,
     OutputSummary,
     OutputSummarySpec,
-    build_forecasting_preprocessing_manifest,
-    count_observed_targets,
     digest_input_file,
     ordered_output_columns,
     prepare_forecasting_preprocessing_run,
     summarize_preprocessing_output,
     write_forecasting_preprocessing_manifest,
 )
+from offshore_dl.data.forecasting_target_scale import restore_raw_target_and_add_log1p, snapshot_raw_target
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -202,9 +202,7 @@ def preprocess_inner_mongolia(
 
         # ── 1-2: Read production data ─────────────────────────────────────────
         df = _read_production_sheet(xlsx_path)
-        target_observation_count = count_observed_targets(
-            df, run.contract.target.column
-        )
+        raw_target = snapshot_raw_target(df, run.contract.target.column)
 
         n_days = len(df)
         if n_days < min_days:
@@ -230,7 +228,10 @@ def preprocess_inner_mongolia(
         # ── 4: Detect shutdowns ───────────────────────────────────────────────
         if shutdown_col in df.columns:
             df = detect_shutdowns(
-                df, gas_column=shutdown_col, zero_days_threshold=shutdown_days
+                df,
+                gas_column=shutdown_col,
+                zero_days_threshold=shutdown_days,
+                shutdown_threshold=policy.shutdown_threshold,
             )
 
         # ── 5: EMA features (dynamic columns only) ───────────────────────────
@@ -247,10 +248,11 @@ def preprocess_inner_mongolia(
 
         # ── 8: Fill remaining NaN ─────────────────────────────────────────────
         df = df.ffill().fillna(0.0)
+        target_scale = restore_raw_target_and_add_log1p(df, raw_target, policy)
+        df = target_scale.frame
 
         # ── 9: Save parquet ───────────────────────────────────────────────────
-        out_path = out_dir / f"{well_name}.parquet"
-        df.to_parquet(out_path)
+        df.to_parquet(out_dir / f"{well_name}.parquet")
         column_index: object = df.columns
         outputs.append(
             summarize_preprocessing_output(
@@ -259,7 +261,8 @@ def preprocess_inner_mongolia(
                     well_name,
                     ordered_output_columns(column_index),
                     len(df),
-                    target_observation_count,
+                    raw_target.observation_count,
+                    target_scale.clipping_count,
                 ),
             )
         )
@@ -283,8 +286,6 @@ def preprocess_inner_mongolia(
             date_max,
         )
 
-    n_wells = len(stats["filtered_wells"])
-    n_skipped = len(stats["skipped_wells"])
     manifest = build_forecasting_preprocessing_manifest(
         run,
         ManifestArtifacts(
@@ -296,9 +297,9 @@ def preprocess_inner_mongolia(
     stats["manifest_hash"] = manifest.manifest_hash
     logger.info(
         "Inner Mongolia preprocessing complete: %d wells → %s (%d skipped)",
-        n_wells,
+        len(stats["filtered_wells"]),
         out_dir,
-        n_skipped,
+        len(stats["skipped_wells"]),
     )
     return stats
 

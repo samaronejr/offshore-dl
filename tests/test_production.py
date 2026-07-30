@@ -9,13 +9,197 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar, Final, final, override
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+import torch
+import torch.nn as nn
+from omegaconf import DictConfig, OmegaConf
+from sklearn.metrics import mean_absolute_error, r2_score
+from torch.utils.data import Dataset
+
+import offshore_dl.run_experiment as run_experiment
+from offshore_dl.evaluation.aggregation import read_direct_metric
+from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.models.base import BaseModel
+from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.trainer import FixedFitBatch
+
+
+@final
+class _RawPhysicalForecastDataset(
+    Dataset[tuple[torch.Tensor, torch.Tensor, dict[str, str | int]]]
+):
+    raw_targets: Final[torch.Tensor] = torch.tensor(
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 0.0, -2.0]
+    )
+
+    def __len__(self) -> int:
+        return len(self.raw_targets)
+
+    @override
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, dict[str, str | int]]:
+        return (
+            torch.tensor([[float(index + 1)]]),
+            self.raw_targets[index].reshape(1).clone(),
+            {"well_id": "raw-well", "target_start": index},
+        )
+
+
+@final
+class _RawPhysicalForecastModel(BaseModel):
+    instances: ClassVar[list[_RawPhysicalForecastModel]] = []
+
+    def __init__(self, task: str, n_vars: int, horizon: int) -> None:
+        super().__init__(task=task, n_vars=n_vars)
+        self.horizon = horizon
+        self.scale = nn.Parameter(torch.tensor(0.0))
+        self.bias = nn.Parameter(torch.tensor(0.0))
+        self.training_targets: list[torch.Tensor] = []
+        type(self).instances.append(self)
+
+    @override
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, -1, : self.horizon] * self.scale + self.bias
+
+    @override
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor:
+        self.training_targets.append(batch[1].detach().cpu().clone())
+        return super().training_step(batch)
+
+    @override
+    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
+        return torch.optim.SGD(self.parameters(), lr=0.01)
+
+
+def _raw_physical_forecast_config() -> DictConfig:
+    return OmegaConf.create(
+        {
+            "device": "cpu",
+            "data": {
+                "target_column": "physical_target",
+                "forecasting": {"mase_seasonal_period": 1},
+                "preprocessing_contract": {
+                    "target": {"identity": "physical_target", "unit": "bar"}
+                },
+            },
+            "training": {
+                "batch_size": 3,
+                "max_epochs": 1,
+                "early_stopping_patience": 1,
+                "gradient_clip_val": 0.0,
+                "scheduler": None,
+            },
+        }
+    )
+
+
+def _strict_json_load(path: Path) -> dict[str, object]:
+    def reject_nonfinite(token: str) -> None:
+        raise AssertionError(f"strict JSON rejected nonfinite constant: {token}")
+
+    payload = json.loads(path.read_text(), parse_constant=reject_nonfinite)
+    assert isinstance(payload, dict)
+    return payload
+
+
+def test_run_and_save_serializes_real_raw_forecasting_fold(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Given: a real one-fold runner with a temporal synthetic dataset and raw target contract.
+    dataset = _RawPhysicalForecastDataset()
+    runner = ExperimentRunner(
+        model_class=_RawPhysicalForecastModel,
+        dataset=dataset,
+        cv_strategy=TemporalSplitCV(train_ratio=0.75),
+        cfg=_raw_physical_forecast_config(),
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 1},
+    )
+    _RawPhysicalForecastModel.instances.clear()
+    monkeypatch.setattr(
+        run_experiment,
+        "build_experiment",
+        lambda **_kwargs: (runner, runner.cfg),
+    )
+
+    # When: the public producer runs, serializes, and chooses its real output path.
+    in_memory = run_experiment.run_and_save(
+        model_name="tiny_raw_model",
+        dataset_name="synthetic_raw_forecast",
+        max_epochs=1,
+        batch_size=3,
+        device="cpu",
+        use_mlflow=False,
+        output_dir=tmp_path,
+    )
+    output_paths = list(tmp_path.rglob("*.json"))
+    assert len(output_paths) == 1
+    reloaded = _strict_json_load(output_paths[0])
+
+    # Then: the emitted nonempty fold preserves physical values through metric parsing.
+    in_memory_fold = in_memory["fold_results"][0]
+    reloaded_folds = reloaded["fold_results"]
+    assert isinstance(reloaded_folds, list)
+    reloaded_fold = reloaded_folds[0]
+    assert isinstance(reloaded_fold, dict)
+    expected_validation_targets = dataset.raw_targets[9:].numpy().reshape(-1, 1)
+    reloaded_targets = np.asarray(reloaded_fold["targets"], dtype=np.float64)
+    reloaded_predictions = np.asarray(reloaded_fold["predictions"], dtype=np.float64)
+    assert reloaded_targets.size > 0
+    assert reloaded_predictions.size > 0
+    np.testing.assert_array_equal(reloaded_targets, expected_validation_targets)
+    np.testing.assert_array_equal(reloaded_targets, np.asarray(in_memory_fold["targets"]))
+    np.testing.assert_array_equal(reloaded_predictions, np.asarray(in_memory_fold["predictions"]))
+    metadata = reloaded_fold["target_normalization_metadata"]
+    assert metadata == {
+        "policy": "raw_physical_target",
+        "target_column": "physical_target",
+        "target_identity": "physical_target",
+        "target_unit": "bar",
+        "target_normalization_enabled": False,
+        "inverse_transform": False,
+    }
+    metrics = reloaded_fold["metrics"]
+    assert isinstance(metrics, dict)
+    parsed_metrics = parse_metric_json_object(json.dumps(metrics, allow_nan=False))
+    for metric_name in ("mae", "rmse", "mase", "r2"):
+        availability = read_direct_metric(parsed_metrics, metric_name)
+        assert availability.available
+        assert availability.value is not None
+    expected_targets_float64 = expected_validation_targets.astype(np.float64)
+    expected_mae = mean_absolute_error(
+        expected_targets_float64.ravel(), reloaded_predictions.ravel()
+    )
+    expected_rmse = float(
+        np.sqrt(np.mean((expected_targets_float64 - reloaded_predictions) ** 2))
+    )
+    expected_mase = expected_mae / np.mean(
+        np.abs(np.diff(dataset.raw_targets[:9].numpy()))
+    )
+    expected_r2 = r2_score(
+        expected_targets_float64.ravel(), reloaded_predictions.ravel()
+    )
+    assert parsed_metrics["mae"] == pytest.approx(expected_mae)
+    assert parsed_metrics["rmse"] == pytest.approx(expected_rmse)
+    assert parsed_metrics["mase"] == pytest.approx(expected_mase)
+    assert parsed_metrics["r2"] == pytest.approx(expected_r2)
+    trained_models = _RawPhysicalForecastModel.instances
+    assert len(trained_models) == 1
+    raw_optimization_targets = torch.cat(trained_models[0].training_targets).numpy()
+    np.testing.assert_array_equal(
+        np.sort(raw_optimization_targets.ravel()), dataset.raw_targets[:9].numpy()
+    )
+
+    shutil.rmtree(output_paths[0].parent)
+    assert not list(tmp_path.iterdir())
 
 
 # ────────────────────────────────────────────────────────────────

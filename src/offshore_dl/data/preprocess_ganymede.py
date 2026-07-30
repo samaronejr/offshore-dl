@@ -15,17 +15,20 @@ from typing import NotRequired, TypedDict
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_manifest_builder import build_forecasting_preprocessing_manifest
 from offshore_dl.data.forecasting_preprocessing_manifest import (
     ManifestArtifacts,
     OutputSummary,
     OutputSummarySpec,
-    build_forecasting_preprocessing_manifest,
-    count_observed_targets,
     digest_input_file,
     ordered_output_columns,
     prepare_forecasting_preprocessing_run,
     summarize_preprocessing_output,
     write_forecasting_preprocessing_manifest,
+)
+from offshore_dl.data.forecasting_target_scale import (
+    restore_raw_target_and_add_log1p,
+    snapshot_raw_target,
 )
 from offshore_dl.data.transforms import (
     compute_derived_ratios,
@@ -104,12 +107,7 @@ def preprocess_ganymede(
         df = df_all[df_all[well_col] == well_name].copy()
         df = df.set_index(time_col).sort_index()
 
-        def observed_target_count() -> int:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError("Ganymede well selection must produce a DataFrame")
-            return count_observed_targets(df, target_col)
-
-        target_observation_count = observed_target_count()
+        raw_target = snapshot_raw_target(df, target_col)
 
         # Drop metadata columns
         drop_cols = [c for c in ["WELL_UWI", "FIELD", "WELLNAME"] if c in df.columns]
@@ -126,7 +124,10 @@ def preprocess_ganymede(
         # Apply transforms
         if target_col in df.columns:
             df = detect_shutdowns(
-                df, gas_column=target_col, zero_days_threshold=shutdown_days
+                df,
+                gas_column=target_col,
+                zero_days_threshold=shutdown_days,
+                shutdown_threshold=policy.shutdown_threshold,
             )
 
         ema_cols = [c for c in avail_features if c in df.columns]
@@ -142,6 +143,8 @@ def preprocess_ganymede(
 
         # Forward-fill remaining NaN, then replace any leading NaN with 0.0
         df = df.ffill().fillna(0.0)
+        target_scale = restore_raw_target_and_add_log1p(df, raw_target, policy)
+        df = target_scale.frame
 
         # Save
         safe_name = well_name.replace("/", "_")
@@ -155,7 +158,8 @@ def preprocess_ganymede(
                     well_name,
                     ordered_output_columns(column_index),
                     len(df),
-                    target_observation_count,
+                    raw_target.observation_count,
+                    target_scale.clipping_count,
                 ),
             )
         )

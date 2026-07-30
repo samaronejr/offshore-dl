@@ -17,18 +17,21 @@ from typing import NotRequired, TypedDict
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.forecasting_manifest_builder import build_forecasting_preprocessing_manifest
 from offshore_dl.data.forecasting_preprocessing_manifest import (
     InputArtifact,
     ManifestArtifacts,
     OutputSummary,
     OutputSummarySpec,
-    build_forecasting_preprocessing_manifest,
-    count_observed_targets,
     digest_input_file,
     ordered_output_columns,
     prepare_forecasting_preprocessing_run,
     summarize_preprocessing_output,
     write_forecasting_preprocessing_manifest,
+)
+from offshore_dl.data.forecasting_target_scale import (
+    restore_raw_target_and_add_log1p,
+    snapshot_raw_target,
 )
 from offshore_dl.data.transforms import (
     compute_ema_features,
@@ -230,12 +233,7 @@ def preprocess_spe_berg(
         df.index.name = "date"
         df = df.drop(columns=["Day"])
 
-        def observed_target_count() -> int:
-            if not isinstance(df, pd.DataFrame):
-                raise TypeError("SPE-BERG reader must produce a DataFrame")
-            return count_observed_targets(df, run.contract.target.column)
-
-        target_observation_count = observed_target_count()
+        raw_target = snapshot_raw_target(df, run.contract.target.column)
 
         # ── 6–8: Static features ──────────────────────────────────────────────
         static = _read_static_features(xlsx_path)
@@ -245,7 +243,10 @@ def preprocess_spe_berg(
         # ── 9: Detect shutdowns ───────────────────────────────────────────────
         if "Gas_Volume_MMscf" in df.columns:
             df = detect_shutdowns(
-                df, gas_column="Gas_Volume_MMscf", zero_days_threshold=shutdown_days
+                df,
+                gas_column="Gas_Volume_MMscf",
+                zero_days_threshold=shutdown_days,
+                shutdown_threshold=policy.shutdown_threshold,
             )
 
         # ── 10: EMA features (dynamic columns only — D029) ────────────────────
@@ -263,6 +264,8 @@ def preprocess_spe_berg(
         # ── 13: Fill remaining NaN ────────────────────────────────────────────
         # ffill then fillna(0) handles any remaining leading gaps
         df = df.ffill().fillna(0.0)
+        target_scale = restore_raw_target_and_add_log1p(df, raw_target, policy)
+        df = target_scale.frame
 
         # ── 14: Save parquet ──────────────────────────────────────────────────
         out_path = out_dir / f"{well_name}.parquet"
@@ -275,7 +278,8 @@ def preprocess_spe_berg(
                     well_name,
                     ordered_output_columns(column_index),
                     len(df),
-                    target_observation_count,
+                    raw_target.observation_count,
+                    target_scale.clipping_count,
                 ),
             )
         )

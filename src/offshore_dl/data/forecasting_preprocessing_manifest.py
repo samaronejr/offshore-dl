@@ -15,8 +15,11 @@ from offshore_dl.data.feature_schema import FeatureSchemaSpec, build_feature_sch
 from offshore_dl.data.forecasting_preprocessing_policy import (
     ForecastingPreprocessingPolicy,
     JsonObject,
-    JsonValue,
     TRANSFORM_FIELDS,
+)
+from offshore_dl.data.forecasting_target_scale import (
+    TargetScaleCounts,
+    validate_target_scale_counts,
 )
 from offshore_dl.data.preprocessing_schema import (
     PreprocessingContract,
@@ -28,16 +31,6 @@ from offshore_dl.data.preprocessing_schema import (
 
 SOURCE_COMMIT_ENV: Final = "OFFSHORE_DL_SOURCE_COMMIT"
 MANIFEST_FILENAME: Final = "preprocessing_manifest.json"
-
-
-@runtime_checkable
-class _TargetFrame(Protocol):
-    def __getitem__(self, column: str) -> object: ...
-
-
-@runtime_checkable
-class _CountableTarget(Protocol):
-    def count(self) -> int: ...
 
 
 @runtime_checkable
@@ -67,6 +60,7 @@ class OutputSummarySpec:
     ordered_columns: tuple[str, ...]
     row_count: int
     target_observation_count: int
+    target_log1p_clipping_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +71,7 @@ class OutputSummary:
     row_count: int
     target_observation_count: int
     target_unobserved_count: int
+    target_log1p_clipping_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,15 +140,6 @@ def digest_input_file(logical_identity: str, path: Path) -> InputArtifact:
     return InputArtifact(identity, hashlib.sha256(content).hexdigest(), len(content))
 
 
-def count_observed_targets(frame: object, target_column: str) -> int:
-    if not isinstance(frame, _TargetFrame):
-        _fail("target_count", "outputs.target", "expected an indexed frame")
-    value = frame[target_column]
-    if not isinstance(value, _CountableTarget):
-        _fail("target_count", "outputs.target", "expected a countable target series")
-    return int(value.count())
-
-
 def ordered_output_columns(value: object) -> tuple[str, ...]:
     if not isinstance(value, _StringColumnNames):
         _fail("output_schema", "outputs.ordered_columns", "expected iterable columns")
@@ -171,10 +157,14 @@ def summarize_preprocessing_output(
     columns = spec.ordered_columns
     if not columns or len(set(columns)) != len(columns):
         _fail("output_schema", "outputs.ordered_columns", "expected unique columns")
-    if spec.row_count < 1:
-        _fail("row_count", "outputs.row_count", "expected at least one output row")
-    if not 0 <= spec.target_observation_count <= spec.row_count:
-        _fail("target_count", "outputs.target_observation_count", "expected count within output rows")
+    target_unobserved_count = validate_target_scale_counts(
+        run.policy,
+        TargetScaleCounts(
+            spec.row_count,
+            spec.target_observation_count,
+            spec.target_log1p_clipping_count,
+        ),
+    )
     schema = build_feature_schema(
         FeatureSchemaSpec(
             base_feature_names=columns,
@@ -197,76 +187,9 @@ def summarize_preprocessing_output(
         schema.feature_schema_hash,
         spec.row_count,
         spec.target_observation_count,
-        spec.row_count - spec.target_observation_count,
+        target_unobserved_count,
+        spec.target_log1p_clipping_count,
     )
-
-
-def build_forecasting_preprocessing_manifest(
-    run: ForecastingPreprocessingRun,
-    artifacts: ManifestArtifacts,
-) -> PreprocessingManifest:
-    if not artifacts.inputs or not artifacts.outputs:
-        _fail("empty_artifacts", "artifacts", "expected inputs and outputs")
-    input_ids = tuple(item.logical_identity for item in artifacts.inputs)
-    output_ids = tuple(item.logical_identity for item in artifacts.outputs)
-    if len(set(input_ids)) != len(input_ids) or len(set(output_ids)) != len(output_ids):
-        _fail("duplicate_identity", "artifacts", "logical identities must be unique")
-    if set(output_ids) != set(run.policy.selected_wells):
-        _fail("output_wells", "outputs", "outputs must match selected wells exactly")
-    inputs: list[JsonValue] = [
-        {
-            "logical_identity": item.logical_identity,
-            "sha256": item.sha256,
-            "byte_count": item.byte_count,
-        }
-        for item in artifacts.inputs
-    ]
-    outputs: list[JsonValue] = [
-        {
-            "logical_identity": item.logical_identity,
-            "ordered_columns": list(item.ordered_columns),
-            "feature_schema_hash": item.feature_schema_hash,
-            "row_count": item.row_count,
-            "target_observation_count": item.target_observation_count,
-            "target_unobserved_count": item.target_unobserved_count,
-        }
-        for item in artifacts.outputs
-    ]
-    schema_identity: list[JsonValue] = [
-        {
-            "logical_identity": item.logical_identity,
-            "feature_schema_hash": item.feature_schema_hash,
-        }
-        for item in artifacts.outputs
-    ]
-    payload: JsonObject = {
-        "manifest_schema": run.contract.manifest_schema,
-        "manifest_schema_version": run.contract.manifest_schema_version,
-        "dataset_name": run.contract.dataset_name,
-        "preprocessing_schema_version": run.contract.preprocessing_schema_version,
-        "preprocessing_profile": run.contract.preprocessing_profile,
-        "preprocessing_profile_version": run.contract.preprocessing_profile_version,
-        "target_identity": run.contract.target.identity,
-        "target_column": run.contract.target.column,
-        "target_unit": run.contract.target.unit,
-        "source_commit": run.source_commit,
-        "config_hash": run.config_hash,
-        "config_contract_hash": run.contract.contract_hash,
-        "inputs": inputs,
-        "output_schema": outputs,
-        "ordered_feature_schema_hash": digest_canonical_payload(schema_identity),
-        "mode": run.policy.mode,
-        "selected_wells": list(run.policy.selected_wells),
-        "transform_parameters": run.transform_parameters,
-        "row_count": sum(item.row_count for item in artifacts.outputs),
-        "target_observation_count": sum(
-            item.target_observation_count for item in artifacts.outputs
-        ),
-        "target_unobserved_count": sum(
-            item.target_unobserved_count for item in artifacts.outputs
-        ),
-    }
-    return PreprocessingManifest(payload, digest_canonical_payload(payload))
 
 
 def write_forecasting_preprocessing_manifest(
