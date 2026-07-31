@@ -1,17 +1,29 @@
 """Tests for zero-shot foundation model wrappers."""
 
+from __future__ import annotations
+
+import math
 from types import SimpleNamespace
+from typing import Protocol, cast
 
 import numpy as np
 import pytest
 import torch
 from omegaconf import OmegaConf
+from numpy.typing import NDArray
 from torch.utils.data import Dataset
 
 from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.aggregation import MetricContainerInput
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+)
 from offshore_dl.models.base import BaseModel
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
 from offshore_dl.models.mantis_wrapper import MantisClassifier
+from offshore_dl.models.moment_wrapper import MomentClassifier
 from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
 from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
 from offshore_dl.models.tirex_classifier import TiRexClassifier
@@ -170,23 +182,94 @@ class _StandaloneClassificationDataset(Dataset):
         return torch.zeros(2, 1), int(self.labels[i]), self.metadata[i]
 
 
-def _standalone_classifier_with_predictions(classifier_class, preds: np.ndarray, probs: np.ndarray):
-    classifier = object.__new__(classifier_class)
-    classifier._emb_dim = 2
-    classifier.n_estimators = 3
-    classifier._rf = SimpleNamespace(classes_=np.array([0, 1, 2]))
-    classifier.fit = lambda _x, _y: None
-    classifier.predict = lambda _x: preds
-    classifier.predict_proba = lambda _x: probs
-    classifier.extract_all_embeddings = lambda dataset, indices: (
-        np.zeros((len(indices), 2), dtype=np.float32),
-        np.asarray([dataset[int(i)][1] for i in indices]),
+def _deterministic_moment_model() -> torch.nn.Sequential:
+    model = torch.nn.Sequential(
+        torch.nn.Flatten(),
+        torch.nn.Linear(2, 3),
     )
-    return classifier
+    linear = model[1]
+    assert isinstance(linear, torch.nn.Linear)
+    with torch.no_grad():
+        _ = linear.weight.zero_()
+        _ = linear.bias.zero_()
+        linear.bias[0] = 1.0
+    return model
+
+
+StandaloneClassifierType = type[TiRexClassifier] | type[MantisClassifier]
+
+
+class StandaloneClassifier(Protocol):
+    def run(
+        self,
+        dataset: _StandaloneClassificationDataset,
+        train_indices: NDArray[np.int64],
+        val_indices: NDArray[np.int64],
+    ) -> JsonObject: ...
+
+
+def _standalone_classifier_with_predictions(
+    classifier_class: StandaloneClassifierType,
+    preds: NDArray[np.int64],
+    probs: NDArray[np.float64],
+) -> StandaloneClassifier:
+    raw_classifier = (
+        object.__new__(TiRexClassifier)
+        if classifier_class is TiRexClassifier
+        else object.__new__(MantisClassifier)
+    )
+
+    def fit(
+        X: NDArray[np.generic],
+        y: NDArray[np.generic],
+    ) -> None:
+        _ = X, y
+
+    def predict(X: NDArray[np.generic]) -> NDArray[np.int64]:
+        _ = X
+        return preds
+
+    def predict_proba(X: NDArray[np.generic]) -> NDArray[np.float64]:
+        _ = X
+        return probs
+
+    def extract_all_embeddings(
+        dataset: _StandaloneClassificationDataset,
+        indices: NDArray[np.int64],
+    ) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
+        labels = [
+            dataset[int(cast(np.int64, indices[offset]))][1]
+            for offset in range(len(indices))
+        ]
+        return (
+            np.zeros((len(indices), 2), dtype=np.float32),
+            np.asarray(labels, dtype=np.int64),
+        )
+
+    setattr(raw_classifier, "_emb_dim", 2)
+    setattr(raw_classifier, "n_estimators", 3)
+    setattr(
+        raw_classifier,
+        "_rf",
+        SimpleNamespace(classes_=np.asarray([0, 1, 2], dtype=np.int64)),
+    )
+    setattr(raw_classifier, "fit", fit)
+    setattr(raw_classifier, "predict", predict)
+    setattr(raw_classifier, "predict_proba", predict_proba)
+    setattr(raw_classifier, "extract_all_embeddings", extract_all_embeddings)
+    return cast(StandaloneClassifier, cast(object, raw_classifier))
+
+
+def _json_object_field(payload: JsonObject, field: str) -> JsonObject:
+    value = cast(MetricContainerInput, payload.get(field))
+    assert is_json_object(value)
+    return value
 
 
 @pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
-def test_standalone_classification_edr_counts_repeated_event_windows_once(classifier_class) -> None:
+def test_standalone_classification_edr_counts_repeated_event_windows_once(
+    classifier_class: StandaloneClassifierType,
+) -> None:
     labels = np.array([0, 1, 1, 1, 2, 2])
     metadata = [
         {"instance_id": "normal-0"},
@@ -202,14 +285,18 @@ def test_standalone_classification_edr_counts_repeated_event_windows_once(classi
     classifier = _standalone_classifier_with_predictions(classifier_class, preds, probs)
 
     results = classifier.run(dataset, np.array([0, 1, 4]), np.arange(len(labels)))
-    aggregate = results["aggregate"]
+    aggregate = _json_object_field(results, "aggregate")
 
     assert aggregate["edr_mean"] == pytest.approx(0.5)
-    assert "class_detection_rate_mean" not in aggregate
+    class_detection_rate = aggregate["class_detection_rate_mean"]
+    assert isinstance(class_detection_rate, float)
+    assert math.isclose(class_detection_rate, 2 / 3)
 
 
 @pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
-def test_standalone_classification_renames_class_detection_without_instance_ids(classifier_class) -> None:
+def test_standalone_classification_renames_class_detection_without_instance_ids(
+    classifier_class: StandaloneClassifierType,
+) -> None:
     labels = np.array([0, 1, 1, 2, 2])
     metadata = [{} for _ in labels]
     dataset = _StandaloneClassificationDataset(labels, metadata)
@@ -218,15 +305,71 @@ def test_standalone_classification_renames_class_detection_without_instance_ids(
     classifier = _standalone_classifier_with_predictions(classifier_class, preds, probs)
 
     results = classifier.run(dataset, np.array([0, 1, 3]), np.arange(len(labels)))
-    aggregate = results["aggregate"]
+    aggregate = _json_object_field(results, "aggregate")
 
     assert aggregate["class_detection_rate_mean"] == pytest.approx(2 / 3)
     assert aggregate["class_detection_rate_std"] is None
     assert aggregate["class_detection_rate_valid_count"] == 1
     assert aggregate["class_detection_rate_expected_count"] == 1
     assert aggregate["class_detection_rate_std_valid"] is False
+    metrics = _json_object_field(results, "metrics")
+    assert metrics["edr"] is None
+    assert metrics["edr_valid"] is False
+    assert metrics["edr_unavailable_reason"] == "missing_instance_ids"
     assert "edr_mean" not in aggregate
-    assert "edr_std" not in aggregate
+
+
+def test_moment_standalone_classification_preserves_event_instance_ids() -> None:
+    labels = np.array([0, 1, 1, 2, 2])
+    metadata = [
+        {"instance_id": "normal-a"},
+        {"instance_id": "event-a"},
+        {"instance_id": "event-a"},
+        {"instance_id": "event-b"},
+        {"instance_id": "event-b"},
+    ]
+    classifier = object.__new__(MomentClassifier)
+    setattr(classifier, "_model", _deterministic_moment_model())
+
+    result = classifier.run(
+        _StandaloneClassificationDataset(labels, metadata),
+        (0, 1),
+        tuple(range(len(labels))),
+        epochs=0,
+        batch_size=2,
+    )
+
+    assert result["metrics"]["edr_valid"] is True
+    assert result["metrics"]["edr_event_count"] == 2
+    assert result["metrics"]["edr_detected_event_count"] == 0
+
+
+@pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
+def test_standalone_classification_metric_json_rejects_nonfinite_values(
+    classifier_class: StandaloneClassifierType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    labels = np.asarray([0, 1, 2])
+    dataset = _StandaloneClassificationDataset(
+        labels,
+        [{"instance_id": f"event-{index}"} for index in range(len(labels))],
+    )
+    classifier = _standalone_classifier_with_predictions(
+        classifier_class,
+        np.asarray([0, 0, 0]),
+        np.full((3, 3), 1 / 3),
+    )
+    def nonfinite_metrics(*_args: object, **_kwargs: object) -> JsonObject:
+        return {"f1_macro": float("nan")}
+
+    monkeypatch.setattr(MetricRegistry, "compute", nonfinite_metrics)
+
+    with pytest.raises(ValueError, match="JSON compliant"):
+        _ = classifier.run(
+            dataset,
+            np.asarray([0, 1], dtype=np.int64),
+            np.asarray([0, 1, 2], dtype=np.int64),
+        )
 
 
 

@@ -5,7 +5,7 @@ from typing import Final, Literal, Never, TypeAlias, TypedDict, final
 
 from offshore_dl.evaluation.scalar_metric import JsonObject
 
-PREDICTION_ARTIFACT_SCHEMA_VERSION: Final = 2
+PREDICTION_ARTIFACT_SCHEMA_VERSION: Final = 3
 BENCHMARK_WITNESS_SCHEMA_VERSION: Final = 1
 ENSEMBLE_PROTOCOL_SCHEMA_VERSION: Final = 1
 ENSEMBLE_MANIFEST_SCHEMA_VERSION: Final = 2
@@ -70,6 +70,7 @@ class FoldValidationPrediction:
     targets: tuple[int, ...]
     probabilities: ProbabilityRows
     observed_class_columns: tuple[int, ...]
+    instance_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +78,7 @@ class HeldoutPrediction:
     identities: tuple[int, ...]
     probabilities: ProbabilityRows
     observed_class_columns: tuple[int, ...]
+    instance_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)

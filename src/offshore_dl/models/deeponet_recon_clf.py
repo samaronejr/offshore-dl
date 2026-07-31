@@ -21,10 +21,30 @@ References:
 from __future__ import annotations
 
 import math
-import json
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING, TypedDict, cast
 
+import numpy as np
 import torch
 import torch.nn as nn
+from numpy.typing import NDArray
+
+from offshore_dl.evaluation.scalar_metric import JsonObject
+
+if TYPE_CHECKING:
+    from torch.utils.data import Dataset
+
+
+class DeepONetClassificationResult(TypedDict):
+    predictions: NDArray[np.int64]
+    targets: NDArray[np.int64]
+    per_class_errors: NDArray[np.float64]
+    metrics: JsonObject
+    n_classes: int
+    pretrain_epochs: int
+    finetune_epochs: int
+    lora_rank: int
+    rank: int
 
 
 class FourierPositionalEncoding(nn.Module):
@@ -233,14 +253,14 @@ class DeepONetReconClassifier:
 
     def run(
         self,
-        dataset,
-        train_indices,
-        val_indices,
-        device="cpu",
-        pretrain_lr=1e-3,
-        finetune_lr=5e-4,
-        batch_size=32,
-    ):
+        dataset: Dataset[tuple[torch.Tensor, int, dict[str, str]]],
+        train_indices: Sequence[int],
+        val_indices: Sequence[int],
+        device: str = "cpu",
+        pretrain_lr: float = 1e-3,
+        finetune_lr: float = 5e-4,
+        batch_size: int = 32,
+    ) -> DeepONetClassificationResult:
         """Full training and evaluation pipeline.
 
         Args:
@@ -258,13 +278,19 @@ class DeepONetReconClassifier:
         import copy
         import logging
 
-        import numpy as np
         import torch
         from torch.utils.data import DataLoader, Subset
 
         from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
-        from offshore_dl.evaluation.metrics import MetricRegistry
-        from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+        from offshore_dl.evaluation.classification_evaluation import (
+            ClassificationEvaluationBatch,
+            batch_instance_id_values,
+            classification_metric_payload,
+            instance_id_array,
+        )
+        from offshore_dl.evaluation.event_detection import (
+            canonical_class_label_array,
+        )
         from offshore_dl.utils.reproducibility import set_global_seed
 
         logger = logging.getLogger(__name__)
@@ -339,7 +365,6 @@ class DeepONetReconClassifier:
         class_indices = {}
         for idx in train_indices:
             _, label, _ = dataset[idx]
-            label = int(label) if not isinstance(label, int) else label
             if label not in class_indices:
                 class_indices[label] = []
             class_indices[label].append(idx)
@@ -422,12 +447,17 @@ class DeepONetReconClassifier:
             val_subset, batch_size=batch_size, shuffle=False, num_workers=0,
         )
 
-        all_predictions = []
-        all_targets = []
-        all_errors = []  # (N, K) per-class errors
+        all_predictions: list[torch.Tensor] = []
+        all_targets: list[torch.Tensor] = []
+        all_errors: list[torch.Tensor] = []  # (N, K) per-class errors
+        all_instance_ids: list[object | None] = []
 
         with torch.no_grad():
-            for features, targets, _meta in val_loader:
+            for raw_batch in cast(Iterable[object], val_loader):
+                features, targets, metadata = cast(
+                    tuple[torch.Tensor, torch.Tensor, object],
+                    raw_batch,
+                )
                 features = features.to(device)
                 batch_size_actual = features.shape[0]
                 batch_errors = torch.zeros(batch_size_actual, self.n_classes, device=device)
@@ -447,13 +477,34 @@ class DeepONetReconClassifier:
                 all_predictions.append(preds.cpu())
                 all_targets.append(targets)
                 all_errors.append(batch_errors.cpu())
+                all_instance_ids.extend(
+                    batch_instance_id_values(metadata, int(targets.shape[0]))
+                )
 
-        predictions = torch.cat(all_predictions).numpy()
-        targets_np = torch.cat(all_targets).numpy()
-        errors_np = torch.cat(all_errors).numpy()
+        predictions = canonical_class_label_array(
+            cast(
+                NDArray[np.generic],
+                cast(object, torch.cat(all_predictions).numpy()),
+            ),
+            "predictions",
+        )
+        targets_np = canonical_class_label_array(
+            cast(
+                NDArray[np.generic],
+                cast(object, torch.cat(all_targets).numpy()),
+            ),
+            "targets",
+        )
+        errors_np = np.asarray(torch.cat(all_errors).numpy(), dtype=np.float64)
 
-        metrics = MetricRegistry.compute("classification", predictions, targets_np)
-        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        metrics = classification_metric_payload(
+            ClassificationEvaluationBatch(
+                predictions=predictions,
+                targets=targets_np,
+                instance_ids=instance_id_array(all_instance_ids),
+            )
+        )
+        metric_payload = metrics
 
         logger.info(
             "Results: F1-macro=%s, Accuracy=%s",

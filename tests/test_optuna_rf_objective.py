@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sys
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, ClassVar, Never, Protocol, TypedDict
 
 import numpy as np
@@ -13,6 +16,7 @@ from numpy.typing import NDArray
 import scripts.run_optuna_hpo as hpo_script
 from offshore_dl.evaluation.aggregation import MetricInputValue
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
 from offshore_dl.training.hpo_claim_parser import HpoClaimContractError
 from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
 from offshore_dl.training.trial_metric_provenance import MetricProvenanceContractError
@@ -25,6 +29,7 @@ class _MetricComputer(Protocol):
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]: ...
 
@@ -35,6 +40,29 @@ class _RfHpoResult(TypedDict):
 
 class _MalformedSearchConfigurationError(ValueError):
     pass
+
+
+class _MlflowStub(ModuleType):
+    def set_tracking_uri(self, _uri: str) -> None:
+        pass
+
+    def set_experiment(self, _name: str) -> None:
+        pass
+
+    def start_run(self, *, run_name: str) -> None:
+        del run_name
+
+    def log_params(
+        self,
+        _params: dict[str, str | int | float | bool | None],
+    ) -> None:
+        pass
+
+    def log_metric(self, _name: str, _value: float) -> None:
+        pass
+
+    def end_run(self) -> None:
+        pass
 
 
 if TYPE_CHECKING:
@@ -59,11 +87,22 @@ else:
 
 
 class _TinyDataset:
+    INSTANCE_IDS: ClassVar[tuple[str, ...]] = (
+        "event-a",
+        "event-b",
+        "event-c",
+        "event-d",
+    )
+
     def __len__(self) -> int:
         return 4
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, int]]:
-        return torch.zeros((2, 2)), index % 2, {"instance_id": index}
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        return (
+            torch.zeros((2, 2)),
+            index % 2,
+            {"instance_id": self.INSTANCE_IDS[index]},
+        )
 
 
 class _TinyHoldout:
@@ -152,6 +191,83 @@ def run_rf_trial(storage_dir: Path) -> None:
     )
 
 
+def test_rf_hpo_nonfinite_final_metric_fails_before_result_publication(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def metric(
+        _task: str,
+        _predictions: NDArray[np.generic],
+        _targets: NDArray[np.generic],
+        *,
+        class_labels: Sequence[int] | None = None,
+        instance_ids: NDArray[np.str_],
+        prediction_scores: NDArray[np.generic],
+    ) -> dict[str, MetricInputValue]:
+        del class_labels, prediction_scores
+        return {
+            "f1_macro": 0.5,
+            "edr": (
+                float("nan")
+                if (
+                    instance_ids.size == 1
+                    and instance_ids[0] == _TinyDataset.INSTANCE_IDS[3]
+                )
+                else 0.5
+            ),
+        }
+
+    install_rf_seams(monkeypatch, 2, None)
+    monkeypatch.setattr(MetricRegistry, "compute", metric)
+    monkeypatch.setitem(sys.modules, "mlflow", _MlflowStub("mlflow"))
+
+    with pytest.raises(ValueError, match="Out of range float values"):
+        _ = typed_hpo_script.run_3w_rf_hpo(
+            n_trials=1,
+            device="cpu",
+            storage_dir=tmp_path / "storage",
+            trial_folds=2,
+            final_eval=True,
+        )
+
+    assert not tuple(tmp_path.rglob("*.json"))
+
+
+def test_rf_hpo_finite_final_metrics_strictly_round_trip(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def metric(
+        _task: str,
+        _predictions: NDArray[np.generic],
+        _targets: NDArray[np.generic],
+        *,
+        class_labels: Sequence[int] | None = None,
+        instance_ids: NDArray[np.str_],
+        prediction_scores: NDArray[np.generic],
+    ) -> dict[str, MetricInputValue]:
+        del class_labels, instance_ids, prediction_scores
+        return {"f1_macro": 0.5, "edr": 0.25}
+
+    install_rf_seams(monkeypatch, 2, None)
+    monkeypatch.setattr(MetricRegistry, "compute", metric)
+    monkeypatch.setitem(sys.modules, "mlflow", _MlflowStub("mlflow"))
+
+    result = typed_hpo_script.run_3w_rf_hpo(
+        n_trials=1,
+        device="cpu",
+        storage_dir=tmp_path / "storage",
+        trial_folds=2,
+        final_eval=True,
+    )
+
+    decoded = parse_json_value(json.dumps(result, allow_nan=False))
+    assert is_json_object(decoded)
+    hpo = decoded.get("hpo")
+    assert is_json_object(hpo)
+    assert hpo["best_value"] == 0.5
+
+
 def test_rf_partial_one_of_two_prunes_without_a_rankable_value(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -161,9 +277,10 @@ def test_rf_partial_one_of_two_prunes_without_a_rankable_value(
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]:
-        del prediction_scores
+        del instance_ids, prediction_scores
         return {"f1_macro": 0.5}
 
     install_rf_seams(monkeypatch, 1, metric)
@@ -201,9 +318,10 @@ def test_rf_full_two_of_two_completes_at_declared_canonical_mean(
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]:
-        del prediction_scores
+        del instance_ids, prediction_scores
         return {"f1_macro": next(values)}
 
     install_rf_seams(monkeypatch, 2, metric)
@@ -240,9 +358,10 @@ def test_rf_unavailable_declared_values_prune_without_report(
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]:
-        del prediction_scores
+        del instance_ids, prediction_scores
         return {} if value is None else {"f1_macro": value}
 
     install_rf_seams(monkeypatch, 2, metric)
@@ -292,9 +411,10 @@ def test_rf_malformed_mase_provenance_is_structural_fail(
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]:
-        del prediction_scores
+        del instance_ids, prediction_scores
         return {"f1_macro": 0.5, "mase_unclassified": 1.0}
 
     install_rf_seams(monkeypatch, 2, metric)

@@ -168,6 +168,7 @@ def _synthetic_draft(
             (fold.fold_index,),
             (_probability(fold.fold_index, marker),),
             CLASS_LABELS,
+            (f"instance-{fold.fold_index}",),
         )
         for fold in witness.folds
     )
@@ -180,6 +181,7 @@ def _synthetic_draft(
             for target in heldout_targets
         ),
         CLASS_LABELS,
+        tuple(f"instance-{target}" for target in heldout_targets),
     )
     spec = member_spec(member_name)
     return build_synthetic_prediction_draft(
@@ -262,6 +264,31 @@ def _write_synthetic_codec_campaign(root: Path) -> _CodecCampaign:
     )
 
 
+def test_prediction_artifact_protocol_declares_v3_identity_contract() -> None:
+    protocol = load_three_w_protocol()
+
+    assert protocol.prediction_artifact_schema_version == 3
+    assert all(member.artifact_path.endswith(".prediction.v3.json") for member in protocol.members)
+
+
+def test_prediction_artifact_v2_is_rejected_with_typed_version_error(
+    tmp_path: Path,
+) -> None:
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        campaign = _write_synthetic_codec_campaign(Path(directory))
+        sidecar = campaign.sidecars[0]
+        payload = parse_json_value(sidecar.read_text(encoding="utf-8"))
+        assert is_json_object(payload)
+        payload["prediction_artifact_schema_version"] = 2
+        _ = sidecar.write_bytes(canonical_file_bytes(payload))
+
+        with pytest.raises(PredictionContractError) as raised:
+            _ = load_prediction_artifact(sidecar)
+
+        assert raised.value.code == "unsupported_schema_version"
+        assert raised.value.field == "prediction_artifact_schema_version"
+
+
 def _runtime_inputs(
     targets: tuple[int, ...] = (0, 1, 2),
 ) -> tuple[EnsembleInputs, DelayedTargets]:
@@ -270,7 +297,7 @@ def _runtime_inputs(
         AlignedMemberProbabilities(
             name,
             member_spec(name).model_identity,
-            f"prediction_artifacts/{name}.prediction.v2.json",
+            f"prediction_artifacts/{name}.prediction.v3.json",
             hashlib.sha256(name.encode()).hexdigest(),
             f"{name}.json",
             hashlib.sha256(f"source:{name}".encode()).hexdigest(),
@@ -404,7 +431,10 @@ def test_claim_runtime_requires_exact_ordered_four_summary_rows(
             summary["random_forest_copy"] = copy.deepcopy(summary["random_forest"])
         else:
             summary = {name: summary[name] for name in reversed(REQUIRED_MEMBER_NAMES)}
-        _ = summary_path.write_text(json.dumps(summary), encoding="utf-8")
+        _ = summary_path.write_text(
+            json.dumps(summary, allow_nan=False),
+            encoding="utf-8",
+        )
         with pytest.raises(PredictionContractError) as raised:
             _ = load_claim_ensemble(
                 PROTOCOL_PATH,
@@ -641,7 +671,7 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
     elif case == "extra":
         payload["unexpected"] = True
     elif case == "legacy":
-        payload["prediction_artifact_schema_version"] = 1
+        payload["prediction_artifact_schema_version"] = 2
     elif case == "missing":
         _ = payload.pop("selection")
     elif case == "nonfinite_probability":
@@ -649,13 +679,18 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
         assert isinstance(probabilities, list)
         row = probabilities[0]
         assert isinstance(row, list)
-        row[0] = float("inf")
-        return json.dumps(
+        row[0] = "__NONFINITE_PROBABILITY__"
+        strict_payload = json.dumps(
             payload,
-            allow_nan=True,
+            allow_nan=False,
             separators=(",", ":"),
             sort_keys=True,
         ).encode()
+        return strict_payload.replace(
+            b'"__NONFINITE_PROBABILITY__"',
+            b"Infinity",
+            1,
+        )
     elif case == "overlap":
         test["indices"] = [TRAIN_IDS[0], *HELDOUT_IDS[1:]]
     elif case == "reordered":
@@ -694,7 +729,7 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
         ("class_mapping", "class"),
         ("duplicate", "order"),
         ("extra", "fields"),
-        ("legacy", "schema"),
+        ("legacy", "unsupported_schema_version"),
         ("malformed_json", "json"),
         ("missing", "fields"),
         ("nan", "json_constant"),
@@ -705,7 +740,7 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
         ("stale_coverage", "coverage"),
         ("target_digest", "target_digest"),
         ("wrong_kind", "artifact_kind"),
-        ("wrong_version", "schema"),
+        ("wrong_version", "unsupported_schema_version"),
         ("wrong_width", "probability_width"),
     ),
 )

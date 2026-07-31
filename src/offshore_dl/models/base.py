@@ -200,6 +200,7 @@ class BaseModel(nn.Module, ABC):
             "loss": loss,
             "predictions": predictions,
             "targets": targets,
+            "metadata": _metadata,
         }
 
     def predict(self, batch: tuple) -> torch.Tensor:

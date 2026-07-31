@@ -10,6 +10,7 @@ import copy
 import logging
 import numbers
 import time
+import typing
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,11 @@ from offshore_dl.data.feature_schema import (
     normalize_checkpoint_metadata,
     validate_checkpoint_metadata,
 )
+from offshore_dl.evaluation.classification_evaluation import (
+    batch_instance_id_values,
+    instance_id_array,
+)
+from offshore_dl.evaluation.event_detection import EventDetectionInputError
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.aggregation import (
     DirectMetricInput,
@@ -407,6 +413,7 @@ class Trainer:
                 val_losses = []
                 val_preds = []
                 val_targets = []
+                val_instance_ids: list[object | None] = []
                 for batch in val_loader:
                     batch = self._to_device(batch)
                     result = model.validation_step(batch)
@@ -420,6 +427,12 @@ class Trainer:
                             val_preds.append(preds.detach().cpu())
                         if isinstance(targets, torch.Tensor):
                             val_targets.append(targets.detach().cpu())
+                            val_instance_ids.extend(
+                                batch_instance_id_values(
+                                    typing.cast(object, batch[2]),
+                                    int(targets.shape[0]),
+                                )
+                            )
 
                 avg_val_loss = (
                     float(np.mean(val_losses)) if val_losses else float("nan")
@@ -429,6 +442,7 @@ class Trainer:
                     checkpoint_metric,
                     val_preds,
                     val_targets,
+                    val_instance_ids,
                 )
                 metric_payload: DirectMetricInput = (
                     {"val_loss": avg_val_loss}
@@ -694,6 +708,7 @@ class Trainer:
         checkpoint_metric: str,
         predictions: list[torch.Tensor],
         targets: list[torch.Tensor],
+        instance_ids: list[object | None] | None = None,
     ) -> dict[str, MetricContainerInput]:
         """Compute epoch validation metrics needed for checkpoint selection."""
         if checkpoint_metric == "val_loss" or not predictions or not targets:
@@ -706,12 +721,16 @@ class Trainer:
         try:
             pred_np = torch.cat(predictions).numpy()
             target_np = torch.cat(targets).numpy()
+            identity_values = instance_id_array(instance_ids or [])
             return MetricRegistry.compute(
                 task,
                 pred_np,
                 target_np,
                 seasonal_period=self.mase_seasonal_period,
+                instance_ids=identity_values,
             )
+        except EventDetectionInputError:
+            raise
         except Exception as exc:
             logger.warning(
                 "Could not compute validation metric %s for checkpointing: %s",

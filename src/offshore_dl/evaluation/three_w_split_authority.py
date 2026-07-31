@@ -15,6 +15,10 @@ from offshore_dl.evaluation.cv import (
     cv_index_tuples,
     holdout_index_tuples,
 )
+from offshore_dl.evaluation.event_detection import (
+    canonical_class_label_array,
+    require_canonical_instance_id_values,
+)
 from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue
 from offshore_dl.evaluation.three_w_identity import (
     ThreeWPrivateLocator,
@@ -56,6 +60,7 @@ class FoldIndices:
 class ThreeWProducerPlan:
     witness: ThreeWBenchmarkWitness
     sample_ids_by_index: tuple[int, ...]
+    instance_ids_by_index: tuple[str, ...]
     training_indices: tuple[int, ...]
     training_targets: tuple[int, ...]
     heldout_indices: tuple[int, ...]
@@ -159,12 +164,18 @@ def build_three_w_split_authority(
     records = build_sample_identity_records(locators)
     locator_to_id = {record.locator: record.sample_id for record in records}
     sample_ids = tuple(locator_to_id[locator] for locator in locators)
+    instance_ids = require_canonical_instance_id_values(
+        tuple(locator.instance_id for locator in locators)
+    )
     target_labels = tuple(
         dataset.target_item(index) for index in range(len(dataset))
     )
+    labels = canonical_class_label_array(
+        target_labels,
+        "targets",
+    )
     if any(target not in protocol.class_labels for target in target_labels):
         fail_contract("class", "targets", "undeclared 3W target")
-    labels = np.asarray(target_labels, dtype=np.int64)
     groups = np.asarray(
         [
             f"{locator.source_tree_kind}:{locator.source_relative_path}"
@@ -242,6 +253,7 @@ def build_three_w_split_authority(
         ThreeWProducerPlan(
             witness,
             sample_ids,
+            instance_ids,
             train_indices,
             training_targets,
             heldout_indices,

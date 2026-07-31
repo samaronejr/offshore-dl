@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import numbers
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -36,6 +36,15 @@ from offshore_dl.data.forecasting_transforms import (
     normalize_window_profile,
 )
 from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.classification_evaluation import (
+    batch_instance_id_values,
+    instance_id_array,
+)
+from offshore_dl.evaluation.event_detection import (
+    EventDetectionInputError,
+    canonical_class_label_array,
+    require_canonical_instance_id_values,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import JsonValue
 from offshore_dl.evaluation.three_w_prediction_builder import (
@@ -79,6 +88,7 @@ ModelKwarg: TypeAlias = (
 class NestedRunResult(TypedDict):
     test_metrics: dict[str, object]
     test_indices: object
+    test_instance_ids: object
     test_predictions: object
     test_probabilities: object
     test_targets: object
@@ -995,7 +1005,7 @@ class ExperimentRunner:
         _ = model.eval()
         all_preds, all_targets = [], []
         all_scores = []
-        all_instance_ids = []
+        all_instance_ids: list[object | None] = []
         all_groups = []
         all_orders = []
         for batch_idx, batch in enumerate(test_loader, start=1):
@@ -1013,9 +1023,9 @@ class ExperimentRunner:
             all_preds.append(preds.cpu())
             if task == "classification":
                 all_scores.append(model._extract_prediction_scores(outputs).cpu())
-                instance_ids = self._extract_instance_ids(metadata)
-                if instance_ids is not None:
-                    all_instance_ids.append(instance_ids)
+                all_instance_ids.extend(
+                    batch_instance_id_values(metadata, int(preds.shape[0]))
+                )
             if task == "forecasting":
                 group_ids = self._extract_group_ids(metadata)
                 if group_ids is not None:
@@ -1040,18 +1050,36 @@ class ExperimentRunner:
         prediction_scores = torch.cat(all_scores).numpy() if all_scores else None
         logger.info("Held-out prediction loop complete: %d samples", len(predictions))
         if prediction_only:
-            targets = np.asarray(
+            targets = canonical_class_label_array(
                 [self.dataset.target_item(index) for index in test_index_list],
-                dtype=np.int64,
+                "targets",
             )
         else:
             targets = torch.cat(all_targets).numpy()
         instance_ids = (
-            np.concatenate(all_instance_ids)
-            if all_instance_ids
-            and sum(len(x) for x in all_instance_ids) == len(predictions)
+            instance_id_array(all_instance_ids)
+            if task == "classification"
             else None
         )
+        if prediction_plan is not None:
+            expected_instance_values = require_canonical_instance_id_values(
+                tuple(
+                    prediction_plan.instance_ids_by_index[index]
+                    for index in test_index_list
+                )
+            )
+            observed_instance_ids = instance_ids
+            if observed_instance_ids is None:
+                raise EventDetectionInputError(
+                    "instance_ids",
+                    "missing_instance_ids",
+                )
+            observed_values = require_canonical_instance_id_values(
+                observed_instance_ids
+            )
+            if observed_values != expected_instance_values:
+                raise ValueError("heldout instance IDs differ from prediction plan")
+            instance_ids = np.asarray(expected_instance_values, dtype=object)
         groups = (
             np.concatenate(all_groups)
             if all_groups and sum(len(x) for x in all_groups) == len(predictions)
@@ -1119,6 +1147,9 @@ class ExperimentRunner:
         result: NestedRunResult = {
             "test_metrics": test_metrics,
             "test_indices": test_indices.copy(),
+            "test_instance_ids": (
+                instance_ids.copy() if instance_ids is not None else None
+            ),
             "test_predictions": predictions,
             "test_probabilities": prediction_scores,
             "test_targets": targets,
@@ -1308,7 +1339,7 @@ class ExperimentRunner:
             all_preds = []
             all_targets = []
             all_scores = []
-            all_instance_ids = []
+            all_instance_ids: list[object | None] = []
             all_groups = []
             all_orders = []
             for batch in val_loader:
@@ -1322,10 +1353,10 @@ class ExperimentRunner:
                 preds = model._extract_predictions(outputs)
                 all_preds.append(preds.cpu())
                 if task == "classification":
-                    batch_instance_ids = self._extract_instance_ids(metadata)
-                    if batch_instance_ids is not None:
-                        all_instance_ids.append(batch_instance_ids)
                     all_scores.append(model._extract_prediction_scores(outputs).cpu())
+                    all_instance_ids.extend(
+                        batch_instance_id_values(metadata, int(preds.shape[0]))
+                    )
                 if task == "forecasting":
                     group_ids = self._extract_group_ids(metadata)
                     if group_ids is not None:
@@ -1342,9 +1373,8 @@ class ExperimentRunner:
             targets = torch.cat(all_targets).numpy()
             prediction_scores = torch.cat(all_scores).numpy() if all_scores else None
             instance_ids = (
-                np.concatenate(all_instance_ids)
-                if all_instance_ids
-                and sum(len(x) for x in all_instance_ids) == len(predictions)
+                instance_id_array(all_instance_ids)
+                if task == "classification"
                 else None
             )
             if task == "forecasting":
@@ -1472,7 +1502,7 @@ class ExperimentRunner:
         fold_results: list[dict[str, object]],
         heldout_indices: list[int],
         heldout_probabilities: object,
-        heldout_targets: object,
+        heldout_targets: NDArray[np.generic] | Sequence[object],
     ) -> ThreeWPredictionMaterial:
         if len(fold_results) != len(plan.folds):
             raise ValueError("prediction fold count differs from witness")
@@ -1487,13 +1517,28 @@ class ExperimentRunner:
             )
             if indices != expected.validation_indices:
                 raise ValueError("validation indices differ from witness")
-            target_values = np.asarray(
-                fold_result["validation_targets"],
-                dtype=np.int64,
-            ).reshape(-1)
+            raw_targets = fold_result["validation_targets"]
+            if not isinstance(raw_targets, (np.ndarray, Sequence)):
+                raise EventDetectionInputError(
+                    "targets",
+                    "one-dimensional values required",
+                )
+            target_values = canonical_class_label_array(raw_targets, "targets")
             targets = tuple(
                 int(target_values[index]) for index in range(target_values.size)
             )
+            raw_instance_ids = fold_result["instance_ids"]
+            if not isinstance(raw_instance_ids, (np.ndarray, Sequence)):
+                raise EventDetectionInputError(
+                    "instance_ids",
+                    "one-dimensional values required",
+                )
+            instance_values = require_canonical_instance_id_values(raw_instance_ids)
+            expected_instance_ids = require_canonical_instance_id_values(
+                tuple(plan.instance_ids_by_index[index] for index in indices)
+            )
+            if instance_values != expected_instance_ids:
+                raise ValueError("validation instance IDs differ from prediction plan")
             rows = cls._probability_rows(
                 fold_result["validation_probabilities"],
                 "validation_probabilities",
@@ -1509,6 +1554,7 @@ class ExperimentRunner:
                         "validation_probabilities",
                     ),
                     CLASS_LABELS,
+                    expected_instance_ids,
                 )
             )
         if tuple(heldout_indices) != plan.heldout_indices:
@@ -1517,10 +1563,13 @@ class ExperimentRunner:
             heldout_probabilities,
             "heldout_probabilities",
         )
-        heldout_target_values = np.asarray(
+        heldout_target_values = canonical_class_label_array(
             heldout_targets,
-            dtype=np.int64,
-        ).reshape(-1)
+            "targets",
+        )
+        heldout_instance_ids = require_canonical_instance_id_values(
+            tuple(plan.instance_ids_by_index[index] for index in heldout_indices)
+        )
         heldout, targets = sorted_heldout_prediction_with_targets(
             tuple(plan.sample_ids_by_index[index] for index in heldout_indices),
             tuple(
@@ -1533,6 +1582,7 @@ class ExperimentRunner:
                 "heldout_probabilities",
             ),
             CLASS_LABELS,
+            heldout_instance_ids,
         )
         return ThreeWPredictionMaterial(tuple(folds), heldout, targets)
 
@@ -1605,28 +1655,6 @@ class ExperimentRunner:
             else None
         )
         return y_train, y_train_groups, y_train_order
-
-    @staticmethod
-    def _extract_instance_ids(metadata: Any) -> np.ndarray | None:
-        """Extract per-sample instance IDs from collated batch metadata."""
-        if isinstance(metadata, dict):
-            instance_ids = metadata.get("instance_id")
-        elif isinstance(metadata, list) and metadata and isinstance(metadata[0], dict):
-            instance_ids = [m.get("instance_id") for m in metadata]
-        else:
-            return None
-
-        if instance_ids is None:
-            return None
-        if isinstance(instance_ids, torch.Tensor):
-            instance_ids = instance_ids.cpu().numpy()
-        elif isinstance(instance_ids, tuple):
-            instance_ids = list(instance_ids)
-
-        instance_ids = np.asarray(instance_ids, dtype=object)
-        if instance_ids.ndim == 0:
-            instance_ids = instance_ids.reshape(1)
-        return instance_ids
 
     @staticmethod
     def _extract_group_ids(metadata: Any) -> np.ndarray | None:

@@ -10,6 +10,7 @@ from typing import Never, Protocol
 
 from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object
 from offshore_dl.evaluation.three_w_prediction_contract import (
+    PREDICTION_ARTIFACT_SCHEMA_VERSION,
     EnsembleEvaluation,
     OrdinaryThreeWPredictionEvidence,
     PredictionArtifactReceipt,
@@ -189,7 +190,7 @@ def prediction_artifact_receipt(
     return PredictionArtifactReceipt(
         relative_path=relative_path,
         artifact_kind="prediction_model_result",
-        schema_version=2,
+        schema_version=PREDICTION_ARTIFACT_SCHEMA_VERSION,
         sha256=sidecar_sha256,
         witness_relative_path=witness_relative_path,
         witness_sha256=evidence.witness_sha256,

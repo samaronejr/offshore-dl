@@ -7,6 +7,7 @@ from offshore_dl.evaluation.three_w_effective_execution import (
     effective_execution_payload,
 )
 from offshore_dl.evaluation.three_w_prediction_contract import (
+    PREDICTION_ARTIFACT_SCHEMA_VERSION,
     EnsembleEvaluation,
     FoldValidationPrediction,
     MethodEvaluation,
@@ -101,6 +102,7 @@ def _fold_payload(fold: FoldValidationPrediction) -> JsonObject:
         "targets": list(fold.targets),
         "probabilities": [list(row) for row in fold.probabilities],
         "observed_class_columns": list(fold.observed_class_columns),
+        "instance_ids": list(fold.instance_ids),
     }
 
 
@@ -121,11 +123,20 @@ def prediction_evidence_payload(
         for fold in evidence.folds
         for identity, row in zip(fold.identities, fold.probabilities, strict=True)
     }
+    oof_instance_ids_by_id = {
+        identity: instance_id
+        for fold in evidence.folds
+        for identity, instance_id in zip(
+            fold.identities,
+            fold.instance_ids,
+            strict=True,
+        )
+    }
     planned_oof = len(oof_indices)
     planned_test = len(evidence.heldout.identities)
     return {
         "artifact_kind": "prediction_model_result",
-        "prediction_artifact_schema_version": 2,
+        "prediction_artifact_schema_version": PREDICTION_ARTIFACT_SCHEMA_VERSION,
         "validation_status": "complete",
         "member_name": evidence.member_name,
         "model_identity": evidence.model_identity,
@@ -150,6 +161,9 @@ def prediction_evidence_payload(
             "probabilities": [
                 list(oof_probabilities_by_id[identity]) for identity in oof_indices
             ],
+            "instance_ids": [
+                oof_instance_ids_by_id[identity] for identity in oof_indices
+            ],
             "planned_count": planned_oof,
             "observed_count": planned_oof,
             "duplicate_count": 0,
@@ -161,6 +175,7 @@ def prediction_evidence_payload(
             "targets_canonical_json": evidence.targets_canonical_json,
             "targets_sha256": evidence.targets_sha256,
             "probabilities": [list(row) for row in evidence.heldout.probabilities],
+            "instance_ids": list(evidence.heldout.instance_ids),
             "planned_count": planned_test,
             "observed_count": planned_test,
             "duplicate_count": 0,
