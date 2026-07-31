@@ -15,7 +15,10 @@ import argparse
 import csv
 from pathlib import Path
 
-from omegaconf import OmegaConf
+from offshore_dl.data.forecasting_well_selection import (
+    resolve_forecasting_well_selection,
+)
+from offshore_dl.utils.config import load_merged_config
 
 DATASETS = ("ganymede", "spe_berg", "volve", "inner_mongolia")
 MODELS = ("lstm", "deeponet", "patchtst", "tcn", "chronos", "timesfm", "tirex")
@@ -59,9 +62,15 @@ def build_rows(
     profiles = preprocessing_profiles or list(DEFAULT_PREPROCESSING_PROFILES)
     tracks = evaluation_tracks or ["all_period"]
     for dataset in datasets:
-        cfg = OmegaConf.load(CONFIG_DIR / f"{dataset}.yaml")
+        cfg = load_merged_config(
+            "configs/base.yaml", CONFIG_DIR / f"{dataset}.yaml"
+        )
         horizons = [int(h) for h in cfg.data.forecasting.horizons]
-        wells = [str(w) for w in cfg.data.get("wells", [])]
+        wells = list(
+            resolve_forecasting_well_selection(
+                cfg, "multi_well", None
+            ).selected_wells
+        )
         well_chunks = chunks(wells, wells_per_chunk) if wells else [[]]
         for model in models:
             for horizon in horizons:

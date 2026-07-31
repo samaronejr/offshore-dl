@@ -13,12 +13,12 @@ import argparse
 import json
 import logging
 from pathlib import Path
+from typing import cast
 
 import numpy as np
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
-from offshore_dl.evaluation.aggregation import format_metric, read_cv_metric
-from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
 from offshore_dl.data.datasets import (
     CDFDataset,
@@ -30,6 +30,19 @@ from offshore_dl.data.datasets import (
     ThreeWDataset,
     ThreeWWaveletDataset,
     VolveDataset,
+)
+from offshore_dl.data.forecasting_launcher_selection import (
+    FORECASTING_CONFIG_PATHS,
+    prepare_forecasting_result_artifact,
+    require_forecasting_metadata_dataset,
+    resolve_experiment_dataset_occurrences,
+    resolve_forecasting_cli_mode,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    ExperimentCliNamespace,
+    ExperimentDatasetOptions,
+    apply_forecasting_dataset_options,
+    resolve_forecasting_well_selection,
 )
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
@@ -74,8 +87,13 @@ try:
 except ImportError:
     RandomForestModel = None
 from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.forecasting_execution import (
+    run_governed_forecasting,
+    summarize_experiment_result,
+)
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.campaign import (
+    CampaignMetadata,
     attach_campaign_metadata,
     build_campaign_metadata,
     campaign_enabled,
@@ -260,7 +278,7 @@ DATASET_REGISTRY: dict[str, dict] = {
     },
     "ganymede": {
         "class": GanymedeDataset,
-        "config": "configs/data/ganymede.yaml",
+        "config": FORECASTING_CONFIG_PATHS["ganymede"],
         "task": "forecasting",
         "cv_factory": lambda cfg, ds: GroupedExpandingWindowCV(
             groups=np.array([well_idx for well_idx, _ in ds._samples], dtype=np.int32),
@@ -278,7 +296,7 @@ DATASET_REGISTRY: dict[str, dict] = {
     },
     "spe_berg": {
         "class": SPEBergDataset,
-        "config": "configs/data/spe_berg.yaml",
+        "config": FORECASTING_CONFIG_PATHS["spe_berg"],
         "task": "forecasting",
         "cv_factory": lambda cfg, ds: GroupedExpandingWindowCV(
             groups=np.array([well_idx for well_idx, _ in ds._samples], dtype=np.int32),
@@ -296,7 +314,7 @@ DATASET_REGISTRY: dict[str, dict] = {
     },
     "volve": {
         "class": VolveDataset,
-        "config": "configs/data/volve.yaml",
+        "config": FORECASTING_CONFIG_PATHS["volve"],
         "task": "forecasting",
         "cv_factory": lambda cfg, ds: GroupedExpandingWindowCV(
             groups=np.array([well_idx for well_idx, _ in ds._samples], dtype=np.int32),
@@ -314,7 +332,7 @@ DATASET_REGISTRY: dict[str, dict] = {
     },
     "inner_mongolia": {
         "class": InnerMongoliaDataset,
-        "config": "configs/data/inner_mongolia.yaml",
+        "config": FORECASTING_CONFIG_PATHS["inner_mongolia"],
         "task": "forecasting",
         "cv_factory": lambda cfg, ds: GroupedExpandingWindowCV(
             groups=np.array([well_idx for well_idx, _ in ds._samples], dtype=np.int32),
@@ -408,9 +426,9 @@ def build_experiment(
     max_epochs: int | None = None,
     batch_size: int | None = None,
     device: str = "cpu",
-    dataset_kwargs: dict | None = None,
+    dataset_kwargs: ExperimentDatasetOptions | None = None,
     preprocessing_profile: str | None = None,
-) -> tuple[ExperimentRunner, dict]:
+) -> tuple[ExperimentRunner, DictConfig]:
     """Build an ExperimentRunner from model and dataset names.
 
     Args:
@@ -449,7 +467,9 @@ def build_experiment(
 
     # Instantiate dataset
     ds_class = ds_entry["class"]
-    extra_ds_kwargs = dataset_kwargs or {}
+    extra_ds_kwargs: ExperimentDatasetOptions = dataset_kwargs or {}
+    if dataset_name in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
+        _ = apply_forecasting_dataset_options(cfg, extra_ds_kwargs)
     dataset = ds_class(ds_entry["config"], **extra_ds_kwargs)
 
     # Create CV strategy (some strategies need the dataset, e.g. StratifiedGroupKFoldSKLearn)
@@ -518,8 +538,8 @@ def run_and_save(
     device: str = "cpu",
     use_mlflow: bool = True,
     output_dir: str | Path | None = None,
-    dataset_kwargs: dict | None = None,
-    campaign_metadata: dict[str, str] | None = None,
+    dataset_kwargs: ExperimentDatasetOptions | None = None,
+    campaign_metadata: CampaignMetadata | None = None,
     preprocessing_profile: str | None = None,
 ) -> dict:
     """Run an experiment and save results to JSON.
@@ -550,72 +570,89 @@ def run_and_save(
         "Running %s on %s (max_epochs=%s, device=%s)",
         model_name,
         dataset_name,
-        cfg.training.max_epochs,
+        max_epochs if max_epochs is not None else "configured",
         device,
     )
 
-    results = runner.run(use_mlflow=use_mlflow)
-
-    # Save results
     output_root = resolve_results_dir(output_dir, for_write=True)
     output_root = campaign_output_root(output_root, campaign_metadata)
     out_path = output_root / model_name / f"{dataset_name}.json"
+    forecasting_artifact = None
+    forecasting_dataset = None
+    forecasting_metadata = None
 
-    # Encode horizon/mode in filename for forecasting multi-horizon runs.
-    if dataset_name in {"ganymede", "spe_berg", "volve", "inner_mongolia"} and dataset_kwargs:
-        horizon = dataset_kwargs.get("horizon", 30)
-        mode = dataset_kwargs.get("mode", "multi_well")
-        well_name = dataset_kwargs.get("well_name")
-        if well_name:
-            safe_name = well_name.replace("/", "_")
-            out_path = (
-                output_root
-                / model_name
-                / f"{dataset_name}_h{horizon}_{mode}_{safe_name}.json"
-            )
-        else:
-            out_path = (
-                output_root / model_name / f"{dataset_name}_h{horizon}_{mode}.json"
-            )
+    if dataset_name in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
+        forecasting_kwargs: ExperimentDatasetOptions = dataset_kwargs or {}
+        forecasting_dataset = require_forecasting_metadata_dataset(runner)
+        selection = resolve_forecasting_well_selection(
+            cfg,
+            forecasting_kwargs.get("mode", "multi_well"),
+            forecasting_kwargs.get("well_name"),
+        )
+        forecasting_artifact, out_path = prepare_forecasting_result_artifact(
+            selection,
+            forecasting_kwargs.get("horizon", forecasting_dataset.horizon),
+            output_root,
+            model_name,
+            forecasting_dataset.get_metadata(),
+            campaign_metadata,
+        )
+        forecasting_metadata = forecasting_artifact.metadata(
+            forecasting_dataset.get_metadata()
+        )
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_results: object
+    if forecasting_artifact is not None:
+        raw_results = cast(
+            object, run_governed_forecasting(runner, use_mlflow=use_mlflow)
+        )
+    else:
+        raw_results = cast(object, runner.run(use_mlflow=use_mlflow))
+
+    results = _make_serializable(raw_results)
+    if not isinstance(results, dict):
+        raise TypeError("experiment result must be a mapping")
 
     # Make results JSON-serializable
-    attach_campaign_metadata(
+    results = attach_campaign_metadata(
         results,
         campaign_metadata,
         output_path=out_path,
+        selection_metadata=(
+            forecasting_metadata if forecasting_artifact is not None else None
+        ),
         model_shape_metadata=(
             runner._model_shape_metadata() if campaign_enabled(campaign_metadata) else None
         ),
     )
-    serializable = _make_serializable(results)
-    out_path.write_text(json.dumps(serializable, indent=2, allow_nan=False))
+    if forecasting_artifact is not None and forecasting_dataset is not None:
+        complete_results = forecasting_artifact.complete_result_payload(
+            results,
+            forecasting_dataset.get_metadata(),
+            out_path,
+        )
+    else:
+        complete_results = results
+    serializable = _make_serializable(complete_results)
+    document = json.dumps(serializable, indent=2, allow_nan=False)
+    atomic_write_text(out_path, document)
     logger.info("Results saved to %s", out_path)
 
     # Print summary
     print(f"\n{'=' * 60}")
     print(f"  {model_name.upper()} on {dataset_name.upper()}")
     print(f"{'=' * 60}")
-    print(f"  Folds: {results['n_folds']}")
+    fold_count, metric_lines, has_cost, cost_lines = summarize_experiment_result(
+        results
+    )
+    print(f"  Folds: {fold_count}")
     print("  Aggregate metrics:")
-    aggregate = parse_metric_json_object(json.dumps(results.get("aggregate", {})))
-    aggregate_keys = sorted(aggregate)
-    for key in aggregate_keys:
-        if not key.endswith("_mean"):
-            continue
-        metric_name = key.removesuffix("_mean")
-        mean_value = read_cv_metric(aggregate, metric_name)
-        std_value = read_cv_metric(
-            aggregate, metric_name, statistic="std"
-        )
-        mean_text = format_metric(mean_value)
-        std_text = format_metric(std_value)
-        print(f"    {metric_name}: {mean_text} ± {std_text}")
-    if results.get("cost"):
+    for line in metric_lines:
+        print(line)
+    if has_cost:
         print("  Cost:")
-        for key, val in sorted(results["cost"].items()):
-            print(f"    {key}: {val:.4f}")
+        for line in cost_lines:
+            print(line)
     print(f"  Results saved: {out_path}")
     print(f"{'=' * 60}\n")
 
@@ -637,6 +674,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--dataset",
+        action="append",
         type=str,
         required=True,
         choices=list(DATASET_REGISTRY.keys()),
@@ -670,10 +708,15 @@ def main() -> None:
     )
     parser.add_argument(
         "--mode",
+        action="append",
         type=str,
         default=None,
         choices=["multi_well", "per_well"],
         help="Forecasting well mode",
+    )
+    _ = parser.add_argument(
+        "--well", action="append", nargs="?", const="", default=None,
+        help="Exact well ID supplied once; required by per_well and forbidden by multi_well",
     )
     parser.add_argument(
         "--campaign-id",
@@ -696,34 +739,48 @@ def main() -> None:
         help="Campaign evaluation track",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(
+        namespace=ExperimentCliNamespace(str(resolve_results_dir(for_write=True)))
+    )
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s"
     )
 
     # Build dataset kwargs from CLI
-    ds_kwargs = {}
-    if args.max_instances and args.dataset == "3w":
+    dataset_name = resolve_experiment_dataset_occurrences(args.dataset)
+    ds_kwargs: ExperimentDatasetOptions = {}
+    if args.max_instances and dataset_name == "3w":
         ds_kwargs["max_instances_per_class"] = args.max_instances
-    if args.dataset in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
+    if dataset_name in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
         if args.horizon is not None:
             ds_kwargs["horizon"] = args.horizon
-        if args.mode is not None:
-            ds_kwargs["mode"] = args.mode
+        selection_cfg = load_merged_config(
+            "configs/base.yaml",
+            FORECASTING_CONFIG_PATHS[dataset_name],
+        )
+        mode = resolve_forecasting_cli_mode(selection_cfg, args.mode)
+        selection = resolve_forecasting_well_selection(
+            selection_cfg,
+            mode,
+            args.well,
+        )
+        ds_kwargs["mode"] = selection.well_mode
+        if selection.well_mode == "per_well":
+            ds_kwargs["well_name"] = selection.selected_wells[0]
 
     campaign_metadata = build_campaign_metadata(
         campaign_id=args.campaign_id,
         preprocessing_profile=args.preprocessing_profile,
         evaluation_track=args.evaluation_track,
     )
-    if args.dataset in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
+    if dataset_name in {"ganymede", "spe_berg", "volve", "inner_mongolia"}:
         if track_filter_shutdowns(campaign_metadata.get("evaluation_track")):
             ds_kwargs["filter_shutdowns"] = True
 
     run_and_save(
         model_name=args.model,
-        dataset_name=args.dataset,
+        dataset_name=dataset_name,
         max_epochs=args.max_epochs,
         batch_size=args.batch_size,
         device=args.device,

@@ -8,7 +8,6 @@ from offshore_dl.analysis.compare import (
     build_comparison_table,
     format_comparison_table,
     get_fold_value_map,
-    get_metric_value,
     load_all_results,
     load_baseline_mae,
     run_statistical_tests,
@@ -33,7 +32,7 @@ def _folds(metric: str, values: dict[int, float]) -> list[FoldResult]:
     ]
 
 
-def test_compare_consumes_real_evaluation_check_baseline_wrapper(
+def test_generic_compare_excludes_raw_forecasting_baseline_wrapper(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "results"
@@ -48,7 +47,7 @@ def test_compare_consumes_real_evaluation_check_baseline_wrapper(
 
     loaded = load_all_results(root)
 
-    assert get_metric_value(loaded["naive"]["ganymede"], "mae") == 1.5
+    assert "ganymede" not in loaded.get("naive", {})
     assert load_baseline_mae(root) == 1.5
 
 

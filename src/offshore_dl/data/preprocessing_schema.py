@@ -254,7 +254,7 @@ def validate_preprocessing_config(config: DictConfig) -> PreprocessingContract:
         _fail("target_kind", "target.kind", "must match dataset task")
     missingness, imputation, manifest_schema, manifest_version = _validate_policies(node, target)
     validators = forecasting_policy.ContractValidators(_fail, _object, _text, _integer, _number, _strings)
-    policy = None if dataset_name == "3w" else forecasting_policy.parse_forecasting_preprocessing_policy(node, target.column, validators)
+    policy = None if dataset_name == "3w" else forecasting_policy.parse_forecasting_preprocessing_policy(node, target.column, dataset_name, validators)
     return PreprocessingContract(dataset_name, version, _text(profile_node.get("name"), "preprocessing_profile.name"), _integer(profile_node.get("version"), "preprocessing_profile.version"), target, missingness, imputation, manifest_schema, manifest_version, node, policy, digest_canonical_payload(node))
 
 
@@ -262,7 +262,7 @@ def build_target_observation_metadata(targets: npt.NDArray[np.float64]) -> Targe
     values = np.asarray(targets)
     if values.ndim == 0 or values.shape[0] == 0:
         _fail("shape", "targets", "expected one or more target rows")
-    observed = np.all(np.isfinite(values.reshape(values.shape[0], -1)), axis=1)
+    observed = np.all(np.isfinite(values.reshape(len(values), -1)), axis=1)
     mask = tuple(bool(value) for value in observed)
     count = int(observed.sum())
     return TargetObservationMetadata(mask, count, len(mask) - count)

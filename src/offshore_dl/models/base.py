@@ -100,7 +100,7 @@ class BaseModel(nn.Module, ABC):
         focal_gamma: float = 2.0,
         label_smoothing: float = 0.0,
         class_weights: torch.Tensor | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> None:
         super().__init__(**kwargs)
         self.task = task

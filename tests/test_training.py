@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import cast
 
 import numpy as np
 import pytest
@@ -1165,6 +1166,11 @@ class TestExperimentRunner:
         assert "mae" in results["test_metrics"]
         assert results["n_train"] == 64
         assert results["n_test"] == 16
+        cv_folds = cast(list[object], results["cv_fold_results"])
+        assert isinstance(cv_folds, list)
+        assert all(
+            isinstance(fold, dict) and "instance_ids" in fold for fold in cv_folds
+        )
 
     def test_classification_metrics_use_probability_scores_and_instance_ids(
         self,

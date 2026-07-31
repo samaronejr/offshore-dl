@@ -29,9 +29,15 @@ from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     JsonValue,
     is_json_object,
-    parse_json_value,
     parse_metric_json_object,
 )
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.data.forecasting_well_selection import resolve_forecasting_well_selection
+from offshore_dl.data.preprocessing_schema import validate_preprocessing_config
+from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
 
 DATASETS = ("ganymede", "spe_berg", "inner_mongolia", "volve")
@@ -336,10 +342,18 @@ def load_expected_scenarios(config_dir: Path = Path("configs/data")) -> pd.DataF
     rows: list[dict[str, Any]] = []
     for dataset_name in DATASETS:
         cfg_path = config_dir / f"{dataset_name}.yaml"
-        cfg = OmegaConf.load(cfg_path)
+        cfg = load_merged_config("configs/base.yaml", cfg_path)
         horizons = [int(h) for h in cfg.data.forecasting.get("horizons", HORIZONS)]
-        modes = [str(m) for m in cfg.data.get("modes", ["multi_well"])]
-        wells = [_safe_well(str(w)) for w in cfg.data.get("wells", [])]
+        policy = validate_preprocessing_config(cfg).forecasting_policy
+        if policy is None:
+            msg = f"{dataset_name}: forecasting well policy is required"
+            raise ValueError(msg)
+        modes = list(policy.allowed_modes)
+        wells = list(
+            resolve_forecasting_well_selection(
+                cfg, "multi_well", None
+            ).selected_wells
+        )
         for horizon in horizons:
             for mode in modes:
                 if mode == "per_well":
@@ -462,9 +476,12 @@ def collect_result_records(
             **parsed,
             "file_path": str(path),
         }
+        cfg = load_merged_config(
+            "configs/base.yaml", CONFIG_PATHS[str(parsed["dataset"])]
+        )
         try:
-            raw = parse_json_value(path.read_text())
-        except (json.JSONDecodeError, OSError) as exc:
+            data, identity = load_forecasting_artifact_for_consumer(cfg, path)
+        except (FeatureSchemaContractError, ValueError, OSError) as exc:
             row.update(
                 {
                     "status": "malformed",
@@ -478,24 +495,14 @@ def collect_result_records(
                 row[metric] = None
             rows.append(row)
             continue
-
-        if not is_json_object(raw):
-            row.update(
-                {
-                    "status": "malformed",
-                    "raw_status": "malformed",
-                    "reason": f"invalid_json_root:{type(raw).__name__}",
-                }
-            )
-            for key in CAMPAIGN_METADATA_KEYS:
-                row[key] = context.get(key, "")
-            for metric in METRICS:
-                row[metric] = None
-                row[f"{metric}_valid"] = False
-                row[f"{metric}_unavailable_reason"] = "invalid_json_root"
-            rows.append(row)
-            continue
-        data = raw
+        row.update(
+            {
+                "dataset": identity.selection.dataset_name,
+                "horizon": identity.horizon,
+                "mode": identity.selection.well_mode,
+                "well": identity.well,
+            }
+        )
 
         context = infer_result_context(path, results_dir, data)
         row["model"] = context["model"]
@@ -521,6 +528,7 @@ def collect_result_records(
                 "has_test_predictions": "test_predictions" in data,
                 "has_test_targets": "test_targets" in data,
                 "cv_fold_count": len(raw_folds) if isinstance(raw_folds, list) else 0,
+                "_validated_payload": data,
             }
         )
         row.update(metrics)
@@ -949,16 +957,10 @@ def audit_mase_denominators(
     records: list[dict[str, Any]] = []
 
     for candidate in candidates.to_dict("records"):
-        path = Path(str(candidate.get("file_path", "")))
         model = str(candidate.get("model", ""))
         status = str(candidate.get("status", "missing"))
-        try:
-            raw: JsonValue = {}
-            if path.exists():
-                raw = parse_json_value(path.read_text())
-            data: JsonObject = raw if is_json_object(raw) else {}
-        except (json.JSONDecodeError, OSError):
-            data = {}
+        raw = cast(JsonValue, candidate.get("_validated_payload"))
+        data: JsonObject = raw if is_json_object(raw) else {}
 
         metric_payloads: list[tuple[str, Mapping[str, MetricContainerInput]]] = []
         test_metrics = data.get("test_metrics")

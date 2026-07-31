@@ -24,11 +24,16 @@ from offshore_dl.evaluation.aggregation import (
     read_cv_metric,
     read_direct_metric,
 )
-from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.utils.config import load_merged_config
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
 RESULTS_DIR = Path("results")
+DATASET_CONFIG = load_merged_config("configs/base.yaml", "configs/data/spe_berg.yaml")
 
 MODELS = ["lstm", "deeponet", "patchtst", "tcn", "chronos", "timesfm", "tirex"]
 HORIZONS = [7, 14, 30, 90]
@@ -103,18 +108,16 @@ def _validate_metrics(data: JsonObject, path: Path) -> list[str]:
 validate_metrics = _validate_metrics
 
 
-def _load_json(path: Path) -> tuple[JsonObject | None, str | None]:
+def load_result_json(path: Path) -> tuple[JsonObject | None, str | None]:
     """Load JSON from path. Returns (data, error_str). On failure error_str is non-empty."""
     if not path.exists():
         return None, "MISSING"
     if path.stat().st_size == 0:
         return None, "EMPTY_FILE"
     try:
-        raw = parse_json_value(path.read_text())
-        if not is_json_object(raw):
-            return None, "MALFORMED_JSON: root must be an object"
+        raw, _identity = load_forecasting_artifact_for_consumer(DATASET_CONFIG, path)
         return raw, None
-    except (ValueError, OSError) as exc:
+    except (FeatureSchemaContractError, ValueError, OSError) as exc:
         return None, f"MALFORMED_JSON: {exc}"
 
 
@@ -122,7 +125,7 @@ def _load_json(path: Path) -> tuple[JsonObject | None, str | None]:
 
 def main() -> int:
     print("=" * 70)
-    print(f"SPE BERG PRODUCTION RESULTS VALIDATION")
+    print("SPE BERG PRODUCTION RESULTS VALIDATION")
     print(f"  Expected: {EXPECTED_MULTI_WELL} multi_well + {EXPECTED_PER_WELL} per_well = {EXPECTED_TOTAL} total")
     print(f"  Active wells: {N_ACTIVE_WELLS} (well_1..well_53; no shutdown prefilter)")
     print(f"  Unavailable model stubs: {sorted(UNAVAILABLE_MODELS)} (Python 3.13 incompatible)")
@@ -141,7 +144,7 @@ def main() -> int:
     for model in MODELS:
         for h in HORIZONS:
             path = RESULTS_DIR / model / f"spe_berg_h{h}_multi_well.json"
-            data, err = _load_json(path)
+            data, err = load_result_json(path)
 
             if err is not None or data is None:
                 n_missing += 1
@@ -187,7 +190,7 @@ def main() -> int:
             for well_id in ACTIVE_WELL_IDS:
                 well_name = f"well_{well_id}"
                 path = RESULTS_DIR / model / f"spe_berg_h{h}_per_well_{well_name}.json"
-                data, err = _load_json(path)
+                data, err = load_result_json(path)
 
                 if err is not None or data is None:
                     n_missing += 1

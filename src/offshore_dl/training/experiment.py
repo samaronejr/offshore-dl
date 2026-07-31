@@ -94,6 +94,7 @@ class NestedRunResult(TypedDict):
     target_normalization_metadata: object
     preprocessing_metadata: object
     model_shape_metadata: dict[str, ModelKwarg] | None
+    status: NotRequired[str]
     prediction_material: NotRequired[ThreeWPredictionMaterial]
 
 
@@ -1321,10 +1322,10 @@ class ExperimentRunner:
                 preds = model._extract_predictions(outputs)
                 all_preds.append(preds.cpu())
                 if task == "classification":
+                    batch_instance_ids = self._extract_instance_ids(metadata)
+                    if batch_instance_ids is not None:
+                        all_instance_ids.append(batch_instance_ids)
                     all_scores.append(model._extract_prediction_scores(outputs).cpu())
-                    instance_ids = self._extract_instance_ids(metadata)
-                    if instance_ids is not None:
-                        all_instance_ids.append(instance_ids)
                 if task == "forecasting":
                     group_ids = self._extract_group_ids(metadata)
                     if group_ids is not None:
@@ -1346,6 +1347,11 @@ class ExperimentRunner:
                 and sum(len(x) for x in all_instance_ids) == len(predictions)
                 else None
             )
+            if task == "forecasting":
+                if len(predictions) != len(val_idx):
+                    raise ValueError(
+                        "forecasting validation predictions differ from split population"
+                    )
             groups = (
                 np.concatenate(all_groups)
                 if all_groups and sum(len(x) for x in all_groups) == len(predictions)
@@ -1392,10 +1398,17 @@ class ExperimentRunner:
             if mlflow and child_run:
                 self._log_mlflow_values(mlflow, "val", metrics)
 
-            fold_result = {
+            fold_result: dict[str, object] = {
                 "fold_idx": fold_idx,
                 "metrics": metrics,
                 "sample_indices": val_idx.copy(),
+                "instance_ids": (
+                    val_idx.astype(np.int64, copy=True)
+                    if task == "forecasting"
+                    else instance_ids.copy()
+                    if instance_ids is not None
+                    else None
+                ),
                 "predictions": predictions,
                 "targets": targets,
                 "history": {

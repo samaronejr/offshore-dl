@@ -27,17 +27,20 @@ from typing import cast
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.results import resolve_results_dir
 from offshore_dl.evaluation.aggregation import MetricContainerInput, read_direct_metric
-from offshore_dl.evaluation.scalar_metric import (
-    is_json_object,
-    parse_json_value,
-)
 
 import numpy as np
 import pandas as pd
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 RESULTS_DIR = resolve_results_dir(for_write=False)
@@ -86,6 +89,11 @@ def _map_series(
     )
     return mapper(function)
 
+
+def _select_rows(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
+    return cast(pd.DataFrame, cast(object, frame.loc[mask]))
+
+
 FILENAME_RE = re.compile(
     r"^(?P<dataset>" + "|".join(DATASETS) + r")_h(?P<horizon>\d+)_"
     r"(?P<mode>multi_well|per_well)(?:_(?P<well>.+))?\.json$"
@@ -111,24 +119,24 @@ def collect_rows(results_dir: Path | None = None) -> pd.DataFrame:
         m = FILENAME_RE.match(path.name)
         if not m:
             continue
+        cfg = load_merged_config(
+            "configs/base.yaml", f"configs/data/{m.group('dataset')}.yaml"
+        )
         try:
-            data = parse_json_value(path.read_text())
-        except (ValueError, OSError) as exc:
+            data, identity = load_forecasting_artifact_for_consumer(cfg, path)
+        except (FeatureSchemaContractError, ValueError, OSError) as exc:
             logger.warning("Skipping %s: %s", path, exc)
-            continue
-        if not is_json_object(data):
-            logger.warning("Skipping %s: result root must be an object", path)
             continue
         tm_value = data.get("test_metrics")
         tm = tm_value if isinstance(tm_value, dict) else {}
         context = infer_result_context(path, resolved_dir, data)
         row = {
             "model": context["model"],
-            "dataset": m.group("dataset"),
-            "horizon": int(m.group("horizon")),
-            "mode": m.group("mode"),
-            "well": m.group("well") or "",
-            "status": data.get("status", "ok"),
+            "dataset": identity.selection.dataset_name,
+            "horizon": identity.horizon,
+            "mode": identity.selection.well_mode,
+            "well": identity.well,
+            "status": data["status"],
             "file_path": str(path),
         }
         for key in CAMPAIGN_METADATA_KEYS:
@@ -144,19 +152,32 @@ def collect_rows(results_dir: Path | None = None) -> pd.DataFrame:
 
 
 def write_long(df: pd.DataFrame, out: Path) -> None:
-    df.sort_values(["dataset", "horizon", "mode", "well", "model"]).to_csv(out, index=False)
+    df.sort_values(["dataset", "horizon", "mode", "well", "model"]).to_csv(
+        out, index=False
+    )
     logger.info("Wrote %s (%d rows)", out, len(df))
 
 
 def write_wide(df: pd.DataFrame, metric: str, out: Path) -> None:
-    pivot = df.pivot_table(
+    claim_grade = _select_rows(
+        df,
+        _map_series(_series(df, "status"), lambda value: value == "ok"),
+    )
+    pivot_table = cast(
+        Callable[..., pd.DataFrame],
+        cast(object, getattr(claim_grade, "pivot_table")),
+    )
+    pivot = pivot_table(
         index=["dataset", "horizon", "mode", "well"],
         columns="model",
         values=metric,
         aggfunc="first",
     )
-    pivot.to_csv(out)
-    logger.info("Wrote %s (shape %s)", out, pivot.shape)
+    write_csv = cast(
+        Callable[[Path], None], cast(object, getattr(pivot, "to_csv"))
+    )
+    write_csv(out)
+    logger.info("Wrote %s (%d rows)", out, len(pivot))
 
 
 def borda_rankings(df: pd.DataFrame) -> dict:
@@ -208,9 +229,7 @@ def borda_rankings(df: pd.DataFrame) -> dict:
             }
 
         cross = {
-            m: round(float(np.mean(rs)), 3)
-            for m, rs in global_ranks.items()
-            if rs
+            m: round(float(np.mean(rs)), 3) for m, rs in global_ranks.items() if rs
         }
         out["per_dataset"][metric] = per_dataset
         out["cross_dataset"][metric] = cross

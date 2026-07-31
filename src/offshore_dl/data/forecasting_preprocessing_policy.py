@@ -1,22 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Final, NamedTuple, Never, TypeAlias
+from typing import Final
 
 from offshore_dl.data.forecasting_target_scale import TargetLogPolicySpec, validate_target_log_policy
-
-JsonPrimitive: TypeAlias = str | int | float | bool | None
-JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
-JsonObject: TypeAlias = dict[str, JsonValue]
-
-
-class ContractValidators(NamedTuple):
-    fail: Callable[[str, str, str], Never]
-    object: Callable[[JsonValue | None, str, frozenset[str]], JsonObject]
-    text: Callable[[JsonValue | None, str], str]
-    integer: Callable[[JsonValue | None, str], int]
-    number: Callable[[JsonValue | None, str], float]
-    strings: Callable[[JsonValue | None, str], tuple[str, ...]]
+from offshore_dl.data.forecasting_well_policy import (
+    ContractValidators as ContractValidators,
+    JsonObject as JsonObject,
+    JsonPrimitive as JsonPrimitive,
+    JsonValue as JsonValue,
+    parse_forecasting_well_policy,
+)
 
 FORECASTING_CONTRACT_FIELDS: Final[frozenset[str]] = frozenset(
     {
@@ -195,44 +189,15 @@ def _parse_log_policies(
     )
 
 
-def _parse_wells(
-    node: JsonObject,
-    validators: ContractValidators,
-) -> tuple[tuple[str, ...], str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    wells = validators.object(
-        node.get("well_policy"),
-        "well_policy",
-        frozenset(
-            {"allowed_modes", "mode", "eligible_wells", "selected_wells", "excluded_wells"}
-        ),
-    )
-    allowed = _required_strings(wells.get("allowed_modes"), "well_policy.allowed_modes", validators)
-    if allowed != ("multi_well", "per_well"):
-        validators.fail("allowed_modes", "well_policy.allowed_modes", "expected multi_well then per_well")
-    mode = validators.text(wells.get("mode"), "well_policy.mode")
-    if mode not in allowed:
-        validators.fail("unknown_mode", "well_policy.mode", f"expected one of {list(allowed)}")
-    eligible = _required_strings(wells.get("eligible_wells"), "well_policy.eligible_wells", validators)
-    selected = _required_strings(wells.get("selected_wells"), "well_policy.selected_wells", validators)
-    excluded = validators.strings(wells.get("excluded_wells"), "well_policy.excluded_wells")
-    unknown = sorted(set(selected) - set(eligible))
-    if unknown:
-        validators.fail("unknown_well", "well_policy.selected_wells", f"unknown={unknown}")
-    if set(eligible) & set(excluded) or set(selected) & set(excluded):
-        validators.fail("excluded_well", "well_policy", "eligible and selected wells must not be excluded")
-    if mode == "per_well" and len(selected) != 1:
-        validators.fail("well_count", "well_policy.selected_wells", "per_well requires exactly one well")
-    return allowed, mode, eligible, selected, excluded
-
-
 def parse_forecasting_preprocessing_policy(
     node: JsonObject,
     target_column: str,
+    dataset_name: str,
     validators: ContractValidators,
 ) -> ForecastingPreprocessingPolicy:
     features = _parse_features(node, validators)
     logs = _parse_log_policies(node, target_column, validators)
-    wells = _parse_wells(node, validators)
+    wells = parse_forecasting_well_policy(dataset_name, node, validators)
     input_policy = validators.object(
         node.get("input_policy"),
         "input_policy",

@@ -8,6 +8,10 @@ from offshore_dl.data.forecasting_preprocessing_manifest import (
 )
 from offshore_dl.data.forecasting_preprocessing_policy import JsonObject, JsonValue
 from offshore_dl.data.forecasting_target_scale import LOG1P_FORMULA
+from offshore_dl.data.forecasting_well_selection import (
+    ForecastingWellSelection,
+    WellMode,
+)
 from offshore_dl.data.preprocessing_schema import (
     PreprocessingContractError,
     PreprocessingManifest,
@@ -17,6 +21,18 @@ from offshore_dl.data.preprocessing_schema import (
 
 def _fail(code: str, field: str, detail: str) -> Never:
     raise PreprocessingContractError(code, field, detail)
+
+
+def _parse_well_mode(value: str) -> WellMode:
+    if value == "multi_well":
+        return "multi_well"
+    if value == "per_well":
+        return "per_well"
+    _fail(
+        "invalid_mode",
+        "well_policy.mode",
+        f"expected multi_well or per_well; actual={value!r}",
+    )
 
 
 def build_forecasting_preprocessing_manifest(
@@ -35,7 +51,7 @@ def build_forecasting_preprocessing_manifest(
             "artifacts",
             "logical identities must be unique",
         )
-    if set(output_ids) != set(run.policy.selected_wells):
+    if output_ids != run.policy.selected_wells:
         _fail(
             "output_wells",
             "outputs",
@@ -68,6 +84,11 @@ def build_forecasting_preprocessing_manifest(
         }
         for item in artifacts.outputs
     ]
+    selection = ForecastingWellSelection(
+        run.contract.dataset_name,
+        _parse_well_mode(run.policy.mode),
+        run.policy.selected_wells,
+    )
     payload: JsonObject = {
         "manifest_schema": run.contract.manifest_schema,
         "manifest_schema_version": run.contract.manifest_schema_version,
@@ -106,6 +127,7 @@ def build_forecasting_preprocessing_manifest(
         "ordered_feature_schema_hash": digest_canonical_payload(schema_identity),
         "mode": run.policy.mode,
         "selected_wells": list(run.policy.selected_wells),
+        "selection_fingerprint": selection.selection_fingerprint,
         "transform_parameters": run.transform_parameters,
         "row_count": sum(item.row_count for item in artifacts.outputs),
         "target_observation_count": sum(

@@ -10,53 +10,36 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Protocol, cast
 
 import pandas as pd
 import pytest
 import torch
+from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import InnerMongoliaDataset
+from offshore_dl.data.preprocessing_schema import PreprocessingContractError
+from tests.exact_dataset_suite_support import config_path, forecasting_dataset_config
 
 
-# ════════════════════════════════════════════════════════════════════
-# Module-level singletons — loaded once, reused across all tests
-# ════════════════════════════════════════════════════════════════════
-
-_im_multi_cache: InnerMongoliaDataset | None = None
-_im_per_well_cache: InnerMongoliaDataset | None = None
-
-
-def _get_multi_well(project_root: Path) -> InnerMongoliaDataset:
-    """Singleton multi-well dataset — loads once, reused across all tests."""
-    global _im_multi_cache
-    if _im_multi_cache is None:
-        config_path = project_root / "configs" / "data" / "inner_mongolia.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _im_multi_cache = InnerMongoliaDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="multi_well",
-            horizon=30,
-            input_window=90,
-        )
-    return _im_multi_cache
+class _ReadExcel(Protocol):
+    def __call__(
+        self,
+        path: Path,
+        *,
+        sheet_name: str,
+        header: int | None,
+        skiprows: int,
+    ) -> pd.DataFrame: ...
 
 
-def _get_per_well(project_root: Path) -> InnerMongoliaDataset:
-    """Singleton per-well dataset for 58-25 — loads once, reused."""
-    global _im_per_well_cache
-    if _im_per_well_cache is None:
-        config_path = project_root / "configs" / "data" / "inner_mongolia.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _im_per_well_cache = InnerMongoliaDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="per_well",
-            well_name="58-25",
-            horizon=7,
-            input_window=90,
-        )
-    return _im_per_well_cache
+@pytest.fixture(scope="module")
+def inner_mongolia_config(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> DictConfig:
+    return forecasting_dataset_config(
+        tmp_path_factory.mktemp("inner_mongolia"), "inner_mongolia"
+    )
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -68,8 +51,8 @@ class TestInnerMongoliaPreprocessing:
     """Verify the preprocessing pipeline output: 29 parquets, schema, quality."""
 
     @pytest.fixture
-    def im_dir(self, project_root: Path) -> Path:
-        return project_root / "data" / "processed" / "inner_mongolia"
+    def im_dir(self, inner_mongolia_config: DictConfig) -> Path:
+        return config_path(inner_mongolia_config, "data.paths.processed")
 
     @pytest.fixture
     def sample_df(self, im_dir: Path) -> pd.DataFrame:
@@ -83,12 +66,25 @@ class TestInnerMongoliaPreprocessing:
         files = list(im_dir.glob("*.parquet"))
         assert len(files) == 29, f"Expected 29 parquets, got {len(files)}"
 
-    def test_56_14x_excluded(self, im_dir: Path) -> None:
-        """56-14X must NOT appear in the output (only 177 days, below 180-day min)."""
+    def test_56_14x_excluded(
+        self,
+        im_dir: Path,
+        inner_mongolia_config: DictConfig,
+    ) -> None:
+        raw_path = config_path(inner_mongolia_config, "data.paths.raw") / "56-14X.xlsx"
+        read_excel = cast(_ReadExcel, cast(object, getattr(pd, "read_excel")))
+        raw = read_excel(
+            raw_path,
+            sheet_name="production",
+            header=None,
+            skiprows=2,
+        )
+        assert len(raw) == 177
         path = im_dir / "56-14X.parquet"
         assert not path.exists(), (
             "56-14X.parquet must be excluded (<180 production days)"
         )
+        assert (im_dir / "57-14X.parquet").exists()
 
     # ── Schema / column quality ────────────────────────────────────
 
@@ -159,8 +155,13 @@ class TestInnerMongoliaMultiWell:
     """Multi-well mode tests: shapes, types, target, NaN-free."""
 
     @pytest.fixture
-    def ds(self, project_root: Path) -> InnerMongoliaDataset:
-        return _get_multi_well(project_root)
+    def ds(self, inner_mongolia_config: DictConfig) -> InnerMongoliaDataset:
+        return InnerMongoliaDataset(
+            config=inner_mongolia_config,
+            mode="multi_well",
+            horizon=30,
+            input_window=90,
+        )
 
     def test_positive_length(self, ds: InnerMongoliaDataset) -> None:
         """Dataset must have a positive number of samples."""
@@ -219,8 +220,14 @@ class TestInnerMongoliaPerWell:
     """Per-well mode tests: single-well isolation, horizon shapes."""
 
     @pytest.fixture
-    def ds(self, project_root: Path) -> InnerMongoliaDataset:
-        return _get_per_well(project_root)
+    def ds(self, inner_mongolia_config: DictConfig) -> InnerMongoliaDataset:
+        return InnerMongoliaDataset(
+            config=inner_mongolia_config,
+            mode="per_well",
+            well_name="58-25",
+            horizon=7,
+            input_window=90,
+        )
 
     def test_single_well_loaded(self, ds: InnerMongoliaDataset) -> None:
         """Per-well mode must load exactly 1 well."""
@@ -251,54 +258,52 @@ class TestInnerMongoliaPerWell:
 class TestInnerMongoliaEdgeCases:
     """Edge cases: short wells, horizons, nonexistent wells."""
 
-    def test_h90_reduces_samples(self, project_root: Path) -> None:
+    def test_h90_reduces_samples(self, inner_mongolia_config: DictConfig) -> None:
         """h90 must produce fewer samples than h30 (more days consumed)."""
-        ds_h30 = _get_multi_well(project_root)
-        config_path = project_root / "configs" / "data" / "inner_mongolia.yaml"
-        base_path = project_root / "configs" / "base.yaml"
+        ds_h30 = InnerMongoliaDataset(
+            config=inner_mongolia_config,
+            mode="multi_well",
+            horizon=30,
+            input_window=90,
+        )
         ds_h90 = InnerMongoliaDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=inner_mongolia_config,
             mode="multi_well",
             horizon=90,
             input_window=90,
         )
         assert len(ds_h90) < len(ds_h30)
 
-    def test_nonexistent_well_fallback(self, project_root: Path) -> None:
-        """Nonexistent well name must fall back to loading all wells."""
-        config_path = project_root / "configs" / "data" / "inner_mongolia.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        ds = InnerMongoliaDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="per_well",
-            well_name="NONEXISTENT",
-            horizon=7,
-        )
-        # Should fall back to all wells
-        assert len(ds._well_data) == 29
+    def test_nonexistent_well_fails_closed(
+        self, inner_mongolia_config: DictConfig
+    ) -> None:
+        with pytest.raises(PreprocessingContractError) as raised:
+            _ = InnerMongoliaDataset(
+                config=inner_mongolia_config,
+                mode="per_well",
+                well_name="NONEXISTENT",
+                horizon=7,
+            )
+        assert raised.value.code == "well_selection"
 
-    def test_shortest_well_has_samples_h7(self, project_root: Path) -> None:
+    def test_shortest_well_has_samples_h7(
+        self, inner_mongolia_config: DictConfig
+    ) -> None:
         """57-15X (181 days) must produce samples for h7 (needs 90+7=97 days)."""
-        config_path = project_root / "configs" / "data" / "inner_mongolia.yaml"
-        base_path = project_root / "configs" / "base.yaml"
         ds = InnerMongoliaDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=inner_mongolia_config,
             mode="per_well",
             well_name="57-15X",
             horizon=7,
         )
         assert len(ds) > 0, "57-15X with h7 should produce samples (181 days > 97 needed)"
 
-    def test_shortest_well_has_samples_h90(self, project_root: Path) -> None:
+    def test_shortest_well_has_samples_h90(
+        self, inner_mongolia_config: DictConfig
+    ) -> None:
         """57-15X (181 days) must produce samples for h90 (needs 90+90=180 days)."""
-        config_path = project_root / "configs" / "data" / "inner_mongolia.yaml"
-        base_path = project_root / "configs" / "base.yaml"
         ds = InnerMongoliaDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=inner_mongolia_config,
             mode="per_well",
             well_name="57-15X",
             horizon=90,

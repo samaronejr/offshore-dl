@@ -31,6 +31,11 @@ from offshore_dl.evaluation.scalar_metric import (
     is_json_object,
     parse_json_value,
 )
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.utils.config import load_merged_config
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +130,7 @@ def _statistic_values(
 ) -> tuple[float | None, float | None]:
     return finite_json_float(result.statistic), finite_json_float(result.pvalue)
 
+
 def _contains_result_jsons(root: Path) -> bool:
     """Return True when ``root`` looks like a benchmark result directory."""
     if not root.exists():
@@ -170,6 +176,8 @@ def load_all_results(results_dir: str | Path = "results") -> LoadedResults:
     for model in ALL_MODELS:
         all_results[model] = {}
         for track in ALL_TRACKS:
+            if track == "ganymede":
+                continue
             path = results_dir / model / f"{track}.json"
             # TiRex 3W has a non-standard result path
             if model == "tirex" and track == "3w":
@@ -190,6 +198,8 @@ def load_all_results(results_dir: str | Path = "results") -> LoadedResults:
         "cdf": "cdf_mean_reconstruction_baseline.json",
     }
     for track, filename in baseline_map.items():
+        if track == "ganymede":
+            continue
         path = results_dir / "baselines" / filename
         if path.exists():
             with open(path) as f:
@@ -211,7 +221,9 @@ def get_metric_value(
     if is_json_object(cv_aggregate) and cv_aggregate:
         return read_cv_metric(cv_aggregate, metric).value
     aggregate = result.get("aggregate")
-    return read_cv_metric(aggregate if is_json_object(aggregate) else None, metric).value
+    return read_cv_metric(
+        aggregate if is_json_object(aggregate) else None, metric
+    ).value
 
 
 def get_fold_values(
@@ -595,9 +607,7 @@ def format_comparison_table(track: str, entries: list[ComparisonEntry]) -> str:
         # Select a few other metrics to show
         other = entry.get("all_metrics", {})
         other_str = ", ".join(
-            f"{k}={v:.4f}"
-            for k, v in sorted(other.items())
-            if k != metric_name
+            f"{k}={v:.4f}" for k, v in sorted(other.items()) if k != metric_name
         )[:50]
 
         lines.append(
@@ -644,9 +654,7 @@ def format_test_results(track: str, test_result: TrackTestResult) -> str:
             lines.append(f"  Friedman N/A ({reason})")
             return "\n".join(lines)
         sig = "✓" if friedman.get("significant") else "✗"
-        lines.append(
-            f"  Friedman χ²={statistic:.4f}, p={probability:.4f} {sig}"
-        )
+        lines.append(f"  Friedman χ²={statistic:.4f}, p={probability:.4f} {sig}")
 
     return "\n".join(lines)
 
@@ -754,16 +762,23 @@ def load_multihorizon_results(
         that have ``ganymede_h{h}_multi_well.json`` files.
     """
     results_dir = resolve_results_dir(results_dir)
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
     mh: MultiHorizonResults = {}
     for model in ALL_MODELS:
         model_horizons: dict[int, JsonObject] = {}
         for h in HORIZONS:
             path = results_dir / model / f"ganymede_h{h}_multi_well.json"
             if path.exists():
-                with open(path) as f:
-                    data = parse_json_value(f.read())
-                if is_json_object(data):
-                    model_horizons[h] = data
+                try:
+                    data, identity = load_forecasting_artifact_for_consumer(cfg, path)
+                except (FeatureSchemaContractError, ValueError, OSError) as exc:
+                    logger.warning(
+                        "Skipping invalid forecasting result %s: %s", path, exc
+                    )
+                    continue
+                if data["status"] != "ok":
+                    continue
+                model_horizons[identity.horizon] = data
             else:
                 logger.warning("Missing multi-horizon file: %s", path)
         if model_horizons:
@@ -871,21 +886,24 @@ def load_perwell_results(
         ``multiwell_results = {model: result_dict}``.
     """
     results_dir = resolve_results_dir(results_dir)
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
     perwell: PerWellResults = {}
     multiwell: dict[str, JsonObject] = {}
 
     for model in ALL_MODELS:
         model_dir = results_dir / model
 
-        # Multi-well: prefer h30 file, fall back to flat ganymede.json
         mw_path = model_dir / "ganymede_h30_multi_well.json"
-        if not mw_path.exists():
-            mw_path = model_dir / "ganymede.json"
         if mw_path.exists():
-            with open(mw_path) as f:
-                data = parse_json_value(f.read())
-            if is_json_object(data):
-                multiwell[model] = data
+            try:
+                data, _identity = load_forecasting_artifact_for_consumer(cfg, mw_path)
+            except (FeatureSchemaContractError, ValueError, OSError) as exc:
+                logger.warning(
+                    "Skipping invalid forecasting result %s: %s", mw_path, exc
+                )
+            else:
+                if data["status"] == "ok":
+                    multiwell[model] = data
 
         # Per-well: discover via glob
         pw_files = sorted(model_dir.glob("ganymede_h30_per_well_*.json"))
@@ -894,15 +912,16 @@ def load_perwell_results(
             continue
         wells: dict[str, JsonObject] = {}
         for pw_path in pw_files:
-            # Extract well name from filename
-            # ganymede_h30_per_well_49_22-Z01Z.json → 49_22-Z01Z
-            stem = pw_path.stem  # ganymede_h30_per_well_49_22-Z01Z
-            prefix = "ganymede_h30_per_well_"
-            well_name = stem[len(prefix) :]
-            with open(pw_path) as f:
-                data = parse_json_value(f.read())
-            if is_json_object(data):
-                wells[well_name] = data
+            try:
+                data, identity = load_forecasting_artifact_for_consumer(cfg, pw_path)
+            except (FeatureSchemaContractError, ValueError, OSError) as exc:
+                logger.warning(
+                    "Skipping invalid forecasting result %s: %s", pw_path, exc
+                )
+                continue
+            if data["status"] != "ok":
+                continue
+            wells[identity.well] = data
         perwell[model] = wells
 
     return perwell, multiwell

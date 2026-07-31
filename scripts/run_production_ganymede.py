@@ -25,27 +25,49 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import shutil
 import sys
 import time
 import traceback
+from collections.abc import Sequence
 from pathlib import Path
 
 # Allow invocation from project root or via docker_run.sh
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for sweep_utils
 
-import numpy as np
-import torch
-
 from offshore_dl.data.datasets import GanymedeDataset
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    direct_evaluation_claim as _direct_evaluation_claim,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    ExperimentDatasetOptions,
+    RequestedWells,
+    build_forecasting_artifact_contract,
+    resolve_forecasting_well_selection,
+)
+from offshore_dl.data.forecasting_launcher_selection import (
+    ForecastingLauncherNamespace,
+    ForecastingRunSpec,
+    flatten_forecasting_well_occurrences,
+    resolve_forecasting_launcher_modes,
+    resolve_forecasting_launcher_wells,
+    validate_existing_forecasting_artifact,
+    validate_forecasting_plan_output_paths,
+)
+from offshore_dl.utils.config import load_merged_config
 from offshore_dl.evaluation.aggregation import (
     direct_metric_summary,
     format_direct_metrics,
 )
 from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.reproducibility import set_global_seed
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from offshore_dl.utils.atomic_output import atomic_write_text
+from offshore_dl.utils.serialization import (
+    make_serializable as _make_serializable,
+    make_serializable_mapping as _make_serializable_mapping,
+)
+from offshore_dl.training.experiment import NestedRunResult
 from offshore_dl.utils.campaign import (
     attach_campaign_metadata,
     build_campaign_metadata,
@@ -55,9 +77,6 @@ from offshore_dl.utils.campaign import (
 )
 from offshore_dl.utils.results import resolve_results_dir
 from sweep_utils import (
-    FM_WRAPPER_MAP,
-    safe_well as _safe_well,
-    sample_groups as _sample_groups,
     make_holdout as _make_holdout,
     make_inner_cv as _make_inner_cv,
     split_metadata as _split_metadata,
@@ -66,8 +85,6 @@ from sweep_utils import (
     _unwrap_eval_result,
     load_fm_class as _load_fm_class,
     parse_horizons as _parse_horizons,
-    parse_modes as _parse_modes,
-    parse_wells as _parse_wells,
 )
 
 logging.basicConfig(
@@ -88,15 +105,12 @@ TREE_MODELS: list[str] = []
 ALL_MODELS = TRAINED_MODELS + FM_MODELS + TREE_MODELS
 
 # Wells from configs/data/ganymede.yaml
-WELLS = [
-    "49/22-Z01Z",
-    "49/22-Z02Z",
-    "49/22-Z04",
-    "49/22-Z05Z",
-    "49/22-Z06",
-    "49/22-Z07",
-    "49/22-Z08",
-]
+DATASET_CONFIG = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+WELLS = list(
+    resolve_forecasting_well_selection(
+        DATASET_CONFIG, "multi_well", None
+    ).selected_wells
+)
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
 CAMPAIGN_METADATA = build_campaign_metadata()
@@ -115,7 +129,7 @@ def _run_trained_model(
     max_epochs: int | None,
     device: str,
     use_mlflow: bool = True,
-) -> dict:
+) -> NestedRunResult:
     """Run a trained model with nested CV: temporal holdout + inner CV.
 
     Protocol:
@@ -128,7 +142,7 @@ def _run_trained_model(
     # a trained model is actually requested (not needed for tree/FM paths).
     from offshore_dl.run_experiment import build_experiment  # noqa: F811
 
-    ds_kwargs: dict = {
+    ds_kwargs: ExperimentDatasetOptions = {
         "horizon": horizon,
         "mode": mode,
         "filter_shutdowns": track_filter_shutdowns(
@@ -151,12 +165,21 @@ def _run_trained_model(
     n = len(runner.dataset)
     holdout = _make_holdout(runner.dataset)
     train_pool, test_indices = holdout.split(n)
+    if not isinstance(runner.dataset, GanymedeDataset):
+        raise TypeError("forecasting runner did not retain a GanymedeDataset")
+    dataset = runner.dataset
+    artifact = build_forecasting_artifact_contract(dataset.selection, horizon)
+    out_path = RESULTS_DIR / model_name / artifact.filename
+    selection_metadata = artifact.validate(
+        dataset.get_metadata(), artifact.metadata(dataset.get_metadata()), out_path
+    )
 
     results = runner.run_nested(
         train_pool=train_pool,
         test_indices=test_indices,
         use_mlflow=use_mlflow,
     )
+    results["status"] = "ok"
     results["split_metadata"] = _split_metadata(
         runner.dataset,
         n_train=len(train_pool),
@@ -164,25 +187,21 @@ def _run_trained_model(
         n_cv_folds=results.get("n_cv_folds", 0),
     )
 
-    # Save results
-    if well:
-        safe_name = _safe_well(well)
-        out_path = (
-            RESULTS_DIR / model_name / f"ganymede_h{horizon}_{mode}_{safe_name}.json"
-        )
-    else:
-        out_path = RESULTS_DIR / model_name / f"ganymede_h{horizon}_{mode}.json"
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    attach_campaign_metadata(
-        results,
+    serialized_results = _make_serializable_mapping(results)
+    _ = attach_campaign_metadata(
+        serialized_results,
         CAMPAIGN_METADATA,
         output_path=out_path,
+        selection_metadata=selection_metadata,
         model_shape_metadata=runner._model_shape_metadata(),
     )
-    out_path.write_text(
-        json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+    complete_results = artifact.complete_result_payload(
+        serialized_results, dataset.get_metadata(), out_path
     )
+    document = json.dumps(
+        _make_serializable(complete_results), indent=2, allow_nan=False
+    )
+    atomic_write_text(out_path, document)
     logger.info("  Saved %s", out_path)
 
     # Print summary
@@ -198,6 +217,9 @@ def _run_trained_model(
     print(f"  Results saved: {out_path}\n")
 
     return results
+
+
+run_trained_model = _run_trained_model
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -223,8 +245,8 @@ def _run_fm_multi_well(
         horizon=horizon,
         mode="multi_well",
         filter_shutdowns=track_filter_shutdowns(
-                            CAMPAIGN_METADATA.get("evaluation_track")
-                        ),
+            CAMPAIGN_METADATA.get("evaluation_track")
+        ),
     )
     n_vars = dataset.n_vars
 
@@ -271,7 +293,8 @@ def _run_fm_multi_well(
 
     cv_agg = _aggregate(cv_fold_results)
 
-    result = {
+    result: dict[str, object] = {
+        **_direct_evaluation_claim(max_samples),
         "test_metrics": test_result["metrics"],
         "test_indices": test_result["sample_indices"],
         "test_predictions": test_result["predictions"],
@@ -279,23 +302,35 @@ def _run_fm_multi_well(
         "cv_aggregate": cv_agg,
         "cv_fold_results": cv_fold_results,
         "n_train": len(train_pool),
-        "n_test": len(test_indices),
+        "n_test": len(test_result["sample_indices"]),
         "n_cv_folds": len(inner_splits),
         "split_metadata": _split_metadata(
             dataset,
             n_train=len(train_pool),
-            n_test=len(test_indices),
+            n_test=len(test_result["sample_indices"]),
             n_cv_folds=len(inner_splits),
         ),
     }
 
-    # Save
-    out_path = RESULTS_DIR / model_name / f"ganymede_h{horizon}_multi_well.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    attach_campaign_metadata(result, CAMPAIGN_METADATA, output_path=out_path)
-    out_path.write_text(
-        json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+    artifact = build_forecasting_artifact_contract(dataset.selection, horizon)
+    out_path = RESULTS_DIR / model_name / artifact.filename
+    selection_metadata = artifact.validate(
+        dataset.get_metadata(), artifact.metadata(dataset.get_metadata()), out_path
     )
+    serialized_result = _make_serializable_mapping(result)
+    _ = attach_campaign_metadata(
+        serialized_result,
+        CAMPAIGN_METADATA,
+        output_path=out_path,
+        selection_metadata=selection_metadata,
+    )
+    complete_result = artifact.complete_result_payload(
+        serialized_result, dataset.get_metadata(), out_path
+    )
+    document = json.dumps(
+        _make_serializable(complete_result), indent=2, allow_nan=False
+    )
+    atomic_write_text(out_path, document)
     logger.info("  Saved %s", out_path)
 
     return result
@@ -315,15 +350,14 @@ def _run_fm_per_well(
 
     for well in WELLS:
         set_global_seed(42)
-        safe = _safe_well(well)
         dataset = GanymedeDataset(
             "configs/data/ganymede.yaml",
             horizon=horizon,
             mode="per_well",
             well_name=well,
             filter_shutdowns=track_filter_shutdowns(
-                            CAMPAIGN_METADATA.get("evaluation_track")
-                        ),
+                CAMPAIGN_METADATA.get("evaluation_track")
+            ),
         )
 
         if len(dataset) == 0:
@@ -385,7 +419,8 @@ def _run_fm_per_well(
             cv_fold_results.append(_unwrap_eval_result(fold_result, fold_idx))
 
         cv_agg = _aggregate(cv_fold_results)
-        result = {
+        result: dict[str, object] = {
+            **_direct_evaluation_claim(max_samples),
             "test_metrics": test_result["metrics"],
             "test_indices": test_result["sample_indices"],
             "test_predictions": test_result["predictions"],
@@ -393,30 +428,42 @@ def _run_fm_per_well(
             "cv_aggregate": cv_agg,
             "cv_fold_results": cv_fold_results,
             "n_train": len(train_pool),
-            "n_test": len(test_idx),
+            "n_test": len(test_result["sample_indices"]),
             "n_cv_folds": len(inner_splits),
             "split_metadata": _split_metadata(
                 dataset,
                 n_train=len(train_pool),
-                n_test=len(test_idx),
+                n_test=len(test_result["sample_indices"]),
                 n_cv_folds=len(inner_splits),
             ),
             "well": well,
         }
 
-        out_path = (
-            RESULTS_DIR / model_name / f"ganymede_h{horizon}_per_well_{safe}.json"
+        artifact = build_forecasting_artifact_contract(dataset.selection, horizon)
+        out_path = RESULTS_DIR / model_name / artifact.filename
+        selection_metadata = artifact.validate(
+            dataset.get_metadata(), artifact.metadata(dataset.get_metadata()), out_path
         )
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(
-            json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+        serialized_result = _make_serializable_mapping(result)
+        _ = attach_campaign_metadata(
+            serialized_result,
+            CAMPAIGN_METADATA,
+            output_path=out_path,
+            selection_metadata=selection_metadata,
         )
+        complete_result = artifact.complete_result_payload(
+            serialized_result, dataset.get_metadata(), out_path
+        )
+        document = json.dumps(
+            _make_serializable(complete_result), indent=2, allow_nan=False
+        )
+        atomic_write_text(out_path, document)
         logger.info("  Saved %s", out_path)
 
         per_well_results.append(
             {
                 "well": well,
-                "status": "ok",
+                **_direct_evaluation_claim(max_samples),
                 "test_metrics": test_result["metrics"],
                 "cv_aggregate": cv_agg,
             }
@@ -426,19 +473,7 @@ def _run_fm_per_well(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Legacy compatibility
 # ═══════════════════════════════════════════════════════════════════
-
-
-def _copy_h30_legacy(model_name: str) -> None:
-    """Copy h30 multi_well result → legacy ganymede.json for compare.py compat."""
-    src = RESULTS_DIR / model_name / "ganymede_h30_multi_well.json"
-    dst = RESULTS_DIR / model_name / "ganymede.json"
-    if src.exists():
-        shutil.copy2(src, dst)
-        logger.info("  Legacy copy: %s → %s", src, dst)
-    else:
-        logger.warning("  Legacy copy skipped: %s not found", src)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -446,12 +481,12 @@ def _copy_h30_legacy(model_name: str) -> None:
 # ═══════════════════════════════════════════════════════════════════
 
 
-def _build_plan(
+def build_plan(
     models: list[str],
     horizons: list[int] | None = None,
-    modes: list[str] | None = None,
-    wells: list[str] | None = None,
-) -> list[dict]:
+    modes: Sequence[str] | None = None,
+    wells: RequestedWells = None,
+) -> list[ForecastingRunSpec]:
     """Build the ordered list of runs for the sweep.
 
     Filters:
@@ -460,10 +495,16 @@ def _build_plan(
       - ``wells`` — subset of WELLS applied to per_well mode only.
     """
     h_list = list(horizons) if horizons else list(HORIZONS)
-    m_list = list(modes) if modes else list(MODES)
-    w_list = list(wells) if wells else list(WELLS)
+    m_list = list(
+        resolve_forecasting_launcher_modes(
+            DATASET_CONFIG,
+            None if modes is None else (modes,),
+            MODES,
+        )
+    )
+    w_list = list(resolve_forecasting_launcher_wells(DATASET_CONFIG, wells, m_list))
 
-    plan: list[dict] = []
+    plan: list[ForecastingRunSpec] = []
     for model in models:
         is_fm = model in FM_MODELS
         is_tree = model in TREE_MODELS
@@ -494,7 +535,7 @@ def _build_plan(
     return plan
 
 
-def _print_plan(plan: list[dict]) -> None:
+def _print_plan(plan: list[ForecastingRunSpec]) -> None:
     """Print sweep plan without executing."""
     print(f"\n{'═' * 70}")
     print(f"  GANYMEDE PRODUCTION SWEEP PLAN — {len(plan)} runs")
@@ -572,6 +613,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--modes",
+        action="append",
         nargs="+",
         default=None,
         choices=MODES,
@@ -579,12 +621,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--wells",
-        nargs="+",
+        action="append",
+        nargs="*",
         default=None,
         help=(
-            "Subset of wells for per_well mode. Either explicit IDs "
-            "(e.g. 49/22-Z01Z) or a Python-style slice START:END "
-            "into the dataset WELLS list (e.g. 0:3)."
+            "Exact well IDs for per_well mode (e.g. 49/22-Z01Z); "
+            "unknown or malformed IDs fail closed."
         ),
     )
 
@@ -605,7 +647,25 @@ def main() -> None:
         help="Campaign evaluation track",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(
+        namespace=ForecastingLauncherNamespace(ALL_MODELS, str(RESULTS_DIR))
+    )
+    horizons_filt = _parse_horizons(args.horizons, HORIZONS)
+    modes_filt = list(
+        resolve_forecasting_launcher_modes(DATASET_CONFIG, args.modes, MODES)
+    )
+    requested_wells = flatten_forecasting_well_occurrences(args.wells)
+    plan = build_plan(
+        args.models,
+        horizons=horizons_filt,
+        modes=modes_filt,
+        wells=requested_wells,
+    )
+    validate_forecasting_plan_output_paths(DATASET_CONFIG, plan)
+    wells_filt = list(
+        resolve_forecasting_launcher_wells(DATASET_CONFIG, requested_wells, modes_filt)
+    )
+
     base_results_dir = resolve_results_dir(args.results_dir, for_write=True)
     CAMPAIGN_METADATA = build_campaign_metadata(
         campaign_id=args.campaign_id,
@@ -613,17 +673,6 @@ def main() -> None:
         evaluation_track=args.evaluation_track,
     )
     RESULTS_DIR = campaign_output_root(base_results_dir, CAMPAIGN_METADATA)
-
-    horizons_filt = _parse_horizons(args.horizons, HORIZONS)
-    modes_filt = _parse_modes(args.modes, MODES)
-    wells_filt = _parse_wells(args.wells, WELLS)
-
-    plan = _build_plan(
-        args.models,
-        horizons=horizons_filt,
-        modes=modes_filt,
-        wells=wells_filt,
-    )
 
     # Sweep plan summary — helps SLURM array tasks confirm their slice.
     n_expected = (
@@ -664,10 +713,9 @@ def main() -> None:
     logger.info("═" * 70)
 
     sweep_start = time.time()
-    all_status: dict[str, list[dict]] = {}  # model → list of run statuses
+    all_status: dict[str, list[dict[str, object]]] = {}
 
     # Group plan by model for efficient FM batching
-    current_model = None
     for run_spec in plan:
         model = run_spec["model"]
         horizon = run_spec["horizon"]
@@ -687,18 +735,26 @@ def main() -> None:
         logger.info("RUN: %s", run_label)
         logger.info("─" * 60)
 
-        # Compute expected output path for skip check.
-        if well:
-            _skip_safe = _safe_well(well)
-            out_path = (
-                RESULTS_DIR / model / f"ganymede_h{horizon}_per_well_{_skip_safe}.json"
-            )
-        elif mode == "multi_well" and is_fm:
-            out_path = RESULTS_DIR / model / f"ganymede_h{horizon}_multi_well.json"
-        else:
-            out_path = RESULTS_DIR / model / f"ganymede_h{horizon}_{mode}.json"
+        selection = resolve_forecasting_well_selection(DATASET_CONFIG, mode, well)
+        artifact = build_forecasting_artifact_contract(selection, horizon)
+        out_path = RESULTS_DIR / model / artifact.filename
 
         if args.skip_existing and out_path.exists():
+            _ = validate_existing_forecasting_artifact(
+                out_path,
+                artifact,
+                lambda: (
+                    GanymedeDataset(
+                        "configs/data/ganymede.yaml",
+                        horizon=horizon,
+                        mode=mode,
+                        well_name=well,
+                        filter_shutdowns=track_filter_shutdowns(
+                            CAMPAIGN_METADATA.get("evaluation_track")
+                        ),
+                    ).split_identity
+                ),
+            )
             logger.info("  SKIP (exists): %s", out_path)
             all_status[model].append(
                 {"run": run_label, "status": "skipped", "reason": "exists"}
@@ -715,7 +771,6 @@ def main() -> None:
                 else:
                     # per_well individual run
                     set_global_seed(42)
-                    safe = _safe_well(well)
                     dataset = GanymedeDataset(
                         "configs/data/ganymede.yaml",
                         horizon=horizon,
@@ -724,6 +779,11 @@ def main() -> None:
                         filter_shutdowns=track_filter_shutdowns(
                             CAMPAIGN_METADATA.get("evaluation_track")
                         ),
+                    )
+                    selection_metadata = artifact.validate(
+                        dataset.get_metadata(),
+                        artifact.metadata(dataset.get_metadata()),
+                        out_path,
                     )
                     if len(dataset) == 0:
                         elapsed = time.time() - start
@@ -778,7 +838,8 @@ def main() -> None:
                         fold_results.append(_unwrap_eval_result(fold_result, fold_idx))
 
                     cv_agg = _aggregate(fold_results)
-                    result = {
+                    result: dict[str, object] = {
+                        **_direct_evaluation_claim(args.max_samples),
                         "test_metrics": test_result["metrics"],
                         "test_indices": test_result["sample_indices"],
                         "test_predictions": test_result["predictions"],
@@ -786,45 +847,49 @@ def main() -> None:
                         "cv_aggregate": cv_agg,
                         "cv_fold_results": fold_results,
                         "n_train": len(pw_train_pool),
-                        "n_test": len(pw_test_idx),
+                        "n_test": len(test_result["sample_indices"]),
                         "n_cv_folds": len(inner_splits),
                         "split_metadata": _split_metadata(
                             dataset,
                             n_train=len(pw_train_pool),
-                            n_test=len(pw_test_idx),
+                            n_test=len(test_result["sample_indices"]),
                             n_cv_folds=len(inner_splits),
                         ),
                         "well": well,
                     }
 
-                    out_path = (
-                        RESULTS_DIR
-                        / model
-                        / f"ganymede_h{horizon}_per_well_{safe}.json"
+                    serialized_result = _make_serializable_mapping(result)
+                    _ = attach_campaign_metadata(
+                        serialized_result,
+                        CAMPAIGN_METADATA,
+                        output_path=out_path,
+                        selection_metadata=selection_metadata,
                     )
-                    out_path.parent.mkdir(parents=True, exist_ok=True)
-                    attach_campaign_metadata(
-                        result, CAMPAIGN_METADATA, output_path=out_path
+                    complete_result = artifact.complete_result_payload(
+                        serialized_result, dataset.get_metadata(), out_path
                     )
-                    out_path.write_text(
-                        json.dumps(
-                            _make_serializable(result), indent=2, allow_nan=False
-                        )
+                    document = json.dumps(
+                        _make_serializable(complete_result),
+                        indent=2,
+                        allow_nan=False,
                     )
+                    atomic_write_text(out_path, document)
                     logger.info("  Saved %s", out_path)
             elif is_tree:
                 # Tree model — sklearn-style fit/predict path
                 raise NotImplementedError(f"No tree-model runner for {model}")
             else:
                 # Trained model — uses nested CV
-                result = _run_trained_model(
-                    model,
-                    horizon,
-                    mode,
-                    well,
-                    args.max_epochs,
-                    args.device,
-                    use_mlflow=not args.no_mlflow,
+                result = dict(
+                    _run_trained_model(
+                        model,
+                        horizon,
+                        mode,
+                        well,
+                        args.max_epochs,
+                        args.device,
+                        use_mlflow=not args.no_mlflow,
+                    )
                 )
 
             tm = parse_metric_json_object(json.dumps(result.get("test_metrics", {})))
@@ -832,20 +897,27 @@ def main() -> None:
             metric_names = ("mae", "rmse", "mase", "r2", "r2_prod")
             metric_str = format_direct_metrics(tm, metric_names, precision=4)
             metric_summary = direct_metric_summary(tm, metric_names)
+            result_status = result.get("status")
+            if result_status not in ("ok", "diagnostic"):
+                raise FeatureSchemaContractError(
+                    "invalid_result_status",
+                    run_label,
+                    f"expected ok or diagnostic, got {result_status!r}",
+                )
             all_status[model].append(
                 {
                     "run": run_label,
-                    "status": "ok",
+                    "status": result_status,
                     "elapsed": round(elapsed, 1),
                     "test_metrics": metric_summary,
+                    "claim_grade": result.get("claim_grade", result_status == "ok"),
+                    "nonclaim_reason": result.get("nonclaim_reason"),
                 }
             )
             logger.info("✓ %s: %s (%.1fs)", run_label, metric_str, elapsed)
 
-            # Legacy copy after h30 multi_well
-            if horizon == 30 and mode == "multi_well":
-                _copy_h30_legacy(model)
-
+        except FeatureSchemaContractError:
+            raise
         except Exception as e:
             elapsed = time.time() - start
             all_status[model].append(
@@ -862,9 +934,9 @@ def main() -> None:
     # ── Per-model summary files ──────────────────────────────────
     for model, statuses in all_status.items():
         summary_path = RESULTS_DIR / model / "summary_production_ganymede.json"
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(
-            json.dumps(_make_serializable(statuses), indent=2, allow_nan=False)
+        atomic_write_text(
+            summary_path,
+            json.dumps(_make_serializable(statuses), indent=2, allow_nan=False),
         )
         logger.info("Summary saved: %s", summary_path)
 
@@ -875,17 +947,29 @@ def main() -> None:
     n_skip = sum(
         1 for sts in all_status.values() for s in sts if s["status"] == "skipped"
     )
+    n_diagnostic = sum(
+        1 for sts in all_status.values() for s in sts if s["status"] == "diagnostic"
+    )
 
     print(f"\n{'═' * 70}")
-    print(f"  GANYMEDE PRODUCTION SWEEP COMPLETE")
+    print("  GANYMEDE PRODUCTION SWEEP COMPLETE")
     print(f"{'═' * 70}")
     print(f"  Total time: {total_elapsed:.0f}s ({total_elapsed / 60:.1f} min)")
-    print(f"  OK: {n_ok}  Errors: {n_err}  Skipped: {n_skip}")
+    print(
+        f"  OK: {n_ok}  Diagnostic: {n_diagnostic}  ",
+        f"Errors: {n_err}  Skipped: {n_skip}",
+        sep="",
+    )
     for model, statuses in all_status.items():
         ok = sum(1 for s in statuses if s["status"] == "ok")
         err = sum(1 for s in statuses if s["status"] == "error")
         skip = sum(1 for s in statuses if s["status"] == "skipped")
-        print(f"    {model:12s} — ok={ok}, err={err}, skip={skip}")
+        diagnostic = sum(1 for s in statuses if s["status"] == "diagnostic")
+        print(
+            f"    {model:12s} — ok={ok}, diagnostic={diagnostic}, ",
+            f"err={err}, skip={skip}",
+            sep="",
+        )
     print(f"{'═' * 70}\n")
 
 

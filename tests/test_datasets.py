@@ -6,11 +6,10 @@ to verify the full pipeline from raw parquet to PyTorch tensor.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 import torch
+from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import (
     CDFDataset,
@@ -20,40 +19,49 @@ from offshore_dl.data.datasets import (
     ThreeWDataset,
     VolveDataset,
 )
+from offshore_dl.data.forecasting_well_selection import (
+    ForecastingSplitIdentity,
+    ForecastingWellSelection,
+)
+from tests.exact_dataset_suite_support import (
+    cdf_config,
+    forecasting_dataset_config,
+    threew_config,
+)
 
 # ═══════════════════════════════════════════════════════════════════
 # 3W Dataset Tests
 # ═══════════════════════════════════════════════════════════════════
 
 
-_threew_dataset_cache: ThreeWDataset | None = None
+@pytest.fixture(scope="module")
+def threew_fixture(tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
+    return threew_config(tmp_path_factory.mktemp("threew"))
 
 
-def _get_threew_dataset(project_root: Path) -> ThreeWDataset:
-    """Singleton ThreeWDataset — loads once, reused across all tests."""
-    global _threew_dataset_cache
-    if _threew_dataset_cache is None:
-        config_path = project_root / "configs" / "data" / "3w.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _threew_dataset_cache = ThreeWDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            window_size=100,
-            window_stride=5000,  # large stride to limit window count for speed
-            cache_in_memory=False,  # don't cache all 1.8GB in RAM for tests
-            class_ids=[0, 1, 7],  # subset for fast testing (real, simulated, drawn)
-            max_instances_per_class=3,
-        )
-    return _threew_dataset_cache
+@pytest.fixture(scope="module")
+def cdf_fixture(tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
+    return cdf_config(tmp_path_factory.mktemp("cdf"))
+
+
+@pytest.fixture(scope="module")
+def ganymede_fixture(tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
+    return forecasting_dataset_config(tmp_path_factory.mktemp("ganymede"), "ganymede")
 
 
 class TestThreeWDataset:
     """Tests for the 3W anomaly classification dataset."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> ThreeWDataset:
-        """Get the singleton ThreeWDataset."""
-        return _get_threew_dataset(project_root)
+    def dataset(self, threew_fixture: DictConfig) -> ThreeWDataset:
+        return ThreeWDataset(
+            config=threew_fixture,
+            window_size=100,
+            window_stride=5000,
+            cache_in_memory=False,
+            class_ids=[0, 1, 7],
+            max_instances_per_class=3,
+        )
 
     def test_dataset_not_empty(self, dataset: ThreeWDataset) -> None:
         """Dataset should have > 0 samples."""
@@ -114,12 +122,9 @@ class TestCDFDatasetReconstruction:
     """Tests for CDF dataset in reconstruction mode."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> CDFDataset:
-        config_path = project_root / "configs" / "data" / "cdf.yaml"
-        base_path = project_root / "configs" / "base.yaml"
+    def dataset(self, cdf_fixture: DictConfig) -> CDFDataset:
         return CDFDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=cdf_fixture,
             mode="reconstruction",
             window_stride=100,  # fast testing
         )
@@ -160,12 +165,9 @@ class TestCDFDatasetPrediction:
     """Tests for CDF dataset in prediction mode."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> CDFDataset:
-        config_path = project_root / "configs" / "data" / "cdf.yaml"
-        base_path = project_root / "configs" / "base.yaml"
+    def dataset(self, cdf_fixture: DictConfig) -> CDFDataset:
         return CDFDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=cdf_fixture,
             mode="prediction",
             window_stride=100,
         )
@@ -191,12 +193,9 @@ class TestGanymedeDatasetMultiWell:
     """Tests for Ganymede multi-well forecasting dataset."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> GanymedeDataset:
-        config_path = project_root / "configs" / "data" / "ganymede.yaml"
-        base_path = project_root / "configs" / "base.yaml"
+    def dataset(self, ganymede_fixture: DictConfig) -> GanymedeDataset:
         return GanymedeDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=ganymede_fixture,
             mode="multi_well",
             horizon=30,
             input_window=90,
@@ -230,7 +229,9 @@ class TestGanymedeDatasetMultiWell:
 
     def test_multiple_wells_in_multi_mode(self, dataset: GanymedeDataset) -> None:
         meta = dataset.get_metadata()
-        assert len(meta["well_counts"]) > 1  # multiple wells
+        well_counts = meta["well_counts"]
+        assert isinstance(well_counts, dict)
+        assert len(well_counts) > 1  # multiple wells
 
     def test_no_nan(self, dataset: GanymedeDataset) -> None:
         for i in range(min(10, len(dataset))):
@@ -240,15 +241,17 @@ class TestGanymedeDatasetMultiWell:
 
 
 @pytest.mark.parametrize(
-    ("dataset_cls", "well_name"),
+    ("dataset_name", "dataset_cls", "well_name"),
     [
-        (GanymedeDataset, "well-a"),
-        (SPEBergDataset, "well_1"),
-        (VolveDataset, "NO_15_9-F-1_C"),
-        (InnerMongoliaDataset, "58-25"),
+        ("ganymede", GanymedeDataset, "well-a"),
+        ("spe_berg", SPEBergDataset, "well_1"),
+        ("volve", VolveDataset, "NO_15_9-F-1_C"),
+        ("inner_mongolia", InnerMongoliaDataset, "58-25"),
     ],
 )
-def test_forecasting_datasets_honor_gap(dataset_cls, well_name: str) -> None:
+def test_forecasting_datasets_honor_gap(
+    dataset_name: str, dataset_cls, well_name: str
+) -> None:
     dataset = dataset_cls.__new__(dataset_cls)
     predictor_array = np.arange(30, dtype=np.float32).reshape(10, 3)
     raw_target = predictor_array[:, 1].copy()
@@ -261,6 +264,22 @@ def test_forecasting_datasets_honor_gap(dataset_cls, well_name: str) -> None:
     dataset.horizon = 2
     dataset._target_col_idx = 1
     dataset.mode = "multi_well"
+    dataset.selection = ForecastingWellSelection(
+        dataset_name, "multi_well", (well_name,)
+    )
+    dataset.split_identity = ForecastingSplitIdentity(
+        dataset_name,
+        dataset.selection.selection_fingerprint,
+        dataset.selection.well_mode,
+        dataset.selection.selected_wells,
+        "a" * 64,
+        "b" * 64,
+        ((well_name, "c" * 64),),
+        dataset.input_window,
+        dataset.horizon,
+        dataset.gap,
+        False,
+    )
     predictor_array[4:6, 1] = -999.0
 
     inp, target, meta = dataset[0]
@@ -279,12 +298,9 @@ class TestGanymedeDatasetPerWell:
     """Tests for Ganymede per-well mode."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> GanymedeDataset:
-        config_path = project_root / "configs" / "data" / "ganymede.yaml"
-        base_path = project_root / "configs" / "base.yaml"
+    def dataset(self, ganymede_fixture: DictConfig) -> GanymedeDataset:
         return GanymedeDataset(
-            config=str(config_path),
-            base_config=str(base_path),
+            config=ganymede_fixture,
             mode="per_well",
             well_name="49/22-Z01Z",
             horizon=7,
@@ -293,7 +309,9 @@ class TestGanymedeDatasetPerWell:
 
     def test_single_well_only(self, dataset: GanymedeDataset) -> None:
         meta = dataset.get_metadata()
-        assert len(meta["well_counts"]) == 1
+        well_counts = meta["well_counts"]
+        assert isinstance(well_counts, dict)
+        assert len(well_counts) == 1
 
     def test_correct_horizon(self, dataset: GanymedeDataset) -> None:
         _, target, _ = dataset[0]

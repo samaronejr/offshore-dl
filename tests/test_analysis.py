@@ -6,6 +6,9 @@ from typing import NamedTuple
 
 import numpy as np
 import pytest
+from offshore_dl.data.forecasting_artifact_contract import ForecastingSplitIdentity
+from offshore_dl.data.forecasting_well_selection import resolve_forecasting_well_selection
+from offshore_dl.utils.config import load_merged_config
 
 from offshore_dl.analysis.fkmad_a1_common import JsonObject, JsonValue
 from offshore_dl.analysis.compare import (
@@ -46,6 +49,59 @@ def _folds(metric: str, values: list[float]) -> list[JsonValue]:
 
 def _aggregate(means: dict[str, float], *, count: int = 2) -> JsonObject:
     return canonical_cv({name: [value] * count for name, value in means.items()})
+
+
+def _forecast_matrix(value: float, horizon: int) -> list[JsonValue]:
+    row: list[JsonValue] = [value for _ in range(horizon)]
+    return [row]
+
+
+def _ganymede_result(
+    horizon: int,
+    mode: str,
+    well: str | None,
+    aggregate: JsonObject,
+) -> JsonObject:
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    selection = resolve_forecasting_well_selection(cfg, mode, well)
+    split_identity = ForecastingSplitIdentity(
+        selection.dataset_name,
+        selection.selection_fingerprint,
+        selection.well_mode,
+        selection.selected_wells,
+        "a" * 64,
+        "b" * 64,
+        tuple((name, "c" * 64) for name in selection.selected_wells),
+        90,
+        horizon,
+        0,
+        False,
+    )
+    raw_mae = aggregate.get("mae_mean")
+    mae = float(raw_mae) if isinstance(raw_mae, (int, float)) else 1.0
+    return {
+        "status": "ok",
+        "dataset": "ganymede",
+        "horizon": horizon,
+        **selection.metadata(),
+        **split_identity.metadata(),
+        "test_metrics": {"mae": mae},
+        "n_train": 3,
+        "n_test": 1,
+        "test_indices": [0],
+        "test_predictions": _forecast_matrix(0.0, horizon),
+        "test_targets": _forecast_matrix(mae, horizon),
+        "n_cv_folds": 1,
+        "cv_fold_results": [
+            {
+                "fold_idx": 0,
+                "metrics": {"mae": mae},
+                "n_train": 2,
+                "n_val": 1,
+            }
+        ],
+        "aggregate": aggregate,
+    }
 
 
 @pytest.fixture()
@@ -117,18 +173,40 @@ def analysis_results_dir(tmp_path: Path) -> Path:
     for horizon, mae in {7: 0.70, 14: 0.80, 30: 0.90, 90: 1.00}.items():
         _write_json(
             root / "lstm" / f"ganymede_h{horizon}_multi_well.json",
-            {"aggregate": _aggregate({"mae": mae})},
+            _ganymede_result(
+                horizon,
+                "multi_well",
+                None,
+                _aggregate({"mae": mae}),
+            ),
         )
 
-    for idx in range(1, 8):
-        well = f"49_22-Z0{idx}Z"
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    wells = resolve_forecasting_well_selection(
+        cfg, "multi_well", None
+    ).selected_wells
+    for idx, well in enumerate(wells, start=1):
+        per_well_selection = resolve_forecasting_well_selection(
+            cfg, "per_well", well
+        )
+        canonical_name = f"ganymede_h30_{per_well_selection.filename_token}.json"
         _write_json(
-            root / "lstm" / f"ganymede_h30_per_well_{well}.json",
-            {"aggregate": _aggregate({"mae": 0.5 + idx / 100})},
+            root / "lstm" / canonical_name,
+            _ganymede_result(
+                30,
+                "per_well",
+                well,
+                _aggregate({"mae": 0.5 + idx / 100}),
+            ),
         )
         _write_json(
-            root / "deeponet" / f"ganymede_h30_per_well_{well}.json",
-            {"aggregate": _aggregate({"mae": 0.7 + idx / 100})},
+            root / "deeponet" / canonical_name,
+            _ganymede_result(
+                30,
+                "per_well",
+                well,
+                _aggregate({"mae": 0.7 + idx / 100}),
+            ),
         )
 
     _write_json(root / "baselines" / "3w_majority_baseline.json", {"f1_macro": 0.50})
@@ -160,10 +238,12 @@ class TestLoadResults:
         assert "timesfm" in results
         assert "tirex" in results
 
-    def test_lstm_has_all_tracks(self, analysis_results_dir: Path) -> None:
+    def test_generic_loader_excludes_raw_forecasting_track(
+        self, analysis_results_dir: Path
+    ) -> None:
         results = load_all_results(analysis_results_dir)
         assert "3w" in results["lstm"]
-        assert "ganymede" in results["lstm"]
+        assert "ganymede" not in results["lstm"]
         assert "cdf" in results["lstm"]
 
     def test_chronos_missing_3w(self, analysis_results_dir: Path) -> None:
@@ -430,11 +510,11 @@ class TestPerWell:
         pw, mw = load_perwell_results(analysis_results_dir)
         assert "baselines" not in pw
 
-    def test_load_perwell_multiwell_fallback(self, analysis_results_dir: Path) -> None:
-        """Models without h30_multi_well.json fall back to ganymede.json."""
+    def test_load_perwell_rejects_flat_multiwell_fallback(
+        self, analysis_results_dir: Path
+    ) -> None:
         _, mw = load_perwell_results(analysis_results_dir)
-        # deeponet has ganymede.json but not h30_multi_well.json
-        assert "deeponet" in mw
+        assert "deeponet" not in mw
 
     def test_generate_perwell_table(self, analysis_results_dir: Path) -> None:
         pw, mw = load_perwell_results(analysis_results_dir)

@@ -16,12 +16,17 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import TypeAlias, TypedDict, cast
+from typing import TypeAlias, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.evaluation.aggregation import JsonValue, read_cv_metric, read_direct_metric
 from offshore_dl.evaluation.scalar_metric import is_json_object
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.utils.config import load_merged_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -145,16 +150,17 @@ def load_result(model: str, horizon: int) -> dict[str, JsonValue] | None:
     path = RESULTS_DIR / model / f"spe_berg_h{horizon}_multi_well.json"
     if not path.exists():
         return None
-    with open(path) as f:
-        raw = cast(object, json.load(f))
-    if not isinstance(raw, dict):
+    cfg = load_merged_config("configs/base.yaml", "configs/data/spe_berg.yaml")
+    try:
+        raw, _identity = load_forecasting_artifact_for_consumer(cfg, path)
+    except (FeatureSchemaContractError, ValueError, OSError):
         return None
-    return cast(dict[str, JsonValue], raw)
+    return raw
 
 
 def extract_metrics(data: dict[str, JsonValue] | None) -> ExtractedMetrics:
     """Extract test_metrics and cv_aggregate from result, returning dict with None for missing."""
-    if data is None or data.get("status") == "unavailable":
+    if data is None or data.get("status") != "ok":
         unavailable_reason = "missing_result"
         if data is not None:
             reason = data.get("reason")

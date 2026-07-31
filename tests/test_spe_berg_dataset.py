@@ -4,60 +4,26 @@ Covers:
 - Preprocessing output: 53 per-well parquets, schema, no NaN, static/EMA columns
 - SPEBergDataset multi-well mode: shapes, types, target column, NaN-free
 - SPEBergDataset per-well mode: single-well isolation, horizon shapes
-- Edge cases: non-existent well fallback, multiple horizons
+- Edge cases: fail-closed unknown wells, multiple horizons
 """
 
 from __future__ import annotations
 
-import glob
 from pathlib import Path
 
 import pandas as pd
 import pytest
 import torch
+from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import SPEBergDataset
+from offshore_dl.data.preprocessing_schema import PreprocessingContractError
+from tests.exact_dataset_suite_support import config_path, forecasting_dataset_config
 
 
-# ════════════════════════════════════════════════════════════════════
-# Module-level singletons — loaded once, reused across all tests
-# ════════════════════════════════════════════════════════════════════
-
-_spe_multi_cache: SPEBergDataset | None = None
-_spe_per_well_cache: SPEBergDataset | None = None
-
-
-def _get_multi_well(project_root: Path) -> SPEBergDataset:
-    """Singleton multi-well dataset — loads once, reused across all tests."""
-    global _spe_multi_cache
-    if _spe_multi_cache is None:
-        config_path = project_root / "configs" / "data" / "spe_berg.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _spe_multi_cache = SPEBergDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="multi_well",
-            horizon=30,
-            input_window=90,
-        )
-    return _spe_multi_cache
-
-
-def _get_per_well(project_root: Path) -> SPEBergDataset:
-    """Singleton per-well dataset for well_1 — loads once, reused."""
-    global _spe_per_well_cache
-    if _spe_per_well_cache is None:
-        config_path = project_root / "configs" / "data" / "spe_berg.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _spe_per_well_cache = SPEBergDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="per_well",
-            well_name="well_1",
-            horizon=7,
-            input_window=90,
-        )
-    return _spe_per_well_cache
+@pytest.fixture(scope="module")
+def spe_config(tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
+    return forecasting_dataset_config(tmp_path_factory.mktemp("spe_berg"), "spe_berg")
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -69,8 +35,8 @@ class TestSPEBergPreprocessing:
     """Verify the preprocessing pipeline output: 53 parquets, schema, quality."""
 
     @pytest.fixture
-    def spe_dir(self, project_root: Path) -> Path:
-        return project_root / "data" / "processed" / "spe_berg"
+    def spe_dir(self, spe_config: DictConfig) -> Path:
+        return config_path(spe_config, "data.paths.processed")
 
     @pytest.fixture
     def sample_df(self, spe_dir: Path) -> pd.DataFrame:
@@ -163,8 +129,10 @@ class TestSPEBergDatasetMultiWell:
     """Tests for SPEBergDataset in multi_well mode (horizon=30, window=90)."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> SPEBergDataset:
-        return _get_multi_well(project_root)
+    def dataset(self, spe_config: DictConfig) -> SPEBergDataset:
+        return SPEBergDataset(
+            config=spe_config, mode="multi_well", horizon=30, input_window=90
+        )
 
     # ── Length / existence ─────────────────────────────────────────
 
@@ -262,7 +230,9 @@ class TestSPEBergDatasetMultiWell:
     def test_metadata_well_counts_covers_all_wells(self, dataset: SPEBergDataset) -> None:
         """well_counts in get_metadata must list all 53 loaded wells."""
         meta = dataset.get_metadata()
-        assert len(meta["well_counts"]) == 53
+        well_counts = meta["well_counts"]
+        assert isinstance(well_counts, dict)
+        assert len(well_counts) == 53
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -274,14 +244,22 @@ class TestSPEBergDatasetPerWell:
     """Tests for SPEBergDataset in per_well mode (well_1, horizon=7)."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> SPEBergDataset:
-        return _get_per_well(project_root)
+    def dataset(self, spe_config: DictConfig) -> SPEBergDataset:
+        return SPEBergDataset(
+            config=spe_config,
+            mode="per_well",
+            well_name="well_1",
+            horizon=7,
+            input_window=90,
+        )
 
     def test_single_well_only(self, dataset: SPEBergDataset) -> None:
         """Per-well mode with a valid well name must expose only that one well."""
         meta = dataset.get_metadata()
-        assert len(meta["well_counts"]) == 1, (
-            f"Expected 1 well, got {len(meta['well_counts'])}: {meta['well_counts']}"
+        well_counts = meta["well_counts"]
+        assert isinstance(well_counts, dict)
+        assert len(well_counts) == 1, (
+            f"Expected 1 well, got {len(well_counts)}: {well_counts}"
         )
 
     def test_correct_horizon_h7(self, dataset: SPEBergDataset) -> None:
@@ -307,44 +285,30 @@ class TestSPEBergDatasetEdgeCases:
     """Edge cases: non-existent well fallback, multiple horizons, boundary conditions."""
 
     @pytest.fixture
-    def config_path(self, project_root: Path) -> str:
-        return str(project_root / "configs" / "data" / "spe_berg.yaml")
+    def config_path(self, spe_config: DictConfig) -> DictConfig:
+        return spe_config
 
-    @pytest.fixture
-    def base_path(self, project_root: Path) -> str:
-        return str(project_root / "configs" / "base.yaml")
-
-    def test_nonexistent_well_falls_back_to_all_wells(
-        self, config_path: str, base_path: str
+    def test_nonexistent_well_fails_closed(
+        self, config_path: DictConfig
     ) -> None:
-        """Per-well mode with a non-existent well name falls back to all 53 wells.
-
-        The implementation intentionally loads all wells rather than returning an
-        empty dataset, as documented in T02-SUMMARY (D029 / fallback design).
-        """
-        ds = SPEBergDataset(
-            config=config_path,
-            base_config=base_path,
-            mode="per_well",
-            well_name="nonexistent_well_xyz",
-            horizon=30,
-            input_window=90,
-        )
-        # Fallback: loads all 53 wells → dataset is NOT empty
-        assert len(ds) > 0, "Fallback to all wells should produce non-empty dataset"
-        assert len(ds._well_data) == 53, (
-            f"Expected fallback to 53 wells, got {len(ds._well_data)}"
-        )
+        with pytest.raises(PreprocessingContractError) as raised:
+            _ = SPEBergDataset(
+                config=config_path,
+                mode="per_well",
+                well_name="nonexistent_well_xyz",
+                horizon=30,
+                input_window=90,
+            )
+        assert raised.value.code == "well_selection"
 
     def test_multiple_horizons_correct_target_sizes(
-        self, config_path: str, base_path: str
+        self, config_path: DictConfig
     ) -> None:
         """Each horizon value must produce a correctly sized target tensor."""
         horizons = [7, 14, 30, 90]
         for h in horizons:
             ds = SPEBergDataset(
                 config=config_path,
-                base_config=base_path,
                 mode="multi_well",
                 horizon=h,
                 input_window=90,
@@ -356,12 +320,11 @@ class TestSPEBergDatasetEdgeCases:
             )
 
     def test_h90_boundary_shortest_well(
-        self, config_path: str, base_path: str
+        self, config_path: DictConfig
     ) -> None:
         """Shortest well (249 rows) must still yield samples with h90 + window=90."""
         ds = SPEBergDataset(
             config=config_path,
-            base_config=base_path,
             mode="per_well",
             well_name="well_11",  # 249 rows — shortest well
             horizon=90,
@@ -370,11 +333,10 @@ class TestSPEBergDatasetEdgeCases:
         # 249 >= 90+90 = 180, so at least 70 samples should exist
         assert len(ds) > 0, "Shortest well (249 rows) should yield samples for h90"
 
-    def test_h7_target_size(self, config_path: str, base_path: str) -> None:
+    def test_h7_target_size(self, config_path: DictConfig) -> None:
         """h7 target must have shape (7,)."""
         ds = SPEBergDataset(
             config=config_path,
-            base_config=base_path,
             mode="multi_well",
             horizon=7,
             input_window=90,
@@ -382,11 +344,10 @@ class TestSPEBergDatasetEdgeCases:
         _, tgt, _ = ds[0]
         assert tgt.shape == (7,)
 
-    def test_h90_target_size(self, config_path: str, base_path: str) -> None:
+    def test_h90_target_size(self, config_path: DictConfig) -> None:
         """h90 target must have shape (90,)."""
         ds = SPEBergDataset(
             config=config_path,
-            base_config=base_path,
             mode="multi_well",
             horizon=90,
             input_window=90,
@@ -395,13 +356,12 @@ class TestSPEBergDatasetEdgeCases:
         assert tgt.shape == (90,)
 
     def test_input_shape_consistent_across_horizons(
-        self, config_path: str, base_path: str
+        self, config_path: DictConfig
     ) -> None:
         """Input shape must be (90, n_vars) regardless of horizon."""
         for h in [7, 14, 30, 90]:
             ds = SPEBergDataset(
                 config=config_path,
-                base_config=base_path,
                 mode="multi_well",
                 horizon=h,
                 input_window=90,
