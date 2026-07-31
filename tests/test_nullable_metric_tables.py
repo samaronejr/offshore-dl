@@ -18,7 +18,7 @@ def _all_unavailable() -> AllMetrics:
     }
 
 
-def test_spe_tables_render_r2_independently_from_unavailable_mae() -> None:
+def test_spe_tables_reject_missing_success_status() -> None:
     metrics = _all_unavailable()
     metrics["timesfm"]["h7"] = extract_metrics(
         {
@@ -37,7 +37,7 @@ def test_spe_tables_render_r2_independently_from_unavailable_mae() -> None:
     main_lines = main.splitlines()
     cv_lines = cv.splitlines()
 
-    assert "$-$0.400" in main_lines[1]
-    assert "N/A (null_metric)" in main_lines[2]
-    assert "$-$0.400" in cv_lines[0]
-    assert "N/A (missing_metric_family)" in cv_lines[len(MODEL_ORDER) + 1]
+    assert "N/A (result_unavailable)" in main_lines[1]
+    assert "N/A (result_unavailable)" in main_lines[2]
+    assert "N/A (result_unavailable)" in cv_lines[0]
+    assert "N/A (result_unavailable)" in cv_lines[len(MODEL_ORDER) + 1]

@@ -14,6 +14,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,14 +23,22 @@ import numpy as np
 import torch
 
 from offshore_dl.data.datasets import GanymedeDataset
+from offshore_dl.data.forecasting_artifact_consumer import (
+    direct_evaluation_claim as _direct_evaluation_claim,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    ContractValue,
+    build_forecasting_artifact_contract,
+)
 from offshore_dl.evaluation.cv import GroupedTemporalHoldoutSplitter, resolve_cv_gap
 from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.config import load_merged_config
+from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from offshore_dl.utils.serialization import SerializableInput, make_serializable
 from sweep_utils import (
     collect_mase_context as _collect_mase_context,
     extract_metadata_arrays as _extract_metadata_arrays,
@@ -44,6 +53,23 @@ logger = logging.getLogger(__name__)
 
 RESULTS_DIR = resolve_results_dir(for_write=True) / "chronos_finetuned"
 DEFAULT_MODEL_NAME = "amazon/chronos-2"
+
+
+class ChronosArguments(argparse.Namespace):
+    horizons: list[int] = [7]
+    model_name: str = DEFAULT_MODEL_NAME
+    device: str = "cuda" if torch.cuda.is_available() else "cpu"
+    finetune_mode: str = "lora"
+    learning_rate: float = 1e-4
+    max_steps: int = 2000
+    train_batch_size: int = 16
+    eval_batch_size: int = 32
+    validation_ratio: float = 0.0
+    quantile_level: float = 0.5
+    cross_learning: bool = False
+    max_test_samples: int | None = None
+    logging_steps: int = 50
+    results_dir: str = str(RESULTS_DIR)
 
 
 def _module_version(module_name: str) -> str | None:
@@ -76,7 +102,7 @@ def _make_holdout(dataset: GanymedeDataset) -> GroupedTemporalHoldoutSplitter:
         test_ratio=0.2, groups=_sample_groups(dataset), gap=gap
     )
 
-def _get_support_status() -> dict[str, object]:
+def _get_support_status() -> dict[str, SerializableInput]:
     chronos_version = _module_version("chronos")
     autogluon_version = _module_version("autogluon")
     peft_version = _module_version("peft")
@@ -156,12 +182,14 @@ def _build_finetune_inputs(
     dataset: GanymedeDataset,
     validation_ratio: float,
 ) -> tuple[
-    list[dict[str, object]], list[dict[str, object]] | None, list[dict[str, object]]
+    list[dict[str, object]],
+    list[dict[str, object]] | None,
+    list[SerializableInput],
 ]:
     train_end_by_well = _derive_train_series_end(dataset)
     train_inputs: list[dict[str, object]] = []
     val_inputs: list[dict[str, object]] = []
-    summaries: list[dict[str, object]] = []
+    summaries: list[SerializableInput] = []
     min_series_len = max(dataset.input_window, dataset.horizon + 1)
 
     for well_idx, (well_name, _df) in enumerate(dataset._well_data):
@@ -300,7 +328,8 @@ def _fit_direct_backend(
     )
 
 
-def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
+def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, ContractValue]:
+    args = cast(ChronosArguments, args)
     set_global_seed(42)
     _check_ganymede_data_available()
     dataset = GanymedeDataset(
@@ -324,7 +353,6 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         )
 
     run_dir = RESULTS_DIR / f"checkpoints_h{horizon}"
-    run_dir.mkdir(parents=True, exist_ok=True)
 
     model = _fit_direct_backend(
         model_name=args.model_name,
@@ -340,9 +368,10 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         logging_steps=args.logging_steps,
     )
 
+    max_test_samples = args.max_test_samples
     eval_indices = test_indices
-    if args.max_test_samples is not None:
-        eval_indices = eval_indices[: args.max_test_samples]
+    if max_test_samples is not None:
+        eval_indices = eval_indices[:max_test_samples]
 
     predictions, targets, groups, order = _predict_test_windows(
         model,
@@ -366,12 +395,28 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         y_train_order=y_train_order,
     )
 
-    result: dict[str, object] = {
+    claim = _direct_evaluation_claim(max_test_samples)
+    result: dict[str, SerializableInput] = {
+        "status": claim["status"],
+        "claim_grade": claim["claim_grade"],
+        "nonclaim_reason": claim["nonclaim_reason"],
+        "max_samples": claim["max_samples"],
         "backend": "chronos_direct",
         "model_name": args.model_name,
         "dataset": "ganymede",
         "mode": "multi_well",
         "horizon": horizon,
+        "n_train": len(train_pool),
+        "n_test": len(eval_indices),
+        "test_indices": make_serializable(eval_indices),
+        "test_predictions": make_serializable(predictions),
+        "test_targets": make_serializable(targets),
+        "result_evidence": {
+            "kind": "chronos_finetune",
+            "checkpoint_directory": str(run_dir),
+        },
+        **dataset.selection.metadata(),
+        **dataset.split_identity.metadata(),
         "support": support,
         "config": {
             "seed": 42,
@@ -395,11 +440,13 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         "test_metrics": test_metrics,
     }
 
-    out_path = RESULTS_DIR / f"ganymede_h{horizon}_multi_well.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+    artifact = build_forecasting_artifact_contract(dataset.selection, horizon)
+    out_path = RESULTS_DIR / artifact.filename
+    complete_result = artifact.complete_result_payload(
+        result, dataset.get_metadata(), out_path
     )
+    document = json.dumps(complete_result, indent=2, allow_nan=False)
+    atomic_write_text(out_path, document)
     logger.info("Saved %s", out_path)
     metric_payload = parse_metric_json_object(json.dumps(test_metrics))
     logger.info(
@@ -409,10 +456,10 @@ def run_horizon(args: argparse.Namespace, horizon: int) -> dict[str, object]:
         format_metric(read_direct_metric(metric_payload, "rmse"), precision=4),
         format_metric(read_direct_metric(metric_payload, "r2"), precision=4),
     )
-    return result
+    return complete_result
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args() -> ChronosArguments:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--horizons", nargs="+", type=int, default=[7])
     parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME)
@@ -434,17 +481,21 @@ def parse_args() -> argparse.Namespace:
         default=str(RESULTS_DIR),
         help="Output root for repaired Chronos fine-tune artifacts.",
     )
-    return parser.parse_args()
+    args = ChronosArguments()
+    _ = parser.parse_args(namespace=args)
+    return args
 
 
 def main() -> None:
     global RESULTS_DIR
     args = parse_args()
     RESULTS_DIR = resolve_results_dir(args.results_dir, for_write=True)
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     all_results = [run_horizon(args, horizon) for horizon in args.horizons]
-    summary = {result["horizon"]: result["test_metrics"] for result in all_results}
-    print(json.dumps(_make_serializable(summary), indent=2, allow_nan=False))
+    summary = {
+        str(horizon): result["test_metrics"]
+        for horizon, result in zip(args.horizons, all_results, strict=True)
+    }
+    print(json.dumps(summary, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

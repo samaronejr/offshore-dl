@@ -30,6 +30,7 @@ from offshore_dl.data.forecasting_target_scale import (
     restore_raw_target_and_add_log1p,
     snapshot_raw_target,
 )
+from offshore_dl.data.forecasting_well_selection import forecasting_well_artifact_stem
 from offshore_dl.data.transforms import (
     compute_derived_ratios,
     compute_ema_features,
@@ -147,8 +148,8 @@ def preprocess_ganymede(
         df = target_scale.frame
 
         # Save
-        safe_name = well_name.replace("/", "_")
-        out_path = out_dir / f"{safe_name}.parquet"
+        artifact_stem = forecasting_well_artifact_stem("ganymede", well_name)
+        out_path = out_dir / f"{artifact_stem}.parquet"
         df.to_parquet(out_path)
         column_index: object = df.columns
         outputs.append(

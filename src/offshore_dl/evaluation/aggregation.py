@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, TypeAlias, TypeGuard, final
+from typing import Final, Literal, TypeAlias, TypeGuard, final
 
 from offshore_dl.evaluation.cv_aggregate_parser import (
     CV_AGGREGATE_SCHEMA_VERSION as CV_AGGREGATE_SCHEMA_VERSION,
@@ -32,6 +32,13 @@ FoldMetricContainer: TypeAlias = FoldMetrics | None
 FoldResult: TypeAlias = Mapping[str, MetricContainerInput]
 DirectMetricInput: TypeAlias = Mapping[str, MetricContainerInput] | None
 MetricStatistic: TypeAlias = Literal["mean", "std"]
+FORECASTING_METRIC_NAMES: Final[tuple[str, ...]] = (
+    "mae",
+    "rmse",
+    "mase",
+    "r2",
+    "r2_prod",
+)
 
 
 @final

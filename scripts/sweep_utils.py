@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol, TypeAlias, TypedDict
 
@@ -39,9 +38,14 @@ ConfigSource: TypeAlias = Mapping[str, ConfigValue] | DictConfig | ListConfig | 
 
 
 class ForecastDataset(Protocol):
-    cfg: ConfigSource
-    horizon: int
-    _samples: Sequence[tuple[int, int]]
+    @property
+    def cfg(self) -> ConfigSource: ...
+
+    @property
+    def horizon(self) -> int: ...
+
+    @property
+    def _samples(self) -> Sequence[tuple[int, int]]: ...
 
     def __len__(self) -> int: ...
 
@@ -135,10 +139,6 @@ def split_metadata(
         "raw_row_embargo_mode": "target_rows_only",
         "mase_seasonal_period": resolve_dataset_mase_seasonal_period(dataset),
     }
-
-
-def safe_well(well: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", well).strip("_")
 
 
 def sample_groups(dataset: ForecastDataset, indices: Sequence[int]) -> np.ndarray:
@@ -279,21 +279,13 @@ def load_fm_class(model_name: str) -> type[ForecastModel]:
     return getattr(module, class_name)
 
 
-def _parse_requested(values: str | None, default: Iterable[str]) -> list[str]:
-    if values is None or values == "all":
-        return list(default)
-    return [value.strip() for value in values.split(",") if value.strip()]
-
-
-def parse_horizons(values: str | None, default: Iterable[int]) -> list[int]:
+def parse_horizons(
+    values: str | Sequence[int] | None, default: Iterable[int]
+) -> list[int]:
     if values is None or values == "all":
         return [int(value) for value in default]
-    return [int(value.strip()) for value in values.split(",") if value.strip()]
-
-
-def parse_modes(values: str | None, default: Iterable[str]) -> list[str]:
-    return _parse_requested(values, default)
-
-
-def parse_wells(values: str | None, default: Iterable[str]) -> list[str]:
-    return _parse_requested(values, default)
+    if isinstance(values, str):
+        requested: Sequence[str | int] = values.split(",")
+    else:
+        requested = values
+    return [int(value) for value in requested]

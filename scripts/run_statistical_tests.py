@@ -29,6 +29,11 @@ from offshore_dl.evaluation.scalar_metric import (
     is_json_object,
     parse_json_value,
 )
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.utils.config import load_merged_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -99,11 +104,27 @@ def _statistic_values(
 ) -> tuple[float | None, float | None]:
     return finite_json_float(result.statistic), finite_json_float(result.pvalue)
 
-def _read_fold_results(path: Path) -> list[FoldResult] | None:
-    with open(path) as f:
-        raw = parse_json_value(f.read())
-    if not is_json_object(raw):
-        return None
+def read_fold_results(
+    path: Path,
+    dataset_name: str | None = None,
+) -> list[FoldResult] | None:
+    if dataset_name is not None:
+        cfg = load_merged_config(
+            "configs/base.yaml", f"configs/data/{dataset_name}.yaml"
+        )
+        try:
+            raw, _identity = load_forecasting_artifact_for_consumer(cfg, path)
+        except (FeatureSchemaContractError, ValueError, OSError) as exc:
+            logger.warning("Skipping invalid forecasting result %s: %s", path, exc)
+            return None
+        if raw["status"] != "ok":
+            return None
+    else:
+        with open(path) as f:
+            value = parse_json_value(f.read())
+        if not is_json_object(value):
+            return None
+        raw = value
     folds = raw.get("cv_fold_results")
     if not isinstance(folds, list) or not folds:
         return None
@@ -172,7 +193,7 @@ def _load_3w_folds(model: str) -> MetricFoldScores | None:
 
     if not path.exists():
         return None
-    folds = _read_fold_results(path)
+    folds = read_fold_results(path)
     if folds is None:
         return None
     return _usable_fold_metrics(folds, CLS_METRICS)
@@ -183,7 +204,7 @@ def _load_ganymede_folds(model: str, horizon: int, mode: str = "multi_well") -> 
     path = RESULTS_DIR / model / f"ganymede_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    folds = _read_fold_results(path)
+    folds = read_fold_results(path, "ganymede")
     if folds is None:
         return None
     return _usable_fold_metrics(folds, FC_METRICS)
@@ -541,7 +562,7 @@ def _load_spe_berg_folds(model: str, horizon: int, mode: str = "multi_well") -> 
     path = RESULTS_DIR / model / f"spe_berg_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    folds = _read_fold_results(path)
+    folds = read_fold_results(path, "spe_berg")
     if folds is None:
         return None
     return _usable_fold_metrics(folds, FC_METRICS)
@@ -620,7 +641,7 @@ def _load_volve_folds(model: str, horizon: int, mode: str = "multi_well") -> Met
     path = RESULTS_DIR / model / f"volve_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    folds = _read_fold_results(path)
+    folds = read_fold_results(path, "volve")
     if folds is None:
         return None
     return _usable_fold_metrics(folds, FC_METRICS)
@@ -699,7 +720,7 @@ def _load_inner_mongolia_folds(model: str, horizon: int, mode: str = "multi_well
     path = RESULTS_DIR / model / f"inner_mongolia_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    folds = _read_fold_results(path)
+    folds = read_fold_results(path, "inner_mongolia")
     if folds is None:
         return None
     return _usable_fold_metrics(folds, FC_METRICS)
@@ -781,7 +802,7 @@ def _load_cdf_folds(
     path = RESULTS_DIR / model / "cdf.json"
     if not path.exists():
         return None
-    folds = _read_fold_results(path)
+    folds = read_fold_results(path)
     if folds is None:
         return None
     return _usable_fold_metrics(folds, metrics)

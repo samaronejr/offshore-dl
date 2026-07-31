@@ -231,6 +231,19 @@ def write_processed_well(
     return path
 
 
+def write_minimal_processed_wells(
+    dataset: DatasetName,
+    cfg: DictConfig,
+    target_column: str,
+    wells: tuple[str, ...],
+) -> None:
+    frame = pd.DataFrame(
+        {target_column: [1.0, 2.0, 3.0], "feature": [4.0, 5.0, 6.0]}
+    )
+    for well in wells:
+        _ = write_processed_well(dataset, cfg, well, frame)
+
+
 def dataset_sample(
     dataset: DatasetName,
     cfg: DictConfig,

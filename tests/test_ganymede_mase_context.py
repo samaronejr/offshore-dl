@@ -5,6 +5,9 @@ from pathlib import Path
 import numpy as np
 from omegaconf import OmegaConf
 
+from tests.exact_dataset_suite_support import config_path
+from tests.forecasting_well_selection_r2_support import configured_fixture
+
 
 def test_check_ganymede_baseline_passes_subsampled_mase_context(
     monkeypatch,
@@ -115,6 +118,25 @@ def test_lightgbm_evaluate_split_passes_supervised_mase_context(monkeypatch) -> 
     np.testing.assert_array_equal(kwargs["order"], np.array([40, 30]))
     np.testing.assert_array_equal(kwargs["y_train_groups"], np.array([0, 1, 0], dtype=np.int32))
     np.testing.assert_array_equal(kwargs["y_train_order"], np.array([10, 50, 0]))
+
+
+def test_lightgbm_loads_exact_selected_paths_and_preserves_slash_ids(
+    tmp_path: Path,
+) -> None:
+    from scripts import run_ganymede_lightgbm as lightgbm
+    from offshore_dl.data.forecasting_well_selection import (
+        resolve_forecasting_well_selection,
+    )
+
+    eligible = ("49/22-Z01Z", "49/22-Z02Z")
+    cfg = configured_fixture(tmp_path, "ganymede", eligible, ("stale-well",))
+    selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
+
+    frames = lightgbm.load_selected_well_frames(
+        config_path(cfg, "data.paths.processed"), selection
+    )
+
+    assert tuple(name for name, _frame in frames) == eligible
 
 
 class _FakeTensor:

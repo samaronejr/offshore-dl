@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import scripts.run_optuna_hpo as producer
+import torch
 
 from offshore_dl.evaluation.scalar_metric import JsonObject, is_json_object
 from offshore_dl.training.hpo_artifact_writer import atomic_write_json
@@ -53,6 +54,33 @@ def test_serialization_contract_maps_nonfinite_values_to_json_null() -> None:
     encoded = json.dumps(serializable, allow_nan=False)
 
     assert json.loads(encoded) == {"nan": None, "inf": None, "array": [1.0, None]}
+
+
+def test_make_serializable_supports_concrete_recursive_inputs() -> None:
+    payload = {
+        "native": ("well-a", 3, 1.5, True, None),
+        "numpy": (np.int64(7), np.float64(2.5), np.bool_(True)),
+        "array": np.array([[1, 2], [3, 4]], dtype=np.int64),
+        "tensor": torch.tensor([[5.0, 6.0]]),
+        "mapping": {"nested": [np.float32(7.5)]},
+    }
+
+    serializable = make_serializable(payload)
+
+    assert serializable == {
+        "native": ["well-a", 3, 1.5, True, None],
+        "numpy": [7, 2.5, True],
+        "array": [[1, 2], [3, 4]],
+        "tensor": [[5.0, 6.0]],
+        "mapping": {"nested": [7.5]},
+    }
+
+
+def test_make_serializable_rejects_unsupported_nested_array_value() -> None:
+    payload = np.array([Path("unsupported")], dtype=object)
+
+    with pytest.raises(TypeError, match="unsupported serializable value: PosixPath"):
+        _ = make_serializable(payload)
 
 
 def test_write_results_default_to_post_fix(monkeypatch) -> None:

@@ -4,60 +4,45 @@ Covers:
 - Preprocessing output: 6 per-well parquets, schema, no NaN, EMA/ROC columns
 - VolveDataset multi-well mode: shapes, types, target column, NaN-free
 - VolveDataset per-well mode: single-well isolation, horizon shapes
-- Edge cases: F-5 AH boundary (160 rows), non-existent well fallback, multiple horizons
+- Edge cases: F-5 AH boundary (160 rows), fail-closed unknown wells, multiple horizons
 """
 
 from __future__ import annotations
 
-import glob
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Protocol, cast
 
 import pandas as pd
 import pytest
 import torch
+from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import VolveDataset
+from offshore_dl.data.preprocessing_schema import PreprocessingContractError
+from tests.exact_dataset_suite_support import config_path, forecasting_dataset_config
 
 
-# ════════════════════════════════════════════════════════════════════
-# Module-level singletons — loaded once, reused across all tests
-# ════════════════════════════════════════════════════════════════════
-
-_volve_multi_cache: VolveDataset | None = None
-_volve_per_well_cache: VolveDataset | None = None
+class _ReadExcel(Protocol):
+    def __call__(self, path: Path, *, sheet_name: str) -> pd.DataFrame: ...
 
 
-def _get_multi_well(project_root: Path) -> VolveDataset:
-    """Singleton multi-well dataset — loads once, reused across all tests."""
-    global _volve_multi_cache
-    if _volve_multi_cache is None:
-        config_path = project_root / "configs" / "data" / "volve.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _volve_multi_cache = VolveDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="multi_well",
-            horizon=30,
-            input_window=90,
-        )
-    return _volve_multi_cache
+def _series(frame: pd.DataFrame, column: str) -> pd.Series:
+    return cast(pd.Series, cast(object, frame[column]))
 
 
-def _get_per_well(project_root: Path) -> VolveDataset:
-    """Singleton per-well dataset for NO_15_9-F-12_H — loads once, reused."""
-    global _volve_per_well_cache
-    if _volve_per_well_cache is None:
-        config_path = project_root / "configs" / "data" / "volve.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _volve_per_well_cache = VolveDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="per_well",
-            well_name="NO_15_9-F-12_H",
-            horizon=7,
-            input_window=90,
-        )
-    return _volve_per_well_cache
+def _equals(series: pd.Series, value: object) -> pd.Series:
+    equal = cast(Callable[[object], pd.Series], cast(object, getattr(series, "eq")))
+    return equal(value)
+
+
+def _select(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
+    return cast(pd.DataFrame, cast(object, frame.loc[mask]))
+
+
+@pytest.fixture(scope="module")
+def volve_config(tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
+    return forecasting_dataset_config(tmp_path_factory.mktemp("volve"), "volve")
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -69,8 +54,8 @@ class TestVolvePreprocessing:
     """Verify the preprocessing pipeline output: 6 parquets, schema, quality."""
 
     @pytest.fixture
-    def volve_dir(self, project_root: Path) -> Path:
-        return project_root / "data" / "processed" / "volve"
+    def volve_dir(self, volve_config: DictConfig) -> Path:
+        return config_path(volve_config, "data.paths.processed")
 
     @pytest.fixture
     def sample_df(self, volve_dir: Path) -> pd.DataFrame:
@@ -84,12 +69,31 @@ class TestVolvePreprocessing:
         files = list(volve_dir.glob("*.parquet"))
         assert len(files) == 6, f"Expected 6 parquets, got {len(files)}"
 
-    def test_f4_excluded(self, volve_dir: Path) -> None:
-        """F-4 AH injection well must NOT appear in the output (filtered by FLOW_KIND)."""
+    def test_f4_excluded(
+        self,
+        volve_dir: Path,
+        volve_config: DictConfig,
+    ) -> None:
+        raw_path = (
+            config_path(volve_config, "data.paths.raw")
+            / "Volve production data.xlsx"
+            / "Volve production data.xlsx"
+        )
+        read_excel = cast(_ReadExcel, cast(object, getattr(pd, "read_excel")))
+        raw = read_excel(raw_path, sheet_name="Daily Production Data")
+        f4_rows = _select(
+            raw,
+            _equals(_series(raw, "WELL_BORE_CODE"), "NO 15/9-F-4 AH"),
+        )
+        assert len(f4_rows) == 181
+        assert set(cast(Iterable[object], _series(f4_rows, "FLOW_KIND"))) == {
+            "injection"
+        }
         f4_path = volve_dir / "NO_15_9-F-4_AH.parquet"
         assert not f4_path.exists(), (
             "NO_15_9-F-4_AH.parquet must be excluded (injection-only well)"
         )
+        assert (volve_dir / "NO_15_9-F-5_AH.parquet").exists()
 
     # ── Schema / column quality ────────────────────────────────────
 
@@ -149,8 +153,10 @@ class TestVolveDatasetMultiWell:
     """Tests for VolveDataset in multi_well mode (horizon=30, window=90)."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> VolveDataset:
-        return _get_multi_well(project_root)
+    def dataset(self, volve_config: DictConfig) -> VolveDataset:
+        return VolveDataset(
+            config=volve_config, mode="multi_well", horizon=30, input_window=90
+        )
 
     # ── Length / existence ─────────────────────────────────────────
 
@@ -246,14 +252,22 @@ class TestVolveDatasetPerWell:
     """Tests for VolveDataset in per_well mode (NO_15_9-F-12_H, horizon=7)."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> VolveDataset:
-        return _get_per_well(project_root)
+    def dataset(self, volve_config: DictConfig) -> VolveDataset:
+        return VolveDataset(
+            config=volve_config,
+            mode="per_well",
+            well_name="NO_15_9-F-12_H",
+            horizon=7,
+            input_window=90,
+        )
 
     def test_single_well_only(self, dataset: VolveDataset) -> None:
         """Per-well mode with a valid well name must expose only that one well."""
         meta = dataset.get_metadata()
-        assert len(meta["well_counts"]) == 1, (
-            f"Expected 1 well, got {len(meta['well_counts'])}: {meta['well_counts']}"
+        well_counts = meta["well_counts"]
+        assert isinstance(well_counts, dict)
+        assert len(well_counts) == 1, (
+            f"Expected 1 well, got {len(well_counts)}: {well_counts}"
         )
 
     def test_correct_horizon_h7(self, dataset: VolveDataset) -> None:
@@ -276,24 +290,17 @@ class TestVolveDatasetPerWell:
 
 
 class TestVolveDatasetEdgeCases:
-    """Edge cases: F-5 AH boundary, non-existent well fallback, multiple horizons."""
-
     @pytest.fixture
-    def config_path(self, project_root: Path) -> str:
-        return str(project_root / "configs" / "data" / "volve.yaml")
+    def config_path(self, volve_config: DictConfig) -> DictConfig:
+        return volve_config
 
-    @pytest.fixture
-    def base_path(self, project_root: Path) -> str:
-        return str(project_root / "configs" / "base.yaml")
-
-    def test_f5_ah_h90_empty(self, config_path: str, base_path: str) -> None:
+    def test_f5_ah_h90_empty(self, config_path: DictConfig) -> None:
         """F-5 AH (160 rows) must yield 0 samples for h90 (needs 180 rows minimum).
 
         total_needed = input_window(90) + horizon(90) = 180 > 160 rows.
         """
         ds = VolveDataset(
             config=config_path,
-            base_config=base_path,
             mode="per_well",
             well_name="NO_15_9-F-5_AH",
             horizon=90,
@@ -303,14 +310,13 @@ class TestVolveDatasetEdgeCases:
             f"F-5 AH (160 rows) with h90+w90 must yield 0 samples, got {len(ds)}"
         )
 
-    def test_f5_ah_h7_nonempty(self, config_path: str, base_path: str) -> None:
+    def test_f5_ah_h7_nonempty(self, config_path: DictConfig) -> None:
         """F-5 AH (160 rows) must yield > 0 samples for h7 (needs 97 rows minimum).
 
         total_needed = input_window(90) + horizon(7) = 97 <= 160 rows.
         """
         ds = VolveDataset(
             config=config_path,
-            base_config=base_path,
             mode="per_well",
             well_name="NO_15_9-F-5_AH",
             horizon=7,
@@ -321,14 +327,13 @@ class TestVolveDatasetEdgeCases:
         )
 
     def test_multiple_horizons_correct_shapes(
-        self, config_path: str, base_path: str
+        self, config_path: DictConfig
     ) -> None:
         """Each horizon value must produce a correctly sized target tensor."""
         horizons = [7, 14, 30, 90]
         for h in horizons:
             ds = VolveDataset(
                 config=config_path,
-                base_config=base_path,
                 mode="multi_well",
                 horizon=h,
                 input_window=90,
@@ -339,22 +344,13 @@ class TestVolveDatasetEdgeCases:
                 f"horizon={h}: expected shape ({h},), got {tgt.shape}"
             )
 
-    def test_nonexistent_well_fallback(self, config_path: str, base_path: str) -> None:
-        """Per-well mode with a non-existent well name falls back to all 6 wells.
-
-        VolveDataset logs a warning and loads all 6 wells rather than returning
-        an empty dataset (mirrors SPEBergDataset fallback behaviour).
-        """
-        ds = VolveDataset(
-            config=config_path,
-            base_config=base_path,
-            mode="per_well",
-            well_name="nonexistent_well_xyz",
-            horizon=30,
-            input_window=90,
-        )
-        # Fallback: loads all 6 wells → dataset is NOT empty
-        assert len(ds) > 0, "Fallback to all wells should produce non-empty dataset"
-        assert len(ds._well_data) == 6, (
-            f"Expected fallback to 6 wells, got {len(ds._well_data)}"
-        )
+    def test_nonexistent_well_fails_closed(self, config_path: DictConfig) -> None:
+        with pytest.raises(PreprocessingContractError) as raised:
+            _ = VolveDataset(
+                config=config_path,
+                mode="per_well",
+                well_name="nonexistent_well_xyz",
+                horizon=30,
+                input_window=90,
+            )
+        assert raised.value.code == "well_selection"

@@ -9,8 +9,14 @@ These helpers keep path inference additive so legacy artifacts remain valid.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias
+
+from offshore_dl.utils.serialization import JsonValue, SerializableInput
+
+CampaignMetadata: TypeAlias = Mapping[str, JsonValue]
+CampaignPayloadValue: TypeAlias = SerializableInput
 
 LEGACY_ROOT_NAMES = {"results", "pre_fix", "post_fix"}
 DEFAULT_FORECASTING_CAMPAIGN_ID = "forecast_preproc_202606"
@@ -27,9 +33,18 @@ CAMPAIGN_METADATA_KEYS = (
     "transform_fit_scope",
     "result_schema_version",
 )
+WELL_SELECTION_METADATA_KEYS = (
+    "well_mode",
+    "selected_wells",
+    "selection_fingerprint",
+    "data_fingerprint",
+    "preprocessing_fingerprint",
+    "split_contract",
+    "split_fingerprint",
+)
 
 
-def _clean(value: Any) -> str:
+def _clean(value: JsonValue) -> str:
     return "" if value in (None, "") else str(value)
 
 
@@ -82,14 +97,14 @@ def build_campaign_metadata(
     }
 
 
-def campaign_enabled(metadata: dict[str, str] | None) -> bool:
+def campaign_enabled(metadata: CampaignMetadata | None) -> bool:
     """Return True when campaign metadata should affect paths/JSON."""
     if not metadata:
         return False
     return any(_clean(metadata.get(key)) for key in CAMPAIGN_METADATA_KEYS)
 
 
-def preprocessing_profile_requires_transform(metadata: dict[str, str] | None) -> bool:
+def preprocessing_profile_requires_transform(metadata: CampaignMetadata | None) -> bool:
     """Return True when the profile represents an actual window transform."""
     if not metadata:
         return False
@@ -98,7 +113,7 @@ def preprocessing_profile_requires_transform(metadata: dict[str, str] | None) ->
 
 
 def validate_zero_shot_preprocessing_metadata(
-    metadata: dict[str, str] | None,
+    metadata: CampaignMetadata | None,
     *,
     model_name: str,
 ) -> None:
@@ -109,7 +124,7 @@ def validate_zero_shot_preprocessing_metadata(
     only the baseline/no-transform profile is valid until an explicit FM
     transform adapter is implemented.
     """
-    if not preprocessing_profile_requires_transform(metadata):
+    if metadata is None or not preprocessing_profile_requires_transform(metadata):
         return
     profile = _clean(metadata.get("preprocessing_profile"))
     msg = (
@@ -123,11 +138,11 @@ def validate_zero_shot_preprocessing_metadata(
 
 def campaign_output_root(
     results_dir: str | Path,
-    metadata: dict[str, str] | None,
+    metadata: CampaignMetadata | None,
 ) -> Path:
     """Return the non-destructive output root for campaign or legacy runs."""
     root = Path(results_dir)
-    if not campaign_enabled(metadata):
+    if metadata is None or not campaign_enabled(metadata):
         return root
     campaign_id = _clean(metadata.get("campaign_id"))
     profile = _clean(metadata.get("preprocessing_profile")) or DEFAULT_PREPROCESSING_PROFILE
@@ -149,39 +164,56 @@ def track_filter_shutdowns(evaluation_track: str | None) -> bool:
 
 
 def attach_campaign_metadata(
-    result: dict[str, Any],
-    metadata: dict[str, str] | None,
+    result: Mapping[str, CampaignPayloadValue],
+    metadata: CampaignMetadata | None,
     *,
     output_path: str | Path | None = None,
-    model_shape_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Attach additive campaign/schema fields to a result payload in-place."""
+    model_shape_metadata: Mapping[str, CampaignPayloadValue] | None = None,
+    selection_metadata: Mapping[str, CampaignPayloadValue] | None = None,
+) -> dict[str, CampaignPayloadValue]:
+    """Return additive campaign fields, mutating dict inputs for compatibility."""
+    mutable_result: dict[str, CampaignPayloadValue] = (
+        result if isinstance(result, dict) else dict(result)
+    )
+    if selection_metadata is not None:
+        for key, value in selection_metadata.items():
+            if isinstance(value, list):
+                selected_wells: list[CampaignPayloadValue] = [well for well in value]
+                mutable_result[key] = selected_wells
+            else:
+                mutable_result[key] = value
     if model_shape_metadata is not None:
-        result["model_shape_metadata"] = model_shape_metadata
+        mutable_result["model_shape_metadata"] = dict(model_shape_metadata)
 
-    if not campaign_enabled(metadata):
-        return result
+    if metadata is None or not campaign_enabled(metadata):
+        return mutable_result
 
     campaign = {key: _clean(metadata.get(key)) for key in CAMPAIGN_METADATA_KEYS}
     for key, value in campaign.items():
-        result[key] = value
-    result["campaign"] = campaign.copy()
+        mutable_result[key] = value
+    selection = {
+        key: mutable_result[key]
+        for key in WELL_SELECTION_METADATA_KEYS
+        if key in mutable_result
+    }
+    mutable_result["campaign"] = {**campaign, **selection}
     if output_path is not None:
-        result["output_path"] = str(output_path)
-    return result
+        mutable_result["output_path"] = str(output_path)
+    return mutable_result
 
 
-def _payload_value(payload: dict[str, Any], key: str) -> str:
+def _payload_value(payload: Mapping[str, JsonValue], key: str) -> str:
     value = payload.get(key, "")
-    if value in (None, "") and isinstance(payload.get("campaign"), dict):
-        value = payload["campaign"].get(key, "")
+    campaign = payload.get("campaign")
+    if value in (None, "") and isinstance(campaign, dict):
+        value = campaign.get(key, "")
     return "" if value in (None, "") else str(value)
 
 
 def infer_result_context(
     path: str | Path,
     results_root: str | Path,
-    payload: dict[str, Any] | None = None,
+    payload: Mapping[str, JsonValue] | None = None,
 ) -> dict[str, str]:
     """Infer model/campaign context for a forecasting result JSON path.
 

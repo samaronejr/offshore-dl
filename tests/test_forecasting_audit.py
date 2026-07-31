@@ -2,12 +2,83 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from collections.abc import Callable
+from typing import cast
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from offshore_dl.analysis import forecasting_audit as audit
+from offshore_dl.data.forecasting_well_selection import (
+    ForecastingSplitIdentity,
+    resolve_forecasting_well_selection,
+)
+from offshore_dl.utils.config import load_merged_config
+from tests.exact_dataset_suite_support import config_ints
+
+
+def _series(frame: pd.DataFrame, column: str) -> pd.Series:
+    return cast(pd.Series, cast(object, frame[column]))
+
+
+def _equals(series: pd.Series, value: object) -> pd.Series:
+    equal = cast(Callable[[object], pd.Series], cast(object, getattr(series, "eq")))
+    return equal(value)
+
+
+def _select(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
+    return cast(pd.DataFrame, cast(object, frame.loc[mask]))
+
+
+def _identity_payload(
+    dataset_name: str,
+    horizon: int,
+    mode: str = "multi_well",
+    well: str | None = None,
+) -> dict[str, object]:
+    cfg = load_merged_config(
+        "configs/base.yaml", f"configs/data/{dataset_name}.yaml"
+    )
+    selection = resolve_forecasting_well_selection(cfg, mode, well)
+    split_identity = ForecastingSplitIdentity(
+        dataset_name,
+        selection.selection_fingerprint,
+        selection.well_mode,
+        selection.selected_wells,
+        "a" * 64,
+        "b" * 64,
+        tuple((selected, "c" * 64) for selected in selection.selected_wells),
+        90,
+        horizon,
+        0,
+        False,
+    )
+    return {
+        **selection.metadata(),
+        **split_identity.metadata(),
+        "dataset": dataset_name,
+        "horizon": horizon,
+    }
+
+
+def _successful_evidence(mae: float, horizon: int = 7) -> dict[str, object]:
+    return {
+        "n_train": 3,
+        "n_test": 1,
+        "test_indices": [0],
+        "test_predictions": [[0.0] * horizon],
+        "test_targets": [[mae] * horizon],
+        "n_cv_folds": 1,
+        "cv_fold_results": [
+            {
+                "fold_idx": 0,
+                "metrics": {"mae": mae},
+                "n_train": 2,
+                "n_val": 1,
+            }
+        ],
+    }
 
 
 def test_collect_result_rows_reads_mase_and_unavailable_status(tmp_path: Path) -> None:
@@ -19,6 +90,8 @@ def test_collect_result_rows_reads_mase_and_unavailable_status(tmp_path: Path) -
     (ok_dir / "ganymede_h7_multi_well.json").write_text(
         json.dumps(
             {
+                **_identity_payload("ganymede", 7),
+                **_successful_evidence(1.0),
                 "status": "ok",
                 "test_metrics": {
                     "mae": 1.0,
@@ -31,7 +104,14 @@ def test_collect_result_rows_reads_mase_and_unavailable_status(tmp_path: Path) -
         )
     )
     (unavail_dir / "spe_berg_h7_multi_well.json").write_text(
-        json.dumps({"status": "unavailable", "reason": "missing dependency", "test_metrics": {}})
+        json.dumps(
+            {
+                **_identity_payload("spe_berg", 7),
+                "status": "unavailable",
+                "reason": "missing dependency",
+                "test_metrics": {},
+            }
+        )
     )
 
     df = audit.collect_result_rows(results_dir)
@@ -54,10 +134,24 @@ def test_collect_result_rows_resolves_prefix_postfix_layout(tmp_path: Path) -> N
     pre_dir.mkdir(parents=True)
     post_dir.mkdir(parents=True)
     (pre_dir / "ganymede_h7_multi_well.json").write_text(
-        json.dumps({"status": "ok", "test_metrics": {"mae": 1.0, "mase": 1.0}})
+        json.dumps(
+            {
+                **_identity_payload("ganymede", 7),
+                **_successful_evidence(1.0),
+                "status": "ok",
+                "test_metrics": {"mae": 1.0, "mase": 1.0},
+            }
+        )
     )
     (post_dir / "ganymede_h7_multi_well.json").write_text(
-        json.dumps({"status": "ok", "test_metrics": {"mae": 0.5, "mase": 0.5}})
+        json.dumps(
+            {
+                **_identity_payload("ganymede", 7),
+                **_successful_evidence(0.5),
+                "status": "ok",
+                "test_metrics": {"mae": 0.5, "mase": 0.5},
+            }
+        )
     )
 
     df = audit.collect_result_rows(results_root)
@@ -72,6 +166,8 @@ def test_collect_result_rows_keeps_current_mase_metadata(tmp_path: Path) -> None
     (model_dir / "ganymede_h7_multi_well.json").write_text(
         json.dumps(
             {
+                **_identity_payload("ganymede", 7),
+                **_successful_evidence(1.0),
                 "status": "ok",
                 "test_metrics": {
                     "mae": 1.0,
@@ -92,6 +188,34 @@ def test_collect_result_rows_keeps_current_mase_metadata(tmp_path: Path) -> None
     assert row["mase_group_weighted"] == pytest.approx(0.9)
     assert row["mase_aggregation"] == "group_weighted"
     assert row["mase_denominator_source"] == "grouped_train"
+
+
+def test_expected_scenarios_use_validated_policy_for_all_four_datasets() -> None:
+    from offshore_dl.data.forecasting_well_selection import (
+        resolve_forecasting_well_selection,
+    )
+    from offshore_dl.utils.config import load_merged_config
+
+    frame = audit.load_expected_scenarios()
+
+    for dataset_name in audit.DATASETS:
+        cfg = load_merged_config(
+            "configs/base.yaml", f"configs/data/{dataset_name}.yaml"
+        )
+        selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
+        horizons = config_ints(cfg, "data.forecasting.horizons")
+        dataset_rows = _select(frame, _equals(_series(frame, "dataset"), dataset_name))
+        assert len(dataset_rows) == len(horizons) * (
+            len(selection.selected_wells) + 1
+        )
+        for horizon in horizons:
+            horizon_rows = _select(
+                dataset_rows, _equals(_series(dataset_rows, "horizon"), horizon)
+            )
+            assert set(_series(horizon_rows, "well")) == {
+                "",
+                *selection.selected_wells,
+            }
 
 
 def test_select_mase_audit_candidates_includes_zero_mase_nonzero_mae() -> None:
@@ -236,3 +360,35 @@ def test_seasonal_naive_mae_defaults_to_one_step_period() -> None:
     values = np.asarray([1.0, 2.0, 4.0, 8.0])
 
     assert audit.seasonal_naive_mae(values) == pytest.approx(7.0 / 3.0)
+
+
+def test_audit_never_rereads_a_strict_validated_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    results_dir = tmp_path / "results"
+    path = results_dir / "lstm" / "ganymede_h7_multi_well.json"
+    path.parent.mkdir(parents=True)
+    first = {
+        **_identity_payload("ganymede", 7),
+        **_successful_evidence(1.0),
+        "status": "ok",
+        "test_metrics": {"mae": 1.0, "mase": 1.0},
+    }
+    _ = path.write_text(json.dumps(first, allow_nan=False))
+    rows = audit.collect_result_rows(results_dir)
+    _ = path.write_text(json.dumps({**first, "test_metrics": {"mae": 99.0}}))
+    real_read_text = Path.read_text
+
+    def reject_second_read(
+        source: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+    ) -> str:
+        if source == path:
+            raise AssertionError("validated forecasting artifact was reread")
+        return real_read_text(source, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_text", reject_second_read)
+
+    _ = audit.audit_mase_denominators(rows, recompute_raw=False)

@@ -8,7 +8,7 @@ per-well parquets to ``data/processed/volve/``.
 Volve-specific quirks handled:
 - Nested raw path: ``data/raw/volve/Volve production data.xlsx/Volve production data.xlsx``
 - Single xlsx with all wells (not per-well files like SPE BERG)
-- Well names contain spaces and slashes → safe filenames via replace
+- Raw well names contain spaces and slashes; configured IDs own artifact names
 - Date gaps in F-12 H and F-14 H → reindex to full daily range, ffill/bfill
 - No static features (no completion/geological columns)
 - No compute_derived_ratios (Volve lacks BHP_BARG/WHP_BARG)
@@ -45,6 +45,7 @@ from offshore_dl.data.forecasting_target_scale import (
     restore_raw_target_and_add_log1p,
     snapshot_raw_target,
 )
+from offshore_dl.data.forecasting_well_selection import forecasting_well_artifact_stem
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -68,14 +69,6 @@ class PreprocessingStats(TypedDict):
 
 # NPD prefix columns to drop (all reference metadata, not features)
 _NPD_PREFIX = "NPD_"
-
-
-def _safe_well_name(well_name: str) -> str:
-    """Convert raw well name to safe parquet filename stem.
-
-    ``NO 15/9-F-12 H`` → ``NO_15_9-F-12_H``
-    """
-    return well_name.replace("/", "_").replace(" ", "_")
 
 
 def _raw_well_name(well_name: str) -> str:
@@ -167,7 +160,13 @@ def preprocess_volve(
     logger.info("Production rows: %d (of %d total)", len(prod_df), len(raw_df))
 
     # ── 3: Well list (excluding injection wells) ──────────────────────────────
-    wells = [_raw_well_name(well) for well in policy.selected_wells]
+    wells = tuple(
+        (
+            forecasting_well_artifact_stem("volve", well),
+            _raw_well_name(well),
+        )
+        for well in policy.selected_wells
+    )
     logger.info(
         "Wells: %d production  (excluded: %s)",
         len(wells),
@@ -186,9 +185,8 @@ def preprocess_volve(
     stats: PreprocessingStats = {"wells": {}}
     outputs: list[OutputSummary] = []
 
-    for well_raw in wells:
-        safe_name = _safe_well_name(well_raw)
-        logger.info("Processing well: %s → %s", well_raw, safe_name)
+    for artifact_stem, well_raw in wells:
+        logger.info("Processing well: %s → %s", well_raw, artifact_stem)
 
         # ── 4a: Slice this well ───────────────────────────────────────────────
         wdf = prod_df[prod_df["WELL_BORE_CODE"] == well_raw].copy()
@@ -220,7 +218,7 @@ def preprocess_volve(
             logger.warning(
                 "shutdown_column '%s' not found in well %s; skipping shutdown detection",
                 shutdown_col,
-                safe_name,
+                artifact_stem,
             )
         # ffill gaps up to the max observed gap (12 days), then fill any leading NaN with 0.0
         wdf = wdf.ffill().fillna(0.0)
@@ -256,14 +254,14 @@ def preprocess_volve(
         wdf = target_scale.frame
 
         # ── 4k: Save parquet ──────────────────────────────────────────────────
-        out_path = out_dir / f"{safe_name}.parquet"
+        out_path = out_dir / f"{artifact_stem}.parquet"
         wdf.to_parquet(out_path)
         column_index: object = wdf.columns
         outputs.append(
             summarize_preprocessing_output(
                 run,
                 OutputSummarySpec(
-                    safe_name,
+                    artifact_stem,
                     ordered_output_columns(column_index),
                     len(wdf),
                     raw_target.observation_count,
@@ -275,7 +273,7 @@ def preprocess_volve(
         date_min = wdf.index.min().strftime("%Y-%m-%d")
         date_max = wdf.index.max().strftime("%Y-%m-%d")
 
-        stats["wells"][safe_name] = {
+        stats["wells"][artifact_stem] = {
             "rows": len(wdf),
             "columns": len(wdf.columns),
             "date_range": (date_min, date_max),
@@ -283,7 +281,7 @@ def preprocess_volve(
 
         logger.info(
             "  %s: %d rows, %d cols, %s → %s",
-            safe_name,
+            artifact_stem,
             len(wdf),
             len(wdf.columns),
             date_min,

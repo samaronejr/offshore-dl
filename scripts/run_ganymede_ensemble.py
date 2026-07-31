@@ -26,7 +26,9 @@ import argparse
 import json
 import logging
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
@@ -37,13 +39,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from offshore_dl.data.datasets import GanymedeDataset
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    ContractValue,
+    ExperimentDatasetOptions,
+    ForecastingSplitIdentity,
+    build_forecasting_artifact_contract,
+    require_current_forecasting_split_identity,
+    resolve_forecasting_well_selection,
+)
 from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    parse_metric_json_object,
+)
 from offshore_dl.run_experiment import build_experiment
+from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from offshore_dl.utils.serialization import (
+    SerializableInput,
+    make_serializable as _make_serializable,
+)
 from sweep_utils import (
     collect_mase_context as _collect_mase_context,
     extract_metadata_arrays as _extract_metadata_arrays,
@@ -67,14 +87,21 @@ TRAINED_MODELS = ["lstm", "deeponet", "patchtst"]
 DEFAULT_MODELS = FM_MODELS + TRAINED_MODELS
 
 
-def _load_json(path: Path) -> dict | None:
+class EnsembleArguments(argparse.Namespace):
+    horizons: list[int] = HORIZONS
+    models: list[str] = DEFAULT_MODELS
+    batch_size: int = 32
+    device: str = "cpu"
+    max_epochs: int | None = None
+    retrain_trained_models: bool = False
+
+
+def load_result_artifact(path: Path) -> JsonObject | None:
     if not path.exists():
         return None
-    return json.loads(path.read_text())
-
-
-def _result_path(model_name: str, horizon: int) -> Path:
-    return RESULTS_DIR / model_name / f"ganymede_h{horizon}_multi_well.json"
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    value, _identity = load_forecasting_artifact_for_consumer(cfg, path)
+    return value if value["status"] == "ok" else None
 
 
 def _stack_fold_payloads(
@@ -95,9 +122,15 @@ def _stack_fold_payloads(
     if not blocks:
         return None
 
-    indices = np.concatenate([b[0] for b in blocks])
-    predictions = np.concatenate([b[1] for b in blocks], axis=0)
-    targets = np.concatenate([b[2] for b in blocks], axis=0)
+    indices = np.asarray(np.concatenate([b[0] for b in blocks]), dtype=np.int64)
+    predictions = np.asarray(
+        np.concatenate([b[1] for b in blocks], axis=0), dtype=np.float32
+    )
+    targets = np.asarray(
+        np.concatenate([b[2] for b in blocks], axis=0), dtype=np.float32
+    )
+    if np.unique(indices).size != indices.size:
+        raise ValueError("Duplicate train sample indices in stored predictions")
     order = np.argsort(indices)
     return indices[order], predictions[order], targets[order]
 
@@ -128,7 +161,7 @@ def _predict_fm_indices(
     indices: np.ndarray,
     batch_size: int,
     train_idx: np.ndarray | None,
-) -> dict:
+) -> dict[str, SerializableInput]:
     all_preds = []
     all_targets = []
     metadata_rows = []
@@ -171,7 +204,7 @@ def _regenerate_fm_bundle(
     model_name: str,
     horizon: int,
     batch_size: int,
-) -> dict:
+) -> dict[str, SerializableInput]:
     set_global_seed(42)
     dataset = GanymedeDataset(
         "configs/data/ganymede.yaml",
@@ -209,7 +242,9 @@ def _regenerate_fm_bundle(
     train_indices, train_predictions, train_targets = _stack_fold_payloads(
         fold_payloads
     )
-    test_payload = _predict_fm_indices(model, dataset, test_indices, batch_size, train_pool)
+    test_payload = _predict_fm_indices(
+        model, dataset, test_indices, batch_size, train_pool
+    )
     return {
         "model": model_name,
         "source": "regenerated_fm",
@@ -228,7 +263,11 @@ def _regenerate_trained_bundle(
     device: str,
     max_epochs: int | None,
 ) -> dict:
-    ds_kwargs = {"horizon": horizon, "mode": "multi_well", "filter_shutdowns": False}
+    ds_kwargs: ExperimentDatasetOptions = {
+        "horizon": horizon,
+        "mode": "multi_well",
+        "filter_shutdowns": False,
+    }
     runner, _ = build_experiment(
         model_name=model_name,
         dataset_name="ganymede",
@@ -257,9 +296,20 @@ def _resolve_model_bundle(
     device: str,
     max_epochs: int | None,
     retrain_trained_models: bool,
+    current_split_identity: ForecastingSplitIdentity,
 ) -> tuple[dict | None, str | None]:
-    result = _load_json(_result_path(model_name, horizon))
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
+    artifact = build_forecasting_artifact_contract(selection, horizon)
+    result_path = RESULTS_DIR / model_name / artifact.filename
+    result = load_result_artifact(result_path)
     if result is not None:
+        _ = artifact.validate_existing(result, result_path)
+        require_current_forecasting_split_identity(
+            result,
+            current_split_identity,
+            f"ganymede.ensemble.{model_name}.stored_result",
+        )
         bundle = _bundle_from_result(model_name, result)
         if bundle is not None:
             return bundle, None
@@ -290,34 +340,38 @@ def _resolve_model_bundle(
 
 
 def _align_indices(
-    bundles: list[dict], split: str
+    bundles: Sequence[Mapping[str, np.ndarray]], split: str
 ) -> tuple[np.ndarray, list[np.ndarray], np.ndarray]:
     index_key = f"{split}_indices"
     pred_key = f"{split}_predictions"
     target_key = f"{split}_targets"
 
-    common = bundles[0][index_key]
-    for bundle in bundles[1:]:
-        common = np.intersect1d(common, bundle[index_key], assume_unique=False)
-    common = np.asarray(common, dtype=np.int64)
-    if len(common) == 0:
-        raise ValueError(f"No shared {split} sample indices across selected models")
+    if not bundles:
+        raise ValueError(f"Missing {split} prediction bundles")
+    common = np.asarray(bundles[0][index_key], dtype=np.int64)
+    if common.ndim != 1 or common.size == 0 or np.unique(common).size != common.size:
+        raise ValueError(f"Invalid {split} sample identity population")
 
-    aligned_predictions = []
-    reference_targets = None
+    aligned_predictions: list[np.ndarray] = []
+    reference_targets: np.ndarray | None = None
     for bundle in bundles:
-        positions = {
-            int(idx): pos for pos, idx in enumerate(bundle[index_key].tolist())
-        }
-        order = [positions[int(idx)] for idx in common]
-        preds = np.asarray(bundle[pred_key][order], dtype=np.float32)
-        targets = np.asarray(bundle[target_key][order], dtype=np.float32)
+        indices = np.asarray(bundle[index_key], dtype=np.int64)
+        if indices.ndim != 1 or np.unique(indices).size != indices.size:
+            raise ValueError(f"Invalid {split} sample identity population")
+        if not np.array_equal(common, indices):
+            raise ValueError(f"Mismatched {split} sample identity population/order")
+        preds = np.asarray(bundle[pred_key], dtype=np.float32)
+        targets = np.asarray(bundle[target_key], dtype=np.float32)
+        if preds.shape[0] != common.size or targets.shape[0] != common.size:
+            raise ValueError(f"Mismatched {split} prediction row count")
         aligned_predictions.append(preds)
         if reference_targets is None:
             reference_targets = targets
         elif not np.allclose(reference_targets, targets, atol=1e-5, rtol=1e-5):
             raise ValueError(f"Target mismatch while aligning {split} predictions")
 
+    if reference_targets is None:
+        raise ValueError(f"Missing {split} targets")
     return common, aligned_predictions, reference_targets
 
 
@@ -325,7 +379,14 @@ def _mase_context_for_indices(
     horizon: int,
     train_indices: np.ndarray,
     test_indices: np.ndarray,
-) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+) -> tuple[
+    np.ndarray | None,
+    np.ndarray | None,
+    np.ndarray | None,
+    np.ndarray | None,
+    np.ndarray | None,
+    GanymedeDataset | None,
+]:
     try:
         dataset = GanymedeDataset(
             "configs/data/ganymede.yaml",
@@ -334,12 +395,14 @@ def _mase_context_for_indices(
             filter_shutdowns=False,
         )
     except (FileNotFoundError, OSError):
-        return None, None, None, None, None
+        return None, None, None, None, None, None
 
     metadata_rows = [dataset[int(index)][2] for index in test_indices]
     groups, order = _extract_metadata_arrays(metadata_rows)
-    y_train, y_train_groups, y_train_order = _collect_mase_context(dataset, train_indices)
-    return y_train, groups, y_train_groups, order, y_train_order
+    y_train, y_train_groups, y_train_order = _collect_mase_context(
+        dataset, train_indices
+    )
+    return y_train, groups, y_train_groups, order, y_train_order, dataset
 
 
 def _summarize_weights(
@@ -358,16 +421,24 @@ def _summarize_weights(
     return summary
 
 
-def _run_horizon(
+def run_horizon(
     horizon: int,
     models: list[str],
     batch_size: int,
     device: str,
     max_epochs: int | None,
     retrain_trained_models: bool,
-) -> dict:
+) -> dict[str, ContractValue]:
     included = []
+    alignment_bundles: list[Mapping[str, np.ndarray]] = []
+    included_count = 0
     skipped = []
+    current_dataset = GanymedeDataset(
+        "configs/data/ganymede.yaml",
+        horizon=horizon,
+        mode="multi_well",
+        filter_shutdowns=False,
+    )
 
     for model_name in models:
         logger.info("Resolving %s h%d predictions", model_name, horizon)
@@ -378,18 +449,25 @@ def _run_horizon(
             device=device,
             max_epochs=max_epochs,
             retrain_trained_models=retrain_trained_models,
+            current_split_identity=current_dataset.split_identity,
         )
         if bundle is None:
             skipped.append({"model": model_name, "reason": reason})
             logger.warning("Skipping %s h%d: %s", model_name, horizon, reason)
             continue
         included.append(bundle)
+        alignment_bundles.append(cast(Mapping[str, np.ndarray], bundle))
+        included_count += 1
 
-    if len(included) < 2:
-        raise RuntimeError(f"Need at least 2 models for stacking; got {len(included)}")
+    if included_count < 2:
+        raise RuntimeError(f"Need at least 2 models for stacking; got {included_count}")
 
-    train_indices, train_pred_blocks, y_train = _align_indices(included, "train")
-    test_indices, test_pred_blocks, y_test = _align_indices(included, "test")
+    train_indices, train_pred_blocks, y_train = _align_indices(
+        alignment_bundles, "train"
+    )
+    test_indices, test_pred_blocks, y_test = _align_indices(
+        alignment_bundles, "test"
+    )
     x_train = np.concatenate(train_pred_blocks, axis=1)
     x_test = np.concatenate(test_pred_blocks, axis=1)
 
@@ -398,11 +476,17 @@ def _run_horizon(
     y_pred = stacker.predict(x_test)
     cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
     mase_seasonal_period = int(cfg.data.forecasting.get("mase_seasonal_period", 1))
-    y_train_context, groups, y_train_groups, order, y_train_order = _mase_context_for_indices(
-        horizon,
-        train_indices,
-        test_indices,
+    y_train_context, groups, y_train_groups, order, y_train_order, dataset = (
+        _mase_context_for_indices(
+            horizon,
+            train_indices,
+            test_indices,
+        )
     )
+    if dataset is None:
+        raise RuntimeError(
+            "Ganymede selection metadata is required for result identity"
+        )
     test_metrics = MetricRegistry.compute(
         "forecasting",
         y_pred,
@@ -416,10 +500,16 @@ def _run_horizon(
     )
 
     model_names = [bundle["model"] for bundle in included]
-    result = {
+    result: dict[str, SerializableInput] = {
+        "status": "ok",
         "ensemble_type": "linear_regression_stacking",
         "dataset": "ganymede",
         "horizon": horizon,
+        "n_train": int(len(train_indices)),
+        "n_test": int(len(test_indices)),
+        "result_evidence": {"kind": "ensemble_stack", "model_count": len(included)},
+        **dataset.selection.metadata(),
+        **dataset.split_identity.metadata(),
         "models_used": model_names,
         "model_sources": {bundle["model"]: bundle["source"] for bundle in included},
         "skipped_models": skipped,
@@ -439,11 +529,13 @@ def _run_horizon(
         },
     }
 
-    out_path = OUTPUT_DIR / f"ganymede_h{horizon}_multi_well.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        json.dumps(_make_serializable(result), indent=2, allow_nan=False)
+    artifact = build_forecasting_artifact_contract(dataset.selection, horizon)
+    out_path = OUTPUT_DIR / artifact.filename
+    complete_result = artifact.complete_result_payload(
+        result, dataset.get_metadata(), out_path
     )
+    document = json.dumps(complete_result, indent=2, allow_nan=False)
+    atomic_write_text(out_path, document)
     logger.info("Saved ensemble result to %s", out_path)
     metric_payload = parse_metric_json_object(json.dumps(test_metrics))
     logger.info(
@@ -453,10 +545,10 @@ def _run_horizon(
         format_metric(read_direct_metric(metric_payload, "mae"), precision=4),
         format_metric(read_direct_metric(metric_payload, "rmse"), precision=4),
     )
-    return result
+    return complete_result
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args() -> EnsembleArguments:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--horizons", nargs="+", type=int, default=HORIZONS)
     parser.add_argument("--models", nargs="+", default=DEFAULT_MODELS)
@@ -468,13 +560,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Regenerate trained-model predictions by re-running nested training when sample-level predictions are unavailable.",
     )
-    return parser.parse_args()
+    args = EnsembleArguments()
+    _ = parser.parse_args(namespace=args)
+    return args
 
 
 def main() -> None:
     args = parse_args()
     for horizon in args.horizons:
-        _run_horizon(
+        _ = run_horizon(
             horizon=horizon,
             models=args.models,
             batch_size=args.batch_size,

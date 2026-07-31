@@ -107,8 +107,12 @@ def test_forecasting_audit_classifies_non_object_json_root(tmp_path: Path) -> No
 
     assert len(rows) == 1
     assert rows[0]["status"] == "malformed"
-    assert rows[0]["reason"] == "invalid_json_root:list"
-    assert rows[0]["mae_unavailable_reason"] == "invalid_json_root"
+    reason = rows[0]["reason"]
+    assert isinstance(reason, str)
+    assert reason.startswith(
+        "FeatureSchemaContractError: invalid_result_payload:"
+    )
+    assert "mae_unavailable_reason" not in rows[0]
 
 
 def test_hpo_validator_rejects_string_declared_fold_count() -> None:

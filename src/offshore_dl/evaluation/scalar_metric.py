@@ -34,7 +34,14 @@ MetricContainerInput: TypeAlias = (
 
 
 class _JsonLoader(Protocol):
-    def __call__(self, document: str, /) -> JsonValue: ...
+    def __call__(
+        self,
+        document: str,
+        /,
+        *,
+        parse_constant: Callable[[str], None],
+        object_pairs_hook: Callable[[list[tuple[str, JsonValue]]], JsonObject],
+    ) -> JsonValue: ...
 
 
 class _MetricJsonLoader(Protocol):
@@ -58,8 +65,7 @@ def is_json_value(value: MetricContainerInput) -> TypeGuard[JsonValue]:
         return all(is_json_value(item) for item in value)
     if isinstance(value, dict):
         return all(
-            isinstance(key, str) and is_json_value(item)
-            for key, item in value.items()
+            isinstance(key, str) and is_json_value(item) for key, item in value.items()
         )
     return False
 
@@ -68,13 +74,50 @@ def is_json_object(value: MetricContainerInput) -> TypeGuard[JsonObject]:
     if not isinstance(value, dict):
         return False
     return all(
-        isinstance(key, str) and is_json_value(item)
-        for key, item in value.items()
+        isinstance(key, str) and is_json_value(item) for key, item in value.items()
     )
 
 
 def parse_json_value(document: str) -> JsonValue:
-    return _json_loader(document)
+    def reject_constant(constant: str) -> None:
+        raise json.JSONDecodeError(
+            f"non-finite JSON constant {constant!r}",
+            document,
+            0,
+        )
+
+    def reject_duplicate_members(
+        pairs: list[tuple[str, JsonValue]],
+    ) -> JsonObject:
+        names: set[str] = set()
+        for name, _value in pairs:
+            if name in names:
+                raise json.JSONDecodeError(
+                    f"duplicate JSON object member {name!r}",
+                    document,
+                    0,
+                )
+            names.add(name)
+        return dict(pairs)
+
+    value = _json_loader(
+        document,
+        parse_constant=reject_constant,
+        object_pairs_hook=reject_duplicate_members,
+    )
+
+    def require_finite(item: JsonValue) -> None:
+        if isinstance(item, float) and not math.isfinite(item):
+            raise json.JSONDecodeError("non-finite JSON number", document, 0)
+        if isinstance(item, list):
+            for child in item:
+                require_finite(child)
+        elif isinstance(item, dict):
+            for child in item.values():
+                require_finite(child)
+
+    require_finite(value)
+    return value
 
 
 def json_values_equal(left: JsonValue, right: JsonValue) -> bool:
