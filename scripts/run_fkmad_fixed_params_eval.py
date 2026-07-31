@@ -56,7 +56,7 @@ def _prepare_fixed_eval(
     dataset = _load_3w_feature_dataset_for_hpo()
     labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
     groups = np.array(
-        [dataset[i][2].get("instance_id", i) for i in range(len(dataset))]
+        [dataset[i][2]["instance_id"] for i in range(len(dataset))]
     )
     holdout = HoldoutSplitter(
         test_ratio=0.2,

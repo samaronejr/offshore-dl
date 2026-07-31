@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import os
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NoReturn
 
 import numpy as np
 import pandas as pd
@@ -16,10 +20,22 @@ import torch
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 
-from scripts import run_optuna_hpo
+from scripts import run_optuna_hpo, run_tirex_rf_folds, run_tirex_rf_nested
 from offshore_dl.data import datasets
 from offshore_dl.evaluation import three_w_campaign_registry
+from offshore_dl.evaluation import classification_evaluation
 from offshore_dl.evaluation import three_w_hpo_publication
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationEvaluationBatch,
+    TiRexCachePaths,
+    TiRexClassificationCache,
+    TiRexFoldEvaluation,
+    evaluate_tirex_inner_fold,
+)
+from offshore_dl.evaluation.event_detection import (
+    EventDetectionInputError,
+    canonical_class_label_array,
+)
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     JsonValue,
@@ -102,6 +118,25 @@ TRAIN_IDS = (
 HELDOUT_IDS = (7949598064080876381,)
 
 
+class PredictionMaterialProbe(ExperimentRunner):
+    @classmethod
+    def prediction_material(
+        cls,
+        plan: ThreeWProducerPlan,
+        fold_results: list[dict[str, object]],
+        heldout_indices: list[int],
+        heldout_probabilities: NDArray[np.float64],
+        heldout_targets: NDArray[np.int64],
+    ) -> ThreeWPredictionMaterial:
+        return cls._three_w_prediction_material(
+            plan,
+            fold_results,
+            heldout_indices,
+            heldout_probabilities,
+            heldout_targets,
+        )
+
+
 def _golden_witness() -> ThreeWBenchmarkWitness:
     folds = tuple(
         ThreeWFoldWitness(
@@ -145,6 +180,7 @@ def _golden_plan() -> ThreeWProducerPlan:
     return ThreeWProducerPlan(
         witness,
         (*TRAIN_IDS, *HELDOUT_IDS),
+        tuple(f"instance-{index}" for index in range(len(TRAIN_IDS) + 1)),
         tuple(range(len(TRAIN_IDS))),
         tuple(range(len(TRAIN_IDS))),
         (len(TRAIN_IDS),),
@@ -161,6 +197,7 @@ def _golden_material() -> ThreeWPredictionMaterial:
             (fold.fold_index,),
             (_one_hot(fold.fold_index),),
             CLASS_LABELS,
+            (f"instance-{fold.fold_index}",),
         )
         for fold in witness.folds
     )
@@ -169,6 +206,7 @@ def _golden_material() -> ThreeWPredictionMaterial:
         (5,),
         (_one_hot(5),),
         CLASS_LABELS,
+        ("instance-5",),
     )
     return ThreeWPredictionMaterial(folds, heldout, targets)
 
@@ -1024,8 +1062,278 @@ def test_registry_owns_exact_actual_classes_configs_and_paths(
         spec.name for spec in specs
     )
     assert tuple(member.artifact_path for member in protocol.members) == tuple(
-        f"prediction_artifacts/{spec.name}.prediction.v2.json" for spec in specs
+        f"prediction_artifacts/{spec.name}.prediction.v3.json" for spec in specs
     )
+
+
+@pytest.mark.parametrize(
+    "script_main",
+    (run_tirex_rf_folds.main, run_tirex_rf_nested.main),
+    ids=("folds", "nested"),
+)
+def test_tirex_cache_boundary_rejects_numeric_instance_ids_before_memmap(
+    script_main: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def load_array(
+        path: str | Path,
+        *,
+        allow_pickle: bool = False,
+    ) -> NDArray[np.generic]:
+        assert allow_pickle is False
+        if Path(path).name == "3w_groups.npy":
+            return np.arange(3)
+        return np.asarray([0, 1, 2], dtype=np.int64)
+
+    def reject_memmap(*_args: object, **_kwargs: object) -> NoReturn:
+        raise AssertionError("malformed cache identity reached memmap")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(np, "load", load_array)
+    monkeypatch.setattr(np, "memmap", reject_memmap)
+
+    with pytest.raises(EventDetectionInputError) as raised:
+        script_main()
+
+    assert raised.value.field == "instance_ids"
+    assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize(
+    "cache_loader",
+    (run_tirex_rf_folds.load_tirex_cache, run_tirex_rf_nested.load_tirex_cache),
+    ids=("folds", "nested"),
+)
+@pytest.mark.parametrize(
+    "malformed_instance_ids",
+    (
+        np.asarray([True, False, True]),
+        np.asarray([101.0, 102.0, 103.0]),
+        np.asarray([b"instance-a", b"instance-b", b"instance-c"]),
+        np.asarray([object(), object(), object()], dtype=object),
+        np.asarray(["instance-a", " ", "instance-c"]),
+    ),
+    ids=("boolean", "float", "bytes", "objects", "blank"),
+)
+def test_tirex_cache_boundary_rejects_noncanonical_instance_ids_before_memmap(
+    cache_loader: Callable[[TiRexCachePaths], TiRexClassificationCache],
+    malformed_instance_ids: NDArray[np.generic],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def load_array(
+        path: str | Path,
+        *,
+        allow_pickle: bool = False,
+    ) -> NDArray[np.generic]:
+        assert allow_pickle is False
+        if Path(path).name == "groups.npy":
+            return malformed_instance_ids
+        return np.asarray([0, 1, 2], dtype=np.int64)
+
+    def reject_memmap(*_args: object, **_kwargs: object) -> NoReturn:
+        raise AssertionError("malformed cache identity reached memmap")
+
+    paths = TiRexCachePaths(
+        embeddings=tmp_path / "must-not-open.dat",
+        labels=tmp_path / "labels.npy",
+        instance_ids=tmp_path / "groups.npy",
+    )
+    monkeypatch.setattr(np, "load", load_array)
+    monkeypatch.setattr(np, "memmap", reject_memmap)
+
+    with pytest.raises(EventDetectionInputError) as raised:
+        _ = cache_loader(paths)
+
+    assert raised.value.field == "instance_ids"
+    assert not paths.embeddings.exists()
+
+
+@pytest.mark.parametrize(
+    "script_main",
+    (run_tirex_rf_folds.main, run_tirex_rf_nested.main),
+    ids=("folds", "nested"),
+)
+@pytest.mark.parametrize(
+    "malformed_labels",
+    (
+        np.asarray([0.0, 1.0, 2.0]),
+        np.asarray([0.0, 1.5, 2.0]),
+        np.asarray([False, True, False]),
+        np.asarray([0.0, np.nan, 2.0]),
+        np.asarray([0.0, np.inf, 2.0]),
+        np.asarray([0, np.iinfo(np.int64).max + 1], dtype=np.uint64),
+        np.asarray(["0", "1", "2"]),
+        np.asarray([0, 1, 2], dtype=object),
+    ),
+    ids=(
+        "integral_float",
+        "fractional",
+        "boolean",
+        "nan",
+        "inf",
+        "overflow",
+        "strings",
+        "objects",
+    ),
+)
+def test_tirex_cache_boundary_rejects_malformed_labels_before_memmap(
+    script_main: Callable[[], None],
+    malformed_labels: NDArray[np.generic],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def load_array(
+        path: str | Path,
+        *,
+        allow_pickle: bool = False,
+    ) -> NDArray[np.generic]:
+        assert allow_pickle is False
+        if Path(path).name == "3w_groups.npy":
+            return np.asarray(["instance-a", "instance-b", "instance-c"])
+        return malformed_labels
+
+    def reject_memmap(*_args: object, **_kwargs: object) -> NoReturn:
+        raise AssertionError("malformed cache labels reached memmap")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(np, "load", load_array)
+    monkeypatch.setattr(np, "memmap", reject_memmap)
+
+    with pytest.raises(EventDetectionInputError) as raised:
+        script_main()
+
+    assert raised.value.field == "targets"
+    assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize(
+    "cache_loader",
+    (run_tirex_rf_folds.load_tirex_cache, run_tirex_rf_nested.load_tirex_cache),
+    ids=("folds", "nested"),
+)
+def test_tirex_cache_boundary_preserves_valid_strings_and_unsigned_labels(
+    cache_loader: Callable[[TiRexCachePaths], TiRexClassificationCache],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def load_array(
+        path: str | Path,
+        *,
+        allow_pickle: bool = False,
+    ) -> NDArray[np.generic]:
+        assert allow_pickle is False
+        if Path(path).name == "groups.npy":
+            return np.asarray(["instance-a", " instance-b ", "instance-c"])
+        return np.asarray([0, 1, 2], dtype=np.uint16)
+
+    def memory_map(*_args: object, **_kwargs: object) -> NDArray[np.float32]:
+        return np.zeros((3, 6144), dtype=np.float32)
+
+    paths = TiRexCachePaths(
+        embeddings=tmp_path / "cache.dat",
+        labels=tmp_path / "labels.npy",
+        instance_ids=tmp_path / "groups.npy",
+    )
+    monkeypatch.setattr(np, "load", load_array)
+    monkeypatch.setattr(np, "memmap", memory_map)
+
+    cache = cache_loader(paths)
+
+    assert cache.labels.tolist() == [0, 1, 2]
+    assert cache.labels.dtype == np.dtype(np.int64)
+    assert cache.instance_ids.tolist() == [
+        "instance-a",
+        " instance-b ",
+        "instance-c",
+    ]
+    assert not paths.embeddings.exists()
+
+
+def test_tirex_inner_cv_producer_emits_event_metrics_from_validation_instance_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SyntheticForest:
+        def __init__(self) -> None:
+            self.fitted_targets: tuple[int, ...] = ()
+
+        def fit(
+            self,
+            features: NDArray[np.generic],
+            targets: NDArray[np.generic],
+        ) -> SyntheticForest:
+            assert features.shape == (3, 2)
+            canonical_targets = canonical_class_label_array(targets, "targets")
+            assert np.array_equal(canonical_targets, np.asarray([0, 1, 2]))
+            self.fitted_targets = (0, 1, 2)
+            return self
+
+        def predict(
+            self,
+            features: NDArray[np.generic],
+        ) -> NDArray[np.generic]:
+            assert features.shape == (4, 2)
+            return np.asarray([0, 0, 1, 0], dtype=np.int64)
+
+        def predict_proba(
+            self,
+            features: NDArray[np.generic],
+        ) -> NDArray[np.generic]:
+            assert features.shape == (4, 2)
+            return np.full((4, 3), 1 / 3, dtype=np.float64)
+
+    observed_batches: list[ClassificationEvaluationBatch] = []
+    metric_owner = classification_evaluation.classification_metric_payload
+
+    def recording_owner(batch: ClassificationEvaluationBatch) -> JsonObject:
+        observed_batches.append(batch)
+        return metric_owner(batch)
+
+    monkeypatch.setattr(
+        classification_evaluation,
+        "classification_metric_payload",
+        recording_owner,
+    )
+    forest = SyntheticForest()
+    metrics = evaluate_tirex_inner_fold(
+        forest,
+        TiRexFoldEvaluation(
+            embeddings=np.arange(14, dtype=np.float32).reshape(7, 2),
+            labels=np.asarray([0, 1, 2, 0, 1, 1, 2], dtype=np.int64),
+            instance_ids=np.asarray(
+                [
+                    "train-normal",
+                    "train-fault-1",
+                    "train-fault-2",
+                    "normal",
+                    "event-a",
+                    "event-a",
+                    "event-b",
+                ]
+            ),
+            training_indices=np.asarray([0, 1, 2], dtype=np.int64),
+            validation_indices=np.asarray([3, 4, 5, 6], dtype=np.int64),
+        ),
+    )
+
+    assert metrics["edr"] == 0.5
+    assert metrics["edr_event_count"] == 2
+    assert metrics["edr_detected_event_count"] == 1
+    class_detection_rate = metrics["class_detection_rate"]
+    assert isinstance(class_detection_rate, float)
+    assert math.isclose(class_detection_rate, 2 / 3)
+    assert metrics["class_detection_rate_expected_class_count"] == 3
+    assert metrics["class_detection_rate_eligible_class_count"] == 3
+    assert metrics["class_detection_rate_detected_class_count"] == 2
+    assert forest.fitted_targets == (0, 1, 2)
+    assert len(observed_batches) == 1
+    observed = observed_batches[0]
+    assert observed.targets.tolist() == [0, 1, 1, 2]
+    assert observed.instance_ids is not None
+    assert observed.instance_ids.tolist() == ["normal", "event-a", "event-a", "event-b"]
+    assert observed.class_labels == (0, 1, 2)
+    assert json.loads(json.dumps(metrics, allow_nan=False))["edr"] == 0.5
 
 
 def test_registered_members_are_exact_or_fail_closed() -> None:
@@ -1102,7 +1410,7 @@ def test_rf_absent_classes_expand_to_exact_declared_columns() -> None:
 
 def test_deep_prediction_export_rejects_missing_class_columns() -> None:
     plan = _golden_plan()
-    fold_results = [
+    fold_results: list[dict[str, object]] = [
         {
             "validation_indices": np.asarray(
                 fold.validation_indices,
@@ -1110,11 +1418,15 @@ def test_deep_prediction_export_rejects_missing_class_columns() -> None:
             ),
             "validation_targets": np.asarray((fold.fold_index,), dtype=np.int64),
             "validation_probabilities": np.full((1, 9), 1.0 / 9),
+            "instance_ids": np.asarray(
+                (plan.instance_ids_by_index[fold.validation_indices[0]],),
+                dtype=object,
+            ),
         }
         for fold in plan.folds
     ]
     with pytest.raises(PredictionContractError) as raised:
-        _ = ExperimentRunner._three_w_prediction_material(
+        _ = PredictionMaterialProbe.prediction_material(
             plan,
             fold_results,
             [len(TRAIN_IDS)],
@@ -1122,6 +1434,57 @@ def test_deep_prediction_export_rejects_missing_class_columns() -> None:
             np.asarray((5,), dtype=np.int64),
         )
     assert raised.value.code == "probability_width"
+
+
+@pytest.mark.parametrize(
+    "malformed_identity",
+    (np.int64(101), True, b"101", " ", None),
+    ids=("numeric", "boolean", "bytes", "blank", "partial"),
+)
+def test_three_w_prediction_material_rejects_numeric_fold_instance_ids_before_stringification(
+    malformed_identity: object,
+) -> None:
+    original_plan = _golden_plan()
+    canonical_instance_ids = list(original_plan.instance_ids_by_index)
+    canonical_instance_ids[0] = "101"
+    plan = replace(
+        original_plan,
+        instance_ids_by_index=tuple(canonical_instance_ids),
+    )
+    fold_results: list[dict[str, object]] = []
+    for fold in plan.folds:
+        validation_index = fold.validation_indices[0]
+        observed_identity: object = plan.instance_ids_by_index[validation_index]
+        if validation_index == 0:
+            observed_identity = malformed_identity
+        fold_results.append(
+            {
+                "validation_indices": np.asarray(
+                    fold.validation_indices,
+                    dtype=np.int64,
+                ),
+                "validation_targets": np.asarray(
+                    (fold.fold_index,),
+                    dtype=np.int64,
+                ),
+                "validation_probabilities": np.asarray(
+                    (_one_hot(fold.fold_index),),
+                    dtype=np.float64,
+                ),
+                "instance_ids": np.asarray((observed_identity,), dtype=object),
+            }
+        )
+
+    with pytest.raises(EventDetectionInputError) as raised:
+        _ = PredictionMaterialProbe.prediction_material(
+            plan,
+            fold_results,
+            [len(TRAIN_IDS)],
+            np.asarray((_one_hot(5),), dtype=np.float64),
+            np.asarray((5,), dtype=np.int64),
+        )
+
+    assert raised.value.field == "instance_ids"
 
 
 def test_unregistered_model_override_cannot_create_promotable_draft() -> None:
@@ -1141,6 +1504,7 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
             (fold.fold_index,),
             (_one_hot(fold.fold_index),),
             CLASS_LABELS,
+            (f"instance-{fold.fold_index}",),
         )
         for fold in witness.folds
     )
@@ -1149,6 +1513,7 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
         (5,),
         (_one_hot(5),),
         CLASS_LABELS,
+        ("instance-5",),
     )
     source_path = tmp_path / "random_forest.json"
     source_payload = _arbitrary_claim_source()
@@ -1197,6 +1562,12 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
     assert observed.execution_kind == "synthetic_qa"
     assert observed.claim_grade is False
     assert observed.promotable is False
+    assert observed.heldout.instance_ids == ("instance-5",)
+    assert tuple(
+        instance_id
+        for fold in observed.folds
+        for instance_id in fold.instance_ids
+    ) == tuple(f"instance-{index}" for index in range(len(TRAIN_IDS)))
     assert not hasattr(three_w_hpo_publication, "publish_prediction_sidecar")
 
 

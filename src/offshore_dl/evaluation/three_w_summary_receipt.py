@@ -48,7 +48,11 @@ def parse_prediction_artifact_receipt(
         fail_contract("artifact_kind", "prediction_artifact", artifact_kind)
     schema_version = integer(payload.get("schema_version"), "schema_version")
     if schema_version != PREDICTION_ARTIFACT_SCHEMA_VERSION:
-        fail_contract("schema", "prediction_artifact", str(schema_version))
+        fail_contract(
+            "unsupported_schema_version",
+            "schema_version",
+            f"expected {PREDICTION_ARTIFACT_SCHEMA_VERSION}, got {schema_version}",
+        )
     relative_path = text(payload.get("relative_path"), "relative_path")
     witness_relative_path = text(
         payload.get("witness_relative_path"), "witness_relative_path"

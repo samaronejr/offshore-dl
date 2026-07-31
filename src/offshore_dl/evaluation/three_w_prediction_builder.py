@@ -77,9 +77,10 @@ def sorted_fold_prediction(
     targets: tuple[int, ...],
     probabilities: ProbabilityRows,
     observed_class_columns: tuple[int, ...],
+    instance_ids: tuple[str, ...],
 ) -> FoldValidationPrediction:
     rows = sorted(
-        zip(identities, targets, probabilities, strict=True),
+        zip(identities, targets, probabilities, instance_ids, strict=True),
         key=lambda row: row[0],
     )
     return FoldValidationPrediction(
@@ -88,6 +89,7 @@ def sorted_fold_prediction(
         tuple(row[1] for row in rows),
         tuple(row[2] for row in rows),
         observed_class_columns,
+        tuple(row[3] for row in rows),
     )
 
 
@@ -95,12 +97,17 @@ def sorted_heldout_prediction(
     identities: tuple[int, ...],
     probabilities: ProbabilityRows,
     observed_class_columns: tuple[int, ...],
+    instance_ids: tuple[str, ...],
 ) -> HeldoutPrediction:
-    rows = sorted(zip(identities, probabilities, strict=True), key=lambda row: row[0])
+    rows = sorted(
+        zip(identities, probabilities, instance_ids, strict=True),
+        key=lambda row: row[0],
+    )
     return HeldoutPrediction(
         tuple(row[0] for row in rows),
         tuple(row[1] for row in rows),
         observed_class_columns,
+        tuple(row[2] for row in rows),
     )
 
 
@@ -109,9 +116,10 @@ def sorted_heldout_prediction_with_targets(
     targets: tuple[int, ...],
     probabilities: ProbabilityRows,
     observed_class_columns: tuple[int, ...],
+    instance_ids: tuple[str, ...],
 ) -> tuple[HeldoutPrediction, tuple[int, ...]]:
     rows = sorted(
-        zip(identities, targets, probabilities, strict=True),
+        zip(identities, targets, probabilities, instance_ids, strict=True),
         key=lambda row: row[0],
     )
     return (
@@ -119,6 +127,7 @@ def sorted_heldout_prediction_with_targets(
             tuple(row[0] for row in rows),
             tuple(row[2] for row in rows),
             observed_class_columns,
+            tuple(row[3] for row in rows),
         ),
         tuple(row[1] for row in rows),
     )
@@ -148,6 +157,10 @@ def validate_prediction_material(
         )
         if any(target not in witness.class_labels for target in fold.targets):
             fail_contract("class", f"folds[{fold.fold_index}].targets", "unknown target")
+        if len(fold.instance_ids) != len(fold.identities) or any(
+            not instance_id.strip() for instance_id in fold.instance_ids
+        ):
+            fail_contract("identity", f"folds[{fold.fold_index}].instance_ids", "invalid event identities")
         observed_ids.extend(fold.identities)
         observed_targets.extend(fold.targets)
     counts = Counter(observed_ids)
@@ -166,6 +179,10 @@ def validate_prediction_material(
     )
     if len(heldout_targets) != len(heldout.identities):
         fail_contract("alignment", "heldout.targets", "count mismatch")
+    if len(heldout.instance_ids) != len(heldout.identities) or any(
+        not instance_id.strip() for instance_id in heldout.instance_ids
+    ):
+        fail_contract("identity", "heldout.instance_ids", "invalid event identities")
     if any(target not in witness.class_labels for target in heldout_targets):
         fail_contract("class", "heldout.targets", "unknown target")
     return canonical_json_bytes(list(heldout_targets)).decode("utf-8")

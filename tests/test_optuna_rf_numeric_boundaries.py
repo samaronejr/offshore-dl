@@ -61,9 +61,10 @@ def test_rf_validated_max_features_reaches_ordinary_constructor_unchanged(
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]:
-        del prediction_scores
+        del instance_ids, prediction_scores
         return {"f1_macro": 0.5}
 
     fixed_params: JsonObject = {
@@ -105,9 +106,10 @@ def test_rf_extreme_equal_folds_complete_at_finite_canonical_mean(
         _predictions: NDArray[np.generic],
         _targets: NDArray[np.generic],
         *,
+        instance_ids: NDArray[np.generic],
         prediction_scores: NDArray[np.generic],
     ) -> dict[str, MetricInputValue]:
-        del prediction_scores
+        del instance_ids, prediction_scores
         return {"f1_macro": 1e308}
 
     install_rf_seams(monkeypatch, 2, metric)

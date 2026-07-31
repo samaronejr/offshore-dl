@@ -9,9 +9,25 @@ Requires: pip install momentfm
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING, TypedDict, cast
+
+import numpy as np
+from numpy.typing import NDArray
+
+from offshore_dl.evaluation.scalar_metric import JsonObject
+
+if TYPE_CHECKING:
+    import torch
+    from torch.utils.data import Dataset
 
 logger = logging.getLogger(__name__)
+
+
+class MomentClassificationResult(TypedDict):
+    predictions: NDArray[np.int64]
+    targets: NDArray[np.int64]
+    metrics: JsonObject
 
 _MOMENT_AVAILABLE = False
 try:
@@ -88,14 +104,14 @@ class MomentClassifier:
 
     def run(
         self,
-        dataset,
-        train_indices,
-        val_indices,
+        dataset: Dataset[tuple[torch.Tensor, int, dict[str, str]]],
+        train_indices: Sequence[int],
+        val_indices: Sequence[int],
         epochs: int = 50,
         batch_size: int = 64,
         lr: float = 1e-4,
         device: str = "cpu",
-    ) -> dict:
+    ) -> MomentClassificationResult:
         """Train and evaluate MOMENT classifier.
 
         Returns dict with predictions, targets, metrics.
@@ -103,7 +119,15 @@ class MomentClassifier:
         import torch
         from torch.utils.data import DataLoader, Subset
 
-        from offshore_dl.evaluation.metrics import MetricRegistry
+        from offshore_dl.evaluation.classification_evaluation import (
+            ClassificationEvaluationBatch,
+            batch_instance_id_values,
+            classification_metric_payload,
+            instance_id_array,
+        )
+        from offshore_dl.evaluation.event_detection import (
+            canonical_class_label_array,
+        )
 
         self._load_model()
         model = self._model.to(device)
@@ -138,18 +162,45 @@ class MomentClassifier:
 
         # Evaluate
         model.eval()
-        all_preds, all_targets = [], []
+        all_preds: list[torch.Tensor] = []
+        all_targets: list[torch.Tensor] = []
+        all_instance_ids: list[object | None] = []
         with torch.no_grad():
-            for features, targets, _meta in val_loader:
+            for raw_batch in cast(Iterable[object], val_loader):
+                features, targets, metadata = cast(
+                    tuple[torch.Tensor, torch.Tensor, object],
+                    raw_batch,
+                )
                 features = features.to(device)
                 output = model(features)
                 logits = output.logits if hasattr(output, "logits") else output
                 preds = logits.argmax(dim=-1)
                 all_preds.append(preds.cpu())
                 all_targets.append(targets)
+                all_instance_ids.extend(
+                    batch_instance_id_values(metadata, int(targets.shape[0]))
+                )
 
-        predictions = torch.cat(all_preds).numpy()
-        targets = torch.cat(all_targets).numpy()
+        predictions = canonical_class_label_array(
+            cast(
+                NDArray[np.generic],
+                cast(object, torch.cat(all_preds).numpy()),
+            ),
+            "predictions",
+        )
+        targets = canonical_class_label_array(
+            cast(
+                NDArray[np.generic],
+                cast(object, torch.cat(all_targets).numpy()),
+            ),
+            "targets",
+        )
 
-        metrics = MetricRegistry.compute("classification", predictions, targets)
+        metrics = classification_metric_payload(
+            ClassificationEvaluationBatch(
+                predictions=predictions,
+                targets=targets,
+                instance_ids=instance_id_array(all_instance_ids),
+            )
+        )
         return {"predictions": predictions, "targets": targets, "metrics": metrics}

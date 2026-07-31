@@ -273,9 +273,10 @@ class TiRexClassifier:
             metadata = item[2] if len(item) > 2 else {}
             val_instance_ids.append(metadata.get("instance_id"))
         instance_ids = (
-            np.asarray(val_instance_ids)
-            if all(instance_id is not None for instance_id in val_instance_ids)
-            else None
+            None
+            if val_instance_ids
+            and all(instance_id is None for instance_id in val_instance_ids)
+            else np.asarray(val_instance_ids, dtype=object)
         )
         metrics = MetricRegistry.compute(
             "classification",
@@ -285,32 +286,34 @@ class TiRexClassifier:
             instance_ids=instance_ids,
             prediction_scores=proba_aligned,
         )
-        metric_payload = parse_metric_json_object(json.dumps(metrics))
-        detection_metric_name = "edr" if instance_ids is not None else "class_detection_rate"
+        metric_payload = parse_metric_json_object(
+            json.dumps(metrics, allow_nan=False)
+        )
         metric_results = {
             name: read_direct_metric(metric_payload, name)
             for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr")
         }
-        detection_result = read_direct_metric(metric_payload, "edr")
+        edr_result = read_direct_metric(metric_payload, "edr")
+        class_detection_result = read_direct_metric(
+            metric_payload,
+            "class_detection_rate",
+        )
 
         logger.info(
             "TiRex classification: acc=%s, f1_macro=%s, "
-            "f1_weighted=%s, auc_pr=%s, %s=%s",
+            "f1_weighted=%s, auc_pr=%s, edr=%s, class_detection_rate=%s",
             format_metric(metric_results["accuracy"], precision=4),
             format_metric(metric_results["f1_macro"], precision=4),
             format_metric(metric_results["f1_weighted"], precision=4),
             format_metric(metric_results["auc_pr"], precision=4),
-            detection_metric_name,
-            format_metric(detection_result, precision=4),
+            format_metric(edr_result, precision=4),
+            format_metric(class_detection_result, precision=4),
         )
 
-        fold_metrics = {
-            name: result.value for name, result in metric_results.items()
-        }
-        fold_metrics[detection_metric_name] = detection_result.value
         return {
+            "metrics": metric_payload,
             "aggregate": aggregate_scalar_fold_metrics(
-                [{"metrics": fold_metrics}]
+                [{"metrics": metric_payload}]
             ),
             "n_folds": 1,
             "embedding_dim": self._emb_dim,

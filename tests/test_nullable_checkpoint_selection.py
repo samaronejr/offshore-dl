@@ -74,8 +74,9 @@ class _MetricTrainer(Trainer):
         checkpoint_metric: str,
         predictions: list[torch.Tensor],
         targets: list[torch.Tensor],
+        instance_ids: list[object | None] | None = None,
     ) -> dict[str, MetricContainerInput]:
-        _ = model, checkpoint_metric, predictions, targets
+        _ = model, checkpoint_metric, predictions, targets, instance_ids
         return {"f1_macro": self.metric}
 
 
@@ -101,8 +102,9 @@ def _unavailable_metrics(
     checkpoint_metric: str,
     predictions: list[torch.Tensor],
     targets: list[torch.Tensor],
+    instance_ids: list[object | None] | None = None,
 ) -> dict[str, MetricContainerInput]:
-    _ = trainer, model, checkpoint_metric, predictions, targets
+    _ = trainer, model, checkpoint_metric, predictions, targets, instance_ids
     return {"f1_macro": True}
 
 

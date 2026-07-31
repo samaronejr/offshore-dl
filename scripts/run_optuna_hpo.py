@@ -52,6 +52,10 @@ from offshore_dl.evaluation.cv import (
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.event_detection import (
+    canonical_class_label_array,
+    canonical_instance_id_array,
+)
 from offshore_dl.evaluation.three_w_campaign_registry import (
     build_effective_execution_snapshot,
     canonical_repository_root,
@@ -1120,9 +1124,12 @@ def run_3w_hpo(
 
     # Holdout split for final evaluation
     if prediction_plan is None:
-        labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
-        groups = np.array(
-            [dataset[i][2].get("instance_id", i) for i in range(len(dataset))]
+        labels = canonical_class_label_array(
+            [dataset[i][1] for i in range(len(dataset))],
+            "targets",
+        )
+        groups = canonical_instance_id_array(
+            [dataset[i][2]["instance_id"] for i in range(len(dataset))]
         )
         holdout = HoldoutSplitter(
             test_ratio=0.2,
@@ -1142,7 +1149,7 @@ def run_3w_hpo(
         )
         pool_groups = np.asarray(
             [
-                dataset.prediction_item(index)[1].get("instance_id", index)
+                dataset.prediction_item(index)[1]["instance_id"]
                 for index in prediction_plan.training_indices
             ],
             dtype=object,
@@ -1488,19 +1495,33 @@ def run_3w_rf_hpo(
     flat_dim = n_features * n_sensors
 
     X_all = np.empty((n, flat_dim), dtype=np.float32)
+    raw_event_instance_ids = np.empty(n, dtype=object)
     for i in range(n):
-        x = (
-            dataset.prediction_item(i)[0]
-            if prediction_plan is not None
-            else dataset[i][0]
-        )
+        if prediction_plan is not None:
+            x, metadata = dataset.prediction_item(i)
+        else:
+            x, _target, metadata = dataset[i]
         X_all[i] = x.numpy().reshape(-1)
+        raw_event_instance_ids[i] = metadata["instance_id"]
+
+    event_instance_ids = canonical_instance_id_array(raw_event_instance_ids)
+
+    if prediction_plan is not None:
+        canonical_instance_ids = canonical_instance_id_array(
+            prediction_plan.instance_ids_by_index
+        )
+        if not np.array_equal(event_instance_ids, canonical_instance_ids):
+            raise ValueError("dataset instance IDs differ from prediction plan")
+        event_instance_ids = canonical_instance_ids
 
     Y_test = None
     if prediction_plan is None:
-        Y_all = np.asarray([int(dataset[i][1]) for i in range(n)], dtype=np.int64)
+        Y_all = canonical_class_label_array(
+            [dataset[i][1] for i in range(n)],
+            "targets",
+        )
         labels = Y_all.copy()
-        groups = np.array([dataset[i][2].get("instance_id", i) for i in range(n)])
+        groups = event_instance_ids
         holdout = HoldoutSplitter(
             test_ratio=0.2,
             mode="stratified_group",
@@ -1520,13 +1541,7 @@ def run_3w_rf_hpo(
             dtype=np.int64,
         )
         pool_labels = Y_train_pool.copy()
-        pool_groups = np.asarray(
-            [
-                dataset.prediction_item(index)[1].get("instance_id", index)
-                for index in prediction_plan.training_indices
-            ],
-            dtype=object,
-        )
+        pool_groups = event_instance_ids[train_pool]
     logger.info("  Holdout: train=%d, test=%d", len(train_pool), len(test_indices))
 
     X_train_pool = X_all[train_pool]
@@ -1606,6 +1621,7 @@ def run_3w_rf_hpo(
                 "classification",
                 preds,
                 Y_va,
+                instance_ids=pool_groups[local_val],
                 prediction_scores=probs,
             )
             fold_results.append({"metrics": metrics})
@@ -1809,6 +1825,10 @@ def run_3w_rf_hpo(
                     ),
                     probability_rows,
                     CLASS_LABELS,
+                    tuple(
+                        prediction_plan.instance_ids_by_index[index]
+                        for index in validation_indices
+                    ),
                 )
             )
         metrics = MetricRegistry.compute(
@@ -1816,11 +1836,14 @@ def run_3w_rf_hpo(
             preds,
             Y_va,
             class_labels=CLASS_LABELS if prediction_plan is not None else None,
+            instance_ids=pool_groups[local_val],
             prediction_scores=probs,
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         if mlflow:
-            metric_payload = parse_metric_json_object(json.dumps(metrics))
+            metric_payload = parse_metric_json_object(
+                json.dumps(metrics, allow_nan=False)
+            )
             f1 = read_direct_metric(metric_payload, "f1_macro")
             if f1.available and f1.value is not None:
                 mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", f1.value)
@@ -1857,21 +1880,24 @@ def run_3w_rf_hpo(
             ),
         )
         test_probs = np.asarray(test_probability_rows, dtype=np.float64)
-        evaluation_targets = np.asarray(
+        evaluation_targets = canonical_class_label_array(
             [
                 dataset.target_item(index)
                 for index in prediction_plan.heldout_indices
             ],
-            dtype=np.int64,
+            "targets",
         )
     test_metrics = MetricRegistry.compute(
         "classification",
         test_preds,
         evaluation_targets,
         class_labels=CLASS_LABELS if prediction_plan is not None else None,
+        instance_ids=event_instance_ids[test_indices],
         prediction_scores=test_probs,
     )
-    test_metric_payload = parse_metric_json_object(json.dumps(test_metrics))
+    test_metric_payload = parse_metric_json_object(
+        json.dumps(test_metrics, allow_nan=False)
+    )
 
     if mlflow:
         for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"):
@@ -1896,6 +1922,7 @@ def run_3w_rf_hpo(
             "trials": trial_summaries,
         },
         "test_metrics": test_metrics,
+        "test_instance_ids": event_instance_ids[test_indices].tolist(),
         "cv_aggregate": cv_agg,
         "cv_fold_results": cv_fold_results,
         "selection_metric": "f1_macro",
@@ -1923,6 +1950,10 @@ def run_3w_rf_hpo(
         ),
         test_probability_rows,
         CLASS_LABELS,
+        tuple(
+            prediction_plan.instance_ids_by_index[index]
+            for index in prediction_plan.heldout_indices
+        ),
     )
     material = ThreeWPredictionMaterial(
         tuple(prediction_folds),
@@ -3096,10 +3127,12 @@ def main() -> None:
                 ordinary_result_finalized = True
 
             tm = parse_metric_json_object(
-                json.dumps(claim_payload.get("test_metrics", {}))
+                json.dumps(
+                    claim_payload.get("test_metrics", {}), allow_nan=False
+                )
             )
             hpo_metrics = parse_metric_json_object(
-                json.dumps(claim_payload.get("hpo", {}))
+                json.dumps(claim_payload.get("hpo", {}), allow_nan=False)
             )
             best_value = format_metric(
                 read_direct_metric(hpo_metrics, "best_value"), precision=4

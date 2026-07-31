@@ -40,23 +40,30 @@ _TOP_FIELDS = frozenset(
 _OOF_FIELDS = frozenset(
     (
         "folds indices targets probabilities planned_count observed_count "
-        "duplicate_count coverage alignment_fingerprint"
+        "instance_ids duplicate_count coverage alignment_fingerprint"
     ).split()
 )
 _TEST_FIELDS = frozenset(
     (
         "indices targets_canonical_json targets_sha256 probabilities planned_count "
-        "observed_count duplicate_count coverage alignment_fingerprint"
+        "observed_count instance_ids duplicate_count coverage alignment_fingerprint"
     ).split()
 )
 _FOLD_FIELDS = frozenset(
-    "fold_index indices targets probabilities observed_class_columns".split()
+    "fold_index indices targets probabilities observed_class_columns instance_ids".split()
 )
 
 
 def _strict_ascending(values: tuple[int, ...], field: str) -> None:
     if not values or tuple(sorted(values)) != values or len(set(values)) != len(values):
         fail_contract("order", field, "nonempty ascending unique identities required")
+
+
+def _instance_ids(value: JsonValue, field: str) -> tuple[str, ...]:
+    values = tuple(text(item, field) for item in array(value, field))
+    if any(not value.strip() for value in values):
+        fail_contract("identity", field, "nonempty event identities required")
+    return values
 
 
 def _parse_fold(
@@ -76,8 +83,13 @@ def _parse_fold(
     columns = integer_tuple(
         payload.get("observed_class_columns"), "observed_class_columns"
     )
+    instance_ids = _instance_ids(payload.get("instance_ids"), "fold.instance_ids")
     _strict_ascending(identities, "fold.indices")
-    if len(identities) != len(targets) or len(identities) != len(probabilities):
+    if (
+        len(identities) != len(targets)
+        or len(identities) != len(probabilities)
+        or len(identities) != len(instance_ids)
+    ):
         fail_contract("alignment", "fold", "row count mismatch")
     if columns != labels or any(target not in labels for target in targets):
         fail_contract("class", "fold", "declared classes required")
@@ -87,6 +99,7 @@ def _parse_fold(
         targets,
         probabilities,
         columns,
+        instance_ids,
     )
 
 
@@ -103,14 +116,16 @@ def _validate_complete_partition(payload: JsonObject, count: int, field: str) ->
 def _validate_header(payload: JsonObject) -> tuple[tuple[int, ...], str, bool]:
     if text(payload.get("artifact_kind"), "artifact_kind") != "prediction_model_result":
         fail_contract("artifact_kind", "artifact_kind", "unexpected artifact")
-    if (
-        integer(
-            payload.get("prediction_artifact_schema_version"),
+    schema_version = integer(
+        payload.get("prediction_artifact_schema_version"),
+        "prediction_artifact_schema_version",
+    )
+    if schema_version != PREDICTION_ARTIFACT_SCHEMA_VERSION:
+        fail_contract(
+            "unsupported_schema_version",
             "prediction_artifact_schema_version",
+            f"expected {PREDICTION_ARTIFACT_SCHEMA_VERSION}, got {schema_version}",
         )
-        != PREDICTION_ARTIFACT_SCHEMA_VERSION
-    ):
-        fail_contract("schema", "prediction_artifact_schema_version", "unexpected")
     if text(payload.get("validation_status"), "validation_status") != "complete":
         fail_contract("status", "validation_status", "complete required")
     labels = integer_tuple(payload.get("class_labels"), "class_labels")
@@ -153,12 +168,13 @@ def parse_prediction_evidence(value: JsonValue) -> OrdinaryThreeWPredictionEvide
     oof = object_with_fields(payload.get("oof"), "oof", _OOF_FIELDS)
     flattened = sorted(
         (
-            (identity, target, probabilities)
+            (identity, target, probabilities, instance_id)
             for fold in folds
-            for identity, target, probabilities in zip(
+            for identity, target, probabilities, instance_id in zip(
                 fold.identities,
                 fold.targets,
                 fold.probabilities,
+                fold.instance_ids,
                 strict=True,
             )
         ),
@@ -169,17 +185,24 @@ def parse_prediction_evidence(value: JsonValue) -> OrdinaryThreeWPredictionEvide
     oof_probabilities = probability_rows(
         oof.get("probabilities"), "oof.probabilities", labels
     )
+    oof_instance_ids = _instance_ids(oof.get("instance_ids"), "oof.instance_ids")
     _strict_ascending(oof_ids, "oof.indices")
     expected_oof = tuple(flattened)
-    if tuple(zip(oof_ids, oof_targets, oof_probabilities, strict=True)) != expected_oof:
+    if tuple(
+        zip(oof_ids, oof_targets, oof_probabilities, oof_instance_ids, strict=True)
+    ) != expected_oof:
         fail_contract("alignment", "oof", "fold and aggregate rows disagree")
     test = object_with_fields(payload.get("test"), "test", _TEST_FIELDS)
     test_ids = integer_tuple(test.get("indices"), "test.indices")
     test_probabilities = probability_rows(
         test.get("probabilities"), "test.probabilities", labels
     )
+    test_instance_ids = _instance_ids(
+        test.get("instance_ids"),
+        "test.instance_ids",
+    )
     _strict_ascending(test_ids, "test.indices")
-    if len(test_ids) != len(test_probabilities):
+    if len(test_ids) != len(test_probabilities) or len(test_ids) != len(test_instance_ids):
         fail_contract("alignment", "test", "row count mismatch")
     if set(oof_ids) & set(test_ids):
         fail_contract("overlap", "partitions", "OOF and test identities overlap")
@@ -224,7 +247,12 @@ def parse_prediction_evidence(value: JsonValue) -> OrdinaryThreeWPredictionEvide
         executed_config=parse_effective_execution(payload.get("executed_config")),
         selection=selection,
         folds=folds,
-        heldout=HeldoutPrediction(test_ids, test_probabilities, labels),
+        heldout=HeldoutPrediction(
+            test_ids,
+            test_probabilities,
+            labels,
+            test_instance_ids,
+        ),
         targets_canonical_json=target_json,
         targets_sha256=target_sha,
         oof_alignment_fingerprint=expected_oof_alignment,

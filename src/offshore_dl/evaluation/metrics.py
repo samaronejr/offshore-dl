@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import logging
 import warnings
-from collections import defaultdict
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, cast
 
 import numpy as np
+from numpy.typing import NDArray
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -29,6 +29,13 @@ from sklearn.metrics import (
 )
 from sklearn.preprocessing import label_binarize
 
+from offshore_dl.evaluation.event_detection import (
+    canonical_class_label_array,
+    canonical_instance_id_array,
+    class_detection_fields,
+    event_detection_fields,
+)
+from offshore_dl.evaluation.scalar_metric import JsonObject
 from offshore_dl.evaluation.three_w_prediction_contract import ConfusionMatrix
 
 logger = logging.getLogger(__name__)
@@ -84,11 +91,41 @@ class MetricRegistry:
             Dict mapping metric names to float values.
         """
         if task == "classification":
+            prediction_values = canonical_class_label_array(
+                cast(NDArray[np.generic], predictions),
+                "predictions",
+            )
+            target_values = canonical_class_label_array(
+                cast(NDArray[np.generic], targets),
+                "targets",
+            )
+            raw_instance_ids = (
+                None
+                if instance_ids is None
+                else cast(
+                    NDArray[np.generic] | Sequence[object],
+                    instance_ids,
+                )
+            )
+            identity_values = (
+                None
+                if raw_instance_ids is None
+                else (
+                    raw_instance_ids
+                    if isinstance(raw_instance_ids, np.ndarray)
+                    else canonical_instance_id_array(raw_instance_ids)
+                )
+            )
             return MetricRegistry._classification_metrics(
-                predictions, targets,
+                prediction_values,
+                target_values,
                 class_labels=class_labels,
-                instance_ids=instance_ids,
-                prediction_scores=prediction_scores,
+                instance_ids=identity_values,
+                prediction_scores=(
+                    None
+                    if prediction_scores is None
+                    else cast(NDArray[np.generic], np.asarray(prediction_scores))
+                ),
             )
         elif task == "forecasting":
             return MetricRegistry._forecasting_metrics(
@@ -109,12 +146,12 @@ class MetricRegistry:
 
     @staticmethod
     def _classification_metrics(
-        predictions: np.ndarray,
-        targets: np.ndarray,
+        predictions: NDArray[np.generic],
+        targets: NDArray[np.generic],
         class_labels: Sequence[int] | None = None,
-        instance_ids: np.ndarray | None = None,
-        prediction_scores: np.ndarray | None = None,
-    ) -> dict[str, float]:
+        instance_ids: NDArray[np.generic] | None = None,
+        prediction_scores: NDArray[np.generic] | None = None,
+    ) -> JsonObject:
         """Compute classification metrics.
 
         Returns:
@@ -122,6 +159,8 @@ class MetricRegistry:
         """
         predictions = np.asarray(predictions)
         targets = np.asarray(targets)
+
+        edr_fields = event_detection_fields(predictions, targets, instance_ids)
 
         if class_labels is None:
             inferred: set[int] = {
@@ -136,9 +175,52 @@ class MetricRegistry:
                     inferred.update(range(scores_arr.shape[1]))
             class_labels = tuple(sorted(inferred))
         else:
-            class_labels = tuple(class_labels)
+            class_label_values = canonical_class_label_array(
+                class_labels,
+                "class_labels",
+            )
+            class_labels = tuple(
+                int(class_label_values[index])
+                for index in range(class_label_values.size)
+            )
 
-        results: dict[str, float] = {}
+        class_rate_fields = class_detection_fields(
+            predictions, targets, tuple(class_labels)
+        )
+        results: JsonObject = {
+            "edr": edr_fields["edr"],
+            "edr_valid": edr_fields["edr_valid"],
+            "edr_event_count": edr_fields["edr_event_count"],
+            "edr_detected_event_count": edr_fields["edr_detected_event_count"],
+            "edr_unavailable_reason": edr_fields["edr_unavailable_reason"],
+            "class_detection_rate": class_rate_fields["class_detection_rate"],
+            "class_detection_rate_valid": class_rate_fields[
+                "class_detection_rate_valid"
+            ],
+            "class_detection_rate_expected_class_count": class_rate_fields[
+                "class_detection_rate_expected_class_count"
+            ],
+            "class_detection_rate_eligible_class_count": class_rate_fields[
+                "class_detection_rate_eligible_class_count"
+            ],
+            "class_detection_rate_detected_class_count": class_rate_fields[
+                "class_detection_rate_detected_class_count"
+            ],
+            "class_detection_rate_unavailable_reason": class_rate_fields[
+                "class_detection_rate_unavailable_reason"
+            ],
+        }
+
+        if targets.size == 0:
+            for metric_name in ("f1_macro", "f1_weighted", "accuracy", "auc_pr"):
+                results[metric_name] = None
+                results[f"{metric_name}_valid"] = False
+                results[f"{metric_name}_unavailable_reason"] = "no_observations"
+            results["confusion_matrix"] = [
+                [0 for _column in class_labels] for _row in class_labels
+            ]
+            results["class_labels"] = [int(label) for label in class_labels]
+            return results
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -203,50 +285,18 @@ class MetricRegistry:
                 auc_pr = 0.0
         results["auc_pr"] = auc_pr
 
-        # Event Detection Rate (EDR)
-        if instance_ids is not None:
-            results["edr"] = MetricRegistry._compute_edr(predictions, targets, instance_ids)
-        else:
-            results["edr"] = MetricRegistry.compute_class_detection_rate(predictions, targets)
-
         # Confusion matrix (rows=true, cols=predicted)
         cm = confusion_matrix(targets, predictions, labels=class_labels)
-        results["confusion_matrix"] = cm.tolist()
+        results["confusion_matrix"] = [
+            [
+                int(cast(np.int64, cm[row, column]))
+                for column in range(len(class_labels))
+            ]
+            for row in range(len(class_labels))
+        ]
         results["class_labels"] = [int(c) for c in class_labels]
 
         return results
-    @staticmethod
-    def compute_class_detection_rate(predictions: np.ndarray, targets: np.ndarray) -> float:
-        predictions = np.asarray(predictions)
-        targets = np.asarray(targets)
-        unique_classes = set(targets)
-        detected = sum(
-            1 for cls in unique_classes
-            if np.any(predictions[targets == cls] == cls)
-        )
-        return float(detected / max(len(unique_classes), 1))
-
-    @staticmethod
-    def _compute_edr(
-        predictions: np.ndarray,
-        targets: np.ndarray,
-        instance_ids: np.ndarray,
-    ) -> float:
-        """Event Detection Rate: fraction of event instances with ≥1 correct prediction."""
-        events: dict[str, bool] = defaultdict(lambda: False)
-        for pred, target, inst_id in zip(predictions, targets, instance_ids):
-            if target != 0:  # non-normal class = event
-                key = f"{inst_id}_{target}"
-                if pred == target:
-                    events[key] = True
-                elif key not in events:
-                    events[key] = False
-
-        if not events:
-            return 1.0  # no events → trivially "detected all"
-
-        return float(sum(events.values()) / len(events))
-
     @staticmethod
     def _forecasting_metrics(
         predictions: np.ndarray,

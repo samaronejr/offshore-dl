@@ -4,11 +4,12 @@ import json
 import logging
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Sequence, TypeAlias, cast
+from typing import Protocol, Sequence, TypeAlias, cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 from offshore_dl.evaluation.aggregation import (
     CvAggregate, FoldMetrics, MetricContainerInput,
@@ -17,7 +18,7 @@ from offshore_dl.evaluation.aggregation import (
     read_cv_metric,
     read_direct_metric,
 )
-from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
 from offshore_dl.utils.serialization import SerializableInput, make_serializable
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,16 @@ _MetadataValue: TypeAlias = str | int
 _SampleMetadata: TypeAlias = Mapping[str, _MetadataValue]
 
 
-def _run_3w_baseline(results_dir: Path) -> dict:
+class _DataFrameColumn(Protocol):
+    @property
+    def values(self) -> NDArray[np.generic]: ...
+
+
+class _FoldFrame(Protocol):
+    def __getitem__(self, name: str) -> _DataFrameColumn: ...
+
+
+def run_3w_baseline(results_dir: Path) -> JsonObject:
     """Run majority class baseline on 3W through stratified group K-fold.
 
     Uses instance-level classification (one prediction per instance) rather
@@ -51,16 +61,30 @@ def _run_3w_baseline(results_dir: Path) -> dict:
     folds_df["class_id"] = folds_df["instancia"].str.split("/").str[0].astype(int)
 
     # Filter out holdout (fold=-1)
-    cv_df = folds_df[folds_df["fold"] >= 0].copy()
+    fold_frame = cast(_FoldFrame, cast(object, folds_df))
+    fold_values = np.asarray(fold_frame["fold"].values, dtype=np.int64)
+    class_values = np.asarray(
+        fold_frame["class_id"].values,
+        dtype=np.int64,
+    )
+    identity_values = np.asarray(
+        fold_frame["instancia"].values,
+        dtype=object,
+    )
+    cv_mask = fold_values >= 0
+    fold_values = fold_values[cv_mask]
+    class_values = class_values[cv_mask]
+    identity_values = identity_values[cv_mask]
     n_folds = 5
 
     fold_results: list[FoldMetrics] = []
     for fold_id in range(n_folds):
-        val_mask = cv_df["fold"] == fold_id
-        train_mask = cv_df["fold"] != fold_id
+        val_mask = cast(NDArray[np.bool_], fold_values == fold_id)
+        train_mask = cast(NDArray[np.bool_], fold_values != fold_id)
 
-        y_train = cv_df.loc[train_mask, "class_id"].values
-        y_val = cv_df.loc[val_mask, "class_id"].values
+        y_train = class_values[train_mask]
+        y_val = class_values[val_mask]
+        instance_ids = identity_values[val_mask]
 
         if len(y_val) == 0 or len(y_train) == 0:
             continue
@@ -69,8 +93,15 @@ def _run_3w_baseline(results_dir: Path) -> dict:
         baseline.fit(np.zeros(len(y_train)), y_train)
         preds = baseline.predict(np.zeros(len(y_val)))
 
-        metrics = MetricRegistry.compute("classification", preds, y_val)
-        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        metrics = MetricRegistry.compute(
+            "classification",
+            preds,
+            y_val,
+            instance_ids=instance_ids,
+        )
+        metric_payload = parse_metric_json_object(
+            json.dumps(metrics, allow_nan=False)
+        )
         fold_results.append(metric_payload)
         f1_text = format_metric(read_direct_metric(metric_payload, "f1_macro"), precision=4)
         accuracy_text = format_metric(
@@ -89,12 +120,17 @@ def _run_3w_baseline(results_dir: Path) -> dict:
     elapsed = time.time() - t0
     print(f"  Time: {elapsed:.1f}s")
 
-    result = {"folds": fold_results, "aggregate": agg, "elapsed": elapsed}
+    result = parse_metric_json_object(
+        json.dumps(
+            {"folds": fold_results, "aggregate": agg, "elapsed": elapsed},
+            allow_nan=False,
+        )
+    )
     _save_json(result, results_dir / "3w_majority_baseline.json")
     return result
 
 
-def _run_ganymede_baseline(results_dir: Path) -> dict:
+def _run_ganymede_baseline(results_dir: Path) -> object:
     """Run seasonal naive baseline on Ganymede through expanding window CV."""
     from offshore_dl.data.datasets import GanymedeDataset
     from offshore_dl.evaluation.baselines import SeasonalNaiveBaseline
@@ -152,7 +188,9 @@ def _run_ganymede_baseline(results_dir: Path) -> dict:
             y_train_groups=train_groups,
             y_train_order=train_order,
         )
-        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        metric_payload = parse_metric_json_object(
+            json.dumps(metrics, allow_nan=False)
+        )
         fold_results.append(metric_payload)
         mae_text = format_metric(read_direct_metric(metric_payload, "mae"), precision=4)
         r2_text = format_metric(read_direct_metric(metric_payload, "r2"), precision=4)
@@ -194,7 +232,7 @@ def _forecasting_sample_context(dataset, indices: Sequence[int]) -> tuple[np.nda
     return np.asarray(groups, dtype=object), np.asarray(order, dtype=np.int64)
 
 
-def _run_cdf_baseline(results_dir: Path) -> dict:
+def _run_cdf_baseline(results_dir: Path) -> object:
     """Run mean reconstruction baseline on CDF through temporal split."""
     from offshore_dl.data.datasets import CDFDataset
     from offshore_dl.evaluation.baselines import MeanReconstructionBaseline
@@ -227,7 +265,9 @@ def _run_cdf_baseline(results_dir: Path) -> dict:
         preds = baseline.predict(X_val)
 
         metrics = MetricRegistry.compute("anomaly", preds, X_val)
-        metric_payload = parse_metric_json_object(json.dumps(metrics))
+        metric_payload = parse_metric_json_object(
+            json.dumps(metrics, allow_nan=False)
+        )
         fold_results.append(metric_payload)
         error_mean = format_metric(
             read_direct_metric(metric_payload, "error_mean"), precision=4
@@ -277,13 +317,14 @@ def main() -> int:
     results_dir.mkdir(parents=True, exist_ok=True)
 
     success = True
-    for runner_name, runner in [
-        ("3W", _run_3w_baseline),
+    runners: tuple[tuple[str, Callable[[Path], object]], ...] = (
+        ("3W", run_3w_baseline),
         ("Ganymede", _run_ganymede_baseline),
         ("CDF", _run_cdf_baseline),
-    ]:
+    )
+    for runner_name, runner in runners:
         try:
-            runner(results_dir)
+            _ = runner(results_dir)
         except Exception as e:
             print(f"\n  ✗ {runner_name} FAILED: {e}")
             logger.exception("Baseline failed: %s", runner_name)

@@ -255,7 +255,7 @@ def load_three_w_protocol(path: Path | None = None) -> ThreeWEnsembleProtocol:
         "prediction_artifacts/three_w_benchmark_witness.v1.json",
         REQUIRED_MEMBER_NAMES,
         tuple(
-            f"prediction_artifacts/{name}.prediction.v2.json"
+            f"prediction_artifacts/{name}.prediction.v3.json"
             for name in REQUIRED_MEMBER_NAMES
         ),
     )

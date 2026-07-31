@@ -42,6 +42,9 @@ class TestClassificationMetrics:
         assert "auc_pr" in results
         assert "accuracy" in results
         assert "edr" in results
+        assert "edr_valid" in results
+        assert "edr_event_count" in results
+        assert "class_detection_rate" in results
 
     def test_binary_classification(self) -> None:
         targets = np.array([0, 0, 1, 1, 1])
@@ -59,7 +62,10 @@ class TestClassificationMetrics:
             "classification", preds, targets, instance_ids=instance_ids
         )
         # Event i2 (class 1): detected. Event i3 (class 2): not detected. EDR = 0.5
-        assert results["edr"] == pytest.approx(0.5)
+        assert results["edr"] == 0.5
+        assert results["edr_event_count"] == 2
+        assert results["edr_detected_event_count"] == 1
+        assert results["class_detection_rate"] == 2 / 3
 
     def test_auc_pr_prefers_probability_scores_over_hard_labels(self) -> None:
         targets = np.array([0, 1, 2, 0, 1, 2])
@@ -731,5 +737,5 @@ class TestConfusionMatrix:
         targets = np.array([0, 0, 1, 1])
         results = MetricRegistry.compute("classification", preds, targets)
         # Should not raise
-        json.dumps(results["confusion_matrix"])
-        json.dumps(results["class_labels"])
+        _ = json.dumps(results["confusion_matrix"], allow_nan=False)
+        _ = json.dumps(results["class_labels"], allow_nan=False)

@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import cast
+from typing import Never, Protocol, TypedDict, cast
 
 import numpy as np
 import pytest
 import torch
 import torch.nn as nn
+from numpy.typing import NDArray
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
+from typing_extensions import override
 
-from offshore_dl.evaluation.aggregation import FoldResult
+from offshore_dl.evaluation.aggregation import FoldResult, MetricContainerInput
 from offshore_dl.evaluation.cv import ExpandingWindowCV, TemporalSplitCV
+from offshore_dl.evaluation.event_detection import EventDetectionInputError
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import BaseModel, model_summary
 from offshore_dl.models.dummy import DummyModel
@@ -534,20 +537,42 @@ def _make_tiny_dataset(
     return TinyDS()
 
 
-class _ScoreAwareDataset(torch.utils.data.Dataset):
+class _ScoreAwareDataset(
+    torch.utils.data.Dataset[
+        tuple[torch.Tensor, torch.Tensor, dict[str, str | int | bytes]]
+    ]
+):
     """Tiny classification dataset with deterministic per-sample logits."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        instance_ids: tuple[str | int | bytes | None, ...] = (
+            "inst_a",
+            "inst_b",
+            "inst_c",
+            "inst_d",
+            "inst_e",
+            "inst_f",
+        ),
+    ) -> None:
         self.codes = torch.tensor([0, 1, 2, 3, 4, 5], dtype=torch.float32)
         self.targets = torch.tensor([0, 1, 2, 0, 1, 2], dtype=torch.long)
-        self.instance_ids = ["inst_a", "inst_b", "inst_c", "inst_d", "inst_e", "inst_f"]
+        if len(instance_ids) != len(self.codes):
+            raise AssertionError("score-aware identity fixture must align with samples")
+        self.instance_ids = instance_ids
 
     def __len__(self) -> int:
         return len(self.codes)
 
-    def __getitem__(self, i: int):
+    @override
+    def __getitem__(
+        self,
+        i: int,
+    ) -> tuple[torch.Tensor, torch.Tensor, dict[str, str | int | bytes]]:
         x = self.codes[i].view(1, 1).repeat(2, 1)
-        return x, self.targets[i], {"instance_id": self.instance_ids[i]}
+        instance_id = self.instance_ids[i]
+        metadata = {} if instance_id is None else {"instance_id": instance_id}
+        return x, self.targets[i], metadata
 
 
 class _ScoreAwareModel(BaseModel):
@@ -575,6 +600,93 @@ class _ScoreAwareModel(BaseModel):
 
     def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
         return torch.optim.SGD([self.dummy], lr=0.0)
+
+
+class _ScoreAwareCV:
+    def get_splits(
+        self,
+        n_samples: int,
+    ) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+        return [
+            (
+                np.asarray([0, 1, 2], dtype=np.int64),
+                np.arange(3, n_samples, dtype=np.int64),
+            )
+        ]
+
+
+class _MixedValidationCV:
+    def get_splits(
+        self,
+        _n_samples: int,
+    ) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+        return [
+            (
+                np.asarray([0, 1, 2], dtype=np.int64),
+                np.asarray([3, 4], dtype=np.int64),
+            )
+        ]
+
+
+class _ScoreAwareRunner(Protocol):
+    def run(
+        self,
+        experiment_name: str | None = None,
+        use_mlflow: bool = True,
+    ) -> _ScoreAwareRunResult: ...
+
+    def run_nested(
+        self,
+        train_pool: NDArray[np.int64],
+        test_indices: NDArray[np.int64],
+        experiment_name: str | None = None,
+        use_mlflow: bool = True,
+    ) -> _ScoreAwareRunResult: ...
+
+
+class _ScoreAwareFoldResult(TypedDict):
+    metrics: dict[str, MetricContainerInput]
+
+
+class _ScoreAwareRunResult(TypedDict):
+    fold_results: list[_ScoreAwareFoldResult]
+
+
+def _score_aware_runner(
+    dataset: _ScoreAwareDataset,
+    *,
+    batch_size: int = 1,
+    cv_strategy: _ScoreAwareCV | _MixedValidationCV | None = None,
+) -> _ScoreAwareRunner:
+    return cast(
+        _ScoreAwareRunner,
+        cast(
+            object,
+            ExperimentRunner(
+                model_class=_ScoreAwareModel,
+                dataset=dataset,
+                cv_strategy=cv_strategy or _ScoreAwareCV(),
+                cfg=OmegaConf.create(
+                    {
+                        "training": {
+                            "batch_size": batch_size,
+                            "max_epochs": 1,
+                            "early_stopping_patience": 5,
+                            "gradient_clip_val": 1.0,
+                        }
+                    }
+                ),
+                model_kwargs={},
+            ),
+        ),
+    )
+
+
+def _forbid_metric_emission(
+    *_args: object,
+    **_kwargs: object,
+) -> Never:
+    raise AssertionError("malformed identities reached MetricRegistry")
 
 
 class _ZeroShotForecastModel(BaseModel):
@@ -650,6 +762,188 @@ class _ShutdownTargetForecastDataset(torch.utils.data.Dataset):
 
 class TestExperimentRunner:
     """Tests for the ExperimentRunner orchestration."""
+
+    def test_trainer_validation_edr_preserves_instance_ids(self) -> None:
+        dataset = _ScoreAwareDataset()
+        train_loader = DataLoader(
+            torch.utils.data.Subset(dataset, [0, 1, 2]),
+            batch_size=3,
+        )
+        val_loader = DataLoader(
+            torch.utils.data.Subset(dataset, [3, 4, 5]),
+            batch_size=3,
+        )
+        cfg = OmegaConf.create(
+            {
+                "training": {
+                    "batch_size": 3,
+                    "max_epochs": 1,
+                    "early_stopping_patience": 2,
+                    "gradient_clip_val": 0.0,
+                    "checkpoint_metric": "f1_macro",
+                    "checkpoint_mode": "max",
+                }
+            }
+        )
+
+        history = Trainer(cfg=cfg, device="cpu").fit(
+            _ScoreAwareModel(),
+            train_loader,
+            val_loader,
+        )
+
+        metrics = history["val_metrics"][0]
+        assert metrics["edr_valid"] is True
+        assert metrics["edr_event_count"] == 2
+        assert metrics["edr_detected_event_count"] == 1
+
+    def test_trainer_rejects_mixed_identity_batch_before_metric_emission(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        dataset = _ScoreAwareDataset(
+            ("train-a", "train-b", "train-c", "event-a", 101, "event-c")
+        )
+        train_loader = DataLoader(
+            torch.utils.data.Subset(dataset, [0, 1, 2]),
+            batch_size=3,
+        )
+        val_loader = DataLoader(
+            torch.utils.data.Subset(dataset, [3, 4, 5]),
+            batch_size=3,
+        )
+        cfg = OmegaConf.create(
+            {
+                "training": {
+                    "batch_size": 3,
+                    "max_epochs": 1,
+                    "early_stopping_patience": 2,
+                    "gradient_clip_val": 0.0,
+                    "checkpoint_metric": "f1_macro",
+                    "checkpoint_mode": "max",
+                }
+            }
+        )
+        monkeypatch.setattr(
+            MetricRegistry,
+            "compute",
+            staticmethod(_forbid_metric_emission),
+        )
+
+        with pytest.raises(EventDetectionInputError) as raised:
+            _ = Trainer(cfg=cfg, device="cpu").fit(
+                _ScoreAwareModel(),
+                train_loader,
+                val_loader,
+            )
+
+        assert raised.value.field == "instance_ids"
+
+    def test_experiment_runner_direct_rejects_mixed_identity_batch_before_emission(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        dataset = _ScoreAwareDataset(
+            ("train-a", "train-b", "train-c", "event-a", 101, "event-c")
+        )
+        monkeypatch.setattr(
+            MetricRegistry,
+            "compute",
+            staticmethod(_forbid_metric_emission),
+        )
+
+        with pytest.raises(EventDetectionInputError) as raised:
+            _ = _score_aware_runner(dataset, batch_size=3).run(use_mlflow=False)
+
+        assert raised.value.field == "instance_ids"
+
+    def test_experiment_runner_nested_rejects_mixed_fold_batch_before_emission(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        dataset = _ScoreAwareDataset(
+            ("train-a", "train-b", "train-c", "event-a", 101, "heldout-a")
+        )
+        monkeypatch.setattr(
+            MetricRegistry,
+            "compute",
+            staticmethod(_forbid_metric_emission),
+        )
+
+        with pytest.raises(EventDetectionInputError) as raised:
+            _ = _score_aware_runner(
+                dataset,
+                batch_size=2,
+                cv_strategy=_MixedValidationCV(),
+            ).run_nested(
+                train_pool=np.arange(5, dtype=np.int64),
+                test_indices=np.asarray([5], dtype=np.int64),
+                use_mlflow=False,
+            )
+
+        assert raised.value.field == "instance_ids"
+
+    @pytest.mark.parametrize(
+        "validation_instance_ids",
+        (
+            (101, "inst_e", "inst_f"),
+            (True, "inst_e", "inst_f"),
+            (b"inst_d", "inst_e", "inst_f"),
+            (" ", "inst_e", "inst_f"),
+            ("inst_d", None, "inst_f"),
+        ),
+        ids=("numeric", "boolean", "bytes", "blank", "partial_batch"),
+    )
+    def test_experiment_runner_direct_rejects_malformed_present_instance_ids(
+        self,
+        validation_instance_ids: tuple[str | int | bytes | None, ...],
+    ) -> None:
+        dataset = _ScoreAwareDataset(
+            ("inst_a", "inst_b", "inst_c", *validation_instance_ids)
+        )
+
+        with pytest.raises(EventDetectionInputError) as raised:
+            _ = _score_aware_runner(dataset).run(use_mlflow=False)
+
+        assert raised.value.field == "instance_ids"
+
+    @pytest.mark.parametrize(
+        "heldout_instance_ids",
+        (
+            (101, "heldout-f"),
+            (" ", "heldout-f"),
+            ("heldout-e", None),
+        ),
+        ids=("numeric", "blank", "partial_batch"),
+    )
+    def test_experiment_runner_nested_rejects_malformed_present_instance_ids(
+        self,
+        heldout_instance_ids: tuple[str | int | bytes | None, ...],
+    ) -> None:
+        dataset = _ScoreAwareDataset(
+            ("train-a", "train-b", "train-c", "train-d", *heldout_instance_ids)
+        )
+
+        with pytest.raises(EventDetectionInputError) as raised:
+            _ = _score_aware_runner(dataset).run_nested(
+                train_pool=np.arange(4, dtype=np.int64),
+                test_indices=np.arange(4, 6, dtype=np.int64),
+                use_mlflow=False,
+            )
+
+        assert raised.value.field == "instance_ids"
+
+    def test_experiment_runner_all_missing_instance_metadata_keeps_edr_unavailable(
+        self,
+    ) -> None:
+        dataset = _ScoreAwareDataset((None, None, None, None, None, None))
+
+        results = _score_aware_runner(dataset).run(use_mlflow=False)
+
+        metrics = results["fold_results"][0]["metrics"]
+        assert metrics["edr"] is None
+        assert metrics["edr_valid"] is False
+        assert metrics["edr_unavailable_reason"] == "missing_instance_ids"
 
     def test_normalized_subset_uses_train_stats(self) -> None:
         """Validation subset must use training mean/std, not its own."""
@@ -1219,6 +1513,19 @@ class TestExperimentRunner:
 
         assert metrics["auc_pr"] == pytest.approx(expected["auc_pr"], rel=1e-5)
         assert metrics["edr"] == pytest.approx(expected["edr"], rel=1e-5)
+        assert metrics["edr_event_count"] == expected["edr_event_count"] == 2
+        assert metrics["edr_detected_event_count"] == expected[
+            "edr_detected_event_count"
+        ]
+        observed_instance_ids = cast(
+            NDArray[np.object_],
+            results["fold_results"][0]["instance_ids"],
+        )
+        assert observed_instance_ids.tolist() == [
+            "inst_d",
+            "inst_e",
+            "inst_f",
+        ]
 
 
 # ═══════════════════════════════════════════════════════════════════

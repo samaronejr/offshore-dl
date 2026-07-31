@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -45,6 +48,35 @@ class TestMajorityClassBaseline:
         baseline.fit(np.zeros(10), np.array([0, 1, 1, 1, 2, 2, 2, 2, 2, 0]))
         preds = baseline.predict(np.zeros(7))
         assert preds.shape == (7,)
+
+    def test_3w_majority_producer_uses_instancia_for_edr(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        rows = [
+            f"{fold},{class_id}/instance-{fold}-{class_id}"
+            for fold in range(5)
+            for class_id in (0, 1)
+        ]
+        fold_path = tmp_path / "data/raw/3w/folds/folds_clf_02.csv"
+        fold_path.parent.mkdir(parents=True)
+        _ = fold_path.write_text(
+            "fold,instancia\n" + "\n".join(rows) + "\n"
+        )
+        monkeypatch.chdir(tmp_path)
+
+        result = check.run_3w_baseline(tmp_path)
+
+        folds = result["folds"]
+        assert isinstance(folds, list)
+        for fold in folds:
+            assert isinstance(fold, dict)
+            assert fold["edr_valid"] is True
+            assert fold["edr_event_count"] == 1
+            assert fold["edr_detected_event_count"] == 0
+        encoded = (tmp_path / "3w_majority_baseline.json").read_text()
+        assert json.loads(encoded)["folds"] == folds
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -197,7 +229,7 @@ class TestSeasonalNaiveBaseline:
         monkeypatch.setattr("offshore_dl.evaluation.baselines.SeasonalNaiveBaseline", CapturingBaseline)
         monkeypatch.setattr("offshore_dl.evaluation.metrics.MetricRegistry.compute", fake_compute)
 
-        check._run_ganymede_baseline(tmp_path)
+        _ = check._run_ganymede_baseline(tmp_path)
         output = capsys.readouterr().out
 
         np.testing.assert_array_equal(

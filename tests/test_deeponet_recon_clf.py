@@ -1,14 +1,41 @@
 """Tests for per-class reconstruction DeepONet classifier."""
 
-import pytest
+from __future__ import annotations
+
+import json
+from typing import final
+
 import torch
 import torch.nn as nn
+from torch.utils.data import Dataset
+from typing_extensions import override
 from offshore_dl.models.deeponet_recon_clf import (
     FourierPositionalEncoding,
     LSTMBranch,
     LoRALinear,
     DeepONetReconClassifier,
 )
+
+
+@final
+class _IdentityReconDataset(Dataset[tuple[torch.Tensor, int, dict[str, str]]]):
+    _labels: tuple[int, ...]
+    _instance_ids: tuple[str, ...]
+
+    def __init__(self) -> None:
+        self._labels = (0, 1, 0, 1, 1)
+        self._instance_ids = ("train-normal", "train-event", "normal", "event-a", "event-a")
+
+    def __len__(self) -> int:
+        return len(self._labels)
+
+    @override
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        return (
+            torch.full((2, 1), float(index) / 10.0),
+            self._labels[index],
+            {"instance_id": self._instance_ids[index]},
+        )
 
 
 class TestFourierPositionalEncoding:
@@ -99,3 +126,31 @@ class TestDeepONetReconClassifier:
         lora_trunk = clf._add_lora(trunk)
         lora_trainable = sum(p.numel() for p in lora_trunk.parameters() if p.requires_grad)
         assert lora_trainable > 0
+
+    def test_standalone_evaluation_preserves_event_instance_ids(self) -> None:
+        classifier = DeepONetReconClassifier(
+            n_classes=2,
+            n_vars=1,
+            window_size=2,
+            rank=2,
+            branch_hidden=2,
+            branch_layers=1,
+            trunk_hidden=[2],
+            n_frequencies=1,
+            pretrain_epochs=1,
+            finetune_epochs=0,
+            dropout=0.0,
+        )
+
+        result = classifier.run(
+            _IdentityReconDataset(),
+            (0, 1),
+            (2, 3, 4),
+            batch_size=2,
+        )
+        metrics = result["metrics"]
+
+        assert metrics["edr_valid"] is True
+        assert metrics["edr_event_count"] == 1
+        assert metrics["edr_detected_event_count"] in {0, 1}
+        _ = json.dumps(metrics, allow_nan=False)

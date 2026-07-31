@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 import logging
 import time
+from importlib import import_module
+from typing import TYPE_CHECKING, Protocol, cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 from offshore_dl.evaluation.aggregation import (
     aggregate_scalar_fold_metrics,
@@ -24,13 +27,32 @@ from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 
 logger = logging.getLogger(__name__)
 
-_MANTIS_AVAILABLE = False
-try:
-    import mantis  # noqa: F401
+if TYPE_CHECKING:
+    from torch import Tensor
 
-    _MANTIS_AVAILABLE = True
+
+class _MantisEncoder(Protocol):
+    def encode(
+        self,
+        batch: Tensor,
+        /,
+    ) -> Tensor | NDArray[np.generic]: ...
+
+
+class _MantisApi(Protocol):
+    def load_pretrained(self, /) -> _MantisEncoder: ...
+
+
+_mantis_api: _MantisApi | None = None
+try:
+    _mantis_api = cast(
+        _MantisApi,
+        cast(object, import_module("mantis")),
+    )
 except ImportError:
     pass
+
+_MANTIS_AVAILABLE = _mantis_api is not None
 
 
 def is_available() -> bool:
@@ -80,7 +102,7 @@ class MantisClassifier:
         self.batch_size = batch_size
         self.device = device
 
-        self._encoder = None
+        self._encoder: _MantisEncoder | None = None
         self._rf = None
         self._emb_dim = None
 
@@ -91,7 +113,10 @@ class MantisClassifier:
         # Load pre-trained Mantis encoder.
         # The exact API depends on the installed mantis version;
         # check mantis docs / source for the correct entry point.
-        self._encoder = mantis.load_pretrained()  # type: ignore[name-defined]
+        mantis_api = _mantis_api
+        if mantis_api is None:
+            raise RuntimeError("Mantis became unavailable after initialization")
+        self._encoder = mantis_api.load_pretrained()
         logger.info("Mantis encoder loaded on %s", self.device)
 
     def extract_all_embeddings(
@@ -112,6 +137,9 @@ class MantisClassifier:
         import torch
 
         self._load_encoder()
+        encoder = self._encoder
+        if encoder is None:
+            raise RuntimeError("Mantis encoder failed to initialize")
 
         n = len(indices)
         all_embeddings: list[np.ndarray] = []
@@ -138,11 +166,16 @@ class MantisClassifier:
             batch_tensor = torch.stack(windows).to(self.device)  # (B, W, n_vars)
 
             with torch.no_grad():
-                embeddings = self._encoder.encode(batch_tensor)
+                embeddings = encoder.encode(batch_tensor)
                 if isinstance(embeddings, torch.Tensor):
-                    embeddings = embeddings.cpu().numpy()
+                    embedding_array = np.asarray(
+                        embeddings.cpu().numpy(),
+                        dtype=np.float32,
+                    )
+                else:
+                    embedding_array = embeddings.astype(np.float32, copy=False)
 
-            all_embeddings.append(embeddings)
+            all_embeddings.append(embedding_array)
             all_labels.extend(labels)
 
             if (batch_start + self.batch_size) % (self.batch_size * 50) == 0:
@@ -237,9 +270,10 @@ class MantisClassifier:
             metadata = item[2] if len(item) > 2 else {}
             val_instance_ids.append(metadata.get("instance_id"))
         instance_ids = (
-            np.asarray(val_instance_ids)
-            if all(instance_id is not None for instance_id in val_instance_ids)
-            else None
+            None
+            if val_instance_ids
+            and all(instance_id is None for instance_id in val_instance_ids)
+            else np.asarray(val_instance_ids, dtype=object)
         )
         metrics = MetricRegistry.compute(
             "classification",
@@ -249,32 +283,34 @@ class MantisClassifier:
             instance_ids=instance_ids,
             prediction_scores=proba_aligned,
         )
-        metric_payload = parse_metric_json_object(json.dumps(metrics))
-        detection_metric_name = "edr" if instance_ids is not None else "class_detection_rate"
+        metric_payload = parse_metric_json_object(
+            json.dumps(metrics, allow_nan=False)
+        )
         metric_results = {
             name: read_direct_metric(metric_payload, name)
             for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr")
         }
-        detection_result = read_direct_metric(metric_payload, "edr")
+        edr_result = read_direct_metric(metric_payload, "edr")
+        class_detection_result = read_direct_metric(
+            metric_payload,
+            "class_detection_rate",
+        )
 
         logger.info(
             "Mantis classification: acc=%s, f1_macro=%s, "
-            "f1_weighted=%s, auc_pr=%s, %s=%s",
+            "f1_weighted=%s, auc_pr=%s, edr=%s, class_detection_rate=%s",
             format_metric(metric_results["accuracy"], precision=4),
             format_metric(metric_results["f1_macro"], precision=4),
             format_metric(metric_results["f1_weighted"], precision=4),
             format_metric(metric_results["auc_pr"], precision=4),
-            detection_metric_name,
-            format_metric(detection_result, precision=4),
+            format_metric(edr_result, precision=4),
+            format_metric(class_detection_result, precision=4),
         )
 
-        fold_metrics = {
-            name: result.value for name, result in metric_results.items()
-        }
-        fold_metrics[detection_metric_name] = detection_result.value
         return {
+            "metrics": metric_payload,
             "aggregate": aggregate_scalar_fold_metrics(
-                [{"metrics": fold_metrics}]
+                [{"metrics": metric_payload}]
             ),
             "n_folds": 1,
             "embedding_dim": self._emb_dim,
