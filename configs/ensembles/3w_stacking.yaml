@@ -1,6 +1,6 @@
 protocol_schema_version: 1
 manifest_schema_version: 2
-prediction_artifact_schema_version: 3
+prediction_artifact_schema_version: 4
 execution_kind: actual
 claim_grade: true
 seed: 42
@@ -17,10 +17,10 @@ receipt_path: summary.json
 witness_path: prediction_artifacts/three_w_benchmark_witness.v1.json
 members:
   - name: random_forest
-    artifact_path: prediction_artifacts/random_forest.prediction.v3.json
+    artifact_path: prediction_artifacts/random_forest.prediction.v4.json
   - name: convtimenet
-    artifact_path: prediction_artifacts/convtimenet.prediction.v3.json
+    artifact_path: prediction_artifacts/convtimenet.prediction.v4.json
   - name: fkmad
-    artifact_path: prediction_artifacts/fkmad.prediction.v3.json
+    artifact_path: prediction_artifacts/fkmad.prediction.v4.json
   - name: mambasl
-    artifact_path: prediction_artifacts/mambasl.prediction.v3.json
+    artifact_path: prediction_artifacts/mambasl.prediction.v4.json

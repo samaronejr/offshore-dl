@@ -64,6 +64,7 @@ class LSTMModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=(tuple(range(n_classes)) if task == "classification" else None),
         )
         self.hidden_size = hidden_size
         self.num_layers = num_layers
@@ -159,4 +160,3 @@ class LSTMModel(BaseModel):
 
         msg = f"Unknown task: {self.task!r}"
         raise ValueError(msg)
-

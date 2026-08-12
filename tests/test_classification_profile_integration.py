@@ -6,6 +6,9 @@ import numpy as np
 import torch
 from omegaconf import OmegaConf
 
+from offshore_dl.data.classification_transforms import (
+    FittedClassificationWindowTransform,
+)
 from offshore_dl.run_experiment import task_scoped_preprocessing_profiles
 from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
 
@@ -170,7 +173,7 @@ def test_a2_dual_branch_profile_records_split_safe_branch_metadata() -> None:
     runner = _feature_matrix_runner("a2_dual_branch_raw_plus_preprocessed")
 
     transform = runner._fit_feature_transform([0, 1], task="classification")
-    assert transform is not None
+    assert isinstance(transform, FittedClassificationWindowTransform)
     features, _target, _metadata = runner.dataset[2]
     transformed = transform.transform_tensor(features)
     model_kwargs = runner._model_kwargs_for_feature_transform(transform)

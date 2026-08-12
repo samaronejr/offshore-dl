@@ -77,7 +77,12 @@ def _classified_metric(value: MetricContainerInput) -> MetricAvailability:
     return _unavailable("inf")
 
 
-def read_direct_metric(metrics: DirectMetricInput, metric_name: str) -> MetricAvailability:
+def read_direct_metric(
+    metrics: DirectMetricInput,
+    metric_name: str,
+    *,
+    require_validity_flag: bool = False,
+) -> MetricAvailability:
     if metrics is None:
         return _unavailable("missing_metric_container")
     if metric_name not in metrics:
@@ -88,6 +93,9 @@ def read_direct_metric(metrics: DirectMetricInput, metric_name: str) -> MetricAv
     reason_key = f"{metric_name}_unavailable_reason"
     valid = metrics.get(valid_key)
     reason = metrics.get(reason_key)
+    requires_validity = require_validity_flag or metric_name == "auc_pr"
+    if requires_validity and valid_key not in metrics:
+        return _unavailable("missing_validity_flag")
     if valid_key in metrics:
         if not isinstance(valid, bool):
             return _unavailable("invalid_validity_flag")
@@ -142,6 +150,18 @@ def read_cv_metric(
         return _unavailable("missing_cv_aggregate")
 
     parsed, numeric_errors = state
+    if metric_name == "auc_pr":
+        validity = read_cv_metric(
+            parsed,
+            "auc_pr_valid",
+            observed_fold_count=observed_fold_count,
+        )
+        if not validity.available:
+            reason = validity.unavailable_reason or "metric_unavailable"
+            return _unavailable(f"auc_pr_validity:{reason}")
+        if validity.value != 1.0:
+            return _unavailable("auc_pr_validity:not_authoritative")
+
     prefix = f"{metric_name}_"
     target_errors = [error for error in numeric_errors if error.field.startswith(prefix)]
     if target_errors:
@@ -249,6 +269,21 @@ def _metric_family(
     missing_count = 0
     for fold in folds:
         metrics = fold_metrics(fold, metrics_key)
+        if metric_name == "auc_pr_valid":
+            if metrics.get(metric_name) is True:
+                values.append(1.0)
+            else:
+                missing_count += 1
+            continue
+        if metric_name == "auc_pr":
+            result = read_direct_metric(metrics, metric_name)
+            if result.available and result.value is not None:
+                values.append(result.value)
+            elif metric_name not in metrics:
+                missing_count += 1
+            else:
+                invalid_count += 1
+            continue
         if metric_name not in metrics:
             missing_count += 1
             continue
@@ -284,6 +319,7 @@ def aggregate_scalar_fold_metrics(
     fold_results: Sequence[FoldResult],
     *,
     metrics_key: str = "metrics",
+    metric_names: Sequence[str] | None = None,
 ) -> CvAggregate:
     """Aggregate scalar fold metrics into deterministic flat families."""
     dispersion: dict[str, JsonValue] = dict(CV_DISPERSION_DEFINITION)
@@ -291,6 +327,15 @@ def aggregate_scalar_fold_metrics(
         "cv_aggregate_schema_version": CV_AGGREGATE_SCHEMA_VERSION,
         "cv_dispersion_definition": dispersion,
     }
-    for metric_name in _metric_names(fold_results, metrics_key):
+    names = (
+        _metric_names(fold_results, metrics_key)
+        if metric_names is None
+        else sorted(set(metric_names))
+    )
+    for metric_name in names:
+        if metric_name == "auc_pr_valid" and "auc_pr" in names:
+            continue
         aggregate.update(_metric_family(fold_results, metrics_key, metric_name))
+        if metric_name == "auc_pr":
+            aggregate.update(_metric_family(fold_results, metrics_key, "auc_pr_valid"))
     return aggregate

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import copy
 import logging
-import math
 
 import torch
 import torch.nn as nn
@@ -716,6 +715,7 @@ class ConvTimeNetModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=tuple(range(n_classes)),
         )
 
         if dw_ks is None:

@@ -21,15 +21,25 @@ References:
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, TypedDict, cast
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, TypedDict
 
 import numpy as np
 import torch
 import torch.nn as nn
 from numpy.typing import NDArray
 
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.classification_scores import (
+    ClassificationScoreArtifact,
+    ClassificationScoreKind,
+    validated_score_matrix,
+)
+from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import JsonObject
+from offshore_dl.utils.serialization import make_serializable_mapping
 
 if TYPE_CHECKING:
     from torch.utils.data import Dataset
@@ -39,6 +49,7 @@ class DeepONetClassificationResult(TypedDict):
     predictions: NDArray[np.int64]
     targets: NDArray[np.int64]
     per_class_errors: NDArray[np.float64]
+    prediction_scores: ClassificationScoreArtifact | None
     metrics: JsonObject
     n_classes: int
     pretrain_epochs: int
@@ -173,6 +184,8 @@ class DeepONetReconClassifier:
         dropout: Dropout rate.
     """
 
+    _class_labels: tuple[int, ...]
+
     def __init__(
         self,
         n_classes=10,
@@ -189,6 +202,7 @@ class DeepONetReconClassifier:
         dropout=0.1,
     ):
         self.n_classes = n_classes
+        self._class_labels = tuple(range(n_classes))
         self.n_vars = n_vars
         self.window_size = window_size
         self.rank = rank
@@ -279,13 +293,12 @@ class DeepONetReconClassifier:
         import logging
 
         import torch
-        from torch.utils.data import DataLoader, Subset
+        from torch.utils.data import Subset
 
         from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
         from offshore_dl.evaluation.classification_evaluation import (
-            ClassificationEvaluationBatch,
             batch_instance_id_values,
-            classification_metric_payload,
+            collated_classification_loader,
             instance_id_array,
         )
         from offshore_dl.evaluation.event_detection import (
@@ -319,8 +332,8 @@ class DeepONetReconClassifier:
         criterion = nn.MSELoss()
 
         train_subset = Subset(dataset, train_indices)
-        train_loader = DataLoader(
-            train_subset, batch_size=batch_size, shuffle=True, num_workers=0,
+        train_loader = collated_classification_loader(
+            train_subset, len(train_indices), batch_size, True,
         )
 
         for epoch in range(self.pretrain_epochs):
@@ -362,7 +375,7 @@ class DeepONetReconClassifier:
         )
 
         # Collect per-class train indices
-        class_indices = {}
+        class_indices: dict[int, list[int]] = {}
         for idx in train_indices:
             _, label, _ = dataset[idx]
             if label not in class_indices:
@@ -370,6 +383,7 @@ class DeepONetReconClassifier:
             class_indices[label].append(idx)
 
         class_models = {}
+        score_column_labels: list[int] = []
         for k in range(self.n_classes):
             if k not in class_indices or len(class_indices[k]) < 2:
                 logger.warning(
@@ -413,13 +427,14 @@ class DeepONetReconClassifier:
             k_optimizer = torch.optim.AdamW(lora_params, lr=finetune_lr, weight_decay=1e-4)
 
             k_subset = Subset(dataset, class_indices[k])
-            k_loader = DataLoader(
+            k_loader = collated_classification_loader(
                 k_subset,
-                batch_size=min(batch_size, len(class_indices[k])),
-                shuffle=True,
-                num_workers=0,
+                len(class_indices[k]),
+                min(batch_size, len(class_indices[k])),
+                True,
             )
 
+            optimized = False
             for epoch in range(self.finetune_epochs):
                 k_branch.eval()
                 k_trunk.train()
@@ -433,8 +448,11 @@ class DeepONetReconClassifier:
                         continue
                     loss.backward()
                     k_optimizer.step()
+                    optimized = True
 
             class_models[k] = (k_branch, k_pos_enc, k_trunk, k_bias)
+            if optimized:
+                score_column_labels.append(k)
 
         # -- Phase 3: Inference -- classify by minimum reconstruction error --
         logger.info(
@@ -443,21 +461,17 @@ class DeepONetReconClassifier:
         )
 
         val_subset = Subset(dataset, val_indices)
-        val_loader = DataLoader(
-            val_subset, batch_size=batch_size, shuffle=False, num_workers=0,
+        val_loader = collated_classification_loader(
+            val_subset, len(val_indices), batch_size, False,
         )
 
         all_predictions: list[torch.Tensor] = []
         all_targets: list[torch.Tensor] = []
         all_errors: list[torch.Tensor] = []  # (N, K) per-class errors
-        all_instance_ids: list[object | None] = []
+        all_instance_ids: list[str | None] = []
 
         with torch.no_grad():
-            for raw_batch in cast(Iterable[object], val_loader):
-                features, targets, metadata = cast(
-                    tuple[torch.Tensor, torch.Tensor, object],
-                    raw_batch,
-                )
+            for features, targets, metadata in val_loader:
                 features = features.to(device)
                 batch_size_actual = features.shape[0]
                 batch_errors = torch.zeros(batch_size_actual, self.n_classes, device=device)
@@ -482,29 +496,52 @@ class DeepONetReconClassifier:
                 )
 
         predictions = canonical_class_label_array(
-            cast(
-                NDArray[np.generic],
-                cast(object, torch.cat(all_predictions).numpy()),
-            ),
+            torch.cat(all_predictions).numpy(),
             "predictions",
         )
         targets_np = canonical_class_label_array(
-            cast(
-                NDArray[np.generic],
-                cast(object, torch.cat(all_targets).numpy()),
-            ),
+            torch.cat(all_targets).numpy(),
             "targets",
         )
-        errors_np = np.asarray(torch.cat(all_errors).numpy(), dtype=np.float64)
-
-        metrics = classification_metric_payload(
-            ClassificationEvaluationBatch(
-                predictions=predictions,
-                targets=targets_np,
-                instance_ids=instance_id_array(all_instance_ids),
+        errors_np = validated_score_matrix(torch.cat(all_errors).numpy())
+        class_labels = self._class_labels
+        score_labels = tuple(score_column_labels)
+        score_values = -errors_np[:, score_labels]
+        prediction_scores = (
+            ClassificationScoreArtifact.from_values(
+                score_values,
+                score_labels,
+                ClassificationScoreKind.RECONSTRUCTION_SCORES,
             )
+            if score_labels
+            else None
         )
-        metric_payload = metrics
+
+        instance_ids = instance_id_array(all_instance_ids)
+        metrics = MetricRegistry.compute_classification(
+            predictions,
+            targets_np,
+            instance_ids=instance_ids,
+            class_labels=class_labels,
+        )
+        if prediction_scores is not None:
+            auc_pr = macro_average_precision_statistics(
+                targets_np,
+                class_labels,
+                score_values,
+                score_labels,
+            )
+            metrics.update(
+                {
+                    "auc_pr": auc_pr.value,
+                    "auc_pr_valid": auc_pr.value is not None,
+                    "auc_pr_expected_class_count": auc_pr.expected_count,
+                    "auc_pr_valid_class_count": auc_pr.valid_count,
+                    "auc_pr_coverage": auc_pr.coverage,
+                    "auc_pr_unavailable_reason": auc_pr.reason,
+                }
+            )
+        metric_payload = make_serializable_mapping(metrics)
 
         logger.info(
             "Results: F1-macro=%s, Accuracy=%s",
@@ -516,6 +553,7 @@ class DeepONetReconClassifier:
             "predictions": predictions,
             "targets": targets_np,
             "per_class_errors": errors_np,
+            "prediction_scores": prediction_scores,
             "metrics": metrics,
             "n_classes": self.n_classes,
             "pretrain_epochs": self.pretrain_epochs,

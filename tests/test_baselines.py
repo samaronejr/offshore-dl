@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
+from torch.utils.data import Dataset
+from typing_extensions import override
 
 from offshore_dl.evaluation import check
 from offshore_dl.evaluation.baselines import (
@@ -14,6 +18,7 @@ from offshore_dl.evaluation.baselines import (
     MeanReconstructionBaseline,
     SeasonalNaiveBaseline,
 )
+from offshore_dl.evaluation.classification_scores import AucPrInputError
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -79,6 +84,137 @@ class TestMajorityClassBaseline:
         assert json.loads(encoded)["folds"] == folds
 
 
+class _MomentDataset(Dataset[tuple[torch.Tensor, int, dict[str, str]]]):
+    _labels: tuple[int, ...] = (0, 1, 0, 1)
+
+    def __len__(self) -> int:
+        return len(self._labels)
+
+    @override
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        label = self._labels[index]
+        signal = -1.0 if label == 0 else 1.0
+        return (
+            torch.full((1, 2), signal),
+            label,
+            {"instance_id": f"moment-{index}"},
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _MomentOutput:
+    logits: torch.Tensor
+
+
+class _MomentModel(torch.nn.Module):
+    head: torch.nn.Parameter
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.head = torch.nn.Parameter(torch.zeros(2))
+
+    def init(self) -> None:
+        pass
+
+    @override
+    def forward(self, features: torch.Tensor) -> _MomentOutput:
+        signal = features[:, 0, 0]
+        logits = torch.stack((-signal, signal), dim=1) + self.head
+        return _MomentOutput(logits)
+
+
+class _MomentPipeline:
+    @staticmethod
+    def from_pretrained(
+        _model_name: str,
+        *,
+        model_kwargs: dict[str, str | int],
+    ) -> _MomentModel:
+        assert model_kwargs["task_name"] == "classification"
+        return _MomentModel()
+
+
+class _NonfiniteMomentModel(_MomentModel):
+    @override
+    def forward(self, features: torch.Tensor) -> _MomentOutput:
+        output = super().forward(features)
+        return _MomentOutput(output.logits * float("nan"))
+
+
+class _NonfiniteMomentPipeline:
+    @staticmethod
+    def from_pretrained(
+        _model_name: str,
+        *,
+        model_kwargs: dict[str, str | int],
+    ) -> _NonfiniteMomentModel:
+        assert model_kwargs["task_name"] == "classification"
+        return _NonfiniteMomentModel()
+
+
+def test_moment_run_publishes_auc_pr_from_local_logits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from offshore_dl.models import moment_wrapper
+
+    # Given
+    monkeypatch.setattr(moment_wrapper, "_MOMENT_AVAILABLE", True)
+    monkeypatch.setattr(moment_wrapper, "MOMENTPipeline", _MomentPipeline, raising=False)
+    classifier = moment_wrapper.MomentClassifier(
+        n_classes=2,
+        n_vars=1,
+        window_size=2,
+    )
+
+    # When
+    result = classifier.run(
+        _MomentDataset(),
+        (0, 1),
+        (2, 3),
+        epochs=1,
+        batch_size=2,
+    )
+
+    # Then
+    metrics = result["metrics"]
+    assert metrics["auc_pr"] == 1.0
+    assert metrics["auc_pr_valid"] is True
+    assert metrics["auc_pr_expected_class_count"] == 2
+    assert metrics["auc_pr_valid_class_count"] == 2
+    assert metrics["auc_pr_coverage"] == 1.0
+    assert metrics["auc_pr_unavailable_reason"] is None
+
+
+def test_moment_run_rejects_nonfinite_local_logits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from offshore_dl.models import moment_wrapper
+
+    # Given
+    monkeypatch.setattr(moment_wrapper, "_MOMENT_AVAILABLE", True)
+    monkeypatch.setattr(
+        moment_wrapper,
+        "MOMENTPipeline",
+        _NonfiniteMomentPipeline,
+        raising=False,
+    )
+    classifier = moment_wrapper.MomentClassifier(
+        n_classes=2,
+        n_vars=1,
+        window_size=2,
+    )
+
+    # When / Then
+    with pytest.raises(AucPrInputError, match="finite real scores required"):
+        _ = classifier.run(
+            _MomentDataset(),
+            (0, 1),
+            (2, 3),
+            epochs=1,
+            batch_size=2,
+        )
+
+
 # ═══════════════════════════════════════════════════════════════════
 # SeasonalNaiveBaseline Tests
 # ═══════════════════════════════════════════════════════════════════
@@ -134,16 +270,21 @@ class TestSeasonalNaiveBaseline:
     def test_forecasting_sample_context_uses_metadata_keys_before_fallbacks(self) -> None:
         class FakeDataset:
             def __init__(self) -> None:
-                self.metadata = [
+                self.metadata: list[dict[str, str | int]] = [
                     {"well_id": "well-a", "well_idx": 99, "target_start": 10},
                     {"well_name": "well-b", "well_idx": 98, "start_idx": 20},
                     {"well_idx": 3, "target_start": 30},
                 ]
 
-            def __getitem__(self, idx):
-                return None, None, self.metadata[idx]
+            def __getitem__(
+                self,
+                index: int,
+            ) -> tuple[None, None, dict[str, str | int]]:
+                return None, None, self.metadata[index]
 
-        groups, order = check._forecasting_sample_context(FakeDataset(), np.array([0, 1, 2]))
+        groups, order = check._forecasting_sample_context(
+            FakeDataset(), np.array([0, 1, 2])
+        )
 
         np.testing.assert_array_equal(groups, np.array(["well-a", "well-b", 3], dtype=object))
         np.testing.assert_array_equal(order, np.array([10, 20, 30]))

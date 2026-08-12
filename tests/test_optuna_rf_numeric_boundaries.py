@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
-from typing import ClassVar, Literal, Self, Unpack
+from types import FrameType
+from typing import Literal, Protocol, TypeAlias, runtime_checkable
 
-import numpy as np
 import optuna
 import pytest
-from numpy.typing import NDArray
 
-from offshore_dl.evaluation.aggregation import MetricInputValue
-from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue
-from offshore_dl.training.hpo_random_forest_schema import RandomForestKwargs
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationInference,
+    ClassificationObservations,
+)
+from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, MetricPayload
 from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
 from tests.test_optuna_rf_objective import (
     install_rf_seams,
@@ -22,49 +24,29 @@ from tests.test_optuna_rf_objective import (
 )
 
 
-class _ConstructorSpy:
-    received_max_features: ClassVar[
-        list[Literal["sqrt", "log2"] | int | float | None]
-    ] = []
-    received_instance_types: ClassVar[list[type[_ConstructorSpy]]] = []
+MaxFeatures: TypeAlias = Literal["sqrt", "log2"] | int | float | None
 
-    def __init__(self, **kwargs: Unpack[RandomForestKwargs]) -> None:
-        self.received_max_features.append(kwargs["max_features"])
-        self.received_instance_types.append(type(self))
 
-    def fit(
-        self,
-        _features: NDArray[np.generic],
-        _labels: NDArray[np.generic],
-    ) -> Self:
-        return self
-
-    def predict(self, features: NDArray[np.generic]) -> NDArray[np.int64]:
-        return np.zeros(len(features), dtype=np.int64)
-
-    def predict_proba(self, features: NDArray[np.generic]) -> NDArray[np.float64]:
-        return np.tile(np.array([[0.75, 0.25]]), (len(features), 1))
+@runtime_checkable
+class _RandomForestConfiguration(Protocol):
+    max_features: MaxFeatures
 
 
 @pytest.mark.parametrize(
     "max_features",
-    [1, 0.5, None],
-    ids=["integer", "fraction", "all-features"],
+    [1, 0.5, "sqrt", "log2", None],
+    ids=["integer", "fraction", "sqrt", "log2", "all-features"],
 )
-def test_rf_validated_max_features_reaches_ordinary_constructor_unchanged(
+def test_rf_validated_max_features_reaches_exact_estimator_unchanged_before_fit(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    max_features: int | float | None,
+    max_features: MaxFeatures,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        del inference, observations
         return {"f1_macro": 0.5}
 
     fixed_params: JsonObject = {
@@ -83,18 +65,28 @@ def test_rf_validated_max_features_reaches_ordinary_constructor_unchanged(
         return fixed_params[name]
 
     install_rf_seams(monkeypatch, 2, metric)
-    _ConstructorSpy.received_max_features = []
-    _ConstructorSpy.received_instance_types = []
-    monkeypatch.setattr("sklearn.ensemble.RandomForestClassifier", _ConstructorSpy)
     monkeypatch.setattr("scripts.run_optuna_hpo._suggest_param", fixed_param)
+    fitted_max_features: list[MaxFeatures] = []
 
-    run_rf_trial(tmp_path)
+    def capture_fit(
+        frame: FrameType,
+        event: str,
+        _argument: None,
+    ) -> None:
+        if event != "call" or frame.f_code.co_name != "fit":
+            return
+        classifier = frame.f_locals.get("self")
+        if not isinstance(classifier, _RandomForestConfiguration):
+            return
+        fitted_max_features.append(classifier.max_features)
 
-    assert _ConstructorSpy.received_max_features == [max_features, max_features]
-    assert _ConstructorSpy.received_instance_types == [
-        _ConstructorSpy,
-        _ConstructorSpy,
-    ]
+    sys.setprofile(capture_fit)
+    try:
+        run_rf_trial(tmp_path)
+    finally:
+        sys.setprofile(None)
+
+    assert fitted_max_features == [max_features, max_features]
 
 
 def test_rf_extreme_equal_folds_complete_at_finite_canonical_mean(
@@ -102,14 +94,10 @@ def test_rf_extreme_equal_folds_complete_at_finite_canonical_mean(
     tmp_path: Path,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        del inference, observations
         return {"f1_macro": 1e308}
 
     install_rf_seams(monkeypatch, 2, metric)

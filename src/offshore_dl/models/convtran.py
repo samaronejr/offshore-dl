@@ -158,6 +158,7 @@ class ConvTranModel(BaseModel):
             loss_type=loss_type,
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
+            class_labels=(tuple(range(n_classes)) if task == "classification" else None),
         )
         if task != "classification":
             msg = "ConvTranModel currently supports classification only."
@@ -199,4 +200,3 @@ class ConvTranModel(BaseModel):
         x = self.norm(x)
         pooled = x.mean(dim=1)
         return self.classifier(pooled)
-

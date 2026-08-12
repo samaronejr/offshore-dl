@@ -14,8 +14,8 @@ from numpy.typing import NDArray
 from omegaconf import OmegaConf
 
 import scripts.run_optuna_hpo as hpo_script
-from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.lstm import LSTMModel
+from offshore_dl.models import tirex_classifier
 from offshore_dl.training.optuna_invocation import HpoTrialStateFields
 from offshore_dl.training.optuna_trial_metrics import (
     TrialAttributeValue,
@@ -99,8 +99,8 @@ class _TinyDataset:
     def __len__(self) -> int:
         return 4
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, int]]:
-        return torch.zeros((2, 2)), index % 2, {"instance_id": index}
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        return torch.zeros((2, 2)), index % 2, {"instance_id": f"event-{index}"}
 
 
 class _TinyHoldout:
@@ -126,8 +126,20 @@ class _TinyCv:
 
 
 class _NoTrainRandomForest:
+    classes_: NDArray[np.int64]
+    max_features: Literal["sqrt", "log2"] | int | float | None
+
     def __init__(self, **_kwargs: str | int | float | bool | None) -> None:
-        pass
+        self.classes_ = np.asarray([0, 1], dtype=np.int64)
+        self.max_features = "sqrt"
+
+    def set_params(
+        self,
+        *,
+        max_features: Literal["sqrt", "log2"] | int | float | None,
+    ) -> _NoTrainRandomForest:
+        self.max_features = max_features
+        return self
 
     def fit(
         self,
@@ -306,21 +318,10 @@ def test_random_forest_invocation_serializes_generic_accounting_shape(
         return_study,
     )
     monkeypatch.setattr(
-        "sklearn.ensemble.RandomForestClassifier",
+        tirex_classifier,
+        "_RANDOM_FOREST_CONSTRUCTOR",
         _NoTrainRandomForest,
     )
-
-    def fixed_metrics(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, float]:
-        del prediction_scores
-        return {"f1_macro": 0.5}
-
-    monkeypatch.setattr(MetricRegistry, "compute", fixed_metrics)
 
     # When: the real RF study.optimize consumer runs one bounded trial.
     result = typed_hpo_script.run_3w_rf_hpo(

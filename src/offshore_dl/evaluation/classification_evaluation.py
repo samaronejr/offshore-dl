@@ -1,22 +1,33 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import random
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, Self, cast
+from typing import TypeAlias, TypedDict, final
 
 import numpy as np
+import torch
 from numpy.typing import NDArray
+from torch.utils.data import Dataset
 
+from offshore_dl.evaluation.aggregation import CvAggregate
 from offshore_dl.evaluation.event_detection import (
     EventDetectionInputError,
     canonical_class_label_array,
     canonical_instance_id_array,
     require_canonical_instance_id_values,
 )
+from offshore_dl.evaluation.classification_scores import (
+    ClassificationScoreArtifact,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    MetricPayload,
+)
+from offshore_dl.utils.serialization import make_serializable_mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,8 +35,35 @@ class ClassificationEvaluationBatch:
     predictions: NDArray[np.generic]
     targets: NDArray[np.generic]
     instance_ids: NDArray[np.generic] | None
-    prediction_scores: NDArray[np.generic] | None = None
     class_labels: tuple[int, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ClassificationObservations:
+    targets: NDArray[np.generic]
+    class_labels: tuple[int, ...]
+    instance_ids: NDArray[np.generic] | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClassificationInference:
+    predictions: NDArray[np.int64]
+    scores: ClassificationScoreArtifact
+
+
+@dataclass(frozen=True, slots=True)
+class ClassificationEvaluation:
+    observations: ClassificationObservations
+    inference: ClassificationInference
+    metrics: MetricPayload
+
+
+class StandaloneClassificationResult(TypedDict):
+    metrics: JsonObject
+    aggregate: CvAggregate
+    n_folds: int
+    embedding_dim: int | None
+    n_estimators: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,70 +80,35 @@ class TiRexClassificationCache:
     instance_ids: NDArray[np.str_]
 
 
-@dataclass(frozen=True, slots=True)
-class TiRexFoldEvaluation:
-    embeddings: NDArray[np.generic]
-    labels: NDArray[np.generic]
-    instance_ids: NDArray[np.generic]
-    training_indices: NDArray[np.int64]
-    validation_indices: NDArray[np.int64]
-
-
-class TiRexClassificationEstimator(Protocol):
-    def fit(
-        self,
-        features: NDArray[np.generic],
-        targets: NDArray[np.generic],
-    ) -> Self: ...
-
-    def predict(self, features: NDArray[np.generic]) -> NDArray[np.generic]: ...
-
-    def predict_proba(self, features: NDArray[np.generic]) -> NDArray[np.generic]: ...
-
-
-class _ClassificationMetricCompute(Protocol):
-    def __call__(
-        self,
-        task: Literal["classification"],
-        predictions: NDArray[np.generic],
-        targets: NDArray[np.generic],
-        *,
-        class_labels: tuple[int, ...] | None,
-        instance_ids: NDArray[np.generic] | None,
-        prediction_scores: NDArray[np.generic] | None,
-    ) -> JsonObject: ...
-
-
-class _ArrayLoad(Protocol):
-    def __call__(
-        self,
-        path: Path,
-        *,
-        allow_pickle: Literal[False],
-    ) -> NDArray[np.generic]: ...
-
-
-_compute_classification_metrics = cast(
-    _ClassificationMetricCompute,
-    MetricRegistry.compute,
-)
-
-
 def _load_array(path: Path) -> NDArray[np.generic]:
-    loader = cast(_ArrayLoad, np.load)
-    return loader(path, allow_pickle=False)
+    with path.open("rb") as stream:
+        return np.lib.format.read_array(stream, allow_pickle=False)
 
 
 def classification_metric_payload(batch: ClassificationEvaluationBatch) -> JsonObject:
-    metrics = _compute_classification_metrics(
-        "classification",
+    metrics = MetricRegistry.compute_classification(
         batch.predictions,
         batch.targets,
         class_labels=batch.class_labels,
         instance_ids=batch.instance_ids,
-        prediction_scores=batch.prediction_scores,
     )
-    return parse_metric_json_object(json.dumps(metrics, allow_nan=False))
+    payload = make_serializable_mapping(metrics)
+    _ = json.dumps(payload, allow_nan=False)
+    return payload
+
+
+def classification_evaluation_payload(
+    inference: ClassificationInference,
+    observations: ClassificationObservations,
+) -> JsonObject:
+    return classification_metric_payload(
+        ClassificationEvaluationBatch(
+            predictions=inference.predictions,
+            targets=observations.targets,
+            class_labels=observations.class_labels,
+            instance_ids=observations.instance_ids,
+        )
+    )
 
 
 def load_tirex_classification_cache(
@@ -140,50 +143,92 @@ def load_tirex_classification_cache(
     return TiRexClassificationCache(embeddings, labels, instance_ids)
 
 
-def evaluate_tirex_inner_fold(
-    estimator: TiRexClassificationEstimator,
-    fold: TiRexFoldEvaluation,
-) -> JsonObject:
-    labels = canonical_class_label_array(fold.labels, "targets")
-    instance_ids = canonical_instance_id_array(fold.instance_ids)
-    embeddings = np.asarray(fold.embeddings)
-    if labels.size != embeddings.shape[0]:
-        raise EventDetectionInputError("targets", "embedding count mismatch")
-    if instance_ids.size != labels.size:
-        raise EventDetectionInputError("instance_ids", "target count mismatch")
+BatchMetadataScalar: TypeAlias = str | bytes | int | float | bool | None
+BatchMetadataValue: TypeAlias = (
+    BatchMetadataScalar
+    | torch.Tensor
+    | NDArray[np.generic]
+    | Sequence["BatchMetadataValue"]
+    | Mapping[str, "BatchMetadataValue"]
+)
+BatchMetadata: TypeAlias = Mapping[str, BatchMetadataValue]
+ClassificationSample: TypeAlias = tuple[torch.Tensor, int, BatchMetadata]
+CollatedClassificationMetadata: TypeAlias = dict[
+    str,
+    list[BatchMetadataValue],
+]
+ClassificationBatch: TypeAlias = tuple[
+    torch.Tensor,
+    torch.Tensor,
+    CollatedClassificationMetadata,
+]
 
-    training_features = embeddings[fold.training_indices]
-    training_targets = labels[fold.training_indices]
-    validation_features = embeddings[fold.validation_indices]
-    _ = estimator.fit(training_features, training_targets)
-    predictions = np.asarray(estimator.predict(validation_features))
-    prediction_scores = np.asarray(estimator.predict_proba(validation_features))
-    classes: NDArray[np.int64] = np.unique(labels)
-    class_labels = tuple(
-        int(cast(np.int64, classes[index])) for index in range(classes.size)
-    )
-    return classification_metric_payload(
-        ClassificationEvaluationBatch(
-            predictions=predictions,
-            targets=labels[fold.validation_indices],
-            instance_ids=instance_ids[fold.validation_indices],
-            prediction_scores=prediction_scores,
-            class_labels=class_labels,
+
+def _collate_classification_batch(
+    samples: list[ClassificationSample],
+) -> ClassificationBatch:
+    if not samples:
+        raise EventDetectionInputError("batch", "nonempty batch required")
+    features = torch.stack([sample[0] for sample in samples])
+    targets = torch.tensor([sample[1] for sample in samples], dtype=torch.int64)
+    metadata = {
+        name: [sample[2][name] for sample in samples]
+        for name in samples[0][2]
+    }
+    return features, targets, metadata
+
+
+@final
+class ClassificationBatchLoader:
+    def __init__(
+        self,
+        dataset: Dataset[ClassificationSample],
+        sample_count: int,
+        batch_size: int,
+        shuffle: bool,
+    ) -> None:
+        self._dataset = dataset
+        self._sample_count = sample_count
+        self._batch_size = batch_size
+        self._shuffle = shuffle
+
+    def __iter__(self) -> Iterator[ClassificationBatch]:
+        indices: list[int] = (
+            random.sample(range(self._sample_count), self._sample_count)
+            if self._shuffle
+            else list(range(self._sample_count))
         )
-    )
+        for start in range(0, len(indices), self._batch_size):
+            yield _collate_classification_batch(
+                [
+                    self._dataset[index]
+                    for index in indices[start : start + self._batch_size]
+                ]
+            )
+
+    def __len__(self) -> int:
+        return (self._sample_count + self._batch_size - 1) // self._batch_size
+
+
+def collated_classification_loader(
+    dataset: Dataset[ClassificationSample],
+    sample_count: int,
+    batch_size: int,
+    shuffle: bool,
+) -> ClassificationBatchLoader:
+    return ClassificationBatchLoader(dataset, sample_count, batch_size, shuffle)
 
 
 def batch_instance_id_values(
-    metadata: object,
+    metadata: BatchMetadata | torch.Tensor,
     observation_count: int,
-) -> tuple[object | None, ...]:
+) -> tuple[str | None, ...]:
     if not isinstance(metadata, Mapping):
         return (None,) * observation_count
-    raw_mapping = cast(Mapping[object, object], metadata)
-    if "instance_id" not in raw_mapping:
+    if "instance_id" not in metadata:
         return (None,) * observation_count
-    raw_values = raw_mapping["instance_id"]
-    raw_vector: NDArray[np.generic] | tuple[object, ...]
+    raw_values = metadata["instance_id"]
+    raw_vector: NDArray[np.generic] | tuple[BatchMetadataValue, ...]
     if isinstance(raw_values, str):
         raw_vector = (raw_values,)
     elif isinstance(raw_values, np.ndarray):

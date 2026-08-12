@@ -14,7 +14,6 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import cast
 
 import numpy as np
 
@@ -26,14 +25,15 @@ from offshore_dl.evaluation.aggregation import (
     read_direct_metric,
 )
 from offshore_dl.evaluation.classification_evaluation import (
-    ClassificationEvaluationBatch,
+    ClassificationObservations,
     TiRexCachePaths,
     TiRexClassificationCache,
-    TiRexClassificationEstimator,
-    classification_metric_payload,
     load_tirex_classification_cache,
 )
-from offshore_dl.evaluation.event_detection import canonical_class_label_array
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
+from offshore_dl.evaluation.three_w_prediction_contract import CLASS_LABELS
 from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
 
 logging.basicConfig(
@@ -51,7 +51,6 @@ def load_tirex_cache(paths: TiRexCachePaths) -> TiRexClassificationCache:
 
 def main() -> None:
     from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
-    from sklearn.ensemble import RandomForestClassifier
 
     out_dir = Path("results/tirex")
 
@@ -74,8 +73,6 @@ def main() -> None:
 
     cv = StratifiedGroupKFoldSKLearn(n_folds=5, labels=labels, groups=groups, seed=42)
     splits = cv.get_splits(n)
-    classes = np.unique(labels)
-
     fold_results: list[JsonObject] = []
     t0 = time.time()
 
@@ -88,34 +85,28 @@ def main() -> None:
         X_val = np.array(embeddings[va])
         y_val = labels[va]
 
-        rf = cast(
-            TiRexClassificationEstimator,
-            cast(
-                object,
-                RandomForestClassifier(
-                    n_estimators=500,
-                    n_jobs=-1,
-                    random_state=42,
-                    class_weight="balanced",
-                ),
+        evaluation = fit_evaluate_random_forest_classification(
+            {
+                "n_estimators": 500,
+                "max_depth": None,
+                "min_samples_split": 2,
+                "min_samples_leaf": 1,
+                "max_features": "sqrt",
+                "class_weight": "balanced",
+                "n_jobs": -1,
+                "random_state": 42,
+            },
+            X_train,
+            y_train,
+            X_val,
+            ClassificationObservations(
+                targets=y_val,
+                class_labels=CLASS_LABELS,
+                instance_ids=groups[va],
             ),
         )
-        _ = rf.fit(X_train, y_train)
-        raw_predictions = rf.predict(X_val)
-        yp = canonical_class_label_array(raw_predictions, "predictions")
-        yprob = np.asarray(rf.predict_proba(X_val), dtype=np.float64)
-
-        fold_metrics = classification_metric_payload(
-            ClassificationEvaluationBatch(
-                predictions=yp,
-                targets=y_val,
-                class_labels=tuple(
-                    int(cast(np.int64, classes[index]))
-                    for index in range(classes.size)
-                ),
-                instance_ids=groups[va],
-                prediction_scores=yprob,
-            )
+        fold_metrics = parse_metric_json_object(
+            json.dumps(evaluation.metrics, allow_nan=False)
         )
         fold_results.append({
             "fold_idx": fi,
@@ -129,7 +120,7 @@ def main() -> None:
         )
 
         # Free memory
-        del rf, X_train, X_val, yp, yprob
+        del X_train, X_val, evaluation
         gc.collect()
 
     elapsed = time.time() - t0

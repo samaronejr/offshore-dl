@@ -118,11 +118,6 @@ def prediction_evidence_payload(
         for fold in evidence.folds
         for identity, target in zip(fold.identities, fold.targets, strict=True)
     }
-    oof_probabilities_by_id = {
-        identity: row
-        for fold in evidence.folds
-        for identity, row in zip(fold.identities, fold.probabilities, strict=True)
-    }
     oof_instance_ids_by_id = {
         identity: instance_id
         for fold in evidence.folds
@@ -148,19 +143,12 @@ def prediction_evidence_payload(
         "dataset_fingerprint": evidence.dataset_fingerprint,
         "split_fingerprint": evidence.split_fingerprint,
         "class_labels": list(evidence.class_labels),
-        "label_to_probability_column": [
-            {"label": label, "column": column}
-            for column, label in enumerate(evidence.class_labels)
-        ],
         "executed_config": effective_execution_payload(evidence.executed_config),
         "selection": _selection_payload(evidence.selection),
         "oof": {
             "folds": folds,
             "indices": list(oof_indices),
             "targets": [oof_targets_by_id[identity] for identity in oof_indices],
-            "probabilities": [
-                list(oof_probabilities_by_id[identity]) for identity in oof_indices
-            ],
             "instance_ids": [
                 oof_instance_ids_by_id[identity] for identity in oof_indices
             ],
@@ -175,6 +163,9 @@ def prediction_evidence_payload(
             "targets_canonical_json": evidence.targets_canonical_json,
             "targets_sha256": evidence.targets_sha256,
             "probabilities": [list(row) for row in evidence.heldout.probabilities],
+            "observed_class_columns": list(
+                evidence.heldout.observed_class_columns
+            ),
             "instance_ids": list(evidence.heldout.instance_ids),
             "planned_count": planned_test,
             "observed_count": planned_test,

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import statistics
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, final
 
@@ -38,16 +40,150 @@ class CanonicalFixtureError(ValueError):
     pass
 
 
-def canonical_cv(metric_values: Mapping[str, Sequence[float]]) -> JsonObject:
+@dataclass(frozen=True, slots=True)
+class AucPrFixture:
+    value: float | None
+    valid: bool
+    expected_class_count: int | None
+    valid_class_count: int | None
+    coverage: float | None
+    unavailable_reason: str | None
+
+
+def _unavailable_auc_pr_metric() -> JsonObject:
+    return {
+        "auc_pr": None,
+        "auc_pr_valid": False,
+        "auc_pr_expected_class_count": None,
+        "auc_pr_valid_class_count": None,
+        "auc_pr_coverage": None,
+        "auc_pr_unavailable_reason": "incomplete_fixture_contract",
+    }
+
+
+def canonical_auc_pr_metric(fixture: AucPrFixture) -> JsonObject:
+    expected = fixture.expected_class_count
+    valid = fixture.valid_class_count
+    coverage = fixture.coverage
+    if (
+        fixture.valid
+        and fixture.value is not None
+        and math.isfinite(fixture.value)
+        and expected is not None
+        and not isinstance(expected, bool)
+        and expected > 0
+        and valid is not None
+        and not isinstance(valid, bool)
+        and 0 < valid <= expected
+        and coverage is not None
+        and math.isfinite(coverage)
+        and math.isclose(coverage, valid / expected)
+        and fixture.unavailable_reason is None
+    ):
+        return {
+            "auc_pr": fixture.value,
+            "auc_pr_valid": True,
+            "auc_pr_expected_class_count": expected,
+            "auc_pr_valid_class_count": valid,
+            "auc_pr_coverage": coverage,
+            "auc_pr_unavailable_reason": None,
+        }
+    return _unavailable_auc_pr_metric()
+
+
+def valid_auc_pr_metric(
+    value: float,
+    *,
+    expected_class_count: int = 10,
+    valid_class_count: int = 10,
+) -> JsonObject:
+    return canonical_auc_pr_metric(
+        AucPrFixture(
+            value,
+            True,
+            expected_class_count,
+            valid_class_count,
+            valid_class_count / expected_class_count,
+            None,
+        )
+    )
+
+
+def valid_auc_pr_series(
+    values: Sequence[float],
+    *,
+    expected_class_count: int = 10,
+    valid_class_count: int = 10,
+) -> tuple[AucPrFixture, ...]:
+    return tuple(
+        AucPrFixture(
+            value,
+            True,
+            expected_class_count,
+            valid_class_count,
+            valid_class_count / expected_class_count,
+            None,
+        )
+        for value in values
+    )
+
+
+def _complete_auc_pr_metric(metrics: JsonMapping) -> bool:
+    value = metrics.get("auc_pr")
+    expected = metrics.get("auc_pr_expected_class_count")
+    valid = metrics.get("auc_pr_valid_class_count")
+    coverage = metrics.get("auc_pr_coverage")
+    return (
+        metrics.get("auc_pr_valid") is True
+        and not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(float(value))
+        and not isinstance(expected, bool)
+        and isinstance(expected, int)
+        and expected > 0
+        and not isinstance(valid, bool)
+        and isinstance(valid, int)
+        and 0 < valid <= expected
+        and not isinstance(coverage, bool)
+        and isinstance(coverage, (int, float))
+        and math.isfinite(float(coverage))
+        and math.isclose(float(coverage), valid / expected)
+        and metrics.get("auc_pr_unavailable_reason") is None
+    )
+
+
+def canonical_cv(
+    metric_values: Mapping[str, Sequence[float]],
+    *,
+    auc_pr_fixtures: Sequence[AucPrFixture] | None = None,
+) -> JsonObject:
     lengths = {len(values) for values in metric_values.values()}
+    if auc_pr_fixtures is not None:
+        lengths.add(len(auc_pr_fixtures))
     if len(lengths) != 1:
         raise CanonicalFixtureError("metric series must have equal lengths")
     count = next(iter(lengths)) if lengths else 0
-    folds: list[FoldResult] = [
-        {"metrics": {name: values[index] for name, values in metric_values.items()}}
-        for index in range(count)
-    ]
-    return dict(aggregate_scalar_fold_metrics(folds))
+    folds: list[FoldResult] = []
+    for index in range(count):
+        metrics: JsonObject = {}
+        for name, values in metric_values.items():
+            value = values[index]
+            if name == "auc_pr":
+                metrics.update(_unavailable_auc_pr_metric())
+                continue
+            metrics[name] = value
+        if auc_pr_fixtures is not None:
+            metrics.update(canonical_auc_pr_metric(auc_pr_fixtures[index]))
+        folds.append({"metrics": metrics})
+    metric_names = tuple(metric_values)
+    if auc_pr_fixtures is not None:
+        metric_names = (*metric_names, "auc_pr")
+    return dict(
+        aggregate_scalar_fold_metrics(
+            folds,
+            metric_names=metric_names,
+        )
+    )
 
 
 def canonical_hpo_result(
@@ -66,6 +202,11 @@ def canonical_hpo_result(
         )
     best_value = statistics.fmean(trial_values)
     params = dict(best_params)
+    canonical_test_metrics = dict(test_metrics)
+    if "auc_pr" in canonical_test_metrics and not _complete_auc_pr_metric(
+        canonical_test_metrics
+    ):
+        canonical_test_metrics.update(_unavailable_auc_pr_metric())
     trial_fold_count = len(trial_values)
     trial_folds: list[FoldResult] = [
         {"metrics": {primary_metric: value}} for value in trial_values
@@ -102,7 +243,7 @@ def canonical_hpo_result(
             ],
         },
         "selection_metric": primary_metric,
-        "test_metrics": dict(test_metrics),
+        "test_metrics": canonical_test_metrics,
         "cv_aggregate": canonical_cv(
             {primary_metric: final_cv_values}
         ),
@@ -240,7 +381,8 @@ def validate_summary_source(
 def canonical_a0_status() -> JsonObject:
     return {
         "aggregate": canonical_cv(
-            {"f1_macro": A0_F1_VALUES, "auc_pr": A0_AUC_VALUES}
+            {"f1_macro": A0_F1_VALUES},
+            auc_pr_fixtures=valid_auc_pr_series(A0_AUC_VALUES),
         ),
         "baseline": {"test_f1_macro": 0.9522824665859513},
         "baseline_cv_aggregate": canonical_cv(

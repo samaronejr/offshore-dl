@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, ClassVar, Never, Protocol, TypedDict
@@ -15,23 +14,24 @@ from numpy.typing import NDArray
 
 import scripts.run_optuna_hpo as hpo_script
 from offshore_dl.evaluation.aggregation import MetricInputValue
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationInference,
+    ClassificationObservations,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
+from offshore_dl.evaluation.scalar_metric import MetricPayload, is_json_object, parse_json_value
 from offshore_dl.training.hpo_claim_parser import HpoClaimContractError
 from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
 from offshore_dl.training.trial_metric_provenance import MetricProvenanceContractError
+from tests.auc_pr_test_support import probability_inference
 
 
 class _MetricComputer(Protocol):
     def __call__(
         self,
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]: ...
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload: ...
 
 
 class _RfHpoResult(TypedDict):
@@ -145,36 +145,43 @@ class _ControlledCv:
         return splits
 
 
-class _NoTrainRandomForest:
-    def __init__(self, **_kwargs: str | int | float | bool | None) -> None:
-        pass
-
-    def fit(
-        self,
-        _features: NDArray[np.generic],
-        _labels: NDArray[np.generic],
-    ) -> _NoTrainRandomForest:
-        return self
-
-    def predict(self, features: NDArray[np.generic]) -> NDArray[np.int64]:
-        return np.zeros(len(features), dtype=np.int64)
-
-    def predict_proba(self, features: NDArray[np.generic]) -> NDArray[np.float64]:
-        return np.tile(np.array([[0.75, 0.25]]), (len(features), 1))
-
-
 def install_rf_seams(
     monkeypatch: pytest.MonkeyPatch,
     observed_folds: int,
     metric_computer: _MetricComputer | None,
 ) -> None:
+    def compute_metrics(
+        predictions: NDArray[np.generic],
+        targets: NDArray[np.generic],
+        *,
+        class_labels: tuple[int, ...] | None = None,
+        instance_ids: NDArray[np.generic] | None = None,
+    ) -> MetricPayload:
+        assert metric_computer is not None
+        assert class_labels is not None
+        predicted_labels = np.asarray(predictions, dtype=np.int64)
+        score_values = np.column_stack(
+            (predicted_labels == 0, predicted_labels == 1)
+        ).astype(np.float64)
+        inference = probability_inference(
+            score_values,
+            np.asarray([0, 1], dtype=np.int64),
+        )
+        return metric_computer(
+            inference,
+            ClassificationObservations(
+                np.asarray(targets),
+                class_labels,
+                instance_ids,
+            ),
+        )
+
     _ControlledCv.observed_inner_fold_count = observed_folds
     monkeypatch.setattr(hpo_script, "_load_3w_feature_dataset_for_hpo", _TinyDataset)
     monkeypatch.setattr(hpo_script, "HoldoutSplitter", _TinyHoldout)
     monkeypatch.setattr(hpo_script, "StratifiedGroupKFoldSKLearn", _ControlledCv)
-    monkeypatch.setattr("sklearn.ensemble.RandomForestClassifier", _NoTrainRandomForest)
     if metric_computer is not None:
-        monkeypatch.setattr(MetricRegistry, "compute", metric_computer)
+        monkeypatch.setattr(MetricRegistry, "compute_classification", compute_metrics)
 
 
 def load_rf_study(storage_dir: Path) -> optuna.Study:
@@ -196,15 +203,12 @@ def test_rf_hpo_nonfinite_final_metric_fails_before_result_publication(
     tmp_path: Path,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        class_labels: Sequence[int] | None = None,
-        instance_ids: NDArray[np.str_],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del class_labels, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        instance_ids = observations.instance_ids
+        assert instance_ids is not None
+        del inference
         return {
             "f1_macro": 0.5,
             "edr": (
@@ -217,8 +221,7 @@ def test_rf_hpo_nonfinite_final_metric_fails_before_result_publication(
             ),
         }
 
-    install_rf_seams(monkeypatch, 2, None)
-    monkeypatch.setattr(MetricRegistry, "compute", metric)
+    install_rf_seams(monkeypatch, 2, metric)
     monkeypatch.setitem(sys.modules, "mlflow", _MlflowStub("mlflow"))
 
     with pytest.raises(ValueError, match="Out of range float values"):
@@ -238,19 +241,13 @@ def test_rf_hpo_finite_final_metrics_strictly_round_trip(
     tmp_path: Path,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        class_labels: Sequence[int] | None = None,
-        instance_ids: NDArray[np.str_],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del class_labels, instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        del inference, observations
         return {"f1_macro": 0.5, "edr": 0.25}
 
-    install_rf_seams(monkeypatch, 2, None)
-    monkeypatch.setattr(MetricRegistry, "compute", metric)
+    install_rf_seams(monkeypatch, 2, metric)
     monkeypatch.setitem(sys.modules, "mlflow", _MlflowStub("mlflow"))
 
     result = typed_hpo_script.run_3w_rf_hpo(
@@ -273,14 +270,10 @@ def test_rf_partial_one_of_two_prunes_without_a_rankable_value(
     tmp_path: Path,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        del inference, observations
         return {"f1_macro": 0.5}
 
     install_rf_seams(monkeypatch, 1, metric)
@@ -314,14 +307,12 @@ def test_rf_full_two_of_two_completes_at_declared_canonical_mean(
     values = iter((0.25, 0.75))
 
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        assert observations.class_labels == tuple(range(10))
+        assert inference.scores.column_labels == (0, 1)
+        assert inference.scores.values.shape[1] == 2
         return {"f1_macro": next(values)}
 
     install_rf_seams(monkeypatch, 2, metric)
@@ -351,17 +342,13 @@ def test_rf_full_two_of_two_completes_at_declared_canonical_mean(
 def test_rf_unavailable_declared_values_prune_without_report(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    value: MetricInputValue,
+    value: float | bool | None,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        del inference, observations
         return {} if value is None else {"f1_macro": value}
 
     install_rf_seams(monkeypatch, 2, metric)
@@ -407,14 +394,10 @@ def test_rf_malformed_mase_provenance_is_structural_fail(
     tmp_path: Path,
 ) -> None:
     def metric(
-        _task: str,
-        _predictions: NDArray[np.generic],
-        _targets: NDArray[np.generic],
-        *,
-        instance_ids: NDArray[np.generic],
-        prediction_scores: NDArray[np.generic],
-    ) -> dict[str, MetricInputValue]:
-        del instance_ids, prediction_scores
+        inference: ClassificationInference,
+        observations: ClassificationObservations,
+    ) -> MetricPayload:
+        del inference, observations
         return {"f1_macro": 0.5, "mase_unclassified": 1.0}
 
     install_rf_seams(monkeypatch, 2, metric)

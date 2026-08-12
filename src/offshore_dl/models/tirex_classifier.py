@@ -17,19 +17,45 @@ TiRex embeddings.  The ``run()`` method handles the full pipeline.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
+from dataclasses import dataclass
+from importlib import import_module
+from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 import numpy as np
 import torch
+from numpy.typing import NDArray
+from torch.utils.data import Dataset
 
 from offshore_dl.evaluation.aggregation import (
     aggregate_scalar_fold_metrics,
     format_metric,
     read_direct_metric,
 )
-from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.classification_scores import (
+    AucPrInputError,
+    ClassificationScoreArtifact,
+    ClassificationScoreKind,
+    canonical_auc_pr_labels,
+    validated_score_matrix,
+)
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationEvaluation,
+    ClassificationInference,
+    ClassificationObservations,
+)
+from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import metric_payload
+from offshore_dl.training.hpo_random_forest_schema import RandomForestKwargs
+if TYPE_CHECKING:
+    from offshore_dl.evaluation.classification_evaluation import (
+        ClassificationSample,
+        StandaloneClassificationResult,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +73,177 @@ def is_available() -> bool:
     return _TIREX_AVAILABLE
 
 
+@runtime_checkable
+class RandomForestModel(Protocol):
+    @property
+    def classes_(
+        self,
+    ) -> NDArray[np.generic] | list[NDArray[np.generic]]: ...
+
+    def fit(
+        self,
+        features: NDArray[np.generic],
+        targets: NDArray[np.generic],
+        /,
+    ) -> RandomForestModel: ...
+
+    def predict_proba(
+        self,
+        features: NDArray[np.generic],
+        /,
+    ) -> NDArray[np.generic] | list[NDArray[np.generic]]: ...
+
+    def predict(
+        self,
+        features: NDArray[np.generic],
+        /,
+    ) -> NDArray[np.generic]: ...
+
+
+class _RandomForestConstructor(Protocol):
+    def __call__(
+        self,
+        *,
+        n_estimators: int,
+        max_depth: int | None,
+        min_samples_split: int = ...,
+        min_samples_leaf: int = ...,
+        max_features: str | int | float | None = ...,
+        class_weight: str | None = ...,
+        n_jobs: int | None = ...,
+        random_state: int | None = ...,
+    ) -> RandomForestModel: ...
+
+
+@runtime_checkable
+class _SklearnEnsemble(Protocol):
+    RandomForestClassifier: _RandomForestConstructor
+
+
+def _load_random_forest_constructor() -> _RandomForestConstructor:
+    module = import_module("sklearn.ensemble")
+    if not isinstance(module, _SklearnEnsemble):
+        raise ImportError("sklearn.ensemble.RandomForestClassifier is unavailable")
+    return module.RandomForestClassifier
+
+
+_RANDOM_FOREST_CONSTRUCTOR: Final[_RandomForestConstructor] = (
+    _load_random_forest_constructor()
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FittedRandomForestEvaluation:
+    evaluation: ClassificationEvaluation
+    classifier: RandomForestModel
+
+
+def fit_random_forest(
+    classifier_kwargs: RandomForestKwargs,
+    training_features: NDArray[np.generic],
+    training_targets: NDArray[np.generic],
+) -> RandomForestModel:
+    classifier = _RANDOM_FOREST_CONSTRUCTOR(
+        n_estimators=classifier_kwargs["n_estimators"],
+        max_depth=classifier_kwargs["max_depth"],
+        min_samples_split=classifier_kwargs["min_samples_split"],
+        min_samples_leaf=classifier_kwargs["min_samples_leaf"],
+        max_features=classifier_kwargs["max_features"],
+        class_weight=classifier_kwargs["class_weight"],
+        n_jobs=classifier_kwargs["n_jobs"],
+        random_state=classifier_kwargs["random_state"],
+    )
+    _ = classifier.fit(training_features, training_targets)
+    return classifier
+
+
+def fit_evaluate_random_forest_classification_with_model(
+    classifier_kwargs: RandomForestKwargs,
+    training_features: NDArray[np.generic],
+    training_targets: NDArray[np.generic],
+    evaluation_features: NDArray[np.generic],
+    observations: ClassificationObservations,
+) -> FittedRandomForestEvaluation:
+    classifier = fit_random_forest(
+        classifier_kwargs,
+        training_features,
+        training_targets,
+    )
+    classes = classifier.classes_
+    probabilities = classifier.predict_proba(evaluation_features)
+    if isinstance(probabilities, list):
+        raise AucPrInputError(
+            "prediction_scores",
+            "single-output classifier probabilities required",
+        )
+    if isinstance(classes, list):
+        raise AucPrInputError(
+            "score_column_labels",
+            "single-output classifier classes required",
+        )
+    values = np.asarray(probabilities)
+    labels = canonical_auc_pr_labels(classes, "score_column_labels")
+    targets = np.asarray(observations.targets)
+    statistics = macro_average_precision_statistics(
+        targets,
+        observations.class_labels,
+        values,
+        labels,
+    )
+    score_values = validated_score_matrix(values)
+    target_values = targets.astype(np.int64, copy=False)
+    predictions = np.asarray(labels, dtype=np.int64)[
+        np.argmax(score_values, axis=1)
+    ]
+    predictions.setflags(write=False)
+    inference = ClassificationInference(
+        predictions,
+        ClassificationScoreArtifact.from_values(
+            score_values,
+            labels,
+            ClassificationScoreKind.PROBABILITIES,
+        ),
+    )
+    metrics = MetricRegistry.compute_classification(
+        predictions,
+        target_values,
+        class_labels=observations.class_labels,
+        instance_ids=observations.instance_ids,
+    )
+    metrics.update({
+        "auc_pr": statistics.value,
+        "auc_pr_valid": statistics.value is not None,
+        "auc_pr_expected_class_count": statistics.expected_count,
+        "auc_pr_valid_class_count": statistics.valid_count,
+        "auc_pr_coverage": statistics.coverage,
+        "auc_pr_unavailable_reason": statistics.reason,
+    })
+    return FittedRandomForestEvaluation(
+        ClassificationEvaluation(
+            observations,
+            inference,
+            metric_payload(metrics),
+        ),
+        classifier,
+    )
+
+
+def fit_evaluate_random_forest_classification(
+    classifier_kwargs: RandomForestKwargs,
+    training_features: NDArray[np.generic],
+    training_targets: NDArray[np.generic],
+    evaluation_features: NDArray[np.generic],
+    observations: ClassificationObservations,
+) -> ClassificationEvaluation:
+    return fit_evaluate_random_forest_classification_with_model(
+        classifier_kwargs,
+        training_features,
+        training_targets,
+        evaluation_features,
+        observations,
+    ).evaluation
+
+
 class TiRexClassifier:
     """TiRex embedding + Random Forest classifier for 3W.
 
@@ -62,6 +259,8 @@ class TiRexClassifier:
         batch_size: Batch size for embedding extraction.
         device: torch device.
     """
+
+    _class_labels: tuple[int, ...]
 
     def __init__(
         self,
@@ -82,13 +281,14 @@ class TiRexClassifier:
         self.n_vars = n_vars
         self.n_classes = n_classes
         self.max_context = max_context
-        self.n_estimators = n_estimators
+        self.n_estimators: int = n_estimators
         self.batch_size = batch_size
         self.device = device
+        self._class_labels = tuple(range(n_classes))
 
         self._tirex = None
-        self._rf = None
-        self._emb_dim = None
+        self._rf: RandomForestModel | None = None
+        self._emb_dim: int | None = None
 
     def _load_tirex(self) -> None:
         """Lazy-load TiRex model."""
@@ -151,9 +351,9 @@ class TiRexClassifier:
 
     def extract_all_embeddings(
         self,
-        dataset,
-        indices: list[int] | np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray]:
+        dataset: Dataset[ClassificationSample],
+        indices: list[int] | NDArray[np.generic],
+    ) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
         """Extract embeddings for all samples in indices.
 
         Args:
@@ -207,88 +407,106 @@ class TiRexClassifier:
         )
         return embeddings, labels
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+    def fit(
+        self,
+        X: NDArray[np.generic],
+        y: NDArray[np.generic],
+    ) -> None:
         """Train Random Forest on extracted embeddings."""
-        from sklearn.ensemble import RandomForestClassifier
-
         logger.info(
             "Training Random Forest (n_estimators=%d) on (%d, %d)…",
             self.n_estimators, X.shape[0], X.shape[1],
         )
         start = time.time()
-        self._rf = RandomForestClassifier(
-            n_estimators=self.n_estimators,
-            class_weight="balanced",
-            n_jobs=-1,
-            random_state=42,
-            max_depth=20,
-            min_samples_leaf=5,
+        classifier = fit_random_forest(
+            {
+                "n_estimators": self.n_estimators,
+                "max_depth": 20,
+                "min_samples_split": 2,
+                "min_samples_leaf": 5,
+                "max_features": "sqrt",
+                "class_weight": "balanced",
+                "n_jobs": -1,
+                "random_state": 42,
+            },
+            X,
+            y,
         )
-        self._rf.fit(X, y)
+        self._rf = classifier
         elapsed = time.time() - start
         logger.info("Random Forest trained in %.1fs", elapsed)
 
-    def predict(self, X: np.ndarray) -> np.ndarray:
+    def predict(self, X: NDArray[np.float64]) -> NDArray[np.int64]:
         """Predict classes from embeddings."""
-        return self._rf.predict(X)
+        if self._rf is None:
+            raise AucPrInputError("classifier", "fit required before prediction")
+        return np.asarray(self._rf.predict(X), dtype=np.int64)
 
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Predict class probabilities from embeddings."""
-        return self._rf.predict_proba(X)
+    def predict_proba(self, X: NDArray[np.float64]) -> NDArray[np.float64]:
+        if self._rf is None:
+            raise AucPrInputError("classifier", "fit required before prediction")
+        probabilities = self._rf.predict_proba(X)
+        if isinstance(probabilities, list):
+            raise AucPrInputError(
+                "prediction_scores",
+                "single-output classifier probabilities required",
+            )
+        return validated_score_matrix(np.asarray(probabilities))
 
     def run(
         self,
-        dataset,
-        train_indices: np.ndarray,
-        val_indices: np.ndarray,
-    ) -> dict:
+        dataset: Dataset[ClassificationSample],
+        train_indices: NDArray[np.int64],
+        val_indices: NDArray[np.int64],
+    ) -> StandaloneClassificationResult:
         """Full pipeline: extract embeddings → train RF → evaluate.
 
         Returns:
             Results dict with aggregate metrics.
         """
-        from offshore_dl.evaluation.metrics import MetricRegistry
+        from offshore_dl.evaluation.classification_evaluation import (
+            ClassificationObservations,
+            batch_instance_id_values,
+        )
+        from offshore_dl.utils.serialization import make_serializable_mapping
 
-        # Extract embeddings
         X_train, y_train = self.extract_all_embeddings(dataset, train_indices)
         X_val, y_val = self.extract_all_embeddings(dataset, val_indices)
 
-        # Train RF
-        self.fit(X_train, y_train)
-
-        # Predict
-        y_pred = self.predict(X_val)
-        y_proba = self.predict_proba(X_val)
-
-        classes = sorted(set(y_train) | set(y_val))
-        rf_classes = list(self._rf.classes_)
-        proba_aligned = np.zeros((len(y_val), len(classes)))
-        for i, c in enumerate(classes):
-            if c in rf_classes:
-                proba_aligned[:, i] = y_proba[:, rf_classes.index(c)]
-
-        val_instance_ids = []
+        classes = self._class_labels
+        val_instance_ids: list[str | None] = []
         for idx in val_indices:
-            item = dataset[int(idx)]
-            metadata = item[2] if len(item) > 2 else {}
-            val_instance_ids.append(metadata.get("instance_id"))
+            metadata = dataset[int(idx)][2]
+            val_instance_ids.extend(batch_instance_id_values(metadata, 1))
         instance_ids = (
             None
             if val_instance_ids
             and all(instance_id is None for instance_id in val_instance_ids)
             else np.asarray(val_instance_ids, dtype=object)
         )
-        metrics = MetricRegistry.compute(
-            "classification",
-            y_pred,
-            y_val,
-            class_labels=classes,
-            instance_ids=instance_ids,
-            prediction_scores=proba_aligned,
+        fitted = fit_evaluate_random_forest_classification_with_model(
+            {
+                "n_estimators": self.n_estimators,
+                "max_depth": 20,
+                "min_samples_split": 2,
+                "min_samples_leaf": 5,
+                "max_features": "sqrt",
+                "class_weight": "balanced",
+                "n_jobs": -1,
+                "random_state": 42,
+            },
+            X_train,
+            y_train,
+            X_val,
+            ClassificationObservations(
+                targets=y_val,
+                class_labels=classes,
+                instance_ids=instance_ids,
+            ),
         )
-        metric_payload = parse_metric_json_object(
-            json.dumps(metrics, allow_nan=False)
-        )
+        self._rf = fitted.classifier
+        evaluation = fitted.evaluation
+        metric_payload = make_serializable_mapping(evaluation.metrics)
         metric_results = {
             name: read_direct_metric(metric_payload, name)
             for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr")

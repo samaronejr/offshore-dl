@@ -9,7 +9,6 @@ Requires: pip install mantis-fm (or from github.com/vfeofanov/mantis)
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from importlib import import_module
@@ -17,13 +16,26 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import numpy as np
 from numpy.typing import NDArray
+from torch.utils.data import Dataset
 
 from offshore_dl.evaluation.aggregation import (
     aggregate_scalar_fold_metrics,
     format_metric,
     read_direct_metric,
 )
-from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.evaluation.classification_scores import AucPrInputError
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationObservations,
+    ClassificationSample,
+    StandaloneClassificationResult,
+    batch_instance_id_values,
+)
+from offshore_dl.models.tirex_classifier import (
+    RandomForestModel,
+    fit_evaluate_random_forest_classification_with_model,
+    fit_random_forest,
+)
+from offshore_dl.utils.serialization import make_serializable_mapping
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +92,8 @@ class MantisClassifier:
         device: torch device string.
     """
 
+    _class_labels: tuple[int, ...]
+
     def __init__(
         self,
         n_classes: int = 10,
@@ -98,21 +112,19 @@ class MantisClassifier:
         self.n_classes = n_classes
         self.n_vars = n_vars
         self.window_size = window_size
-        self.n_estimators = n_estimators
+        self.n_estimators: int = n_estimators
         self.batch_size = batch_size
         self.device = device
+        self._class_labels = tuple(range(n_classes))
 
         self._encoder: _MantisEncoder | None = None
-        self._rf = None
-        self._emb_dim = None
+        self._rf: RandomForestModel | None = None
+        self._emb_dim: int | None = None
 
     def _load_encoder(self) -> None:
         """Lazy-load Mantis pre-trained encoder."""
         if self._encoder is not None:
             return
-        # Load pre-trained Mantis encoder.
-        # The exact API depends on the installed mantis version;
-        # check mantis docs / source for the correct entry point.
         mantis_api = _mantis_api
         if mantis_api is None:
             raise RuntimeError("Mantis became unavailable after initialization")
@@ -121,9 +133,9 @@ class MantisClassifier:
 
     def extract_all_embeddings(
         self,
-        dataset,
-        indices: list[int] | np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray]:
+        dataset: Dataset[ClassificationSample],
+        indices: list[int] | NDArray[np.generic],
+    ) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
         """Extract Mantis embeddings for all samples in indices.
 
         Args:
@@ -196,41 +208,58 @@ class MantisClassifier:
         )
         return embeddings_arr, labels_arr
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+    def fit(
+        self,
+        X: NDArray[np.generic],
+        y: NDArray[np.generic],
+    ) -> None:
         """Train Random Forest on extracted embeddings."""
-        from sklearn.ensemble import RandomForestClassifier
-
         logger.info(
             "Training Random Forest (n_estimators=%d) on (%d, %d)…",
             self.n_estimators, X.shape[0], X.shape[1],
         )
         start = time.time()
-        self._rf = RandomForestClassifier(
-            n_estimators=self.n_estimators,
-            class_weight="balanced",
-            n_jobs=-1,
-            random_state=42,
-            max_depth=20,
-            min_samples_leaf=5,
+        classifier = fit_random_forest(
+            {
+                "n_estimators": self.n_estimators,
+                "max_depth": 20,
+                "min_samples_split": 2,
+                "min_samples_leaf": 5,
+                "max_features": "sqrt",
+                "class_weight": "balanced",
+                "n_jobs": -1,
+                "random_state": 42,
+            },
+            X,
+            y,
         )
-        self._rf.fit(X, y)
+        self._rf = classifier
         elapsed = time.time() - start
         logger.info("Random Forest trained in %.1fs", elapsed)
 
-    def predict(self, X: np.ndarray) -> np.ndarray:
+    def predict(self, X: NDArray[np.generic]) -> NDArray[np.int64]:
         """Predict classes from embeddings."""
-        return self._rf.predict(X)
+        if self._rf is None:
+            raise AucPrInputError("classifier", "fit required before prediction")
+        return np.asarray(self._rf.predict(X), dtype=np.int64)
 
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Predict class probabilities from embeddings."""
-        return self._rf.predict_proba(X)
+    def predict_proba(self, X: NDArray[np.generic]) -> NDArray[np.float64]:
+        if self._rf is None:
+            raise AucPrInputError("classifier", "fit required before prediction")
+        probabilities = self._rf.predict_proba(X)
+        if isinstance(probabilities, list):
+            raise AucPrInputError(
+                "prediction_scores",
+                "single-output classifier probabilities required",
+            )
+        return np.asarray(probabilities, dtype=np.float64)
 
     def run(
         self,
-        dataset,
-        train_indices: np.ndarray,
-        val_indices: np.ndarray,
-    ) -> dict:
+        dataset: Dataset[ClassificationSample],
+        train_indices: NDArray[np.int64],
+        val_indices: NDArray[np.int64],
+    ) -> StandaloneClassificationResult:
         """Full pipeline: extract embeddings -> train RF -> evaluate.
 
         Args:
@@ -241,8 +270,6 @@ class MantisClassifier:
         Returns:
             Results dict with aggregate metrics matching TiRexClassifier output shape.
         """
-        from offshore_dl.evaluation.metrics import MetricRegistry
-
         logger.info(
             "Mantis classification: extracting embeddings "
             "(train=%d, val=%d)",
@@ -252,40 +279,40 @@ class MantisClassifier:
         X_train, y_train = self.extract_all_embeddings(dataset, train_indices)
         X_val, y_val = self.extract_all_embeddings(dataset, val_indices)
 
-        self.fit(X_train, y_train)
-
-        y_pred = self.predict(X_val)
-        y_proba = self.predict_proba(X_val)
-
-        classes = sorted(set(y_train) | set(y_val))
-        rf_classes = list(self._rf.classes_)
-        proba_aligned = np.zeros((len(y_val), len(classes)))
-        for i, c in enumerate(classes):
-            if c in rf_classes:
-                proba_aligned[:, i] = y_proba[:, rf_classes.index(c)]
-
-        val_instance_ids = []
+        classes = self._class_labels
+        val_instance_ids: list[str | None] = []
         for idx in val_indices:
-            item = dataset[int(idx)]
-            metadata = item[2] if len(item) > 2 else {}
-            val_instance_ids.append(metadata.get("instance_id"))
+            metadata = dataset[int(idx)][2]
+            val_instance_ids.extend(batch_instance_id_values(metadata, 1))
         instance_ids = (
             None
             if val_instance_ids
             and all(instance_id is None for instance_id in val_instance_ids)
             else np.asarray(val_instance_ids, dtype=object)
         )
-        metrics = MetricRegistry.compute(
-            "classification",
-            y_pred,
-            y_val,
-            class_labels=classes,
-            instance_ids=instance_ids,
-            prediction_scores=proba_aligned,
+        fitted = fit_evaluate_random_forest_classification_with_model(
+            {
+                "n_estimators": self.n_estimators,
+                "max_depth": 20,
+                "min_samples_split": 2,
+                "min_samples_leaf": 5,
+                "max_features": "sqrt",
+                "class_weight": "balanced",
+                "n_jobs": -1,
+                "random_state": 42,
+            },
+            X_train,
+            y_train,
+            X_val,
+            ClassificationObservations(
+                targets=y_val,
+                class_labels=classes,
+                instance_ids=instance_ids,
+            ),
         )
-        metric_payload = parse_metric_json_object(
-            json.dumps(metrics, allow_nan=False)
-        )
+        self._rf = fitted.classifier
+        evaluation = fitted.evaluation
+        metric_payload = make_serializable_mapping(evaluation.metrics)
         metric_results = {
             name: read_direct_metric(metric_payload, name)
             for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr")

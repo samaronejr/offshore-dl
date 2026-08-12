@@ -10,15 +10,15 @@ import copy
 import logging
 import numbers
 import time
-import typing
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, NotRequired, Protocol, TypeAlias, TypedDict, overload
+from typing import Any, Literal, NotRequired, Protocol, TypedDict, overload
 
 import numpy as np
 import torch
 import torch.nn as nn
+from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 from typing_extensions import override
 
@@ -31,20 +31,50 @@ from offshore_dl.evaluation.classification_evaluation import (
     batch_instance_id_values,
     instance_id_array,
 )
-from offshore_dl.evaluation.event_detection import EventDetectionInputError
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.classification_scores import (
+    AucPrInputError,
+    validated_score_matrix,
+    canonical_auc_pr_labels,
+)
+from offshore_dl.evaluation.event_detection import (
+    EventDetectionInputError,
+    canonical_class_label_array,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import MetricPayload, metric_payload
 from offshore_dl.evaluation.aggregation import (
     DirectMetricInput,
-    MetricContainerInput,
     format_metric,
     read_direct_metric,
 )
-from offshore_dl.models.base import model_summary
+from offshore_dl.models.base import (
+    BaseModel,
+    FixedFitBatch,
+    OptimizerConfiguration,
+    model_summary,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class _FixedFitConfigSelect(Protocol):
+    @overload
+    def __call__(
+        self,
+        cfg: DictConfig,
+        key: Literal[
+            "model.training.lr",
+            "model.training.weight_decay",
+            "training.lr",
+            "training.weight_decay",
+        ],
+        *,
+        default: None,
+    ) -> float | None: ...
+
     @overload
     def __call__(
         self,
@@ -75,13 +105,6 @@ class _FixedFitConfigSelect(Protocol):
 
 _fixed_fit_select: _FixedFitConfigSelect = OmegaConf.select
 
-FixedFitMetadata: TypeAlias = Mapping[
-    str,
-    torch.Tensor | Sequence[int | float | str] | int | float | str | bool,
-]
-FixedFitBatch: TypeAlias = tuple[torch.Tensor, torch.Tensor, FixedFitMetadata]
-
-
 class FixedFitDataLoader(Protocol):
     @property
     def drop_last(self) -> bool: ...
@@ -89,21 +112,6 @@ class FixedFitDataLoader(Protocol):
     def __len__(self) -> int: ...
 
     def __iter__(self) -> Iterator[FixedFitBatch]: ...
-
-
-class FixedFitModel(Protocol):
-    def to(self, device: torch.device) -> nn.Module: ...
-
-    def train(self, mode: bool = True) -> nn.Module: ...
-
-    def configure_optimizers(
-        self,
-        cfg: DictConfig | None = None,
-    ) -> torch.optim.Optimizer: ...
-
-    def training_step(self, batch: FixedFitBatch) -> torch.Tensor: ...
-
-    def parameters(self, recurse: bool = True) -> Iterator[nn.Parameter]: ...
 
 
 class _FixedSchedulerBuilder(Protocol):
@@ -135,7 +143,7 @@ class FixedEpochHistory(TypedDict):
     scheduler_policy: str
 
 
-class CostResults(TypedDict, total=False):
+class CostResults(TypedDict):
     wall_time_seconds: float
     gpu_memory_peak_mb: float
     param_count: int
@@ -143,10 +151,20 @@ class CostResults(TypedDict, total=False):
     model_size_mb: float
 
 
+def zero_cost_results() -> CostResults:
+    return {
+        "wall_time_seconds": 0,
+        "gpu_memory_peak_mb": 0,
+        "param_count": 0,
+        "trainable_params": 0,
+        "model_size_mb": 0,
+    }
+
+
 class TrainingHistory(TypedDict):
     train_loss: list[float]
     val_loss: list[float]
-    val_metrics: list[dict[str, MetricContainerInput]]
+    val_metrics: list[MetricPayload]
     epochs_run: int
     best_epoch: int | None
     best_metric_name: str
@@ -200,7 +218,7 @@ class CostTracker:
     def results(self) -> CostResults:
         """Return cost tracking results after context exit."""
         if self._results is None:
-            return {"wall_time_seconds": 0, "gpu_memory_peak_mb": 0, "param_count": 0}
+            return zero_cost_results()
         return self._results
 
 
@@ -298,13 +316,14 @@ class Trainer:
 
     def fit(
         self,
-        model: nn.Module,
+        model: BaseModel,
         train_loader: FixedFitDataLoader,
         val_loader: FixedFitDataLoader,
         max_epochs: int | None = None,
         patience: int | None = None,
         gradient_clip_val: float | None = None,
         checkpoint_dir: str | Path | None = None,
+        classification_class_labels: tuple[int, ...] | None = None,
     ) -> TrainingHistory:
         """Run the complete training loop.
 
@@ -316,6 +335,8 @@ class Trainer:
             patience: Override early stopping patience.
             gradient_clip_val: Override gradient clipping.
             checkpoint_dir: Directory for saving checkpoints.
+            classification_class_labels: Explicit output-column labels supplied by
+                the active classification runner.
 
         Returns:
             Training history dict with per-epoch losses and metrics,
@@ -342,9 +363,14 @@ class Trainer:
         if checkpoint_mode not in {"min", "max"}:
             msg = f"Unknown checkpoint_mode: {checkpoint_mode!r}"
             raise ValueError(msg)
+        active_class_labels = (
+            canonical_auc_pr_labels(classification_class_labels, "class_labels")
+            if classification_class_labels is not None
+            else None
+        )
 
-        model = model.to(self.device)
-        optimizer = model.configure_optimizers(self.cfg)
+        _ = model.to(self.device)
+        optimizer = model.configure_optimizers(self._optimizer_configuration())
         early_stopping = EarlyStopping(patience=patience, mode=checkpoint_mode)
         best_state = None
 
@@ -377,7 +403,7 @@ class Trainer:
         with CostTracker(model) as cost_tracker:
             for epoch in range(max_epochs):
                 # ── Train ──
-                model.train()
+                _ = model.train()
                 train_losses = []
                 for batch in train_loader:
                     batch = self._to_device(batch)
@@ -391,7 +417,7 @@ class Trainer:
                         optimizer.zero_grad()
                         continue
 
-                    loss.backward()
+                    torch.autograd.backward(loss)
 
                     if gradient_clip_val > 0:
                         nn.utils.clip_grad_norm_(model.parameters(), gradient_clip_val)
@@ -409,30 +435,67 @@ class Trainer:
                 )
 
                 # ── Validate ──
-                model.eval()
-                val_losses = []
-                val_preds = []
-                val_targets = []
-                val_instance_ids: list[object | None] = []
+                _ = model.eval()
+                val_losses: list[float] = []
+                val_preds: list[torch.Tensor] = []
+                val_targets: list[torch.Tensor] = []
+                val_score_batches: list[NDArray[np.float64]] = []
+                val_score_columns: tuple[int, ...] | None = None
+                val_instance_ids: list[str | None] = []
                 for batch in val_loader:
                     batch = self._to_device(batch)
-                    result = model.validation_step(batch)
-                    val_loss_item = result["loss"].item()
+                    score_values: NDArray[np.float64] | None = None
+                    if model.task == "classification":
+                        features, batch_targets, _metadata = batch
+                        with torch.no_grad():
+                            outputs = model.forward(features)
+                        raw_score_values: NDArray[np.generic] = (
+                            outputs.detach().cpu().numpy()
+                        )
+                        score_values = validated_score_matrix(
+                            raw_score_values
+                        )
+                        val_loss = model.loss_from_outputs(
+                            outputs,
+                            batch_targets,
+                        )
+                        targets = batch_targets
+                        if active_class_labels is None:
+                            preds = outputs.argmax(dim=-1)
+                        else:
+                            if outputs.ndim != 2 or outputs.shape[1] != len(
+                                active_class_labels
+                            ):
+                                raise AucPrInputError(
+                                    "prediction_scores",
+                                    "score column count mismatch",
+                                )
+                            label_values = torch.as_tensor(
+                                active_class_labels,
+                                dtype=torch.int64,
+                                device=outputs.device,
+                            )
+                            preds = label_values[outputs.argmax(dim=-1)]
+                    else:
+                        result = model.validation_step(batch)
+                        val_loss = result["loss"]
+                        preds = result.get("predictions")
+                        targets = result.get("targets")
+                    val_loss_item = val_loss.item()
                     if not (np.isnan(val_loss_item) or np.isinf(val_loss_item)):
                         val_losses.append(val_loss_item)
                     if checkpoint_metric != "val_loss":
-                        preds = result.get("predictions")
-                        targets = result.get("targets")
-                        if isinstance(preds, torch.Tensor):
-                            val_preds.append(preds.detach().cpu())
-                        if isinstance(targets, torch.Tensor):
-                            val_targets.append(targets.detach().cpu())
-                            val_instance_ids.extend(
-                                batch_instance_id_values(
-                                    typing.cast(object, batch[2]),
-                                    int(targets.shape[0]),
-                                )
+                        val_preds.append(preds.detach().cpu())
+                        if score_values is not None and active_class_labels:
+                            val_score_columns = active_class_labels
+                            val_score_batches.append(score_values)
+                        val_targets.append(targets.detach().cpu())
+                        val_instance_ids.extend(
+                            batch_instance_id_values(
+                                batch[2],
+                                int(targets.shape[0]),
                             )
+                        )
 
                 avg_val_loss = (
                     float(np.mean(val_losses)) if val_losses else float("nan")
@@ -443,6 +506,9 @@ class Trainer:
                     val_preds,
                     val_targets,
                     val_instance_ids,
+                    val_score_batches,
+                    val_score_columns,
+                    active_class_labels,
                 )
                 metric_payload: DirectMetricInput = (
                     {"val_loss": avg_val_loss}
@@ -473,9 +539,8 @@ class Trainer:
                 history["val_loss"].append(avg_val_loss)
                 history["val_metrics"].append(val_metrics)
 
-                current_lr = optimizer.param_groups[0]["lr"]
                 logger.info(
-                    "Epoch %d/%d — train_loss=%.6f, val_loss=%.6f, %s=%s, lr=%.2e",
+                    "Epoch %d/%d — train_loss=%.6f, val_loss=%.6f, %s=%s",
                     epoch + 1,
                     max_epochs,
                     avg_train_loss,
@@ -484,7 +549,6 @@ class Trainer:
                     (
                         format_metric(monitored_metric)
                     ),
-                    current_lr,
                 )
 
                 # ── Checkpoint best by configured validation metric ──
@@ -593,7 +657,7 @@ class Trainer:
 
     def fit_fixed_epochs(
         self,
-        model: FixedFitModel,
+        model: BaseModel,
         train_loader: FixedFitDataLoader,
         epoch_budget: int | float,
         gradient_clip_val: float | None = None,
@@ -630,7 +694,7 @@ class Trainer:
         )
 
         _ = model.to(self.device)
-        optimizer = model.configure_optimizers(self.cfg)
+        optimizer = model.configure_optimizers(self._optimizer_configuration())
         scheduler = self._fixed_scheduler_builder(
             optimizer,
             scheduler_name,
@@ -704,32 +768,77 @@ class Trainer:
 
     def _compute_validation_metrics(
         self,
-        model: nn.Module,
+        model: BaseModel,
         checkpoint_metric: str,
         predictions: list[torch.Tensor],
         targets: list[torch.Tensor],
-        instance_ids: list[object | None] | None = None,
-    ) -> dict[str, MetricContainerInput]:
+        instance_ids: list[str | None] | None = None,
+        classification_score_batches: list[NDArray[np.float64]] | None = None,
+        classification_score_columns: tuple[int, ...] | None = None,
+        classification_class_labels: tuple[int, ...] | None = None,
+    ) -> MetricPayload:
         """Compute epoch validation metrics needed for checkpoint selection."""
         if checkpoint_metric == "val_loss" or not predictions or not targets:
             return {}
 
-        task = getattr(model, "task", None)
-        if task is None:
-            return {}
+        task = model.task
 
         try:
             pred_np = torch.cat(predictions).numpy()
             target_np = torch.cat(targets).numpy()
-            identity_values = instance_id_array(instance_ids or [])
-            return MetricRegistry.compute(
-                task,
-                pred_np,
-                target_np,
-                seasonal_period=self.mase_seasonal_period,
-                instance_ids=identity_values,
+            identity_values = (
+                instance_id_array(instance_ids)
+                if instance_ids
+                else None
             )
-        except EventDetectionInputError:
+            if task == "classification":
+                target_labels = canonical_class_label_array(target_np, "targets")
+                if classification_class_labels is None:
+                    return metric_payload(
+                        MetricRegistry.compute_classification(
+                            pred_np,
+                            target_labels,
+                            instance_ids=identity_values,
+                        )
+                    )
+                labels = classification_class_labels
+                metrics = MetricRegistry.compute_classification(
+                    pred_np,
+                    target_labels,
+                    instance_ids=identity_values,
+                    class_labels=labels,
+                )
+                if classification_score_batches and classification_score_columns:
+                    statistics = macro_average_precision_statistics(
+                        target_labels,
+                        labels,
+                        np.concatenate(tuple(classification_score_batches)),
+                        classification_score_columns,
+                    )
+                    metrics.update(
+                        {
+                            "auc_pr": statistics.value,
+                            "auc_pr_valid": statistics.value is not None,
+                            "auc_pr_expected_class_count": statistics.expected_count,
+                            "auc_pr_valid_class_count": statistics.valid_count,
+                            "auc_pr_coverage": statistics.coverage,
+                            "auc_pr_unavailable_reason": statistics.reason,
+                        }
+                    )
+            elif task == "forecasting":
+                metrics = MetricRegistry.compute_forecasting(
+                    pred_np,
+                    target_np,
+                    seasonal_period=self.mase_seasonal_period,
+                )
+            elif task == "anomaly":
+                metrics = metric_payload(
+                    MetricRegistry.compute_anomaly(pred_np, target_np)
+                )
+            else:
+                return {}
+            return metrics
+        except (AucPrInputError, EventDetectionInputError):
             raise
         except Exception as exc:
             logger.warning(
@@ -739,19 +848,16 @@ class Trainer:
             )
             return {}
 
-    def _to_device(self, batch: tuple) -> tuple:
+    def _to_device(self, batch: FixedFitBatch) -> FixedFitBatch:
         """Move batch tensors to the training device."""
         features, targets, metadata = batch
 
         features = features.to(self.device, dtype=torch.float32)
 
-        if isinstance(targets, torch.Tensor):
-            if targets.is_floating_point():
-                targets = targets.to(self.device, dtype=torch.float32)
-            else:
-                targets = targets.to(self.device)
-        elif isinstance(targets, (list, np.ndarray)):
-            targets = torch.tensor(targets, device=self.device)
+        if targets.is_floating_point():
+            targets = targets.to(self.device, dtype=torch.float32)
+        else:
+            targets = targets.to(self.device)
 
         return features, targets, metadata
 
@@ -919,3 +1025,30 @@ class Trainer:
         return checkpoint["epoch"]
 
     _fixed_scheduler_builder: _FixedSchedulerBuilder = _build_scheduler
+
+    def _optimizer_configuration(self) -> OptimizerConfiguration | None:
+        if self.cfg is None:
+            return None
+        learning_rate = _fixed_fit_select(
+            self.cfg,
+            "model.training.lr",
+            default=None,
+        )
+        if learning_rate is None:
+            learning_rate = _fixed_fit_select(
+                self.cfg,
+                "training.lr",
+                default=None,
+            )
+        weight_decay = _fixed_fit_select(
+            self.cfg,
+            "model.training.weight_decay",
+            default=None,
+        )
+        if weight_decay is None:
+            weight_decay = _fixed_fit_select(
+                self.cfg,
+                "training.weight_decay",
+                default=None,
+            )
+        return OptimizerConfiguration(learning_rate, weight_decay)

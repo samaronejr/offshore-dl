@@ -50,6 +50,7 @@ from offshore_dl.evaluation.cv import (
     StratifiedGroupKFoldSKLearn,
     resolve_cv_gap,
 )
+from offshore_dl.evaluation.scalar_metric import JsonObject
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
 from offshore_dl.models.convtran import ConvTranModel
 from offshore_dl.models.deeponet import DeepONetModel
@@ -505,7 +506,7 @@ def build_experiment(
         if hasattr(cfg.model.training, "weight_decay"):
             model_kwargs["weight_decay"] = cfg.model.training.weight_decay
 
-    runtime_adjustments = {}
+    runtime_adjustments: JsonObject = {}
     if model_name == "patchtst":
         patchtst_adjustments = _sanitize_patchtst_short_window(model_kwargs)
         if patchtst_adjustments:

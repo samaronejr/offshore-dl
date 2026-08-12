@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol, Sequence, TypeAlias, cast
+from typing import Protocol, Sequence, TypeAlias, TypeVar, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,7 +18,10 @@ from offshore_dl.evaluation.aggregation import (
     read_cv_metric,
     read_direct_metric,
 )
-from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    parse_metric_json_object,
+)
 from offshore_dl.utils.serialization import SerializableInput, make_serializable
 
 logger = logging.getLogger(__name__)
@@ -28,6 +31,15 @@ _FORECAST_GROUP_KEYS = ("well_id", "well_name", "well_idx")
 _FORECAST_ORDER_KEYS = ("target_start", "start_idx")
 _MetadataValue: TypeAlias = str | int
 _SampleMetadata: TypeAlias = Mapping[str, _MetadataValue]
+_FeatureT = TypeVar("_FeatureT", covariant=True)
+_TargetT = TypeVar("_TargetT", covariant=True)
+
+
+class _ForecastSampleDataset(Protocol[_FeatureT, _TargetT]):
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[_FeatureT, _TargetT, _SampleMetadata]: ...
 
 
 class _DataFrameColumn(Protocol):
@@ -49,6 +61,7 @@ def run_3w_baseline(results_dir: Path) -> JsonObject:
 
     from offshore_dl.evaluation.baselines import MajorityClassBaseline
     from offshore_dl.evaluation.metrics import MetricRegistry
+    from offshore_dl.evaluation.three_w_prediction_contract import CLASS_LABELS
 
     print("\n" + "=" * 60)
     print("  3W: Majority Class Baseline")
@@ -93,10 +106,10 @@ def run_3w_baseline(results_dir: Path) -> JsonObject:
         baseline.fit(np.zeros(len(y_train)), y_train)
         preds = baseline.predict(np.zeros(len(y_val)))
 
-        metrics = MetricRegistry.compute(
-            "classification",
+        metrics = MetricRegistry.compute_classification(
             preds,
             y_val,
+            class_labels=CLASS_LABELS,
             instance_ids=instance_ids,
         )
         metric_payload = parse_metric_json_object(
@@ -214,13 +227,18 @@ def _metadata_value(metadata: _SampleMetadata | None, keys: Sequence[str]) -> _M
         return None
     for key in keys:
         value = metadata.get(key)
-        if value is not None:
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (str, int)):
             return value
     return None
 
 
-def _forecasting_sample_context(dataset, indices: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
-    groups = []
+def _forecasting_sample_context(
+    dataset: _ForecastSampleDataset[_FeatureT, _TargetT],
+    indices: Sequence[int] | NDArray[np.integer],
+) -> tuple[np.ndarray, np.ndarray]:
+    groups: list[_MetadataValue] = []
     order: list[int] = []
     for index in indices:
         sample_index = int(index)

@@ -109,7 +109,7 @@ def _inputs() -> EnsembleInputs:
         AlignedMemberProbabilities(
             name,
             member_spec(name).model_identity,
-            f"prediction_artifacts/{name}.prediction.v3.json",
+            f"prediction_artifacts/{name}.prediction.v4.json",
             hashlib.sha256(name.encode()).hexdigest(),
             f"{name}.json",
             hashlib.sha256(f"source:{name}".encode()).hexdigest(),

@@ -8,7 +8,11 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Never, Protocol
 
-from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+)
 from offshore_dl.evaluation.three_w_prediction_contract import (
     PREDICTION_ARTIFACT_SCHEMA_VERSION,
     EnsembleEvaluation,
@@ -35,6 +39,7 @@ class _StrictJsonLoader(Protocol):
         /,
         *,
         parse_constant: Callable[[str], Never],
+        object_pairs_hook: Callable[[list[tuple[str, JsonValue]]], JsonObject],
     ) -> JsonValue: ...
 
 
@@ -130,7 +135,26 @@ def create_or_compare(path: Path, content: bytes) -> str:
 def parse_strict_object(content: bytes, field: str) -> JsonObject:
     try:
         document = content.decode("utf-8")
-        value = _strict_json_loader(document, parse_constant=_reject_constant)
+
+        def reject_duplicate_members(
+            pairs: list[tuple[str, JsonValue]],
+        ) -> JsonObject:
+            names: set[str] = set()
+            for name, _value in pairs:
+                if name in names:
+                    raise json.JSONDecodeError(
+                        f"duplicate JSON object member {name!r}",
+                        document,
+                        0,
+                    )
+                names.add(name)
+            return dict(pairs)
+
+        value = _strict_json_loader(
+            document,
+            parse_constant=_reject_constant,
+            object_pairs_hook=reject_duplicate_members,
+        )
     except (UnicodeError, json.JSONDecodeError) as error:
         raise PredictionContractError("json", field, str(error)) from error
     if not is_json_object(value):

@@ -22,7 +22,7 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
 )
 
 
-def expand_probability_columns(
+def preserve_probability_columns(
     probabilities: ProbabilityRows,
     observed_classes: tuple[int, ...],
     declared_classes: tuple[int, ...] = CLASS_LABELS,
@@ -32,18 +32,11 @@ def expand_probability_columns(
         fail_contract("probability_width", "observed_classes", "shape mismatch")
     if len(classes) != len(set(classes)):
         fail_contract("class", "observed_classes", "duplicate class")
-    columns = {label: column for column, label in enumerate(declared_classes)}
-    if any(label not in columns for label in classes):
+    if not classes or any(label not in declared_classes for label in classes):
         fail_contract("class", "observed_classes", repr(classes))
-    expanded: list[tuple[float, ...]] = []
-    for source_row in probabilities:
-        row = [0.0] * len(declared_classes)
-        for source_column, label in enumerate(classes):
-            row[columns[label]] = source_row[source_column]
-        expanded.append(tuple(row))
     return validated_probability_rows(
-        tuple(expanded),
-        declared_classes,
+        probabilities,
+        classes,
         "probabilities",
     )
 
@@ -148,11 +141,14 @@ def validate_prediction_material(
     for fold, expected in zip(folds, witness.folds, strict=True):
         if fold.identities != expected.validation_ids:
             fail_contract("alignment", f"folds[{fold.fold_index}]", "witness mismatch")
-        if fold.observed_class_columns != witness.class_labels:
-            fail_contract("class", f"folds[{fold.fold_index}]", "column mismatch")
+        columns = fold.observed_class_columns
+        if not columns or len(set(columns)) != len(columns) or any(
+            label not in witness.class_labels for label in columns
+        ):
+            fail_contract("class", f"folds[{fold.fold_index}]", "invalid columns")
         _ = validated_probability_rows(
             fold.probabilities,
-            witness.class_labels,
+            columns,
             f"folds[{fold.fold_index}].probabilities",
         )
         if any(target not in witness.class_labels for target in fold.targets):
@@ -170,11 +166,14 @@ def validate_prediction_material(
         fail_contract("oof_coverage", "folds", "each training identity exactly once")
     if heldout.identities != witness.heldout_ids:
         fail_contract("alignment", "heldout.identities", "witness mismatch")
-    if heldout.observed_class_columns != witness.class_labels:
-        fail_contract("class", "heldout", "column mismatch")
+    heldout_columns = heldout.observed_class_columns
+    if not heldout_columns or len(set(heldout_columns)) != len(heldout_columns) or any(
+        label not in witness.class_labels for label in heldout_columns
+    ):
+        fail_contract("class", "heldout", "invalid columns")
     _ = validated_probability_rows(
         heldout.probabilities,
-        witness.class_labels,
+        heldout_columns,
         "heldout.probabilities",
     )
     if len(heldout_targets) != len(heldout.identities):

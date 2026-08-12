@@ -17,6 +17,7 @@ from tests.fkmad_canonical_fixtures import (
     A0_F1_STD,
     A0_PROMOTION_FLOOR,
     canonical_hpo_result,
+    valid_auc_pr_metric,
     write_a0_status,
 )
 
@@ -74,7 +75,7 @@ def _canonical_hpo_payload(
 ) -> JsonObject:
     test_metrics: JsonObject = {
         "f1_macro": f1,
-        "auc_pr": auc,
+        **valid_auc_pr_metric(auc),
         "confusion_matrix": _confusion(nh),
         "class_labels": [label for label in range(10)],
     }

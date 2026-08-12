@@ -14,6 +14,7 @@ from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_
 from tests.fkmad_canonical_fixtures import (
     A0_PROMOTION_FLOOR,
     canonical_hpo_result,
+    valid_auc_pr_metric,
     write_a0_status,
 )
 
@@ -62,7 +63,7 @@ def _canonical_hpo_payload(
 ) -> JsonObject:
     test_metrics: JsonObject = {
         "accuracy": 0.965,
-        "auc_pr": auc,
+        **valid_auc_pr_metric(auc),
         "class_labels": [label for label in range(10)],
         "confusion_matrix": _confusion(normal_as_hydrate),
         "edr": 0.96,
