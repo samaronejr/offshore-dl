@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import final
 
+import pytest
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
@@ -36,6 +37,49 @@ class _IdentityReconDataset(Dataset[tuple[torch.Tensor, int, dict[str, str]]]):
             self._labels[index],
             {"instance_id": self._instance_ids[index]},
         )
+
+
+@final
+class _PartialReconDataset(Dataset[tuple[torch.Tensor, int, dict[str, str]]]):
+    _labels = (0, 0, 1, 0, 1)
+
+    def __len__(self) -> int:
+        return len(self._labels)
+
+    @override
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        return (
+            torch.full((2, 1), float(index) / 10.0),
+            self._labels[index],
+            {"instance_id": f"sample-{index}"},
+        )
+
+
+@final
+class _BalancedReconDataset(Dataset[tuple[torch.Tensor, int, dict[str, str]]]):
+    _labels = (0, 0, 1, 1, 0, 1)
+
+    def __len__(self) -> int:
+        return len(self._labels)
+
+    @override
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        return (
+            torch.full((2, 1), float(index) / 10.0),
+            self._labels[index],
+            {"instance_id": f"balanced-{index}"},
+        )
+
+
+@final
+class _FiniteThenNonfiniteLoss(nn.Module):
+    calls: int = 0
+
+    @override
+    def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        self.calls += 1
+        loss = ((prediction - target) ** 2).mean()
+        return loss if self.calls == 1 else loss * torch.tensor(float("nan"))
 
 
 class TestFourierPositionalEncoding:
@@ -153,4 +197,136 @@ class TestDeepONetReconClassifier:
         assert metrics["edr_valid"] is True
         assert metrics["edr_event_count"] == 1
         assert metrics["edr_detected_event_count"] in {0, 1}
+        assert result["prediction_scores"] is None
+        assert metrics["auc_pr"] is None
+        assert metrics["auc_pr_unavailable_reason"] == "prediction_scores_unavailable"
         _ = json.dumps(metrics, allow_nan=False)
+
+    def test_standalone_scores_exclude_shared_fallback_class_columns(self) -> None:
+        classifier = DeepONetReconClassifier(
+            n_classes=2,
+            n_vars=1,
+            window_size=2,
+            rank=2,
+            branch_hidden=2,
+            branch_layers=1,
+            trunk_hidden=[2],
+            n_frequencies=1,
+            pretrain_epochs=1,
+            finetune_epochs=1,
+            dropout=0.0,
+        )
+
+        result = classifier.run(
+            _PartialReconDataset(),
+            (0, 1, 2),
+            (3, 4),
+            batch_size=2,
+        )
+
+        scores = result["prediction_scores"]
+        assert scores is not None
+        assert scores.column_labels == (0,)
+        metrics = result["metrics"]
+        assert metrics["auc_pr"] is None
+        assert metrics["auc_pr_valid"] is False
+        assert metrics["auc_pr_valid_class_count"] == 1
+        assert metrics["auc_pr_unavailable_reason"] == "eligible_score_columns_missing"
+
+    def test_standalone_run_publishes_auc_pr_from_trained_class_scores(self) -> None:
+        # Given
+        classifier = DeepONetReconClassifier(
+            n_classes=2,
+            n_vars=1,
+            window_size=2,
+            rank=2,
+            branch_hidden=2,
+            branch_layers=1,
+            trunk_hidden=[2],
+            n_frequencies=1,
+            pretrain_epochs=1,
+            finetune_epochs=1,
+            dropout=0.0,
+        )
+
+        # When
+        result = classifier.run(
+            _BalancedReconDataset(),
+            (0, 1, 2, 3),
+            (4, 5),
+            batch_size=4,
+        )
+
+        # Then
+        scores = result["prediction_scores"]
+        assert scores is not None
+        assert scores.column_labels == (0, 1)
+        metrics = result["metrics"]
+        assert metrics["auc_pr_valid"] is True
+        assert isinstance(metrics["auc_pr"], float)
+        assert metrics["auc_pr_expected_class_count"] == 2
+        assert metrics["auc_pr_valid_class_count"] == 2
+        assert metrics["auc_pr_coverage"] == 1.0
+        assert metrics["auc_pr_unavailable_reason"] is None
+
+    def test_zero_finetune_steps_never_create_score_provenance(self) -> None:
+        classifier = DeepONetReconClassifier(
+            n_classes=2,
+            n_vars=1,
+            window_size=2,
+            rank=2,
+            branch_hidden=2,
+            branch_layers=1,
+            trunk_hidden=[2],
+            n_frequencies=1,
+            pretrain_epochs=1,
+            finetune_epochs=0,
+            dropout=0.0,
+        )
+
+        result = classifier.run(
+            _BalancedReconDataset(),
+            (0, 1, 2, 3),
+            (4, 5),
+            batch_size=4,
+        )
+
+        assert result["prediction_scores"] is None
+        assert result["metrics"]["auc_pr_unavailable_reason"] == (
+            "prediction_scores_unavailable"
+        )
+
+    def test_nonfinite_finetune_batches_never_create_score_provenance(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            nn,
+            "MSELoss",
+            _FiniteThenNonfiniteLoss,
+        )
+        classifier = DeepONetReconClassifier(
+            n_classes=2,
+            n_vars=1,
+            window_size=2,
+            rank=2,
+            branch_hidden=2,
+            branch_layers=1,
+            trunk_hidden=[2],
+            n_frequencies=1,
+            pretrain_epochs=1,
+            finetune_epochs=1,
+            dropout=0.0,
+        )
+
+        result = classifier.run(
+            _BalancedReconDataset(),
+            (0, 1, 2, 3),
+            (4, 5),
+            batch_size=4,
+        )
+
+        assert result["prediction_scores"] is None
+        assert result["metrics"]["auc_pr_unavailable_reason"] == (
+            "prediction_scores_unavailable"
+        )

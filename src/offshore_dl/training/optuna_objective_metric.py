@@ -1,5 +1,3 @@
-"""Resolve a declared Optuna metric without numeric substitution."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -17,6 +15,7 @@ from offshore_dl.evaluation.aggregation import (
     parse_cv_aggregate,
     parse_cv_aggregate_state,
     fold_metrics,
+    read_cv_metric,
 )
 from offshore_dl.evaluation.scalar_metric import finite_json_float, is_json_value
 from offshore_dl.training.optuna_trial_metrics import TRIAL_SCORE_METRIC_KEYS
@@ -32,8 +31,6 @@ from offshore_dl.training.trial_metric_provenance_schema import (
 
 @final
 class UnknownObjectiveMetricError(ValueError):
-    """Configured primary metric is not a supported trial score."""
-
     __slots__ = ("metric",)
 
     metric: str
@@ -52,8 +49,6 @@ class ObjectiveMetricCoverage:
 
 @final
 class ObjectiveMetricUnavailable(optuna.TrialPruned):
-    """Declared aggregate mean has no finite JSON-float representation."""
-
     __slots__ = ("coverage",)
 
     coverage: ObjectiveMetricCoverage
@@ -122,7 +117,8 @@ def _snapshot_context(
         if source.metric_provenance is None
         else parse_cv_metric_provenance(source.metric_provenance)
     )
-    if provenance is not None or primary_metric in MASE_SCORE_KEYS:
+    requires_provenance = primary_metric == "auc_pr" or primary_metric in MASE_SCORE_KEYS
+    if provenance is not None or requires_provenance:
         require_primary_metric_provenance(
             primary_metric,
             provenance,
@@ -198,9 +194,7 @@ def canonicalize_objective_folds(
         val_loss = finite_json_float(history.get("final_val_loss"))
         if val_loss is not None:
             metrics["val_loss"] = val_loss
-        canonical_fold = dict(fold)
-        canonical_fold["metrics"] = metrics
-        canonical.append(canonical_fold)
+        canonical.append({**fold, "metrics": metrics})
     return canonical
 
 
@@ -267,7 +261,6 @@ def declared_objective_value(
             "declared objective requires a canonical aggregate",
         )
 
-    metric_key = f"{primary_metric}_mean"
     expected_value = parsed.get(f"{primary_metric}_expected_count")
     planned, observed, expected = _coverage_counts(expected_value, coverage)
     if expected is not None and expected != observed:
@@ -277,15 +270,20 @@ def declared_objective_value(
             f"aggregate/observed={expected}/{observed}",
         )
 
-    value = finite_json_float(parsed.get(metric_key))
-    valid = parsed.get(f"{primary_metric}_valid_count")
-    invalid = parsed.get(f"{primary_metric}_invalid_count")
-    missing = parsed.get(f"{primary_metric}_missing_count")
-    full_observed_coverage = (
-        expected == observed and valid == observed and invalid == 0 and missing == 0
+    metric = read_cv_metric(
+        parsed,
+        primary_metric,
+        observed_fold_count=coverage.observed_fold_count,
     )
     full_planned_coverage = not coverage.require_planned_coverage or observed == planned
-    if value is not None and full_observed_coverage and full_planned_coverage:
-        return value
+    if metric.available and metric.value is not None and full_planned_coverage:
+        return metric.value
 
-    raise optuna.TrialPruned(_unavailable_message(primary_metric, parsed, coverage))
+    raise optuna.TrialPruned(
+        _unavailable_message(
+            primary_metric,
+            parsed,
+            coverage,
+            metric.unavailable_reason,
+        )
+    )

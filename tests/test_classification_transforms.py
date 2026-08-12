@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 import torch.nn as nn
+from typing import TypeVar
 from omegaconf import OmegaConf
 
 from offshore_dl.data.classification_transforms import (
@@ -11,8 +12,16 @@ from offshore_dl.data.classification_transforms import (
     infer_channel_policy,
 )
 from offshore_dl.evaluation.cv import TemporalSplitCV
-from offshore_dl.models.base import BaseModel
+from offshore_dl.evaluation.scalar_metric import is_json_object
+from offshore_dl.models.base import (
+    BaseModel,
+    FixedFitBatch,
+    OptimizerConfiguration,
+    ValidationStepResult,
+)
 from offshore_dl.training.experiment import ExperimentRunner
+
+MetadataT = TypeVar("MetadataT")
 
 
 class TinyDataset:
@@ -33,7 +42,10 @@ class _RecordingClassificationModel(BaseModel):
     instances: list[_RecordingClassificationModel] = []
 
     def __init__(self, task: str, n_vars: int, n_classes: int) -> None:
-        super().__init__(task=task, n_vars=n_vars)
+        super().__init__(
+            task=task,
+            n_vars=n_vars,
+        )
         self.n_classes = n_classes
         self.weight = nn.Parameter(torch.tensor(0.0))
         self.seen_indices: list[int] = []
@@ -44,15 +56,25 @@ class _RecordingClassificationModel(BaseModel):
         score = features.mean(dim=(1, 2)) * 0.0 + self.weight
         return torch.stack((-score, score), dim=1)
 
-    def training_step(self, batch: tuple) -> torch.Tensor:
-        self.seen_indices.extend(int(index) for index in batch[2]["idx"].tolist())
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor:
+        indices = batch[2]["idx"]
+        if not isinstance(indices, torch.Tensor):
+            raise TypeError("collated index metadata must be a tensor")
+        self.seen_indices.extend(int(index) for index in indices.unbind())
         return super().training_step(batch)
 
-    def validation_step(self, batch: tuple) -> dict:
+    def validation_step(
+        self,
+        batch: tuple[torch.Tensor, torch.Tensor, MetadataT],
+    ) -> ValidationStepResult[MetadataT]:
         self.validation_calls += 1
         return super().validation_step(batch)
 
-    def configure_optimizers(self, _cfg=None) -> torch.optim.Optimizer:
+    def configure_optimizers(
+        self,
+        cfg: OptimizerConfiguration | None = None,
+    ) -> torch.optim.Optimizer:
+        del cfg
         return torch.optim.SGD(self.parameters(), lr=0.05)
 
 
@@ -182,5 +204,8 @@ def test_final_retrain_fits_classification_transform_and_weights_on_full_pool(
     assert model.validation_calls == 0
     assert result["retrain_history"]["epoch_budget"] == 2
     metadata = result["preprocessing_metadata"]
+    assert is_json_object(metadata)
     assert metadata["fit_indices_count"] == 6
-    assert metadata["robust_stats"]["median"] == pytest.approx([3.5])
+    robust_stats = metadata["robust_stats"]
+    assert is_json_object(robust_stats)
+    assert robust_stats["median"] == pytest.approx([3.5])

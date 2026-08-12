@@ -16,6 +16,15 @@ import numpy as np
 JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
 JsonObject: TypeAlias = dict[str, JsonValue]
+MetricPrimitive: TypeAlias = str | int | float | bool | None
+MetricValue: TypeAlias = (
+    MetricPrimitive | list["MetricValue"] | dict[str, "MetricValue"]
+)
+MetricPayload: TypeAlias = dict[str, MetricValue]
+
+
+def metric_payload(values: Mapping[str, MetricValue]) -> MetricPayload:
+    return dict(values)
 
 
 class MetricJsonObjectError(ValueError):

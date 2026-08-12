@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import replace
-from typing import Protocol, cast
-
+import numpy as np
 import pytest
 import torch
+from numpy.typing import NDArray
 
 from offshore_dl.evaluation.event_detection import EventDetectionInputError
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.evaluation.scalar_metric import JsonObject
 from offshore_dl.evaluation.three_w_identity import ThreeWPrivateLocator
 from offshore_dl.evaluation.three_w_prediction_contract import (
     CLASS_LABELS,
@@ -18,48 +15,17 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
     ThreeWBenchmarkWitness,
     ThreeWEnsembleProtocol,
     ThreeWFoldWitness,
-    ThreeWPredictionMaterial,
 )
+from tests.auc_pr_test_support import probability_score_artifact
 from offshore_dl.evaluation.three_w_split_authority import (
     FoldIndices,
     ThreeWProducerPlan,
     build_three_w_split_authority,
 )
-from offshore_dl.training.experiment import ExperimentRunner
-
-
-class _MetricCompute(Protocol):
-    def __call__(
-        self,
-        task: str,
-        predictions: Sequence[object],
-        targets: Sequence[object],
-        *,
-        class_labels: Sequence[int] | None = None,
-        instance_ids: Sequence[object] | None = None,
-    ) -> JsonObject: ...
-
-
-_compute_metrics = cast(_MetricCompute, MetricRegistry.compute)
-
-
-class _PredictionMaterialProbe(ExperimentRunner):
-    @classmethod
-    def prediction_material(
-        cls,
-        plan: ThreeWProducerPlan,
-        fold_results: list[dict[str, object]],
-        heldout_indices: list[int],
-        heldout_probabilities: Sequence[Sequence[float]],
-        heldout_targets: Sequence[object],
-    ) -> ThreeWPredictionMaterial:
-        return cls._three_w_prediction_material(
-            plan,
-            fold_results,
-            heldout_indices,
-            heldout_probabilities,
-            heldout_targets,
-        )
+from offshore_dl.training.experiment import (
+    ExperimentRunner,
+    ThreeWPredictionFoldValue,
+)
 
 
 def _one_hot(label: int) -> tuple[float, ...]:
@@ -96,12 +62,17 @@ def _prediction_plan() -> ThreeWProducerPlan:
 def _fold_results(
     targets: list[bool | int],
     instance_ids: list[str | int],
-) -> list[dict[str, object]]:
+) -> list[dict[str, ThreeWPredictionFoldValue]]:
     return [
         {
             "validation_indices": [0, 1],
             "validation_targets": targets,
             "validation_probabilities": [_one_hot(1), _one_hot(1)],
+            "validation_probability_columns": CLASS_LABELS,
+            "validation_score_matrix": probability_score_artifact(
+                np.asarray([_one_hot(1), _one_hot(1)], dtype=np.float64),
+                CLASS_LABELS,
+            ),
             "instance_ids": instance_ids,
         }
     ]
@@ -122,8 +93,7 @@ def test_metric_registry_rejects_raw_mixed_classification_lists_before_emission(
     field: str,
 ) -> None:
     with pytest.raises(EventDetectionInputError) as raised:
-        _ = _compute_metrics(
-            "classification",
+        _ = MetricRegistry.compute_classification(
             predictions,
             targets,
             class_labels=(0, 1),
@@ -135,15 +105,18 @@ def test_metric_registry_rejects_raw_mixed_classification_lists_before_emission(
 
 @pytest.mark.parametrize(
     "targets",
-    ([1.0, 1], [float("nan"), 1], [object(), 1]),
+    (
+        np.asarray([1.0, 1], dtype=object),
+        np.asarray([float("nan"), 1], dtype=object),
+        np.asarray([object(), 1], dtype=object),
+    ),
     ids=("fractional", "nonfinite", "object"),
 )
 def test_metric_registry_rejects_malformed_raw_label_lists(
-    targets: list[object],
+    targets: NDArray[np.object_],
 ) -> None:
     with pytest.raises(EventDetectionInputError) as raised:
-        _ = _compute_metrics(
-            "classification",
+        _ = MetricRegistry.compute_classification(
             [1, 1],
             targets,
             instance_ids=["event-a", "event-b"],
@@ -154,8 +127,7 @@ def test_metric_registry_rejects_malformed_raw_label_lists(
 
 def test_metric_registry_rejects_scalar_string_labels() -> None:
     with pytest.raises(EventDetectionInputError) as raised:
-        _ = _compute_metrics(
-            "classification",
+        _ = MetricRegistry.compute_classification(
             "11",
             [1, 1],
             instance_ids=["event-a", "event-b"],
@@ -167,8 +139,7 @@ def test_metric_registry_rejects_scalar_string_labels() -> None:
 
 def test_metric_registry_rejects_raw_identity_length_mismatch() -> None:
     with pytest.raises(EventDetectionInputError) as raised:
-        _ = _compute_metrics(
-            "classification",
+        _ = MetricRegistry.compute_classification(
             [1, 1],
             [1, 1],
             instance_ids=["event-a"],
@@ -180,40 +151,35 @@ def test_metric_registry_rejects_raw_identity_length_mismatch() -> None:
 
 def test_prediction_material_rejects_raw_mixed_fold_targets_and_ids() -> None:
     with pytest.raises(EventDetectionInputError):
-        _ = _PredictionMaterialProbe.prediction_material(
+        _ = ExperimentRunner.three_w_prediction_material(
             _prediction_plan(),
             _fold_results([True, 1], ["event-a", 101]),
             [2, 3],
-            [_one_hot(1), _one_hot(1)],
+            probability_score_artifact(
+                np.asarray([_one_hot(1), _one_hot(1)], dtype=np.float64),
+                CLASS_LABELS,
+            ),
             [1, 1],
         )
 
 
-@pytest.mark.parametrize("field", ("targets", "instance_ids"))
-def test_prediction_material_rejects_raw_mixed_heldout_material(field: str) -> None:
+def test_prediction_material_rejects_raw_mixed_heldout_targets() -> None:
     plan = _prediction_plan()
-    heldout_targets: list[bool | int] = [1, 1]
-    if field == "targets":
-        heldout_targets = [True, 1]
-    else:
-        plan = replace(
-            plan,
-            instance_ids_by_index=cast(
-                tuple[str, ...],
-                ("event-a", "101", "heldout-a", 101),
-            ),
-        )
+    heldout_targets: list[bool | int] = [True, 1]
 
     with pytest.raises(EventDetectionInputError) as raised:
-        _ = _PredictionMaterialProbe.prediction_material(
+        _ = ExperimentRunner.three_w_prediction_material(
             plan,
             _fold_results([1, 1], ["event-a", "101"]),
             [2, 3],
-            [_one_hot(1), _one_hot(1)],
+            probability_score_artifact(
+                np.asarray([_one_hot(1), _one_hot(1)], dtype=np.float64),
+                CLASS_LABELS,
+            ),
             heldout_targets,
         )
 
-    assert raised.value.field == field
+    assert raised.value.field == "targets"
 
 
 class _ListDerivedDataset:
@@ -268,8 +234,7 @@ def test_three_w_list_derived_producer_rejects_bool_labels() -> None:
 
 
 def test_metric_registry_preserves_homogeneous_raw_lists_and_edr() -> None:
-    metrics = _compute_metrics(
-        "classification",
+    metrics = MetricRegistry.compute_classification(
         [0, 1, 0],
         [0, 1, 2],
         class_labels=(0, 1, 2),

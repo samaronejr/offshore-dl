@@ -164,7 +164,8 @@ class TestDeepONetMisc:
 
         x = torch.randn(8, 20, 10)
         y = torch.randn(8, 5)
-        batch = (x, y, [{}] * 8)
+        metadata: dict[str, torch.Tensor] = {}
+        batch = (x, y, metadata)
 
         losses = []
         for _ in range(10):
@@ -431,7 +432,8 @@ class TestDeepONetConv1dConvergence:
 
         x = torch.randn(8, 14, 10)
         y = torch.randint(0, 5, (8,))
-        batch = (x, y, [{}] * 8)
+        metadata: dict[str, torch.Tensor] = {}
+        batch = (x, y, metadata)
 
         losses = []
         for _ in range(10):
@@ -462,7 +464,8 @@ class TestDeepONetAttentionConvergence:
 
         x = torch.randn(8, 14, 10)
         y = torch.randint(0, 5, (8,))
-        batch = (x, y, [{}] * 8)
+        metadata: dict[str, torch.Tensor] = {}
+        batch = (x, y, metadata)
 
         losses = []
         for _ in range(10):
@@ -617,7 +620,8 @@ class TestDeepONetFocalLossClassification:
         )
         x = torch.randn(4, 14, 27)
         y = torch.randint(0, 10, (4,))
-        loss = model.training_step((x, y, [{}] * 4))
+        metadata: dict[str, torch.Tensor] = {}
+        loss = model.training_step((x, y, metadata))
         assert loss.dim() == 0
         assert loss.requires_grad
 
@@ -630,7 +634,8 @@ class TestDeepONetFocalLossClassification:
         )
         x = torch.randn(4, 14, 27)
         y = torch.randint(0, 10, (4,))
-        loss = model.training_step((x, y, [{}] * 4))
+        metadata: dict[str, torch.Tensor] = {}
+        loss = model.training_step((x, y, metadata))
         assert loss.dim() == 0
         assert loss.requires_grad
 

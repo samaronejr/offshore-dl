@@ -104,7 +104,16 @@ def _oof_rows(
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[tuple[float, ...], ...]]:
     rows = sorted(
         (
-            (identity, target, probabilities)
+            (
+                identity,
+                target,
+                _align_probability_row(
+                    probabilities,
+                    fold.observed_class_columns,
+                    evidence.class_labels,
+                    evidence.member_name,
+                ),
+            )
             for fold in evidence.folds
             for identity, target, probabilities in zip(
                 fold.identities,
@@ -120,6 +129,23 @@ def _oof_rows(
         tuple(row[1] for row in rows),
         tuple(row[2] for row in rows),
     )
+
+
+def _align_probability_row(
+    row: tuple[float, ...],
+    columns: tuple[int, ...],
+    declared_labels: tuple[int, ...],
+    member_name: str,
+) -> tuple[float, ...]:
+    if set(columns) != set(declared_labels):
+        missing = tuple(label for label in declared_labels if label not in columns)
+        fail_contract(
+            "score_columns",
+            member_name,
+            f"ensemble requires declared columns; missing={missing}",
+        )
+    probability_by_label = dict(zip(columns, row, strict=True))
+    return tuple(probability_by_label[label] for label in declared_labels)
 
 
 def load_validated_member(
@@ -181,7 +207,15 @@ def load_validated_member(
         receipt.source_hpo_relative_path,
         receipt.source_hpo_sha256,
         oof_probabilities,
-        evidence.heldout.probabilities,
+        tuple(
+            _align_probability_row(
+                row,
+                evidence.heldout.observed_class_columns,
+                evidence.class_labels,
+                evidence.member_name,
+            )
+            for row in evidence.heldout.probabilities
+        ),
     )
     targets = EncodedMemberTargets(
         protocol_member.name,

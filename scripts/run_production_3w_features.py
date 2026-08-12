@@ -29,7 +29,6 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
-from sklearn.ensemble import RandomForestClassifier
 
 from offshore_dl.data.datasets import (
     ThreeWFeatureDataset,
@@ -48,27 +47,35 @@ from offshore_dl.evaluation.aggregation import (
 )
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
 from offshore_dl.evaluation.classification_evaluation import (
-    ClassificationEvaluationBatch,
-    TiRexClassificationEstimator,
-    TiRexFoldEvaluation,
-    classification_metric_payload,
-    evaluate_tirex_inner_fold,
+    ClassificationObservations,
 )
-from offshore_dl.evaluation.scalar_metric import is_json_value
+from offshore_dl.evaluation.scalar_metric import is_json_value, parse_metric_json_object
 from offshore_dl.evaluation.event_detection import (
     canonical_class_label_array,
     canonical_instance_id_array,
 )
+from offshore_dl.evaluation.three_w_prediction_contract import CLASS_LABELS
 from offshore_dl.models.base import BaseModel
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
-from offshore_dl.models.patchtst import PatchTSTModel
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
+
+try:
+    from offshore_dl.models.patchtst import PatchTSTModel
+except ImportError:
+    PatchTSTModel = None
 
 # MLflow functionality entirely commented/remains filed below
 from offshore_dl.training.experiment import (
     ExperimentRunner,
     ModelKwarg,
     NestedRunResult,
+)
+from offshore_dl.training.hpo_random_forest_schema import (
+    RandomForestKwargs,
+    random_forest_kwargs,
 )
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
@@ -108,10 +115,10 @@ except Exception as _convtimenet_err:  # noqa: BLE001
     )
     ConvTimeNetModel = None
 
-try:
-    from offshore_dl.models.hydra_rocket import HydraRocketModel
-except ImportError:
-    HydraRocketModel = None
+from offshore_dl.models.hydra_rocket import (
+    HydraRocketSpecification,
+    fit_evaluate_hydra_classification,
+)
 
 try:
     from offshore_dl.models.convtran import ConvTranModel
@@ -128,6 +135,7 @@ logging.basicConfig(
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+
 
 # ═══════════════════════════════════════════════════════════════════
 # Model registry — same models, tuned for the shorter (14, 27) input
@@ -161,10 +169,6 @@ class ClassificationWindowDataset(Protocol):
     def __len__(self) -> int: ...
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int, object]: ...
-
-
-class RandomForestFactory(Protocol):
-    def __call__(self, **kwargs: ModelKwarg) -> TiRexClassificationEstimator: ...
 
 
 class HoldoutPartitioner(Protocol):
@@ -384,11 +388,6 @@ CLASSIFICATION_METRICS = (
     "auc_pr",
     "edr",
 )
-_random_forest_factory = cast(
-    RandomForestFactory, cast(object, RandomForestClassifier)
-)
-
-
 class ClassificationMetricContractError(TypeError):
     __slots__: tuple[str, ...] = ()
 
@@ -511,6 +510,13 @@ def _configured_architecture(config: DictConfig) -> dict[str, ModelKwarg]:
     return _model_kwarg_mapping(
         cast(object, OmegaConf.to_container(architecture, resolve=True))
     )
+
+
+def _configured_random_forest(
+    architecture: dict[str, ModelKwarg],
+) -> RandomForestKwargs:
+    payload = parse_metric_json_object(json.dumps(architecture, allow_nan=False))
+    return random_forest_kwargs(payload)
 
 
 def _apply_configured_model_kwargs(
@@ -674,19 +680,18 @@ def _run_rf_model(
         X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
         X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
-        clf = _random_forest_factory(**arch)
-        _ = clf.fit(X_tr, Y_tr)
-        preds = np.asarray(clf.predict(X_va), dtype=np.int64)
-        probs = np.asarray(clf.predict_proba(X_va), dtype=np.float64)
-
-        metrics = classification_metric_payload(
-            ClassificationEvaluationBatch(
-                predictions=preds,
+        fold_evaluation = fit_evaluate_random_forest_classification(
+            _configured_random_forest(arch),
+            X_tr,
+            Y_tr,
+            X_va,
+            ClassificationObservations(
                 targets=Y_va,
                 instance_ids=pool_groups[local_val],
-                prediction_scores=probs,
-            )
+                class_labels=CLASS_LABELS,
+            ),
         )
+        metrics = fold_evaluation.metrics
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         logger.info(
             "    fold %d: %s",
@@ -709,18 +714,19 @@ def _run_rf_model(
     logger.info(
         "  ── random_forest: retrain on full train pool (%d samples)", len(train_pool)
     )
-    final_clf = _random_forest_factory(**arch)
-    _ = final_clf.fit(X_train_pool, Y_train_pool)
-    test_preds = np.asarray(final_clf.predict(X_test), dtype=np.int64)
-    test_probs = np.asarray(final_clf.predict_proba(X_test), dtype=np.float64)
-    test_metrics = classification_metric_payload(
-        ClassificationEvaluationBatch(
-            predictions=test_preds,
+    test_evaluation = fit_evaluate_random_forest_classification(
+        _configured_random_forest(arch),
+        X_train_pool,
+        Y_train_pool,
+        X_test,
+        ClassificationObservations(
             targets=Y_test,
             instance_ids=groups[test_indices],
-            prediction_scores=test_probs,
-        )
+            class_labels=CLASS_LABELS,
+        ),
     )
+    test_metrics = test_evaluation.metrics
+    test_output = test_evaluation.inference
 
     if mlflow:
         try:
@@ -736,8 +742,9 @@ def _run_rf_model(
 
     result: dict[str, MetricContainerInput] = {
         "test_metrics": test_metrics,
-        "test_predictions": test_preds.tolist(),
-        "test_probabilities": test_probs.tolist(),
+        "test_probability_columns": list(test_output.scores.column_labels),
+        "test_predictions": test_output.predictions.tolist(),
+        "test_probabilities": test_output.scores.values.tolist(),
         "test_targets": Y_test.tolist(),
         "test_instance_ids": groups[test_indices].tolist(),
         "cv_aggregate": cv_agg,
@@ -846,12 +853,7 @@ def _run_hydra_rocket_model(
     test_indices: NDArray[np.int64],
 ) -> dict[str, MetricContainerInput]:
     """Run Hydra+MultiROCKET with nested CV on raw 3W windows."""
-    if HydraRocketModel is None:
-        msg = "hydra_rocket is unavailable. Install aeon with `pip install aeon`."
-        raise ImportError(msg)
-
     set_global_seed(42)
-    n_classes = int(labels.max()) + 1
 
     pool_labels = labels[train_pool]
     pool_groups = groups[train_pool]
@@ -873,24 +875,28 @@ def _run_hydra_rocket_model(
         X_tr, y_tr = _stack_raw_windows(dataset, fold_train_idx)
         X_va, y_va = _stack_raw_windows(dataset, fold_val_idx)
 
-        clf = HydraRocketModel(
-            task="classification",
-            n_vars=dataset.n_vars,
-            n_classes=n_classes,
-            n_kernels=8192,
-        )
-        clf.fit(X_tr, y_tr)
-        probs = np.asarray(clf.predict_proba(X_va), dtype=np.float64)
-        preds = np.asarray(np.argmax(probs, axis=1), dtype=np.int64)
-        metrics = classification_metric_payload(
-            ClassificationEvaluationBatch(
-                predictions=preds,
+        fold_evaluation = fit_evaluate_hydra_classification(
+            HydraRocketSpecification(n_kernels=8192, random_state=42),
+            X_tr,
+            y_tr,
+            X_va,
+            ClassificationObservations(
                 targets=y_va,
                 instance_ids=groups[fold_val_idx],
-                prediction_scores=probs,
-            )
+                class_labels=CLASS_LABELS,
+            ),
         )
-        cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
+        fold_output = fold_evaluation.inference
+        metrics = fold_evaluation.metrics
+        cv_fold_results.append(
+            {
+                "fold_idx": fold_idx,
+                "metrics": metrics,
+                "predictions": fold_output.predictions.tolist(),
+                "probabilities": fold_output.scores.values.tolist(),
+                "probability_columns": list(fold_output.scores.column_labels),
+            }
+        )
 
     cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
@@ -899,26 +905,25 @@ def _run_hydra_rocket_model(
     )
     X_train_pool, y_train_pool = _stack_raw_windows(dataset, train_pool)
     X_test, y_test = _stack_raw_windows(dataset, test_indices)
-    final_clf = HydraRocketModel(
-        task="classification",
-        n_vars=dataset.n_vars,
-        n_classes=n_classes,
-        n_kernels=8192,
-    )
-    final_clf.fit(X_train_pool, y_train_pool)
-    test_probs = np.asarray(final_clf.predict_proba(X_test), dtype=np.float64)
-    test_preds = np.asarray(np.argmax(test_probs, axis=1), dtype=np.int64)
-    test_metrics = classification_metric_payload(
-        ClassificationEvaluationBatch(
-            predictions=test_preds,
+    test_evaluation = fit_evaluate_hydra_classification(
+        HydraRocketSpecification(n_kernels=8192, random_state=42),
+        X_train_pool,
+        y_train_pool,
+        X_test,
+        ClassificationObservations(
             targets=y_test,
             instance_ids=groups[test_indices],
-            prediction_scores=test_probs,
-        )
+            class_labels=CLASS_LABELS,
+        ),
     )
+    test_output = test_evaluation.inference
+    test_metrics = test_evaluation.metrics
 
     return {
         "test_metrics": test_metrics,
+        "test_predictions": test_output.predictions.tolist(),
+        "test_probability_columns": list(test_output.scores.column_labels),
+        "test_probabilities": test_output.scores.values.tolist(),
         "test_instance_ids": groups[test_indices].tolist(),
         "cv_aggregate": cv_agg,
         "cv_fold_results": cv_fold_results,
@@ -2275,11 +2280,18 @@ def main() -> None:
                 tirex_cv_fold_results: list[
                     dict[str, MetricContainerInput]
                 ] = []
-                classes = np.asarray(np.unique(all_labels), dtype=np.int64)
-                class_labels = tuple(
-                    int(cast(np.int64, classes[index]))
-                    for index in range(classes.size)
-                )
+                class_labels = CLASS_LABELS
+
+                rf_kwargs: RandomForestKwargs = {
+                    "n_estimators": 500,
+                    "max_depth": None,
+                    "min_samples_split": 2,
+                    "min_samples_leaf": 1,
+                    "max_features": "sqrt",
+                    "class_weight": "balanced",
+                    "n_jobs": -1,
+                    "random_state": 42,
+                }
 
                 # ── Inner CV folds (for variance estimates) ──
                 for fold_idx, (local_train, local_val) in enumerate(tirex_inner_splits):
@@ -2293,22 +2305,18 @@ def main() -> None:
                         len(global_val),
                     )
 
-                    rf = _random_forest_factory(
-                        n_estimators=500,
-                        n_jobs=-1,
-                        random_state=42,
-                        class_weight="balanced",
-                    )
-                    fold_metrics = evaluate_tirex_inner_fold(
-                        rf,
-                        TiRexFoldEvaluation(
-                            embeddings=all_embeddings,
-                            labels=all_labels,
-                            instance_ids=tirex_groups,
-                            training_indices=global_train,
-                            validation_indices=global_val,
+                    fold_evaluation = fit_evaluate_random_forest_classification(
+                        rf_kwargs,
+                        all_embeddings[global_train],
+                        all_labels[global_train],
+                        all_embeddings[global_val],
+                        ClassificationObservations(
+                            targets=all_labels[global_val],
+                            instance_ids=tirex_groups[global_val],
+                            class_labels=CLASS_LABELS,
                         ),
                     )
+                    fold_metrics = fold_evaluation.metrics
 
                     tirex_cv_fold_results.append(
                         {
@@ -2333,34 +2341,21 @@ def main() -> None:
                 X_train_full = all_embeddings[tirex_train_pool]
                 y_train_full = all_labels[tirex_train_pool]
 
-                rf_final = _random_forest_factory(
-                    n_estimators=500,
-                    n_jobs=-1,
-                    random_state=42,
-                    class_weight="balanced",
-                )
-                _ = rf_final.fit(X_train_full, y_train_full)
-
                 # ── Evaluate on held-out test ──
                 X_test = all_embeddings[tirex_test_indices]
                 y_test = all_labels[tirex_test_indices]
-                y_pred_test = canonical_class_label_array(
-                    np.asarray(rf_final.predict(X_test)),
-                    "predictions",
-                )
-                y_proba_test = np.asarray(
-                    rf_final.predict_proba(X_test), dtype=np.float64
-                )
-
-                test_metrics = classification_metric_payload(
-                    ClassificationEvaluationBatch(
-                        predictions=y_pred_test,
+                test_evaluation = fit_evaluate_random_forest_classification(
+                    rf_kwargs,
+                    X_train_full,
+                    y_train_full,
+                    X_test,
+                    ClassificationObservations(
                         targets=y_test,
                         instance_ids=tirex_test_groups,
-                        prediction_scores=y_proba_test,
                         class_labels=class_labels,
-                    )
+                    ),
                 )
+                test_metrics = test_evaluation.metrics
 
                 tirex_cv_agg = aggregate_scalar_fold_metrics(
                     tirex_cv_fold_results

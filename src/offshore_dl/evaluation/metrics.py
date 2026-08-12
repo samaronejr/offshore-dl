@@ -13,21 +13,25 @@ from __future__ import annotations
 
 import logging
 import warnings
+from array import array
 from collections.abc import Sequence
-from typing import Final, cast
+from typing import Final, TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
 from sklearn.metrics import (
     accuracy_score,
-    average_precision_score,
     confusion_matrix,
     f1_score,
     mean_absolute_error,
     mean_squared_error,
     r2_score,
 )
-from sklearn.preprocessing import label_binarize
+
+from offshore_dl.evaluation.classification_scores import (
+    AucPrInputError,
+    canonical_auc_pr_labels,
+)
 
 from offshore_dl.evaluation.event_detection import (
     canonical_class_label_array,
@@ -35,12 +39,50 @@ from offshore_dl.evaluation.event_detection import (
     class_detection_fields,
     event_detection_fields,
 )
-from offshore_dl.evaluation.scalar_metric import JsonObject
+from offshore_dl.evaluation.scalar_metric import MetricPayload
 from offshore_dl.evaluation.three_w_prediction_contract import ConfusionMatrix
 
 logger = logging.getLogger(__name__)
 
 MASE_DEFINITION_SCHEMA_VERSION: Final = 1
+
+
+class _AucPrFields(TypedDict):
+    auc_pr: float | None
+    auc_pr_valid: bool
+    auc_pr_expected_class_count: int
+    auc_pr_valid_class_count: int
+    auc_pr_coverage: float
+    auc_pr_unavailable_reason: str | None
+
+
+def _int64_values(values: NDArray[np.int64]) -> tuple[int, ...]:
+    return tuple(array("q", values.tobytes()))
+
+
+def _require_declared_members(
+    values: NDArray[np.int64],
+    labels: tuple[int, ...],
+    field: str,
+) -> None:
+    if set(_int64_values(values)).difference(labels):
+        raise AucPrInputError(field, "values outside declared class labels")
+
+
+def _unavailable_auc_pr(
+    reason: str,
+    expected_count: int,
+    valid_count: int = 0,
+) -> _AucPrFields:
+    coverage = valid_count / expected_count if expected_count else 0.0
+    return {
+        "auc_pr": None,
+        "auc_pr_valid": False,
+        "auc_pr_expected_class_count": expected_count,
+        "auc_pr_valid_class_count": valid_count,
+        "auc_pr_coverage": float(coverage),
+        "auc_pr_unavailable_reason": reason,
+    }
 
 
 class MetricRegistry:
@@ -49,7 +91,7 @@ class MetricRegistry:
     Usage::
 
         metrics = MetricRegistry.compute("classification", preds, labels)
-        # → {"f1_macro": 0.85, "auc_pr": 0.78, "accuracy": 0.90, "edr": 0.92, ...}
+        # → {"f1_macro": 0.85, "accuracy": 0.90, "auc_pr": None, ...}
     """
 
     @staticmethod
@@ -67,8 +109,7 @@ class MetricRegistry:
         order: np.ndarray | None = None,
         y_train_order: np.ndarray | None = None,
         mase_aggregation: str = "group_weighted",
-        prediction_scores: np.ndarray | None = None,
-    ) -> dict:
+    ) -> MetricPayload:
         """Compute all metrics for the given task.
 
         Args:
@@ -85,51 +126,20 @@ class MetricRegistry:
             y_train_order: Temporal order aligned to y_train samples.
             mase_aggregation: Primary MASE aggregation when group data is available:
                 ``"group_weighted"``, ``"group_macro"``, or ``"flat"``.
-            prediction_scores: Probability scores for AUC-PR (classification).
-
         Returns:
-            Dict mapping metric names to float values.
+            JSON-compatible metrics for the selected task.
         """
         if task == "classification":
-            prediction_values = canonical_class_label_array(
-                cast(NDArray[np.generic], predictions),
-                "predictions",
-            )
-            target_values = canonical_class_label_array(
-                cast(NDArray[np.generic], targets),
-                "targets",
-            )
-            raw_instance_ids = (
-                None
-                if instance_ids is None
-                else cast(
-                    NDArray[np.generic] | Sequence[object],
-                    instance_ids,
-                )
-            )
-            identity_values = (
-                None
-                if raw_instance_ids is None
-                else (
-                    raw_instance_ids
-                    if isinstance(raw_instance_ids, np.ndarray)
-                    else canonical_instance_id_array(raw_instance_ids)
-                )
-            )
-            return MetricRegistry._classification_metrics(
-                prediction_values,
-                target_values,
+            return MetricRegistry.compute_classification(
+                predictions,
+                targets,
                 class_labels=class_labels,
-                instance_ids=identity_values,
-                prediction_scores=(
-                    None
-                    if prediction_scores is None
-                    else cast(NDArray[np.generic], np.asarray(prediction_scores))
-                ),
+                instance_ids=instance_ids,
             )
         elif task == "forecasting":
-            return MetricRegistry._forecasting_metrics(
-                predictions, targets,
+            return MetricRegistry.compute_forecasting(
+                predictions,
+                targets,
                 seasonal_period=seasonal_period,
                 y_train=y_train,
                 groups=groups,
@@ -139,19 +149,88 @@ class MetricRegistry:
                 mase_aggregation=mase_aggregation,
             )
         elif task == "anomaly":
-            return MetricRegistry._anomaly_metrics(predictions, targets)
+            anomaly_payload: MetricPayload = {}
+            anomaly_payload.update(
+                MetricRegistry.compute_anomaly(predictions, targets)
+            )
+            return anomaly_payload
         else:
             msg = f"Unknown task: {task!r}. Expected 'classification', 'forecasting', or 'anomaly'."
             raise ValueError(msg)
 
     @staticmethod
+    def compute_classification(
+        predictions: NDArray[np.generic] | Sequence[int | np.integer] | str | bytes,
+        targets: NDArray[np.generic] | Sequence[int | np.integer] | str | bytes,
+        *,
+        class_labels: Sequence[int] | None = None,
+        instance_ids: (
+            NDArray[np.generic]
+            | Sequence[str | int | float | bool | None]
+            | None
+        ) = None,
+    ) -> MetricPayload:
+        prediction_values = canonical_class_label_array(
+            predictions,
+            "predictions",
+        )
+        target_values = canonical_class_label_array(
+            targets,
+            "targets",
+        )
+        identity_values = (
+            None
+            if instance_ids is None
+            else instance_ids
+            if isinstance(instance_ids, np.ndarray)
+            else canonical_instance_id_array(instance_ids)
+        )
+        return MetricRegistry._classification_metrics(
+            prediction_values,
+            target_values,
+            class_labels=class_labels,
+            instance_ids=identity_values,
+        )
+
+    @staticmethod
+    def compute_forecasting(
+        predictions: np.ndarray,
+        targets: np.ndarray,
+        *,
+        seasonal_period: int = 7,
+        y_train: np.ndarray | None = None,
+        groups: np.ndarray | None = None,
+        y_train_groups: np.ndarray | None = None,
+        order: np.ndarray | None = None,
+        y_train_order: np.ndarray | None = None,
+        mase_aggregation: str = "group_weighted",
+    ) -> MetricPayload:
+        return MetricRegistry._forecasting_metrics(
+            predictions,
+            targets,
+            seasonal_period=seasonal_period,
+            y_train=y_train,
+            groups=groups,
+            y_train_groups=y_train_groups,
+            order=order,
+            y_train_order=y_train_order,
+            mase_aggregation=mase_aggregation,
+        )
+
+    @staticmethod
+    def compute_anomaly(
+        predictions: np.ndarray,
+        targets: np.ndarray,
+    ) -> dict[str, float]:
+        return MetricRegistry._anomaly_metrics(predictions, targets)
+
+    @staticmethod
     def _classification_metrics(
-        predictions: NDArray[np.generic],
-        targets: NDArray[np.generic],
+        predictions: NDArray[np.int64],
+        targets: NDArray[np.int64],
         class_labels: Sequence[int] | None = None,
         instance_ids: NDArray[np.generic] | None = None,
-        prediction_scores: NDArray[np.generic] | None = None,
-    ) -> JsonObject:
+    ) -> MetricPayload:
         """Compute classification metrics.
 
         Returns:
@@ -162,6 +241,7 @@ class MetricRegistry:
 
         edr_fields = event_detection_fields(predictions, targets, instance_ids)
 
+        declared_class_labels: tuple[int, ...] | None = None
         if class_labels is None:
             inferred: set[int] = {
                 int(value) for value in np.asarray(targets).reshape(-1)
@@ -169,25 +249,26 @@ class MetricRegistry:
             inferred.update(
                 int(value) for value in np.asarray(predictions).reshape(-1)
             )
-            if prediction_scores is not None:
-                scores_arr = np.asarray(prediction_scores)
-                if scores_arr.ndim == 2:
-                    inferred.update(range(scores_arr.shape[1]))
             class_labels = tuple(sorted(inferred))
         else:
-            class_label_values = canonical_class_label_array(
-                class_labels,
-                "class_labels",
+            declared_class_labels = canonical_auc_pr_labels(
+                class_labels, "class_labels"
             )
-            class_labels = tuple(
-                int(class_label_values[index])
-                for index in range(class_label_values.size)
-            )
+            class_labels = declared_class_labels
+            _require_declared_members(predictions, class_labels, "predictions")
+            _require_declared_members(targets, class_labels, "targets")
+
+        auc_pr_fields = _unavailable_auc_pr(
+            "class_labels_unavailable"
+            if declared_class_labels is None
+            else "prediction_scores_unavailable",
+            0 if declared_class_labels is None else len(declared_class_labels),
+        )
 
         class_rate_fields = class_detection_fields(
             predictions, targets, tuple(class_labels)
         )
-        results: JsonObject = {
+        core: MetricPayload = {
             "edr": edr_fields["edr"],
             "edr_valid": edr_fields["edr_valid"],
             "edr_event_count": edr_fields["edr_event_count"],
@@ -209,22 +290,58 @@ class MetricRegistry:
             "class_detection_rate_unavailable_reason": class_rate_fields[
                 "class_detection_rate_unavailable_reason"
             ],
+            "auc_pr": auc_pr_fields["auc_pr"],
+            "auc_pr_valid": auc_pr_fields["auc_pr_valid"],
+            "auc_pr_expected_class_count": auc_pr_fields[
+                "auc_pr_expected_class_count"
+            ],
+            "auc_pr_valid_class_count": auc_pr_fields[
+                "auc_pr_valid_class_count"
+            ],
+            "auc_pr_coverage": auc_pr_fields["auc_pr_coverage"],
+            "auc_pr_unavailable_reason": auc_pr_fields[
+                "auc_pr_unavailable_reason"
+            ],
         }
 
         if targets.size == 0:
-            for metric_name in ("f1_macro", "f1_weighted", "accuracy", "auc_pr"):
-                results[metric_name] = None
-                results[f"{metric_name}_valid"] = False
-                results[f"{metric_name}_unavailable_reason"] = "no_observations"
-            results["confusion_matrix"] = [
-                [0 for _column in class_labels] for _row in class_labels
+            empty_auc_pr = _unavailable_auc_pr(
+                "no_observations",
+                len(declared_class_labels or ()),
+            )
+            core["auc_pr"] = empty_auc_pr["auc_pr"]
+            core["auc_pr_valid"] = empty_auc_pr["auc_pr_valid"]
+            core["auc_pr_expected_class_count"] = empty_auc_pr[
+                "auc_pr_expected_class_count"
             ]
-            results["class_labels"] = [int(label) for label in class_labels]
-            return results
+            core["auc_pr_valid_class_count"] = empty_auc_pr[
+                "auc_pr_valid_class_count"
+            ]
+            core["auc_pr_coverage"] = empty_auc_pr["auc_pr_coverage"]
+            core["auc_pr_unavailable_reason"] = empty_auc_pr[
+                "auc_pr_unavailable_reason"
+            ]
+            empty_result: MetricPayload = {
+                **core,
+                "f1_macro": None,
+                "f1_weighted": None,
+                "accuracy": None,
+                "f1_macro_valid": False,
+                "f1_weighted_valid": False,
+                "accuracy_valid": False,
+                "f1_macro_unavailable_reason": "no_observations",
+                "f1_weighted_unavailable_reason": "no_observations",
+                "accuracy_unavailable_reason": "no_observations",
+                "confusion_matrix": [
+                    [0 for _column in class_labels] for _row in class_labels
+                ],
+                "class_labels": [int(label) for label in class_labels],
+            }
+            return empty_result
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            results["f1_macro"] = float(
+            f1_macro = float(
                 f1_score(
                     targets,
                     predictions,
@@ -233,7 +350,7 @@ class MetricRegistry:
                     zero_division="warn",
                 )
             )
-            results["f1_weighted"] = float(
+            f1_weighted = float(
                 f1_score(
                     targets,
                     predictions,
@@ -242,61 +359,22 @@ class MetricRegistry:
                     zero_division="warn",
                 )
             )
-        results["accuracy"] = float(accuracy_score(targets, predictions))
-
-        # AUC-PR (macro-averaged, one-vs-rest).  Class labels must cover the
-        # full label space, not just classes seen in this fold's val set —
-        # otherwise rare-class folds end up with shape-mismatched scores and
-        # silently fall back to auc_pr=0.0.
-
-        if len(class_labels) > 2:
-            try:
-                targets_bin = label_binarize(targets, classes=class_labels)
-                if prediction_scores is not None:
-                    # Use probability scores (preferred — gives true AUC-PR curve)
-                    scores = np.asarray(prediction_scores, dtype=np.float64)
-                    if scores.ndim == 1 or scores.shape[-1] != len(class_labels):
-                        # Fallback to binarized hard labels if scores shape doesn't match
-                        scores = label_binarize(predictions, classes=class_labels)
-                    else:
-                        # Sanitize non-finite scores (NaN/Inf from divergent training
-                        # batches or sensor outliers) — sklearn's AP raises ValueError
-                        # on NaN, which would otherwise drop us into the except clause
-                        # and silently emit auc_pr=0.0.
-                        scores = np.nan_to_num(scores, nan=0.0, posinf=0.0, neginf=0.0)
-                else:
-                    # Fallback: binarized hard predictions (degenerate single-point PR)
-                    scores = label_binarize(predictions, classes=class_labels)
-                auc_pr = float(average_precision_score(
-                    targets_bin, scores, average="macro",
-                ))
-            except (ValueError, IndexError):
-                auc_pr = 0.0
-        else:
-            try:
-                if prediction_scores is not None:
-                    scores = np.asarray(prediction_scores)
-                    if scores.ndim > 1:
-                        scores = scores[:, 1]  # binary: use positive class score
-                else:
-                    scores = predictions
-                auc_pr = float(average_precision_score(targets, scores))
-            except ValueError:
-                auc_pr = 0.0
-        results["auc_pr"] = auc_pr
+        accuracy = float(accuracy_score(targets, predictions))
 
         # Confusion matrix (rows=true, cols=predicted)
         cm = confusion_matrix(targets, predictions, labels=class_labels)
-        results["confusion_matrix"] = [
-            [
-                int(cast(np.int64, cm[row, column]))
-                for column in range(len(class_labels))
-            ]
-            for row in range(len(class_labels))
-        ]
-        results["class_labels"] = [int(c) for c in class_labels]
-
-        return results
+        result: MetricPayload = {
+            **core,
+            "f1_macro": f1_macro,
+            "f1_weighted": f1_weighted,
+            "accuracy": accuracy,
+            "confusion_matrix": [
+                [int(cm[row, column]) for column in range(len(class_labels))]
+                for row in range(len(class_labels))
+            ],
+            "class_labels": [int(label) for label in class_labels],
+        }
+        return result
     @staticmethod
     def _forecasting_metrics(
         predictions: np.ndarray,

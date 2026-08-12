@@ -6,12 +6,22 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, Dataset
+from typing import TypeVar
+from typing_extensions import override
 
 from offshore_dl.evaluation.cv import TemporalSplitCV
-from offshore_dl.models.base import BaseModel
+from offshore_dl.models.base import (
+    BaseModel,
+    FixedFitBatch,
+    OptimizerConfiguration,
+    ValidationStepResult,
+)
 from offshore_dl.training import experiment as experiment_module
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.training.trainer import Trainer
+
+
+MetadataT = TypeVar("MetadataT")
 
 
 class _SingleBatchDataset(Dataset):
@@ -22,19 +32,34 @@ class _SingleBatchDataset(Dataset):
         return torch.tensor([[float(index)]]), torch.tensor([0.0]), {"index": index}
 
 
-class _BestStateRestoreModel(nn.Module):
+class _BestStateRestoreModel(BaseModel):
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(task="forecasting", n_vars=1)
         self.weight = nn.Parameter(torch.tensor(0.0))
         self.validation_calls = 0
 
-    def configure_optimizers(self, _cfg=None) -> torch.optim.Optimizer:
+    @override
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, -1] * self.weight
+
+    @override
+    def configure_optimizers(
+        self,
+        cfg: OptimizerConfiguration | None = None,
+    ) -> torch.optim.Optimizer:
+        del cfg
         return torch.optim.SGD(self.parameters(), lr=1.0)
 
-    def training_step(self, _batch: tuple) -> torch.Tensor:
+    @override
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor:
+        del batch
         return -self.weight
 
-    def validation_step(self, _batch: tuple) -> dict[str, torch.Tensor]:
+    @override
+    def validation_step(
+        self,
+        batch: tuple[torch.Tensor, torch.Tensor, MetadataT],
+    ) -> ValidationStepResult[MetadataT]:
         losses = (0.1, 1.0, 2.0)
         loss = torch.tensor(losses[self.validation_calls])
         self.validation_calls += 1
@@ -42,6 +67,7 @@ class _BestStateRestoreModel(nn.Module):
             "loss": loss,
             "predictions": torch.zeros(1),
             "targets": torch.zeros(1),
+            "metadata": batch[2],
         }
 
 

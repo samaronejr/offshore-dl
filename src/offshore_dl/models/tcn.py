@@ -109,10 +109,10 @@ class TCNModel(BaseModel):
         weight_decay: float = 0.0001,
         **kwargs,
     ) -> None:
-        super().__init__(task=task, n_vars=n_vars)
-
         if task != "forecasting":
             raise ValueError(f"TCNModel only supports forecasting, got {task!r}")
+
+        super().__init__(task=task, n_vars=n_vars)
 
         self.n_channels = n_channels
         self.n_layers = n_layers
@@ -163,4 +163,3 @@ class TCNModel(BaseModel):
         out = self.tcn(out)      # (batch, n_channels, window)
         out = self.head(out)     # (batch, horizon)
         return out
-

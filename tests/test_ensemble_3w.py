@@ -4,7 +4,7 @@ import copy
 import hashlib
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -159,15 +159,24 @@ def _witness() -> ThreeWBenchmarkWitness:
 def _synthetic_draft(
     member_name: str,
     marker: int = 0,
+    score_columns: tuple[int, ...] = CLASS_LABELS,
 ) -> SyntheticThreeWPredictionDraft:
     witness = _witness()
+    def probabilities_for(target: int) -> tuple[float, ...]:
+        full_row = _probability(target, marker)
+        selected = tuple(full_row[label] for label in score_columns)
+        if score_columns == CLASS_LABELS:
+            return selected
+        total = sum(selected)
+        return tuple(value / total for value in selected)
+
     folds = tuple(
         sorted_fold_prediction(
             fold.fold_index,
             fold.validation_ids,
             (fold.fold_index,),
-            (_probability(fold.fold_index, marker),),
-            CLASS_LABELS,
+            (probabilities_for(fold.fold_index),),
+            score_columns,
             (f"instance-{fold.fold_index}",),
         )
         for fold in witness.folds
@@ -177,10 +186,10 @@ def _synthetic_draft(
         witness.heldout_ids,
         heldout_targets,
         tuple(
-            _probability(target, marker)
+            probabilities_for(target)
             for target in heldout_targets
         ),
-        CLASS_LABELS,
+        score_columns,
         tuple(f"instance-{target}" for target in heldout_targets),
     )
     spec = member_spec(member_name)
@@ -225,7 +234,12 @@ def _source_payload(member_name: str) -> JsonObject:
     return payload
 
 
-def _write_synthetic_codec_campaign(root: Path) -> _CodecCampaign:
+def _write_synthetic_codec_campaign(
+    root: Path,
+    score_columns: tuple[int, ...] = CLASS_LABELS,
+    *,
+    actual: bool = False,
+) -> _CodecCampaign:
     protocol = load_three_w_protocol()
     witness = _witness()
     witness_sha = write_benchmark_witness(root, protocol.witness_path, witness)
@@ -241,11 +255,18 @@ def _write_synthetic_codec_campaign(root: Path) -> _CodecCampaign:
         artifact = SummaryArtifact(member_name, "3w", summary_path, source_path)
         selection = build_selection_receipt(artifact)
         evidence = finalize_synthetic_prediction_evidence(
-            _synthetic_draft(member_name, marker),
+            _synthetic_draft(member_name, marker, score_columns),
             selection,
             "1" * 40,
             witness_sha,
         )
+        if actual:
+            evidence = replace(
+                evidence,
+                execution_kind="actual",
+                claim_grade=True,
+                promotable=True,
+            )
         relative = protocol.members[marker].artifact_path
         sidecar_sha = write_prediction_artifact(root, relative, evidence)
         receipt = prediction_artifact_receipt(
@@ -264,11 +285,32 @@ def _write_synthetic_codec_campaign(root: Path) -> _CodecCampaign:
     )
 
 
-def test_prediction_artifact_protocol_declares_v3_identity_contract() -> None:
+def test_ensemble_loader_rejects_truthful_subset_columns_without_zero_fill(
+    tmp_path: Path,
+) -> None:
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        campaign = _write_synthetic_codec_campaign(
+            Path(directory),
+            (0, 2),
+            actual=True,
+        )
+
+        with pytest.raises(PredictionContractError) as raised:
+            _ = load_claim_ensemble(
+                PROTOCOL_PATH,
+                campaign.root,
+                campaign.witness_path,
+            )
+
+        assert raised.value.code == "score_columns"
+        assert raised.value.field == "random_forest"
+
+
+def test_prediction_artifact_protocol_declares_v4_subset_column_contract() -> None:
     protocol = load_three_w_protocol()
 
-    assert protocol.prediction_artifact_schema_version == 3
-    assert all(member.artifact_path.endswith(".prediction.v3.json") for member in protocol.members)
+    assert protocol.prediction_artifact_schema_version == 4
+    assert all(member.artifact_path.endswith(".prediction.v4.json") for member in protocol.members)
 
 
 def test_prediction_artifact_v2_is_rejected_with_typed_version_error(
@@ -297,7 +339,7 @@ def _runtime_inputs(
         AlignedMemberProbabilities(
             name,
             member_spec(name).model_identity,
-            f"prediction_artifacts/{name}.prediction.v3.json",
+            f"prediction_artifacts/{name}.prediction.v4.json",
             hashlib.sha256(name.encode()).hexdigest(),
             f"{name}.json",
             hashlib.sha256(f"source:{name}".encode()).hexdigest(),
@@ -442,6 +484,65 @@ def test_claim_runtime_requires_exact_ordered_four_summary_rows(
                 campaign.witness_path,
             )
         assert raised.value.code == "summary"
+
+
+@pytest.mark.parametrize("duplicate_depth", ("top_level", "nested"))
+def test_claim_loader_rejects_raw_duplicate_json_members_at_every_depth(
+    tmp_path: Path,
+    duplicate_depth: str,
+) -> None:
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        campaign = _write_synthetic_codec_campaign(Path(directory), actual=True)
+        summary_path = campaign.root / "summary.json"
+        summary = parse_json_value(summary_path.read_text(encoding="utf-8"))
+        assert is_json_object(summary)
+        member_name = "random_forest"
+        member = summary[member_name]
+        assert is_json_object(member)
+        encoded_members: list[str] = []
+        for name, value in summary.items():
+            encoded_value = json.dumps(
+                value,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            if duplicate_depth == "nested" and name == member_name:
+                nested_name, nested_value = next(iter(member.items()))
+                encoded_value = (
+                    encoded_value[:-1]
+                    + ","
+                    + json.dumps(nested_name)
+                    + ":"
+                    + json.dumps(nested_value, allow_nan=False)
+                    + "}"
+                )
+            encoded_members.append(json.dumps(name) + ":" + encoded_value)
+        if duplicate_depth == "top_level":
+            encoded_members.append(
+                json.dumps(member_name)
+                + ":"
+                + json.dumps(
+                    member,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                    sort_keys=True,
+                )
+            )
+        _ = summary_path.write_text(
+            "{" + ",".join(encoded_members) + "}",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(PredictionContractError) as raised:
+            _ = load_claim_ensemble(
+                PROTOCOL_PATH,
+                campaign.root,
+                campaign.witness_path,
+            )
+
+        assert raised.value.code == "json"
+        assert "duplicate JSON object member" in raised.value.detail
 
 
 def test_summary_digest_detects_raw_sidecar_tampering_before_fit(
@@ -654,9 +755,11 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
     if case == "boolean_count":
         oof["observed_count"] = True
     elif case == "class_mapping":
-        payload["label_to_probability_column"] = [
-            {"label": label, "column": 0} for label in CLASS_LABELS
-        ]
+        folds = oof["folds"]
+        assert isinstance(folds, list)
+        fold = folds[0]
+        assert isinstance(fold, dict)
+        fold["observed_class_columns"] = [0, 0]
     elif case == "duplicate":
         folds = oof["folds"]
         assert isinstance(folds, list)
@@ -675,7 +778,11 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
     elif case == "missing":
         _ = payload.pop("selection")
     elif case == "nonfinite_probability":
-        probabilities = oof["probabilities"]
+        folds = oof["folds"]
+        assert isinstance(folds, list)
+        fold = folds[0]
+        assert isinstance(fold, dict)
+        probabilities = fold["probabilities"]
         assert isinstance(probabilities, list)
         row = probabilities[0]
         assert isinstance(row, list)
@@ -696,13 +803,10 @@ def _mutate_payload(payload: JsonObject, case: MalformedCase) -> bytes:
     elif case == "reordered":
         indices = oof["indices"]
         targets = oof["targets"]
-        probabilities = oof["probabilities"]
         assert isinstance(indices, list)
         assert isinstance(targets, list)
-        assert isinstance(probabilities, list)
         indices[0], indices[1] = indices[1], indices[0]
         targets[0], targets[1] = targets[1], targets[0]
-        probabilities[0], probabilities[1] = probabilities[1], probabilities[0]
     elif case == "stale_alignment":
         oof["alignment_fingerprint"] = "0" * 64
     elif case == "stale_coverage":

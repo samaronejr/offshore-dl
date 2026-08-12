@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NoReturn
+from typing import NoReturn, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -20,21 +20,28 @@ import torch
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 
-from scripts import run_optuna_hpo, run_tirex_rf_folds, run_tirex_rf_nested
+from scripts import (
+    run_optuna_hpo,
+    run_tirex_rf_folds,
+    run_tirex_rf_nested,
+)
 from offshore_dl.data import datasets
 from offshore_dl.evaluation import three_w_campaign_registry
-from offshore_dl.evaluation import classification_evaluation
 from offshore_dl.evaluation import three_w_hpo_publication
+from offshore_dl.evaluation.classification_scores import AucPrInputError
 from offshore_dl.evaluation.classification_evaluation import (
-    ClassificationEvaluationBatch,
+    ClassificationObservations,
     TiRexCachePaths,
     TiRexClassificationCache,
-    TiRexFoldEvaluation,
-    evaluate_tirex_inner_fold,
+    classification_evaluation_payload,
+)
+from tests.auc_pr_test_support import (
+    logit_score_artifact,
+    probability_inference as _probability_inference,
+    probability_score_artifact,
 )
 from offshore_dl.evaluation.event_detection import (
     EventDetectionInputError,
-    canonical_class_label_array,
 )
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
@@ -65,8 +72,8 @@ from offshore_dl.evaluation.three_w_identity import (
 )
 from offshore_dl.evaluation.three_w_prediction_builder import (
     build_synthetic_prediction_draft,
-    expand_probability_columns,
     finalize_synthetic_prediction_evidence,
+    preserve_probability_columns,
     sorted_fold_prediction,
     sorted_heldout_prediction_with_targets,
 )
@@ -101,11 +108,16 @@ from offshore_dl.evaluation.three_w_split_authority import (
     ThreeWPredictionOnlyView,
     build_three_w_split_authority,
 )
-from offshore_dl.training.experiment import ExperimentRunner, PredictionNormalizedSubset
+from offshore_dl.training.experiment import (
+    ExperimentRunner,
+    PredictionNormalizedSubset,
+    ThreeWPredictionFoldValue,
+)
 from offshore_dl.utils.config import load_merged_config
 from tests.fkmad_canonical_fixtures import canonical_hpo_result
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+PredictionFoldValue: TypeAlias = ThreeWPredictionFoldValue
 DATASET_DIGEST = "6a4115bcc69a9c8e3adbd58ea5ffbf906672eaffd43ed279acb0a07a7e526414"
 SPLIT_DIGEST = "24a3286d2d7588150b551c258ece15ee4fe762090d390541aef9f9e4b0dce7f3"
 TRAIN_IDS = (
@@ -116,25 +128,6 @@ TRAIN_IDS = (
     4930215881388719887,
 )
 HELDOUT_IDS = (7949598064080876381,)
-
-
-class PredictionMaterialProbe(ExperimentRunner):
-    @classmethod
-    def prediction_material(
-        cls,
-        plan: ThreeWProducerPlan,
-        fold_results: list[dict[str, object]],
-        heldout_indices: list[int],
-        heldout_probabilities: NDArray[np.float64],
-        heldout_targets: NDArray[np.int64],
-    ) -> ThreeWPredictionMaterial:
-        return cls._three_w_prediction_material(
-            plan,
-            fold_results,
-            heldout_indices,
-            heldout_probabilities,
-            heldout_targets,
-        )
 
 
 def _golden_witness() -> ThreeWBenchmarkWitness:
@@ -1062,7 +1055,7 @@ def test_registry_owns_exact_actual_classes_configs_and_paths(
         spec.name for spec in specs
     )
     assert tuple(member.artifact_path for member in protocol.members) == tuple(
-        f"prediction_artifacts/{spec.name}.prediction.v3.json" for spec in specs
+        f"prediction_artifacts/{spec.name}.prediction.v4.json" for spec in specs
     )
 
 
@@ -1076,28 +1069,21 @@ def test_tirex_cache_boundary_rejects_numeric_instance_ids_before_memmap(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    def load_array(
-        path: str | Path,
-        *,
-        allow_pickle: bool = False,
-    ) -> NDArray[np.generic]:
-        assert allow_pickle is False
-        if Path(path).name == "3w_groups.npy":
-            return np.arange(3)
-        return np.asarray([0, 1, 2], dtype=np.int64)
-
     def reject_memmap(*_args: object, **_kwargs: object) -> NoReturn:
         raise AssertionError("malformed cache identity reached memmap")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(np, "load", load_array)
+    cache_dir = tmp_path / "results" / "tirex"
+    cache_dir.mkdir(parents=True)
+    np.save(cache_dir / "3w_labels.npy", np.asarray([0, 1, 2], dtype=np.int64))
+    np.save(cache_dir / "3w_groups.npy", np.arange(3))
     monkeypatch.setattr(np, "memmap", reject_memmap)
 
     with pytest.raises(EventDetectionInputError) as raised:
         script_main()
 
     assert raised.value.field == "instance_ids"
-    assert not (tmp_path / "results").exists()
+    assert not (cache_dir / "3w_embeddings.dat").exists()
 
 
 @pytest.mark.parametrize(
@@ -1122,16 +1108,6 @@ def test_tirex_cache_boundary_rejects_noncanonical_instance_ids_before_memmap(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    def load_array(
-        path: str | Path,
-        *,
-        allow_pickle: bool = False,
-    ) -> NDArray[np.generic]:
-        assert allow_pickle is False
-        if Path(path).name == "groups.npy":
-            return malformed_instance_ids
-        return np.asarray([0, 1, 2], dtype=np.int64)
-
     def reject_memmap(*_args: object, **_kwargs: object) -> NoReturn:
         raise AssertionError("malformed cache identity reached memmap")
 
@@ -1140,7 +1116,8 @@ def test_tirex_cache_boundary_rejects_noncanonical_instance_ids_before_memmap(
         labels=tmp_path / "labels.npy",
         instance_ids=tmp_path / "groups.npy",
     )
-    monkeypatch.setattr(np, "load", load_array)
+    np.save(paths.labels, np.asarray([0, 1, 2], dtype=np.int64))
+    np.save(paths.instance_ids, malformed_instance_ids)
     monkeypatch.setattr(np, "memmap", reject_memmap)
 
     with pytest.raises(EventDetectionInputError) as raised:
@@ -1184,28 +1161,24 @@ def test_tirex_cache_boundary_rejects_malformed_labels_before_memmap(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    def load_array(
-        path: str | Path,
-        *,
-        allow_pickle: bool = False,
-    ) -> NDArray[np.generic]:
-        assert allow_pickle is False
-        if Path(path).name == "3w_groups.npy":
-            return np.asarray(["instance-a", "instance-b", "instance-c"])
-        return malformed_labels
-
     def reject_memmap(*_args: object, **_kwargs: object) -> NoReturn:
         raise AssertionError("malformed cache labels reached memmap")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(np, "load", load_array)
+    cache_dir = tmp_path / "results" / "tirex"
+    cache_dir.mkdir(parents=True)
+    np.save(cache_dir / "3w_labels.npy", malformed_labels)
+    np.save(
+        cache_dir / "3w_groups.npy",
+        np.asarray(["instance-a", "instance-b", "instance-c"]),
+    )
     monkeypatch.setattr(np, "memmap", reject_memmap)
 
     with pytest.raises(EventDetectionInputError) as raised:
         script_main()
 
     assert raised.value.field == "targets"
-    assert not (tmp_path / "results").exists()
+    assert not (cache_dir / "3w_embeddings.dat").exists()
 
 
 @pytest.mark.parametrize(
@@ -1218,16 +1191,6 @@ def test_tirex_cache_boundary_preserves_valid_strings_and_unsigned_labels(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    def load_array(
-        path: str | Path,
-        *,
-        allow_pickle: bool = False,
-    ) -> NDArray[np.generic]:
-        assert allow_pickle is False
-        if Path(path).name == "groups.npy":
-            return np.asarray(["instance-a", " instance-b ", "instance-c"])
-        return np.asarray([0, 1, 2], dtype=np.uint16)
-
     def memory_map(*_args: object, **_kwargs: object) -> NDArray[np.float32]:
         return np.zeros((3, 6144), dtype=np.float32)
 
@@ -1236,7 +1199,11 @@ def test_tirex_cache_boundary_preserves_valid_strings_and_unsigned_labels(
         labels=tmp_path / "labels.npy",
         instance_ids=tmp_path / "groups.npy",
     )
-    monkeypatch.setattr(np, "load", load_array)
+    np.save(paths.labels, np.asarray([0, 1, 2], dtype=np.uint16))
+    np.save(
+        paths.instance_ids,
+        np.asarray(["instance-a", " instance-b ", "instance-c"]),
+    )
     monkeypatch.setattr(np, "memmap", memory_map)
 
     cache = cache_loader(paths)
@@ -1251,69 +1218,26 @@ def test_tirex_cache_boundary_preserves_valid_strings_and_unsigned_labels(
     assert not paths.embeddings.exists()
 
 
-def test_tirex_inner_cv_producer_emits_event_metrics_from_validation_instance_ids(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class SyntheticForest:
-        def __init__(self) -> None:
-            self.fitted_targets: tuple[int, ...] = ()
-
-        def fit(
-            self,
-            features: NDArray[np.generic],
-            targets: NDArray[np.generic],
-        ) -> SyntheticForest:
-            assert features.shape == (3, 2)
-            canonical_targets = canonical_class_label_array(targets, "targets")
-            assert np.array_equal(canonical_targets, np.asarray([0, 1, 2]))
-            self.fitted_targets = (0, 1, 2)
-            return self
-
-        def predict(
-            self,
-            features: NDArray[np.generic],
-        ) -> NDArray[np.generic]:
-            assert features.shape == (4, 2)
-            return np.asarray([0, 0, 1, 0], dtype=np.int64)
-
-        def predict_proba(
-            self,
-            features: NDArray[np.generic],
-        ) -> NDArray[np.generic]:
-            assert features.shape == (4, 2)
-            return np.full((4, 3), 1 / 3, dtype=np.float64)
-
-    observed_batches: list[ClassificationEvaluationBatch] = []
-    metric_owner = classification_evaluation.classification_metric_payload
-
-    def recording_owner(batch: ClassificationEvaluationBatch) -> JsonObject:
-        observed_batches.append(batch)
-        return metric_owner(batch)
-
-    monkeypatch.setattr(
-        classification_evaluation,
-        "classification_metric_payload",
-        recording_owner,
+def test_classification_payload_emits_event_metrics_from_validation_evidence() -> None:
+    targets = np.asarray([0, 1, 1, 2], dtype=np.int64)
+    instance_ids = np.asarray(["normal", "event-a", "event-a", "event-b"])
+    output = _probability_inference(
+        np.asarray(
+            [
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ]
+        ),
+        (0, 1, 2),
     )
-    forest = SyntheticForest()
-    metrics = evaluate_tirex_inner_fold(
-        forest,
-        TiRexFoldEvaluation(
-            embeddings=np.arange(14, dtype=np.float32).reshape(7, 2),
-            labels=np.asarray([0, 1, 2, 0, 1, 1, 2], dtype=np.int64),
-            instance_ids=np.asarray(
-                [
-                    "train-normal",
-                    "train-fault-1",
-                    "train-fault-2",
-                    "normal",
-                    "event-a",
-                    "event-a",
-                    "event-b",
-                ]
-            ),
-            training_indices=np.asarray([0, 1, 2], dtype=np.int64),
-            validation_indices=np.asarray([3, 4, 5, 6], dtype=np.int64),
+    metrics = classification_evaluation_payload(
+        output,
+        ClassificationObservations(
+            targets=targets,
+            instance_ids=instance_ids,
+            class_labels=(0, 1, 2),
         ),
     )
 
@@ -1326,13 +1250,7 @@ def test_tirex_inner_cv_producer_emits_event_metrics_from_validation_instance_id
     assert metrics["class_detection_rate_expected_class_count"] == 3
     assert metrics["class_detection_rate_eligible_class_count"] == 3
     assert metrics["class_detection_rate_detected_class_count"] == 2
-    assert forest.fitted_targets == (0, 1, 2)
-    assert len(observed_batches) == 1
-    observed = observed_batches[0]
-    assert observed.targets.tolist() == [0, 1, 1, 2]
-    assert observed.instance_ids is not None
-    assert observed.instance_ids.tolist() == ["normal", "event-a", "event-a", "event-b"]
-    assert observed.class_labels == (0, 1, 2)
+    assert output.scores.column_labels == (0, 1, 2)
     assert json.loads(json.dumps(metrics, allow_nan=False))["edr"] == 0.5
 
 
@@ -1399,25 +1317,28 @@ def test_checked_in_hpo_search_spaces_and_architectures_are_cwd_independent(
         assert config.model.training.scheduler == "cosine"
 
 
-def test_rf_absent_classes_expand_to_exact_declared_columns() -> None:
-    expanded = expand_probability_columns(
-        ((0.75, 0.25), (0.1, 0.9)),
-        (0, 2),
-    )
-    assert expanded[0] == (0.75, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-    assert expanded[1] == (0.1, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-
-
-def test_deep_prediction_export_rejects_missing_class_columns() -> None:
+def test_deep_prediction_export_preserves_subset_class_columns() -> None:
     plan = _golden_plan()
-    fold_results: list[dict[str, object]] = [
+    observed_columns = (2, 5)
+    fold_results: list[dict[str, PredictionFoldValue]] = [
         {
             "validation_indices": np.asarray(
                 fold.validation_indices,
                 dtype=np.int64,
             ),
-            "validation_targets": np.asarray((fold.fold_index,), dtype=np.int64),
-            "validation_probabilities": np.full((1, 9), 1.0 / 9),
+            "validation_targets": np.asarray(
+                (observed_columns[fold.fold_index % len(observed_columns)],),
+                dtype=np.int64,
+            ),
+            "validation_probabilities": np.asarray(((0.25, 0.75),)),
+            "validation_probability_columns": np.asarray(
+                observed_columns,
+                dtype=np.int64,
+            ),
+            "validation_score_matrix": probability_score_artifact(
+                np.asarray(((0.25, 0.75),)),
+                observed_columns,
+            ),
             "instance_ids": np.asarray(
                 (plan.instance_ids_by_index[fold.validation_indices[0]],),
                 dtype=object,
@@ -1425,15 +1346,135 @@ def test_deep_prediction_export_rejects_missing_class_columns() -> None:
         }
         for fold in plan.folds
     ]
-    with pytest.raises(PredictionContractError) as raised:
-        _ = PredictionMaterialProbe.prediction_material(
+    material = ExperimentRunner.three_w_prediction_material(
+        plan,
+        fold_results,
+        [len(TRAIN_IDS)],
+        probability_score_artifact(
+            np.asarray(((0.1, 0.9),)),
+            observed_columns,
+        ),
+        np.asarray((5,), dtype=np.int64),
+    )
+    assert all(
+        fold.observed_class_columns == observed_columns for fold in material.folds
+    )
+    assert material.heldout.observed_class_columns == observed_columns
+
+
+def test_prediction_builder_preserves_only_truthful_subset_columns() -> None:
+    probabilities = ((0.25, 0.75), (0.6, 0.4))
+
+    observed = preserve_probability_columns(probabilities, (2, 5))
+
+    assert observed == probabilities
+    assert all(len(row) == 2 for row in observed)
+
+
+@pytest.mark.parametrize("non_probability_boundary", ("fold", "heldout"))
+def test_three_w_prediction_material_rejects_non_probability_score_kinds(
+    non_probability_boundary: str,
+) -> None:
+    plan = _golden_plan()
+    fold_results: list[dict[str, PredictionFoldValue]] = []
+    for fold in plan.folds:
+        values = np.full((1, 9), 1.0 / 9)
+        score_factory = (
+            logit_score_artifact
+            if non_probability_boundary == "fold" and fold.fold_index == 0
+            else probability_score_artifact
+        )
+        fold_results.append(
+            {
+                "validation_indices": np.asarray(
+                    fold.validation_indices,
+                    dtype=np.int64,
+                ),
+                "validation_targets": np.asarray(
+                    (fold.fold_index,),
+                    dtype=np.int64,
+                ),
+                "validation_probabilities": values,
+                "validation_probability_columns": np.arange(9, dtype=np.int64),
+                "validation_score_matrix": score_factory(values, tuple(range(9))),
+                "instance_ids": np.asarray(
+                    (plan.instance_ids_by_index[fold.validation_indices[0]],),
+                    dtype=object,
+                ),
+            }
+        )
+    heldout_factory = (
+        logit_score_artifact
+        if non_probability_boundary == "heldout"
+        else probability_score_artifact
+    )
+
+    with pytest.raises(AucPrInputError, match="probability scores required"):
+        _ = ExperimentRunner.three_w_prediction_material(
             plan,
             fold_results,
             [len(TRAIN_IDS)],
-            np.full((1, 10), 0.1),
+            heldout_factory(np.full((1, 9), 1.0 / 9), tuple(range(9))),
             np.asarray((5,), dtype=np.int64),
         )
-    assert raised.value.code == "probability_width"
+
+
+@pytest.mark.parametrize(
+    "invalid_fold_scores",
+    (None, np.full((1, 9), 1.0 / 9)),
+    ids=("missing", "raw-array"),
+)
+def test_three_w_prediction_material_rejects_untyped_fold_scores(
+    invalid_fold_scores: NDArray[np.float64] | None,
+) -> None:
+    plan = _golden_plan()
+    fold_results: list[dict[str, PredictionFoldValue]] = []
+    for fold in plan.folds:
+        values = np.full((1, 9), 1.0 / 9)
+        fold_results.append(
+            {
+                "validation_indices": np.asarray(fold.validation_indices),
+                "validation_targets": np.asarray((fold.fold_index,)),
+                "validation_score_matrix": probability_score_artifact(
+                    values,
+                    tuple(range(9)),
+                ),
+                "instance_ids": np.asarray(
+                    (plan.instance_ids_by_index[fold.validation_indices[0]],),
+                    dtype=object,
+                ),
+            }
+        )
+    fold_results[0]["validation_score_matrix"] = invalid_fold_scores
+
+    with pytest.raises(AucPrInputError, match="ClassificationScoreArtifact required"):
+        _ = ExperimentRunner.three_w_prediction_material(
+            plan,
+            fold_results,
+            [len(TRAIN_IDS)],
+            probability_score_artifact(
+                np.full((1, 9), 1.0 / 9),
+                tuple(range(9)),
+            ),
+            np.asarray((5,), dtype=np.int64),
+        )
+
+
+@pytest.mark.parametrize(
+    "untyped_heldout_scores",
+    (None, np.full((1, 9), 1.0 / 9), [[1.0 / 9] * 9]),
+    ids=("missing", "raw-array", "raw-list"),
+)
+def test_three_w_probability_boundary_rejects_untyped_heldout_scores(
+    untyped_heldout_scores: (
+        NDArray[np.float64] | list[list[float]] | None
+    ),
+) -> None:
+    with pytest.raises(AucPrInputError, match="ClassificationScoreArtifact required"):
+        _ = ExperimentRunner.require_probability_score_matrix(
+            untyped_heldout_scores,
+            "heldout_probabilities",
+        )
 
 
 @pytest.mark.parametrize(
@@ -1451,7 +1492,7 @@ def test_three_w_prediction_material_rejects_numeric_fold_instance_ids_before_st
         original_plan,
         instance_ids_by_index=tuple(canonical_instance_ids),
     )
-    fold_results: list[dict[str, object]] = []
+    fold_results: list[dict[str, PredictionFoldValue]] = []
     for fold in plan.folds:
         validation_index = fold.validation_indices[0]
         observed_identity: object = plan.instance_ids_by_index[validation_index]
@@ -1476,11 +1517,14 @@ def test_three_w_prediction_material_rejects_numeric_fold_instance_ids_before_st
         )
 
     with pytest.raises(EventDetectionInputError) as raised:
-        _ = PredictionMaterialProbe.prediction_material(
+        _ = ExperimentRunner.three_w_prediction_material(
             plan,
             fold_results,
             [len(TRAIN_IDS)],
-            np.asarray((_one_hot(5),), dtype=np.float64),
+            probability_score_artifact(
+                np.asarray((_one_hot(5),), dtype=np.float64),
+                CLASS_LABELS,
+            ),
             np.asarray((5,), dtype=np.int64),
         )
 
@@ -1502,8 +1546,8 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
             fold.fold_index,
             fold.validation_ids,
             (fold.fold_index,),
-            (_one_hot(fold.fold_index),),
-            CLASS_LABELS,
+            ((0.75, 0.25),),
+            (0, 2),
             (f"instance-{fold.fold_index}",),
         )
         for fold in witness.folds
@@ -1511,8 +1555,8 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
     heldout, targets = sorted_heldout_prediction_with_targets(
         witness.heldout_ids,
         (5,),
-        (_one_hot(5),),
-        CLASS_LABELS,
+        ((0.1, 0.9),),
+        (0, 2),
         ("instance-5",),
     )
     source_path = tmp_path / "random_forest.json"
@@ -1562,6 +1606,11 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
     assert observed.execution_kind == "synthetic_qa"
     assert observed.claim_grade is False
     assert observed.promotable is False
+    assert observed.class_labels == CLASS_LABELS
+    assert observed.heldout.observed_class_columns == (0, 2)
+    assert observed.heldout.probabilities == ((0.1, 0.9),)
+    assert all(fold.observed_class_columns == (0, 2) for fold in observed.folds)
+    assert all(len(fold.probabilities[0]) == 2 for fold in observed.folds)
     assert observed.heldout.instance_ids == ("instance-5",)
     assert tuple(
         instance_id
@@ -1569,6 +1618,47 @@ def test_synthetic_recording_draft_cannot_publish_claim_output(
         for instance_id in fold.instance_ids
     ) == tuple(f"instance-{index}" for index in range(len(TRAIN_IDS)))
     assert not hasattr(three_w_hpo_publication, "publish_prediction_sidecar")
+
+
+@pytest.mark.parametrize(
+    ("probabilities", "expected_predictions"),
+    [
+        (np.asarray([[0.0, 1.0], [1.0, 0.0]]), [5, 2]),
+        (np.asarray([[1.0, 0.0], [0.0, 1.0]]), [2, 5]),
+    ],
+    ids=("hydra-cv", "hydra-heldout"),
+)
+def test_probability_output_maps_positions_through_explicit_class_labels(
+    probabilities: NDArray[np.generic],
+    expected_predictions: list[int],
+) -> None:
+    output = _probability_inference(
+        probabilities,
+        np.asarray([2, 5], dtype=np.int64),
+    )
+
+    assert output.predictions.tolist() == expected_predictions
+    assert output.scores.column_labels == (2, 5)
+    assert output.scores.values.tolist() == probabilities.tolist()
+
+
+@pytest.mark.parametrize(
+    "malformed_classes",
+    [
+        np.asarray([2.5, 5.0]),
+        np.asarray([True, False]),
+        np.asarray(["2", "5"], dtype=object),
+    ],
+    ids=("fractional", "boolean", "numeric-string"),
+)
+def test_probability_output_rejects_malformed_classifier_class_labels(
+    malformed_classes: NDArray[np.generic],
+) -> None:
+    with pytest.raises(AucPrInputError, match="score_column_labels"):
+        _ = _probability_inference(
+            np.asarray([[0.25, 0.75]], dtype=np.float64),
+            malformed_classes,
+        )
 
 
 def test_unavailable_member_fails_before_dataset_read_or_output(

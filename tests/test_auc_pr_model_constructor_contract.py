@@ -1,0 +1,166 @@
+"""Constructor coverage for Todo19 classification-label metadata."""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Protocol, runtime_checkable
+
+import numpy as np
+import pytest
+import torch
+from typing_extensions import override
+
+from offshore_dl.evaluation.classification_evaluation import ClassificationObservations
+from offshore_dl.models.base import BaseModel
+from offshore_dl.models.convtimenet import ConvTimeNetModel
+from offshore_dl.models.convtran import ConvTranModel
+from offshore_dl.models.lstm import LSTMModel
+
+
+def test_convtimenet_constructor_and_forward_preserve_inert_labels() -> None:
+    model = ConvTimeNetModel(
+        task="classification",
+        n_vars=3,
+        n_classes=2,
+        window_size=14,
+        patch_size=4,
+        patch_stride=2,
+        d_model=16,
+        d_ff=32,
+        dw_ks=[3],
+    )
+
+    output = model.forward(torch.randn(2, 14, 3))
+
+    assert output.shape == (2, 2)
+
+
+def test_convtran_constructor_and_forward_preserve_inert_labels() -> None:
+    model = ConvTranModel(
+        task="classification",
+        n_vars=3,
+        n_classes=2,
+        window_size=8,
+        d_model=8,
+        n_heads=2,
+        n_layers=1,
+        dim_feedforward=16,
+    )
+
+    output = model.forward(torch.randn(2, 8, 3))
+
+    assert output.shape == (2, 2)
+
+
+def test_lstm_constructor_and_forward_preserve_inert_labels() -> None:
+    model = LSTMModel(
+        task="classification",
+        n_vars=3,
+        n_classes=2,
+        window_size=8,
+        hidden_size=8,
+        num_layers=1,
+        bidirectional=False,
+    )
+
+    output = model.forward(torch.randn(2, 8, 3))
+
+    assert output.shape == (2, 2)
+
+
+class _PatchTSTForwardingContract(BaseModel):
+    projection: torch.nn.Linear
+
+    def __init__(self, class_labels: tuple[int, ...]) -> None:
+        super().__init__(
+            task="classification",
+            n_vars=3,
+            class_labels=class_labels,
+        )
+        self.projection = torch.nn.Linear(3, len(class_labels))
+
+    @override
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.projection.forward(x[:, -1, :])
+
+
+def test_base_model_declared_labels_flow_through_active_prediction_paths() -> None:
+    model = _PatchTSTForwardingContract((4, 7))
+    with torch.no_grad():
+        _ = model.projection.weight.copy_(torch.eye(2, 3))
+        _ = model.projection.bias.zero_()
+    features = torch.tensor(
+        [
+            [[3.0, 1.0, 0.0]],
+            [[1.0, 3.0, 0.0]],
+        ],
+    )
+    batch: tuple[torch.Tensor, torch.Tensor, dict[str, int]] = (
+        features,
+        torch.tensor([0, 1]),
+        {},
+    )
+    observations = ClassificationObservations(
+        np.asarray([4, 7], dtype=np.int64),
+        (4, 7),
+        None,
+    )
+
+    validation = model.validation_step(batch)
+    predictions = model.predict(batch)
+    inference = model.infer_classification(features)
+    evaluation = model.evaluate_classification(features, observations)
+
+    assert torch.equal(validation["predictions"], torch.tensor([4, 7]))
+    assert torch.equal(predictions, torch.tensor([4, 7]))
+    assert inference.predictions.tolist() == [4, 7]
+    assert inference.scores.column_labels == (4, 7)
+    assert evaluation.inference.predictions.tolist() == [4, 7]
+    assert evaluation.inference.scores.column_labels == (4, 7)
+
+
+class _PatchTSTConstructor(Protocol):
+    def __call__(
+        self,
+        *,
+        task: str,
+        n_vars: int,
+        n_classes: int,
+        window_size: int,
+        patch_len: int,
+        stride: int,
+        d_model: int,
+        n_heads: int,
+        n_layers: int,
+        d_ff: int,
+    ) -> BaseModel: ...
+
+
+@runtime_checkable
+class _PatchTSTModule(Protocol):
+    PatchTSTModel: _PatchTSTConstructor
+
+
+def test_patchtst_constructor_and_forward_when_dependency_is_available() -> None:
+    try:
+        patchtst_module = import_module("offshore_dl.models.patchtst")
+    except ImportError as error:
+        pytest.skip(f"PatchTST dependency unavailable: {error}")
+    if not isinstance(patchtst_module, _PatchTSTModule):
+        raise AssertionError("PatchTSTModel constructor is unavailable")
+    model = patchtst_module.PatchTSTModel(
+        task="classification",
+        n_vars=3,
+        n_classes=2,
+        window_size=16,
+        patch_len=4,
+        stride=2,
+        d_model=8,
+        n_heads=2,
+        n_layers=1,
+        d_ff=16,
+    )
+
+    output = model.forward(torch.randn(2, 16, 3))
+
+    assert output.shape == (2, 2)

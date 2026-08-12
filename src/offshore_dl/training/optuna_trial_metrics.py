@@ -13,6 +13,7 @@ from offshore_dl.evaluation.aggregation import (
     aggregate_scalar_fold_metrics,
     fold_metrics,
     parse_cv_aggregate,
+    read_direct_metric,
 )
 from offshore_dl.training.trial_metric_provenance import (
     CV_METRIC_PROVENANCE_SCHEMA_VERSION,
@@ -117,17 +118,34 @@ def score_only_fold_results(folds: Sequence[FoldResult]) -> list[FoldResult]:
     selected_folds: list[FoldResult] = []
     for fold in folds:
         metrics = fold_metrics(fold)
-        selected = {
-            key: metrics[key]
-            for key in sorted(TRIAL_SCORE_METRIC_KEYS)
-            if key in metrics
-        }
+        selected: dict[str, JsonValue] = {}
+        for key in sorted(TRIAL_SCORE_METRIC_KEYS):
+            if key not in metrics:
+                continue
+            metric = read_direct_metric(
+                metrics,
+                key,
+                require_validity_flag=key == "auc_pr",
+            )
+            selected[key] = metric.value if metric.available else None
+            if key == "auc_pr":
+                selected["auc_pr_valid"] = metric.available
+                selected["auc_pr_unavailable_reason"] = metric.unavailable_reason
         selected_folds.append({"metrics": selected})
     return selected_folds
 
 
 def aggregate_cv_fold_metrics(fold_results: Sequence[FoldResult]) -> CvAggregate:
-    return aggregate_scalar_fold_metrics(score_only_fold_results(fold_results))
+    score_folds = score_only_fold_results(fold_results)
+    metric_names = sorted(
+        {
+            name
+            for fold in score_folds
+            for name in fold_metrics(fold)
+            if name in TRIAL_SCORE_METRIC_KEYS
+        }
+    )
+    return aggregate_scalar_fold_metrics(score_folds, metric_names=metric_names)
 
 
 def store_trial_cv_aggregate(

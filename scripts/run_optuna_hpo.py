@@ -28,7 +28,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, TypedDict, Unpack
+from typing import TYPE_CHECKING, Final, Protocol, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -51,7 +51,12 @@ from offshore_dl.evaluation.cv import (
     StratifiedGroupKFoldSKLearn,
     resolve_cv_gap,
 )
-from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationObservations,
+)
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
 from offshore_dl.evaluation.event_detection import (
     canonical_class_label_array,
     canonical_instance_id_array,
@@ -78,7 +83,7 @@ from offshore_dl.evaluation.prediction_artifact_io import (
     write_prediction_artifact,
 )
 from offshore_dl.evaluation.three_w_prediction_builder import (
-    expand_probability_columns,
+    preserve_probability_columns,
     sorted_fold_prediction,
     sorted_heldout_prediction_with_targets,
     validate_prediction_material,
@@ -99,7 +104,6 @@ from offshore_dl.evaluation.three_w_split_authority import (
 )
 from offshore_dl.evaluation.aggregation import (
     FoldResult,
-    MetricInputValue,
     format_direct_metrics,
     format_metric,
     read_direct_metric,
@@ -154,7 +158,6 @@ from offshore_dl.training.hpo_artifact_writer import (
     storage_safe as _storage_safe, atomic_write_json, should_skip_existing,
 )
 from offshore_dl.training.hpo_random_forest_schema import (
-    RandomForestKwargs as _RandomForestKwargs,
     random_forest_kwargs as _random_forest_kwargs,
 )
 from offshore_dl.training.hpo_runtime_helpers import (
@@ -179,7 +182,6 @@ from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 if TYPE_CHECKING:
-    from sklearn.ensemble import RandomForestClassifier as _RandomForestClassifier
     from offshore_dl.training.optuna_utils import HpoResult
 
 __all__ = ("_forecast_model_kwargs", "should_skip_existing")
@@ -1419,36 +1421,18 @@ def run_3w_rf_hpo(
     and maximizes mean f1_macro.  After the study completes, the best params
     are used to retrain on the full training pool and evaluate on held-out test.
     """
-    if TYPE_CHECKING:
-        def classifier_factory(
-            **_kwargs: Unpack[_RandomForestKwargs],
-        ) -> _RandomForestClassifier: ...
-    else:
-        from sklearn.ensemble import RandomForestClassifier as classifier_factory
-
     registered_model_class: type[object] | None = None
     if prediction_plan is not None:
         registered_model_class = load_registered_model_class("random_forest")
-        if registered_model_class is not classifier_factory:
+        if (
+            registered_model_class.__module__,
+            registered_model_class.__qualname__,
+        ) != ("sklearn.ensemble._forest", "RandomForestClassifier"):
             raise PredictionContractError(
                 "model_class",
                 "random_forest",
                 "registered class differs from executable classifier",
             )
-
-    def build_classifier(
-        kwargs: _RandomForestKwargs,
-    ) -> _RandomForestClassifier:
-        return classifier_factory(
-            n_estimators=kwargs["n_estimators"],
-            max_depth=kwargs["max_depth"],
-            min_samples_split=kwargs["min_samples_split"],
-            min_samples_leaf=kwargs["min_samples_leaf"],
-            max_features=kwargs["max_features"],
-            class_weight=kwargs["class_weight"],
-            n_jobs=kwargs["n_jobs"],
-            random_state=kwargs["random_state"],
-        )
 
     _reject_forbidden_a3_preprocessing(
         campaign_id=campaign_id,
@@ -1612,18 +1596,18 @@ def run_3w_rf_hpo(
             X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
             X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
-            clf = build_classifier(rf_kwargs)
-            clf.fit(X_tr, Y_tr)
-            preds = clf.predict(X_va)
-            probs = np.asarray(clf.predict_proba(X_va), dtype=np.float64)
-
-            metrics: dict[str, MetricInputValue] = MetricRegistry.compute(
-                "classification",
-                preds,
-                Y_va,
-                instance_ids=pool_groups[local_val],
-                prediction_scores=probs,
+            fold_evaluation = fit_evaluate_random_forest_classification(
+                rf_kwargs,
+                X_tr,
+                Y_tr,
+                X_va,
+                ClassificationObservations(
+                    targets=Y_va,
+                    class_labels=CLASS_LABELS,
+                    instance_ids=pool_groups[local_val],
+                ),
             )
+            metrics: JsonObject = dict(fold_evaluation.metrics)
             fold_results.append({"metrics": metrics})
 
         canonical_folds = optuna_objective_metric.canonicalize_objective_folds(
@@ -1795,22 +1779,25 @@ def run_3w_rf_hpo(
         X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
         X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
-        clf = build_classifier(final_rf_kwargs)
-        clf.fit(X_tr, Y_tr)
-        preds = clf.predict(X_va)
-        raw_probs = np.asarray(clf.predict_proba(X_va), dtype=np.float64)
-        if prediction_plan is None:
-            probs = raw_probs
-        else:
-            class_values = np.asarray(clf.classes_, dtype=np.int64).reshape(-1)
-            columns = tuple(
-                int(class_values[index]) for index in range(class_values.size)
-            )
-            probability_rows = expand_probability_columns(
+        fold_evaluation = fit_evaluate_random_forest_classification(
+            final_rf_kwargs,
+            X_tr,
+            Y_tr,
+            X_va,
+            ClassificationObservations(
+                targets=Y_va,
+                class_labels=CLASS_LABELS,
+                instance_ids=pool_groups[local_val],
+            ),
+        )
+        fold_output = fold_evaluation.inference
+        raw_probs = fold_output.scores.values
+        if prediction_plan is not None:
+            columns = fold_output.scores.column_labels
+            probability_rows = preserve_probability_columns(
                 _probability_rows(raw_probs, "validation_probabilities"),
                 columns,
             )
-            probs = np.asarray(probability_rows, dtype=np.float64)
             validation_indices = prediction_plan.folds[fold_idx].validation_indices
             prediction_folds.append(
                 sorted_fold_prediction(
@@ -1824,20 +1811,15 @@ def run_3w_rf_hpo(
                         for index in range(len(Y_va))
                     ),
                     probability_rows,
-                    CLASS_LABELS,
+                    columns,
                     tuple(
                         prediction_plan.instance_ids_by_index[index]
                         for index in validation_indices
                     ),
                 )
             )
-        metrics = MetricRegistry.compute(
-            "classification",
-            preds,
-            Y_va,
-            class_labels=CLASS_LABELS if prediction_plan is not None else None,
-            instance_ids=pool_groups[local_val],
-            prediction_scores=probs,
+        metrics = parse_metric_json_object(
+            json.dumps(fold_evaluation.metrics, allow_nan=False)
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         if mlflow:
@@ -1851,16 +1833,7 @@ def run_3w_rf_hpo(
     cv_agg = aggregate_cv_fold_metrics(cv_fold_results)
 
     # Retrain on full pool → held-out test
-    final_clf = build_classifier(final_rf_kwargs)
-    final_clf.fit(X_train_pool, Y_train_pool)
-    test_preds = final_clf.predict(X_test)
-    raw_test_probs = np.asarray(
-        final_clf.predict_proba(X_test),
-        dtype=np.float64,
-    )
-    test_probability_rows: ProbabilityRows | None = None
     if prediction_plan is None:
-        test_probs = raw_test_probs
         if Y_test is None:
             raise PredictionContractError(
                 "targets",
@@ -1869,17 +1842,6 @@ def run_3w_rf_hpo(
             )
         evaluation_targets = Y_test
     else:
-        test_probability_rows = expand_probability_columns(
-            _probability_rows(raw_test_probs, "test_probabilities"),
-            tuple(
-                int(value)
-                for value in np.asarray(
-                    final_clf.classes_,
-                    dtype=np.int64,
-                ).reshape(-1)
-            ),
-        )
-        test_probs = np.asarray(test_probability_rows, dtype=np.float64)
         evaluation_targets = canonical_class_label_array(
             [
                 dataset.target_item(index)
@@ -1887,13 +1849,28 @@ def run_3w_rf_hpo(
             ],
             "targets",
         )
-    test_metrics = MetricRegistry.compute(
-        "classification",
-        test_preds,
-        evaluation_targets,
-        class_labels=CLASS_LABELS if prediction_plan is not None else None,
+    test_observations = ClassificationObservations(
+        targets=evaluation_targets,
+        class_labels=CLASS_LABELS,
         instance_ids=event_instance_ids[test_indices],
-        prediction_scores=test_probs,
+    )
+    test_evaluation = fit_evaluate_random_forest_classification(
+        final_rf_kwargs,
+        X_train_pool,
+        Y_train_pool,
+        X_test,
+        test_observations,
+    )
+    test_output = test_evaluation.inference
+    raw_test_probs = test_output.scores.values
+    test_probability_rows: ProbabilityRows | None = None
+    if prediction_plan is not None:
+        test_probability_rows = preserve_probability_columns(
+            _probability_rows(raw_test_probs, "test_probabilities"),
+            test_output.scores.column_labels,
+        )
+    test_metrics = parse_metric_json_object(
+        json.dumps(test_evaluation.metrics, allow_nan=False)
     )
     test_metric_payload = parse_metric_json_object(
         json.dumps(test_metrics, allow_nan=False)
@@ -1949,7 +1926,7 @@ def run_3w_rf_hpo(
             for index in range(len(evaluation_targets))
         ),
         test_probability_rows,
-        CLASS_LABELS,
+        test_output.scores.column_labels,
         tuple(
             prediction_plan.instance_ids_by_index[index]
             for index in prediction_plan.heldout_indices

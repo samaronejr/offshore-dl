@@ -1,22 +1,21 @@
 from __future__ import annotations
 
-from typing import Protocol, TypeAlias, TypedDict, final
+from typing import TypeAlias, final
 from unittest.mock import Mock
 
 import numpy as np
 import numpy.typing as npt
 import pytest
 import torch
-import torch.nn as nn
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset
 from typing_extensions import override
 
 from offshore_dl.evaluation.cv import TemporalSplitCV
-from offshore_dl.evaluation.aggregation import MetricContainerInput
-from offshore_dl.evaluation.scalar_metric import JsonObject
+from offshore_dl.evaluation.scalar_metric import MetricPayload
+from offshore_dl.models.base import BaseModel
 from offshore_dl.models.dummy import DummyModel
-from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.experiment import ExperimentRunner, NestedRunResult
 from offshore_dl.training.trainer import FinalFitConfigurationError, Trainer
 
 BatchMetadata: TypeAlias = dict[str, int | str]
@@ -37,30 +36,6 @@ class _ForecastDataset(Dataset[Batch]):
         )
 
 
-class _CheckpointHistory(TypedDict):
-    best_metric: float | None
-    best_epoch: int | None
-
-
-class _FittingTrainer(Protocol):
-    def fit(
-        self,
-        model: nn.Module,
-        train_loader: DataLoader[Batch],
-        val_loader: DataLoader[Batch],
-    ) -> _CheckpointHistory: ...
-
-
-class _NestedRunner(Protocol):
-    def run_nested(
-        self,
-        train_pool: npt.NDArray[np.int_],
-        test_indices: npt.NDArray[np.int_],
-        experiment_name: str | None = None,
-        use_mlflow: bool = False,
-    ) -> JsonObject: ...
-
-
 @final
 class _MetricTrainer(Trainer):
     def __init__(self, cfg: DictConfig, metric: bool | float) -> None:
@@ -70,13 +45,25 @@ class _MetricTrainer(Trainer):
     @override
     def _compute_validation_metrics(
         self,
-        model: nn.Module,
+        model: BaseModel,
         checkpoint_metric: str,
         predictions: list[torch.Tensor],
         targets: list[torch.Tensor],
-        instance_ids: list[object | None] | None = None,
-    ) -> dict[str, MetricContainerInput]:
-        _ = model, checkpoint_metric, predictions, targets, instance_ids
+        instance_ids: list[str | None] | None = None,
+        classification_score_batches: list[npt.NDArray[np.float64]] | None = None,
+        classification_score_columns: tuple[int, ...] | None = None,
+        classification_class_labels: tuple[int, ...] | None = None,
+    ) -> MetricPayload:
+        _ = (
+            model,
+            checkpoint_metric,
+            predictions,
+            targets,
+            instance_ids,
+            classification_score_batches,
+            classification_score_columns,
+            classification_class_labels,
+        )
         return {"f1_macro": self.metric}
 
 
@@ -98,21 +85,34 @@ def _training_config() -> DictConfig:
 
 def _unavailable_metrics(
     trainer: Trainer,
-    model: nn.Module,
+    model: BaseModel,
     checkpoint_metric: str,
     predictions: list[torch.Tensor],
     targets: list[torch.Tensor],
-    instance_ids: list[object | None] | None = None,
-) -> dict[str, MetricContainerInput]:
-    _ = trainer, model, checkpoint_metric, predictions, targets, instance_ids
+    instance_ids: list[str | None] | None = None,
+    classification_score_batches: list[npt.NDArray[np.float64]] | None = None,
+    classification_score_columns: tuple[int, ...] | None = None,
+    classification_class_labels: tuple[int, ...] | None = None,
+) -> MetricPayload:
+    _ = (
+        trainer,
+        model,
+        checkpoint_metric,
+        predictions,
+        targets,
+        instance_ids,
+        classification_score_batches,
+        classification_score_columns,
+        classification_class_labels,
+    )
     return {"f1_macro": True}
 
 
 def _run_nested(
-    runner: _NestedRunner,
+    runner: ExperimentRunner,
     train_pool: npt.NDArray[np.int_],
     test_indices: npt.NDArray[np.int_],
-) -> JsonObject:
+) -> NestedRunResult:
     return runner.run_nested(train_pool, test_indices, use_mlflow=False)
 
 
@@ -120,7 +120,7 @@ def test_trainer_leaves_all_unavailable_checkpoint_history_unselected() -> None:
     dataset = _ForecastDataset()
     loader = DataLoader(dataset, batch_size=4, shuffle=False)
 
-    trainer: _FittingTrainer = _MetricTrainer(_training_config(), True)
+    trainer = _MetricTrainer(_training_config(), True)
     history = trainer.fit(
         DummyModel(task="forecasting", n_vars=1, horizon=1),
         loader,
@@ -136,7 +136,7 @@ def test_trainer_preserves_finite_nonpositive_checkpoint_metrics(metric: float) 
     dataset = _ForecastDataset()
     loader = DataLoader(dataset, batch_size=4, shuffle=False)
 
-    trainer: _FittingTrainer = _MetricTrainer(_training_config(), metric)
+    trainer = _MetricTrainer(_training_config(), metric)
     history = trainer.fit(
         DummyModel(task="forecasting", n_vars=1, horizon=1),
         loader,
@@ -159,7 +159,7 @@ def test_fixed_epoch_budget_rejects_all_unavailable_history() -> None:
 def test_experiment_runner_never_starts_final_fit_from_unavailable_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runner: _NestedRunner = ExperimentRunner(
+    runner = ExperimentRunner(
         model_class=DummyModel,
         dataset=_ForecastDataset(),
         cv_strategy=TemporalSplitCV(train_ratio=0.7),

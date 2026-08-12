@@ -13,9 +13,11 @@ from collections.abc import Mapping, Sequence
 from typing import (
     TYPE_CHECKING,
     Any,
+    Callable,
     NotRequired,
     Protocol,
     TypeAlias,
+    TypeVar,
     TypedDict,
     final,
 )
@@ -28,14 +30,16 @@ from torch.utils.data import DataLoader, Dataset, Subset
 from typing_extensions import override
 
 from offshore_dl.data.classification_transforms import (
+    FittedClassificationWindowTransform,
     fit_classification_window_transform,
     normalize_classification_profile,
 )
 from offshore_dl.data.forecasting_transforms import (
+    FittedForecastingWindowTransform,
     fit_forecasting_window_transform,
     normalize_window_profile,
 )
-from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
+from offshore_dl.evaluation.aggregation import CvAggregate, aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.classification_evaluation import (
     batch_instance_id_values,
     instance_id_array,
@@ -45,26 +49,44 @@ from offshore_dl.evaluation.event_detection import (
     canonical_class_label_array,
     require_canonical_instance_id_values,
 )
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.classification_scores import (
+    AucPrInputError,
+    ClassificationScoreArtifact,
+    ClassificationScoreKind,
+    validated_score_matrix,
+)
 from offshore_dl.evaluation.metrics import MetricRegistry
-from offshore_dl.evaluation.scalar_metric import JsonValue
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    MetricPayload,
+    metric_payload,
+)
 from offshore_dl.evaluation.three_w_prediction_builder import (
     sorted_fold_prediction,
     sorted_heldout_prediction_with_targets,
     validated_probability_rows,
 )
 from offshore_dl.evaluation.three_w_prediction_contract import (
-    CLASS_LABELS,
     ProbabilityRows,
     ThreeWPredictionMetadata,
     ThreeWPredictionMaterial,
 )
-from offshore_dl.models.base import BaseModel, model_summary
+from offshore_dl.models.base import BaseModel, FixedFitBatch, model_summary
 from offshore_dl.training.trainer import (
-    FinalFitConfigurationError,
-    FixedFitBatch,
+    CostResults,
     FixedFitDataLoader,
     Trainer,
+    TrainingHistory,
+    zero_cost_results,
 )
+from offshore_dl.utils.serialization import make_serializable_mapping
+
+_NormalizationTarget = TypeVar("_NormalizationTarget")
+_NormalizationMetadata = TypeVar("_NormalizationMetadata")
 
 if TYPE_CHECKING:
     from offshore_dl.evaluation.three_w_split_authority import ThreeWProducerPlan
@@ -77,32 +99,108 @@ ZERO_SHOT_ANOMALY_EXPERIMENT_RUNNER_ERROR = (
 )
 
 
+@final
+class ExperimentTaskError(ValueError):
+    __slots__ = ()
+
+
 ModelKwargScalar: TypeAlias = str | int | float | bool | None
 ModelKwarg: TypeAlias = (
     JsonValue
     | tuple[ModelKwargScalar, ...]
     | torch.Tensor
 )
+FeatureTransform: TypeAlias = (
+    FittedClassificationWindowTransform | FittedForecastingWindowTransform
+)
+FeatureTransformMetadata: TypeAlias = JsonObject
+ThreeWPredictionFoldValue: TypeAlias = (
+    JsonValue
+    | Sequence[JsonValue]
+    | Sequence[Sequence[JsonValue]]
+    | NDArray[np.generic]
+    | ClassificationScoreArtifact
+)
+ThreeWPredictionFoldInput: TypeAlias = Mapping[str, ThreeWPredictionFoldValue]
+
+
+class RunFoldHistory(TypedDict):
+    epochs_run: int
+    best_epoch: int | None
+    stopped_early: bool
+    final_train_loss: float | None
+    final_val_loss: float | None
+
+
+class RunFoldResult(TypedDict):
+    fold_idx: int
+    metrics: MetricPayload
+    sample_indices: NDArray[np.generic]
+    instance_ids: NDArray[np.str_] | NDArray[np.int64] | None
+    predictions: NDArray[np.generic]
+    targets: NDArray[np.generic]
+    history: RunFoldHistory
+    cost: CostResults
+    mase_seasonal_period: int
+    target_normalization_metadata: dict[str, str | bool | None] | None
+    preprocessing_metadata: FeatureTransformMetadata | None
+    model_shape_metadata: dict[str, ModelKwarg] | None
+    validation_indices: NotRequired[NDArray[np.generic]]
+    validation_targets: NotRequired[NDArray[np.generic]]
+    validation_probabilities: NotRequired[NDArray[np.float64] | None]
+    validation_probability_columns: NotRequired[NDArray[np.int64]]
+    validation_score_matrix: NotRequired[ClassificationScoreArtifact | None]
+
+
+class FinalFitMetadata(TypedDict):
+    final_fit_metadata_version: int
+    fit_mode: str
+    train_pool_size: int
+    epoch_budget: int | None
+    epoch_reducer: str | None
+    state_selection: str | None
+    scheduler_identity: str | None
+    scheduler_policy: str | None
+    validation_used: bool
+    epochs_run: int
+    final_train_loss: float | None
+
+
+class MetricFold(TypedDict):
+    metrics: MetricPayload
+
+
+class RunResult(TypedDict):
+    fold_results: list[RunFoldResult]
+    aggregate: CvAggregate
+    cost: dict[str, float]
+    experiment_name: str
+    n_folds: int
+    runtime_adjustments: JsonObject
+    mase_seasonal_period: int
+    split_protocol: NotRequired[str]
+    split_metadata: NotRequired[JsonObject]
 
 
 class NestedRunResult(TypedDict):
-    test_metrics: dict[str, object]
-    test_indices: object
-    test_instance_ids: object
-    test_predictions: object
-    test_probabilities: object
-    test_targets: object
-    cv_aggregate: dict[str, object]
-    cv_fold_results: object
-    retrain_history: object
+    test_metrics: MetricPayload
+    test_indices: NDArray[np.int64]
+    test_instance_ids: NDArray[np.str_] | NDArray[np.int64] | None
+    test_predictions: NDArray[np.generic]
+    test_probabilities: NDArray[np.float64] | None
+    test_probability_columns: NDArray[np.int64] | None
+    test_targets: NDArray[np.generic]
+    cv_aggregate: CvAggregate
+    cv_fold_results: list[RunFoldResult]
+    retrain_history: FinalFitMetadata
     n_train: int
     n_test: int
     n_cv_folds: int
     mase_seasonal_period: int
     experiment_name: str
-    runtime_adjustments: object
-    target_normalization_metadata: object
-    preprocessing_metadata: object
+    runtime_adjustments: JsonObject
+    target_normalization_metadata: dict[str, str | bool | None] | None
+    preprocessing_metadata: FeatureTransformMetadata | None
     model_shape_metadata: dict[str, ModelKwarg] | None
     status: NotRequired[str]
     prediction_material: NotRequired[ThreeWPredictionMaterial]
@@ -155,7 +253,6 @@ class NormalizedSubset(Dataset):
         ):
             target = (target - self.mean) / self.std
 
-        # Training-time augmentation
         if self.augment:
             features = self._apply_augmentation(features)
 
@@ -176,17 +273,14 @@ class NormalizedSubset(Dataset):
         Returns:
             Augmented tensor (same shape).
         """
-        # Gaussian jitter
         if torch.rand(1).item() < 0.5:
             x = x + torch.randn_like(x) * 0.05
 
-        # Magnitude scaling (per-channel)
         if torch.rand(1).item() < 0.5:
             n_vars = x.shape[1]
             scale = 0.8 + 0.4 * torch.rand(1, n_vars)
             x = x * scale
 
-        # Channel dropout (zero 1-2 channels)
         if torch.rand(1).item() < 0.3:
             n_vars = x.shape[1]
             n_drop = min(2, max(1, int(torch.randint(1, 3, (1,)).item())))
@@ -198,7 +292,9 @@ class NormalizedSubset(Dataset):
 
     @staticmethod
     def compute_stats(
-        dataset,
+        dataset: Dataset[
+            tuple[torch.Tensor, _NormalizationTarget, _NormalizationMetadata]
+        ],
         indices: list[int],
         max_samples: int = 10000,
         feature_transform: Any | None = None,
@@ -217,14 +313,12 @@ class NormalizedSubset(Dataset):
         The threshold ``F ≤ 30`` distinguishes feature matrices from raw
         windows.
         """
-        # Sample a subset for efficiency on large datasets
         rng = np.random.RandomState(42)
         if len(indices) > max_samples:
             sample_idx = rng.choice(len(indices), max_samples, replace=False)
         else:
             sample_idx = np.arange(len(indices))
 
-        # Collect features
         all_features = []
         for i in sample_idx:
             feat, _, _ = dataset[indices[i]]
@@ -300,7 +394,6 @@ def _setup_mlflow(cfg: DictConfig) -> bool:
     """Configure MLflow tracking. Returns True if available."""
     try:
         import mlflow
-        import os
 
         # Prefer MLFLOW_TRACKING_URI env var (set by Docker Compose)
         tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
@@ -344,7 +437,7 @@ class ExperimentRunner:
         cv_strategy: Any,
         cfg: DictConfig,
         model_kwargs: Mapping[str, ModelKwarg] | None = None,
-        runtime_adjustments: dict | None = None,
+        runtime_adjustments: JsonObject | None = None,
         forecasting_preprocessing_profile: str | None = None,
         classification_preprocessing_profile: str | None = None,
     ) -> None:
@@ -353,7 +446,7 @@ class ExperimentRunner:
         self.cv_strategy = cv_strategy
         self.cfg = cfg
         self.model_kwargs: dict[str, ModelKwarg] = dict(model_kwargs or {})
-        self.runtime_adjustments = runtime_adjustments or {}
+        self.runtime_adjustments: JsonObject = dict(runtime_adjustments or {})
         self.mase_seasonal_period = self._resolve_mase_seasonal_period()
         normalized_profile = (
             normalize_window_profile(forecasting_preprocessing_profile)
@@ -374,21 +467,21 @@ class ExperimentRunner:
             else normalized_classification_profile
         )
         if self.forecasting_preprocessing_profile:
-            self.runtime_adjustments.setdefault("forecasting_preprocessing", {})
-            self.runtime_adjustments["forecasting_preprocessing"].update(
-                {
-                    "preprocessing_profile": self.forecasting_preprocessing_profile,
-                    "transform_fit_scope": "train_only",
-                }
-            )
+            current = self.runtime_adjustments.get("forecasting_preprocessing")
+            if not isinstance(current, dict):
+                current = {}
+            current["preprocessing_profile"] = self.forecasting_preprocessing_profile
+            current["transform_fit_scope"] = "train_only"
+            self.runtime_adjustments["forecasting_preprocessing"] = current
         if self.classification_preprocessing_profile:
-            self.runtime_adjustments.setdefault("classification_preprocessing", {})
-            self.runtime_adjustments["classification_preprocessing"].update(
-                {
-                    "preprocessing_profile": self.classification_preprocessing_profile,
-                    "transform_fit_scope": "train_only",
-                }
+            current = self.runtime_adjustments.get("classification_preprocessing")
+            if not isinstance(current, dict):
+                current = {}
+            current["preprocessing_profile"] = (
+                self.classification_preprocessing_profile
             )
+            current["transform_fit_scope"] = "train_only"
+            self.runtime_adjustments["classification_preprocessing"] = current
 
     def _resolve_mase_seasonal_period(self) -> int:
         period = OmegaConf.select(
@@ -456,15 +549,19 @@ class ExperimentRunner:
             ExperimentRunner._log_mlflow_metric_or_param(mlflow, full_key, value)
 
     @staticmethod
-    def _zero_epoch_history() -> dict:
+    def _zero_epoch_history() -> TrainingHistory:
         """History shape used when a zero-shot model intentionally skips fit."""
         return {
             "train_loss": [],
             "val_loss": [],
+            "val_metrics": [],
             "epochs_run": 0,
             "best_epoch": None,
+            "best_metric_name": "",
+            "best_metric_mode": "min",
+            "best_metric": None,
             "stopped_early": False,
-            "cost": {},
+            "cost": zero_cost_results(),
         }
 
     def _fit_feature_transform(
@@ -607,8 +704,8 @@ class ExperimentRunner:
         self,
         experiment_name: str | None = None,
         use_mlflow: bool = True,
-        fold_callback: Any | None = None,
-    ) -> dict:
+        fold_callback: Callable[[int, list[RunFoldResult]], None] | None = None,
+    ) -> RunResult:
         """Run the full experiment across CV folds.
 
         Args:
@@ -638,12 +735,12 @@ class ExperimentRunner:
                 "cost": {},
                 "experiment_name": experiment_name or "unknown",
                 "n_folds": 0,
+                "mase_seasonal_period": self.mase_seasonal_period,
                 "runtime_adjustments": self.runtime_adjustments,
             }
 
         task = self._configured_task("classification")
 
-        # Determine experiment name
         if experiment_name is None:
             prefix = (
                 self.cfg.mlflow.experiment_prefix
@@ -654,8 +751,8 @@ class ExperimentRunner:
             ds_name = type(self.dataset).__name__
             experiment_name = f"{prefix}/{model_name}/{ds_name}"
 
-        fold_results = []
-        all_costs = []
+        fold_results: list[RunFoldResult] = []
+        all_costs: list[CostResults] = []
 
         parent_run = None
         mlflow = None
@@ -692,10 +789,8 @@ class ExperimentRunner:
 
         finally:
             if parent_run and mlflow:
-                # Log aggregate metrics to parent
                 agg = self._aggregate_folds(fold_results)
-                if mlflow:
-                    self._log_mlflow_values(mlflow, "", agg)
+                self._log_mlflow_values(mlflow, "", agg)
                 mlflow.end_run()
 
         aggregate = self._aggregate_folds(fold_results)
@@ -743,7 +838,6 @@ class ExperimentRunner:
         """
         task = self._configured_task("classification")
 
-        # ── MLflow setup ──
         mlflow = None
         if use_mlflow:
             mlflow_available = _setup_mlflow(self.cfg)
@@ -762,7 +856,6 @@ class ExperimentRunner:
                     )
                     mlflow = None
 
-        # ── Step 1: Inner CV on training pool ──
         # Remap global indices to local [0, len(train_pool)) for the CV
         # strategy, then map back to global for _run_fold.
         train_pool_list = [int(index) for index in train_pool.tolist()]
@@ -794,7 +887,7 @@ class ExperimentRunner:
             len(test_indices),
         )
 
-        cv_fold_results = []
+        cv_fold_results: list[RunFoldResult] = []
         best_epochs: list[int | float | None] = []
         parent_run_ctx = None
         parent_run = None
@@ -832,22 +925,11 @@ class ExperimentRunner:
                 retain_prediction_evidence=prediction_plan is not None,
             )
             cv_fold_results.append(fold_result)
-            match fold_result:
-                case {"history": {"best_epoch": bool() as fold_best_epoch}}:
-                    best_epochs.append(fold_best_epoch)
-                case {"history": {"best_epoch": int() | float() as fold_best_epoch}}:
-                    best_epochs.append(fold_best_epoch)
-                case {"history": {"best_epoch": None}}:
-                    best_epochs.append(None)
-                case dict():
-                    raise FinalFitConfigurationError(
-                        reason="fold best epoch must be numeric or null"
-                    )
+            best_epochs.append(fold_result["history"]["best_epoch"])
 
         cv_aggregate = self._aggregate_folds(cv_fold_results)
         logger.info("Inner CV aggregate: %s", cv_aggregate)
 
-        # ── Step 2: Retrain on full training pool ──
         logger.info("═══ Final fit on full training pool (%d samples) ═══", len(train_pool))
 
         model: BaseModel | None = self._raw_zero_shot_model_for_task(task)
@@ -863,6 +945,7 @@ class ExperimentRunner:
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
         )
 
+        retrain_metadata: FinalFitMetadata
         if model is not None:
             retrain_feature_transform = None
             mean, std = None, None
@@ -952,12 +1035,10 @@ class ExperimentRunner:
                 ),
             }
 
-        # Log retrain per-epoch curves to MLflow
         if mlflow is not None and retrain_history is not None:
             for epoch, train_loss in enumerate(retrain_history["train_loss"]):
                 mlflow.log_metric("retrain_train_loss", train_loss, step=epoch)
 
-        # ── Step 3: Evaluate on held-out test set ──
         logger.info(
             "═══ Evaluating on held-out test set (%d samples) ═══", len(test_indices)
         )
@@ -1003,11 +1084,13 @@ class ExperimentRunner:
         )
 
         _ = model.eval()
-        all_preds, all_targets = [], []
-        all_scores = []
-        all_instance_ids: list[object | None] = []
-        all_groups = []
-        all_orders = []
+        all_preds: list[torch.Tensor] = []
+        all_targets: list[torch.Tensor] = []
+        all_classification_scores: list[NDArray[np.float64]] = []
+        classification_class_labels = self._classification_class_labels(task)
+        all_instance_ids: list[str | None] = []
+        all_groups: list[np.ndarray] = []
+        all_orders: list[np.ndarray] = []
         for batch_idx, batch in enumerate(test_loader, start=1):
             batch = tuple(
                 t.to(eval_device) if isinstance(t, torch.Tensor) else t for t in batch
@@ -1017,12 +1100,36 @@ class ExperimentRunner:
                 targets = None
             else:
                 features, targets, metadata = batch
-            with torch.no_grad():
-                outputs = model.forward(features)
-            preds = model._extract_predictions(outputs)
+            if task == "classification":
+                with torch.no_grad():
+                    outputs = model.forward(features)
+                raw_score_values: NDArray[np.generic] = (
+                    outputs.detach().cpu().numpy()
+                )
+                score_values = validated_score_matrix(
+                    raw_score_values
+                )
+                if (
+                    score_values.ndim != 2
+                    or classification_class_labels is None
+                    or score_values.shape[1] != len(classification_class_labels)
+                ):
+                    raise AucPrInputError(
+                        "prediction_scores",
+                        "score column count mismatch",
+                    )
+                all_classification_scores.append(score_values)
+                prediction_values = np.asarray(
+                    classification_class_labels,
+                    dtype=np.int64,
+                )[np.argmax(score_values, axis=1)]
+                preds = torch.as_tensor(prediction_values, dtype=torch.int64)
+            else:
+                with torch.no_grad():
+                    outputs = model.forward(features)
+                preds = model._extract_predictions(outputs)
             all_preds.append(preds.cpu())
             if task == "classification":
-                all_scores.append(model._extract_prediction_scores(outputs).cpu())
                 all_instance_ids.extend(
                     batch_instance_id_values(metadata, int(preds.shape[0]))
                 )
@@ -1047,7 +1154,11 @@ class ExperimentRunner:
                 )
 
         predictions = torch.cat(all_preds).numpy()
-        prediction_scores = torch.cat(all_scores).numpy() if all_scores else None
+        classification_scores = (
+            np.concatenate(all_classification_scores)
+            if all_classification_scores
+            else None
+        )
         logger.info("Held-out prediction loop complete: %d samples", len(predictions))
         if prediction_only:
             targets = canonical_class_label_array(
@@ -1114,18 +1225,63 @@ class ExperimentRunner:
             else:
                 logger.info("Forecasting MASE context collection complete")
 
-        test_metrics = MetricRegistry.compute(
-            task,
-            predictions,
-            targets,
-            seasonal_period=self.mase_seasonal_period,
-            prediction_scores=prediction_scores,
-            instance_ids=instance_ids,
-            y_train=y_train_for_mase,
-            groups=groups,
-            y_train_groups=y_train_groups_for_mase,
-            order=orders,
-            y_train_order=y_train_order_for_mase,
+        test_metrics: MetricPayload
+        if task == "classification":
+            if classification_scores is None or classification_class_labels is None:
+                raise AucPrInputError(
+                    "prediction_scores",
+                    "classification scores unavailable",
+                )
+            target_values = canonical_class_label_array(targets, "targets")
+            test_metrics = MetricRegistry.compute_classification(
+                predictions,
+                target_values,
+                class_labels=classification_class_labels,
+                instance_ids=instance_ids,
+            )
+            statistics = macro_average_precision_statistics(
+                target_values,
+                classification_class_labels,
+                classification_scores,
+                classification_class_labels,
+            )
+            test_metrics.update(
+                {
+                    "auc_pr": statistics.value,
+                    "auc_pr_valid": statistics.value is not None,
+                    "auc_pr_expected_class_count": statistics.expected_count,
+                    "auc_pr_valid_class_count": statistics.valid_count,
+                    "auc_pr_coverage": statistics.coverage,
+                    "auc_pr_unavailable_reason": statistics.reason,
+                }
+            )
+        elif task == "forecasting":
+            test_metrics = MetricRegistry.compute_forecasting(
+                predictions,
+                targets,
+                seasonal_period=self.mase_seasonal_period,
+                y_train=y_train_for_mase,
+                groups=groups,
+                y_train_groups=y_train_groups_for_mase,
+                order=orders,
+                y_train_order=y_train_order_for_mase,
+            )
+        elif task == "anomaly":
+            test_metrics = metric_payload(
+                MetricRegistry.compute_anomaly(predictions, targets)
+            )
+        else:
+            raise ExperimentTaskError(f"Unknown task: {task!r}")
+
+        prediction_scores = (
+            self._probability_artifact_from_logits(
+                classification_scores,
+                classification_class_labels,
+                "heldout_probabilities",
+            )
+            if classification_scores is not None
+            and classification_class_labels is not None
+            else None
         )
 
         logger.info(
@@ -1136,7 +1292,6 @@ class ExperimentRunner:
             },
         )
 
-        # ── Log final test metrics + close parent run ──
         if mlflow is not None:
             self._log_mlflow_values(mlflow, "cv", cv_aggregate)
             self._log_mlflow_values(mlflow, "test", test_metrics)
@@ -1151,7 +1306,14 @@ class ExperimentRunner:
                 instance_ids.copy() if instance_ids is not None else None
             ),
             "test_predictions": predictions,
-            "test_probabilities": prediction_scores,
+            "test_probabilities": (
+                prediction_scores.values if prediction_scores is not None else None
+            ),
+            "test_probability_columns": (
+                np.asarray(prediction_scores.column_labels, dtype=np.int64)
+                if prediction_scores is not None
+                else None
+            ),
             "test_targets": targets,
             "cv_aggregate": cv_aggregate,
             "cv_fold_results": cv_fold_results,
@@ -1164,7 +1326,7 @@ class ExperimentRunner:
             "runtime_adjustments": self.runtime_adjustments,
             "target_normalization_metadata": target_normalization_metadata,
             "preprocessing_metadata": (
-                retrain_feature_transform.metadata()
+                make_serializable_mapping(retrain_feature_transform.metadata())
                 if retrain_feature_transform is not None
                 else None
             ),
@@ -1173,7 +1335,7 @@ class ExperimentRunner:
             ),
         }
         if prediction_plan is not None:
-            result["prediction_material"] = self._three_w_prediction_material(
+            result["prediction_material"] = self.three_w_prediction_material(
                 prediction_plan,
                 cv_fold_results,
                 test_index_list,
@@ -1191,13 +1353,11 @@ class ExperimentRunner:
         mlflow: Any = None,
         parent_run: Any = None,
         retain_prediction_evidence: bool = False,
-    ) -> dict:
+    ) -> RunFoldResult:
         """Train and evaluate on a single fold."""
-        # Compute normalization stats from training data only
         train_indices = train_idx.tolist()
         val_indices = val_idx.tolist()
 
-        # Validate fold: no index overlap between train and val
         overlap = set(train_indices) & set(val_indices)
         if overlap:
             raise ValueError(
@@ -1262,7 +1422,6 @@ class ExperimentRunner:
             pin_memory=True,
         )
 
-        # ── Class weights for imbalanced classification ──
         if task == "classification":
             n_classes = self._configured_n_classes()
             class_weights = self._compute_class_weights(
@@ -1277,14 +1436,12 @@ class ExperimentRunner:
                     [f"{w:.3f}" for w in class_weights.tolist()],
                 )
 
-        # Start MLflow child run
         child_run = None
         if mlflow and parent_run:
             child_run = mlflow.start_run(
                 run_name=f"fold_{fold_idx}",
                 nested=True,
             )
-            # Log params
             try:
                 flat = OmegaConf.to_container(self.cfg, resolve=True)
                 flat_params = _flatten_dict(flat)
@@ -1302,7 +1459,6 @@ class ExperimentRunner:
                 mlflow.log_param(f"model_{k}", v)
 
         try:
-            # Train
             device = getattr(self.cfg, "device", "cpu")
             trainer = Trainer(
                 cfg=self.cfg,
@@ -1320,9 +1476,11 @@ class ExperimentRunner:
                     max_epochs=self.cfg.training.max_epochs
                     if hasattr(self.cfg, "training")
                     else 5,
+                    classification_class_labels=self._classification_class_labels(
+                        task
+                    ),
                 )
 
-            # Log per-epoch metrics to MLflow
             if mlflow and child_run:
                 for epoch, (tl, vl) in enumerate(
                     zip(history["train_loss"], history["val_loss"])
@@ -1334,26 +1492,50 @@ class ExperimentRunner:
                     "stopped_early", int(history.get("stopped_early", False))
                 )
 
-            # Collect predictions on val set
             _ = model.eval()
-            all_preds = []
-            all_targets = []
-            all_scores = []
-            all_instance_ids: list[object | None] = []
-            all_groups = []
-            all_orders = []
+            all_preds: list[torch.Tensor] = []
+            all_targets: list[torch.Tensor] = []
+            all_classification_scores: list[NDArray[np.float64]] = []
+            classification_class_labels = self._classification_class_labels(task)
+            all_instance_ids: list[str | None] = []
+            all_groups: list[np.ndarray] = []
+            all_orders: list[np.ndarray] = []
             for batch in val_loader:
                 batch = tuple(
                     t.to(trainer.device) if isinstance(t, torch.Tensor) else t
                     for t in batch
                 )
                 features, targets, metadata = batch
-                with torch.no_grad():
-                    outputs = model.forward(features)
-                preds = model._extract_predictions(outputs)
+                if task == "classification":
+                    with torch.no_grad():
+                        outputs = model.forward(features)
+                    raw_score_values: NDArray[np.generic] = (
+                        outputs.detach().cpu().numpy()
+                    )
+                    score_values = validated_score_matrix(
+                        raw_score_values
+                    )
+                    if (
+                        score_values.ndim != 2
+                        or classification_class_labels is None
+                        or score_values.shape[1] != len(classification_class_labels)
+                    ):
+                        raise AucPrInputError(
+                            "prediction_scores",
+                            "score column count mismatch",
+                        )
+                    all_classification_scores.append(score_values)
+                    prediction_values = np.asarray(
+                        classification_class_labels,
+                        dtype=np.int64,
+                    )[np.argmax(score_values, axis=1)]
+                    preds = torch.as_tensor(prediction_values, dtype=torch.int64)
+                else:
+                    with torch.no_grad():
+                        outputs = model.forward(features)
+                    preds = model._extract_predictions(outputs)
                 all_preds.append(preds.cpu())
                 if task == "classification":
-                    all_scores.append(model._extract_prediction_scores(outputs).cpu())
                     all_instance_ids.extend(
                         batch_instance_id_values(metadata, int(preds.shape[0]))
                     )
@@ -1371,7 +1553,11 @@ class ExperimentRunner:
 
             predictions = torch.cat(all_preds).numpy()
             targets = torch.cat(all_targets).numpy()
-            prediction_scores = torch.cat(all_scores).numpy() if all_scores else None
+            classification_scores = (
+                np.concatenate(all_classification_scores)
+                if all_classification_scores
+                else None
+            )
             instance_ids = (
                 instance_id_array(all_instance_ids)
                 if task == "classification"
@@ -1409,26 +1595,69 @@ class ExperimentRunner:
                         exc,
                     )
 
-            # Compute metrics
-            metrics = MetricRegistry.compute(
-                task,
-                predictions,
-                targets,
-                seasonal_period=self.mase_seasonal_period,
-                prediction_scores=prediction_scores,
-                instance_ids=instance_ids,
-                y_train=y_train_for_mase,
-                groups=groups,
-                y_train_groups=y_train_groups_for_mase,
-                order=orders,
-                y_train_order=y_train_order_for_mase,
+            metrics: MetricPayload
+            if task == "classification":
+                if classification_scores is None or classification_class_labels is None:
+                    raise AucPrInputError(
+                        "prediction_scores",
+                        "classification scores unavailable",
+                    )
+                target_values = canonical_class_label_array(targets, "targets")
+                metrics = MetricRegistry.compute_classification(
+                    predictions,
+                    target_values,
+                    class_labels=classification_class_labels,
+                    instance_ids=instance_ids,
+                )
+                statistics = macro_average_precision_statistics(
+                    target_values,
+                    classification_class_labels,
+                    classification_scores,
+                    classification_class_labels,
+                )
+                metrics.update(
+                    {
+                        "auc_pr": statistics.value,
+                        "auc_pr_valid": statistics.value is not None,
+                        "auc_pr_expected_class_count": statistics.expected_count,
+                        "auc_pr_valid_class_count": statistics.valid_count,
+                        "auc_pr_coverage": statistics.coverage,
+                        "auc_pr_unavailable_reason": statistics.reason,
+                    }
+                )
+            elif task == "forecasting":
+                metrics = MetricRegistry.compute_forecasting(
+                    predictions,
+                    targets,
+                    seasonal_period=self.mase_seasonal_period,
+                    y_train=y_train_for_mase,
+                    groups=groups,
+                    y_train_groups=y_train_groups_for_mase,
+                    order=orders,
+                    y_train_order=y_train_order_for_mase,
+                )
+            elif task == "anomaly":
+                metrics = metric_payload(
+                    MetricRegistry.compute_anomaly(predictions, targets)
+                )
+            else:
+                raise ExperimentTaskError(f"Unknown task: {task!r}")
+
+            prediction_scores = (
+                self._probability_artifact_from_logits(
+                    classification_scores,
+                    classification_class_labels,
+                    "validation_probabilities",
+                )
+                if classification_scores is not None
+                and classification_class_labels is not None
+                else None
             )
 
-            # Log fold metrics to MLflow
             if mlflow and child_run:
                 self._log_mlflow_values(mlflow, "val", metrics)
 
-            fold_result: dict[str, object] = {
+            fold_result: RunFoldResult = {
                 "fold_idx": fold_idx,
                 "metrics": metrics,
                 "sample_indices": val_idx.copy(),
@@ -1452,11 +1681,11 @@ class ExperimentRunner:
                     if history["val_loss"]
                     else None,
                 },
-                "cost": history.get("cost", {}),
+                "cost": history.get("cost", zero_cost_results()),
                 "mase_seasonal_period": self.mase_seasonal_period,
                 "target_normalization_metadata": target_normalization_metadata,
                 "preprocessing_metadata": (
-                    feature_transform.metadata()
+                    make_serializable_mapping(feature_transform.metadata())
                     if feature_transform is not None
                     else None
                 ),
@@ -1466,16 +1695,17 @@ class ExperimentRunner:
                 fold_result["validation_indices"] = val_idx.copy()
                 fold_result["validation_targets"] = targets.copy()
                 fold_result["validation_probabilities"] = (
-                    prediction_scores.copy()
+                    prediction_scores.values.copy()
                     if prediction_scores is not None
                     else None
                 )
-                fold_result["validation_probability_columns"] = np.arange(
-                    prediction_scores.shape[1]
+                fold_result["validation_probability_columns"] = np.asarray(
+                    prediction_scores.column_labels
                     if prediction_scores is not None
-                    else 0,
+                    else (),
                     dtype=np.int64,
                 )
+                fold_result["validation_score_matrix"] = prediction_scores
         finally:
             if mlflow and child_run:
                 mlflow.end_run()
@@ -1483,10 +1713,11 @@ class ExperimentRunner:
         return fold_result
 
     @staticmethod
-    def _probability_rows(value: object, field: str) -> ProbabilityRows:
-        matrix = np.asarray(value, dtype=np.float64)
-        if matrix.ndim != 2:
-            raise ValueError(f"{field} must be a probability matrix")
+    def _probability_rows(
+        value: NDArray[np.float64],
+        field: str,
+    ) -> ProbabilityRows:
+        matrix = validated_score_matrix(value, field)
         return tuple(
             tuple(
                 float(matrix[row_index, column_index])
@@ -1495,21 +1726,77 @@ class ExperimentRunner:
             for row_index in range(matrix.shape[0])
         )
 
+    @staticmethod
+    def require_probability_score_matrix(
+        value: (
+            ClassificationScoreArtifact
+            | NDArray[np.generic]
+            | Sequence[Sequence[float]]
+            | None
+        ),
+        field: str,
+    ) -> ClassificationScoreArtifact:
+        if not isinstance(value, ClassificationScoreArtifact):
+            raise AucPrInputError(field, "ClassificationScoreArtifact required")
+        try:
+            _ = value.values
+        except AucPrInputError as error:
+            raise AucPrInputError(field, error.reason) from error
+        if value.source_kind is not ClassificationScoreKind.PROBABILITIES:
+            raise AucPrInputError(field, "probability scores required")
+        return value
+
+    @staticmethod
+    def _probability_artifact_from_logits(
+        logits: NDArray[np.float64],
+        column_labels: tuple[int, ...],
+        field: str,
+    ) -> ClassificationScoreArtifact:
+        validated_logits = validated_score_matrix(logits, field)
+        if validated_logits.shape[1] != len(column_labels):
+            raise AucPrInputError(field, "score column count mismatch")
+        probabilities: NDArray[np.float64] = np.asarray(
+            torch.softmax(
+                torch.tensor(validated_logits, dtype=torch.float64),
+                dim=1,
+            ).numpy(),
+            dtype=np.float64,
+        )
+        return ClassificationScoreArtifact.from_values(
+            probabilities,
+            column_labels,
+            ClassificationScoreKind.PROBABILITIES,
+        )
+
     @classmethod
-    def _three_w_prediction_material(
+    def three_w_prediction_material(
         cls,
         plan: ThreeWProducerPlan,
-        fold_results: list[dict[str, object]],
+        fold_results: (
+            Sequence[RunFoldResult] | Sequence[ThreeWPredictionFoldInput]
+        ),
         heldout_indices: list[int],
-        heldout_probabilities: object,
-        heldout_targets: NDArray[np.generic] | Sequence[object],
+        heldout_probabilities: ClassificationScoreArtifact | None,
+        heldout_targets: NDArray[np.generic] | Sequence[JsonValue],
     ) -> ThreeWPredictionMaterial:
         if len(fold_results) != len(plan.folds):
             raise ValueError("prediction fold count differs from witness")
+        if tuple(heldout_indices) != plan.heldout_indices:
+            raise ValueError("heldout indices differ from witness")
+        heldout_target_values = canonical_class_label_array(
+            heldout_targets,
+            "targets",
+        )
+        heldout_instance_ids = require_canonical_instance_id_values(
+            tuple(plan.instance_ids_by_index[index] for index in heldout_indices)
+        )
         folds = []
         for expected, fold_result in zip(plan.folds, fold_results, strict=True):
+            raw_indices = fold_result.get("validation_indices")
+            if raw_indices is None:
+                raise ValueError("validation indices are required")
             index_values = np.asarray(
-                fold_result["validation_indices"],
+                raw_indices,
                 dtype=np.int64,
             ).reshape(-1)
             indices = tuple(
@@ -1517,8 +1804,13 @@ class ExperimentRunner:
             )
             if indices != expected.validation_indices:
                 raise ValueError("validation indices differ from witness")
-            raw_targets = fold_result["validation_targets"]
-            if not isinstance(raw_targets, (np.ndarray, Sequence)):
+            raw_targets = fold_result.get("validation_targets")
+            if raw_targets is None:
+                raise EventDetectionInputError("targets", "values required")
+            if isinstance(raw_targets, (str, bytes)) or not isinstance(
+                raw_targets,
+                (np.ndarray, Sequence),
+            ):
                 raise EventDetectionInputError(
                     "targets",
                     "one-dimensional values required",
@@ -1539,10 +1831,21 @@ class ExperimentRunner:
             )
             if instance_values != expected_instance_ids:
                 raise ValueError("validation instance IDs differ from prediction plan")
-            rows = cls._probability_rows(
-                fold_result["validation_probabilities"],
+            raw_fold_scores = fold_result.get("validation_score_matrix")
+            if not isinstance(raw_fold_scores, ClassificationScoreArtifact):
+                raise AucPrInputError(
+                    "validation_probabilities",
+                    "ClassificationScoreArtifact required",
+                )
+            fold_scores = cls.require_probability_score_matrix(
+                raw_fold_scores,
                 "validation_probabilities",
             )
+            rows = cls._probability_rows(
+                fold_scores.values,
+                "validation_probabilities",
+            )
+            columns = fold_scores.column_labels
             folds.append(
                 sorted_fold_prediction(
                     expected.fold_index,
@@ -1550,25 +1853,25 @@ class ExperimentRunner:
                     targets,
                     validated_probability_rows(
                         rows,
-                        CLASS_LABELS,
+                        columns,
                         "validation_probabilities",
                     ),
-                    CLASS_LABELS,
+                    columns,
                     expected_instance_ids,
                 )
             )
-        if tuple(heldout_indices) != plan.heldout_indices:
-            raise ValueError("heldout indices differ from witness")
-        rows = cls._probability_rows(
+        if heldout_probabilities is None:
+            raise AucPrInputError(
+                "heldout_probabilities",
+                "ClassificationScoreArtifact required",
+            )
+        heldout_probabilities = cls.require_probability_score_matrix(
             heldout_probabilities,
             "heldout_probabilities",
         )
-        heldout_target_values = canonical_class_label_array(
-            heldout_targets,
-            "targets",
-        )
-        heldout_instance_ids = require_canonical_instance_id_values(
-            tuple(plan.instance_ids_by_index[index] for index in heldout_indices)
+        rows = cls._probability_rows(
+            heldout_probabilities.values,
+            "heldout_probabilities",
         )
         heldout, targets = sorted_heldout_prediction_with_targets(
             tuple(plan.sample_ids_by_index[index] for index in heldout_indices),
@@ -1578,17 +1881,35 @@ class ExperimentRunner:
             ),
             validated_probability_rows(
                 rows,
-                CLASS_LABELS,
+                heldout_probabilities.column_labels,
                 "heldout_probabilities",
             ),
-            CLASS_LABELS,
+            heldout_probabilities.column_labels,
             heldout_instance_ids,
         )
         return ThreeWPredictionMaterial(tuple(folds), heldout, targets)
 
+    @classmethod
+    def _three_w_prediction_material(
+        cls,
+        plan: ThreeWProducerPlan,
+        fold_results: Sequence[RunFoldResult],
+        heldout_indices: list[int],
+        heldout_probabilities: ClassificationScoreArtifact | None,
+        heldout_targets: NDArray[np.generic] | Sequence[JsonValue],
+    ) -> ThreeWPredictionMaterial:
+        return cls.three_w_prediction_material(
+            plan,
+            fold_results,
+            heldout_indices,
+            heldout_probabilities,
+            heldout_targets,
+        )
+
     @staticmethod
-    def _aggregate_folds(fold_results: list[dict]) -> dict:
-        return aggregate_scalar_fold_metrics(fold_results)
+    def _aggregate_folds(fold_results: Sequence[MetricFold]) -> CvAggregate:
+        scalar_folds = [{"metrics": fold["metrics"]} for fold in fold_results]
+        return aggregate_scalar_fold_metrics(scalar_folds)
 
     def _configured_task(self, default: str) -> str:
         task = self.model_kwargs.get("task", default)
@@ -1603,6 +1924,20 @@ class ExperimentRunner:
         if isinstance(n_classes, int):
             return n_classes
         return None
+
+    def _classification_class_labels(
+        self,
+        task: str,
+    ) -> tuple[int, ...] | None:
+        if task != "classification":
+            return None
+        n_classes = self._configured_n_classes()
+        if n_classes is None or n_classes < 1:
+            raise AucPrInputError(
+                "class_labels",
+                "explicit classification output labels required",
+            )
+        return tuple(range(n_classes))
 
     def _construct_model(self, model_kwargs: dict[str, ModelKwarg]) -> BaseModel:
         if isinstance(model := self.model_class(**model_kwargs), BaseModel):
@@ -1737,11 +2072,11 @@ class ExperimentRunner:
         return None
 
     @staticmethod
-    def _aggregate_costs(costs: list[dict]) -> dict:
+    def _aggregate_costs(costs: Sequence[CostResults]) -> dict[str, float]:
         """Aggregate cost tracker results."""
         if not costs:
             return {}
-        agg = {}
+        agg: dict[str, float] = {}
         for key in costs[0]:
             values = [c.get(key, 0) for c in costs]
             if isinstance(values[0], (int, float)):

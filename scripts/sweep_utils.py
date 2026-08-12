@@ -14,6 +14,7 @@ from offshore_dl.evaluation.aggregation import (
 )
 from offshore_dl.evaluation.cv import GroupedExpandingWindowCV, GroupedTemporalHoldoutSplitter
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import JsonValue
 
 FM_WRAPPER_MAP = {
     "chronos": "offshore_dl.models.chronos_wrapper.ChronosWrapper",
@@ -169,8 +170,13 @@ def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> CvAggreg
     return aggregate_scalar_fold_metrics(scalar_folds)
 
 
-def _scalar_metrics(metrics: Mapping[str, MetricValue]) -> dict[str, MetricValue]:
-    return {str(key): value for key, value in metrics.items()}
+def _scalar_metrics(metrics: Mapping[str, JsonValue]) -> dict[str, MetricValue]:
+    scalar_metrics: dict[str, MetricValue] = {}
+    for key, value in metrics.items():
+        if not isinstance(value, (str, int, float, bool)):
+            raise ValueError(f"forecasting metric {key!r} must be scalar")
+        scalar_metrics[key] = value
+    return scalar_metrics
 
 
 def _unwrap_eval_result(eval_result: EvalResult, fold_idx: int) -> StoredFoldResult:

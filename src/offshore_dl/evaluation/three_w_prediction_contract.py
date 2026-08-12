@@ -5,7 +5,7 @@ from typing import Final, Literal, Never, TypeAlias, TypedDict, final
 
 from offshore_dl.evaluation.scalar_metric import JsonObject
 
-PREDICTION_ARTIFACT_SCHEMA_VERSION: Final = 3
+PREDICTION_ARTIFACT_SCHEMA_VERSION: Final = 4
 BENCHMARK_WITNESS_SCHEMA_VERSION: Final = 1
 ENSEMBLE_PROTOCOL_SCHEMA_VERSION: Final = 1
 ENSEMBLE_MANIFEST_SCHEMA_VERSION: Final = 2

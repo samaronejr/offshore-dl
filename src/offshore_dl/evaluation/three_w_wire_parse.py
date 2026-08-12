@@ -34,18 +34,18 @@ _TOP_FIELDS = frozenset(
         "artifact_kind prediction_artifact_schema_version validation_status "
         "member_name model_identity execution_kind claim_grade promotable "
         "source_commit witness_sha256 dataset_fingerprint split_fingerprint "
-        "class_labels label_to_probability_column executed_config selection oof test"
+        "class_labels executed_config selection oof test"
     ).split()
 )
 _OOF_FIELDS = frozenset(
     (
-        "folds indices targets probabilities planned_count observed_count "
+        "folds indices targets planned_count observed_count "
         "instance_ids duplicate_count coverage alignment_fingerprint"
     ).split()
 )
 _TEST_FIELDS = frozenset(
     (
-        "indices targets_canonical_json targets_sha256 probabilities planned_count "
+        "indices targets_canonical_json targets_sha256 probabilities observed_class_columns planned_count "
         "observed_count instance_ids duplicate_count coverage alignment_fingerprint"
     ).split()
 )
@@ -77,11 +77,15 @@ def _parse_fold(
         fail_contract("fold", "fold_index", "contiguous ordered folds required")
     identities = integer_tuple(payload.get("indices"), "fold.indices")
     targets = integer_tuple(payload.get("targets"), "fold.targets")
-    probabilities = probability_rows(
-        payload.get("probabilities"), "fold.probabilities", labels
-    )
     columns = integer_tuple(
         payload.get("observed_class_columns"), "observed_class_columns"
+    )
+    if not columns or len(set(columns)) != len(columns) or any(
+        column not in labels for column in columns
+    ):
+        fail_contract("class", "observed_class_columns", "declared subset required")
+    probabilities = probability_rows(
+        payload.get("probabilities"), "fold.probabilities", columns
     )
     instance_ids = _instance_ids(payload.get("instance_ids"), "fold.instance_ids")
     _strict_ascending(identities, "fold.indices")
@@ -91,7 +95,7 @@ def _parse_fold(
         or len(identities) != len(instance_ids)
     ):
         fail_contract("alignment", "fold", "row count mismatch")
-    if columns != labels or any(target not in labels for target in targets):
+    if any(target not in labels for target in targets):
         fail_contract("class", "fold", "declared classes required")
     return FoldValidationPrediction(
         fold_index,
@@ -131,14 +135,6 @@ def _validate_header(payload: JsonObject) -> tuple[tuple[int, ...], str, bool]:
     labels = integer_tuple(payload.get("class_labels"), "class_labels")
     if labels != CLASS_LABELS:
         fail_contract("class", "class_labels", repr(labels))
-    expected_mapping: list[JsonValue] = [
-        {"label": label, "column": column} for column, label in enumerate(labels)
-    ]
-    if (
-        array(payload.get("label_to_probability_column"), "class_mapping")
-        != expected_mapping
-    ):
-        fail_contract("class", "label_to_probability_column", "mapping mismatch")
     kind = text(payload.get("execution_kind"), "execution_kind")
     claim_grade = boolean(payload.get("claim_grade"), "claim_grade")
     promotable = boolean(payload.get("promotable"), "promotable")
@@ -168,12 +164,11 @@ def parse_prediction_evidence(value: JsonValue) -> OrdinaryThreeWPredictionEvide
     oof = object_with_fields(payload.get("oof"), "oof", _OOF_FIELDS)
     flattened = sorted(
         (
-            (identity, target, probabilities, instance_id)
+            (identity, target, instance_id)
             for fold in folds
-            for identity, target, probabilities, instance_id in zip(
+            for identity, target, instance_id in zip(
                 fold.identities,
                 fold.targets,
-                fold.probabilities,
                 fold.instance_ids,
                 strict=True,
             )
@@ -182,20 +177,24 @@ def parse_prediction_evidence(value: JsonValue) -> OrdinaryThreeWPredictionEvide
     )
     oof_ids = integer_tuple(oof.get("indices"), "oof.indices")
     oof_targets = integer_tuple(oof.get("targets"), "oof.targets")
-    oof_probabilities = probability_rows(
-        oof.get("probabilities"), "oof.probabilities", labels
-    )
     oof_instance_ids = _instance_ids(oof.get("instance_ids"), "oof.instance_ids")
     _strict_ascending(oof_ids, "oof.indices")
     expected_oof = tuple(flattened)
     if tuple(
-        zip(oof_ids, oof_targets, oof_probabilities, oof_instance_ids, strict=True)
+        zip(oof_ids, oof_targets, oof_instance_ids, strict=True)
     ) != expected_oof:
         fail_contract("alignment", "oof", "fold and aggregate rows disagree")
     test = object_with_fields(payload.get("test"), "test", _TEST_FIELDS)
     test_ids = integer_tuple(test.get("indices"), "test.indices")
+    test_columns = integer_tuple(
+        test.get("observed_class_columns"), "test.observed_class_columns"
+    )
+    if not test_columns or len(set(test_columns)) != len(test_columns) or any(
+        column not in labels for column in test_columns
+    ):
+        fail_contract("class", "test.observed_class_columns", "declared subset required")
     test_probabilities = probability_rows(
-        test.get("probabilities"), "test.probabilities", labels
+        test.get("probabilities"), "test.probabilities", test_columns
     )
     test_instance_ids = _instance_ids(
         test.get("instance_ids"),
@@ -250,7 +249,7 @@ def parse_prediction_evidence(value: JsonValue) -> OrdinaryThreeWPredictionEvide
         heldout=HeldoutPrediction(
             test_ids,
             test_probabilities,
-            labels,
+            test_columns,
             test_instance_ids,
         ),
         targets_canonical_json=target_json,

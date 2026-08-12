@@ -32,6 +32,11 @@ MASE_PROVENANCE_KEYS: Final[tuple[MaseProvenanceKey, ...]] = (
 MASE_SCORE_KEYS: Final = frozenset(
     {"mase", "mase_flat", "mase_group_macro", "mase_group_weighted"}
 )
+AUC_PR_VALIDITY_PROVENANCE_KEYS: Final = (
+    "auc_pr_valid_values",
+    "auc_pr_valid_present_count",
+    "auc_pr_valid_consistent",
+)
 _MASE_DIAGNOSTIC_KEYS: Final = frozenset(
     {
         "mase_flat_naive_mae", "mase_flat_scale_n",
@@ -199,6 +204,22 @@ def build_cv_metric_provenance(
     observed_count = len(folds)
     payload = _primary_metric_provenance(folds, primary_metric)
     consistency = [payload["primary_metric_consistent"] is True]
+    if primary_metric == "auc_pr":
+        validity_values: list[ProvenanceValue] = []
+        for fold in folds:
+            validity = fold_metrics(fold).get("auc_pr_valid")
+            if isinstance(validity, bool):
+                validity_values.append(validity)
+        distinct_validity = distinct_provenance_values(validity_values)
+        validity_present_count = len(validity_values)
+        validity_consistent = (
+            validity_present_count == observed_count
+            and len(distinct_validity) == 1
+        )
+        payload["auc_pr_valid_values"] = distinct_validity
+        payload["auc_pr_valid_present_count"] = validity_present_count
+        payload["auc_pr_valid_consistent"] = validity_consistent
+        consistency.append(validity_consistent)
     if mase_present or primary_metric in MASE_SCORE_KEYS:
         for field in MASE_PROVENANCE_KEYS:
             distinct = distinct_provenance_values(values_by_field[field])

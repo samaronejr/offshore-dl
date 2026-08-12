@@ -18,27 +18,27 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 from numpy.typing import NDArray
-from sklearn.ensemble import RandomForestClassifier
 from offshore_dl.evaluation.aggregation import (
     aggregate_scalar_fold_metrics,
     format_metric,
     read_direct_metric,
 )
 from offshore_dl.evaluation.classification_evaluation import (
-    ClassificationEvaluationBatch,
+    ClassificationObservations,
     TiRexCachePaths,
     TiRexClassificationCache,
-    TiRexClassificationEstimator,
-    classification_metric_payload,
     load_tirex_classification_cache,
 )
-from offshore_dl.evaluation.event_detection import canonical_class_label_array
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
+from offshore_dl.training.hpo_random_forest_schema import RandomForestKwargs
+from offshore_dl.evaluation.three_w_prediction_contract import CLASS_LABELS
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
 from offshore_dl.evaluation.scalar_metric import JsonObject, parse_metric_json_object
 
@@ -55,26 +55,38 @@ GROUPS_PATH = RESULTS_DIR / "tirex" / "3w_groups.npy"
 
 EMB_DIM = 6144
 N_ESTIMATORS = 500
+RF_KWARGS: RandomForestKwargs = {
+    "n_estimators": N_ESTIMATORS,
+    "max_depth": None,
+    "min_samples_split": 2,
+    "min_samples_leaf": 1,
+    "max_features": "sqrt",
+    "class_weight": "balanced",
+    "n_jobs": -1,
+    "random_state": 42,
+}
 
 
 def _compute_metrics(
+    training_features: NDArray[np.generic],
+    training_targets: NDArray[np.generic],
+    evaluation_features: NDArray[np.generic],
     y_true: NDArray[np.int64],
-    y_pred: NDArray[np.generic],
-    y_proba: NDArray[np.float64],
-    classes: NDArray[np.int64],
     instance_ids: NDArray[np.str_],
 ) -> JsonObject:
-    return classification_metric_payload(
-        ClassificationEvaluationBatch(
-            predictions=y_pred,
+    evaluation = fit_evaluate_random_forest_classification(
+        RF_KWARGS,
+        training_features,
+        training_targets,
+        evaluation_features,
+        ClassificationObservations(
             targets=y_true,
-            class_labels=tuple(
-                int(cast(np.int64, classes[index]))
-                for index in range(classes.size)
-            ),
+            class_labels=CLASS_LABELS,
             instance_ids=instance_ids,
-            prediction_scores=y_proba,
-        )
+        ),
+    )
+    return parse_metric_json_object(
+        json.dumps(evaluation.metrics, allow_nan=False)
     )
 
 
@@ -95,8 +107,6 @@ def main() -> None:
     labels = cache.labels
     groups = cache.instance_ids
     n_samples = labels.size
-    classes = np.unique(labels)
-
     logger.info("  Embeddings: %s, Labels: %s, Groups: %d unique",
                 embeddings.shape, labels.shape, len(np.unique(groups)))
 
@@ -131,30 +141,11 @@ def main() -> None:
                      len(global_train), len(global_val))
 
         t0 = time.time()
-        rf = cast(
-            TiRexClassificationEstimator,
-            cast(
-                object,
-                RandomForestClassifier(
-                    n_estimators=N_ESTIMATORS,
-                    n_jobs=-1,
-                    random_state=42,
-                    class_weight="balanced",
-                ),
-            ),
-        )
-        _ = rf.fit(embeddings[global_train], labels[global_train])
-        raw_predictions = rf.predict(embeddings[global_val])
-        y_pred = canonical_class_label_array(raw_predictions, "predictions")
-        y_proba = np.asarray(
-            rf.predict_proba(embeddings[global_val]), dtype=np.float64
-        )
-
         metrics = _compute_metrics(
+            embeddings[global_train],
+            labels[global_train],
+            embeddings[global_val],
             labels[global_val],
-            y_pred,
-            y_proba,
-            classes,
             groups[global_val],
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
@@ -173,39 +164,14 @@ def main() -> None:
     # ── Retrain RF on full train pool ──
     logger.info("═══ Retraining RF on full train pool (%d samples) ═══", len(train_pool))
     t0 = time.time()
-    rf_final = cast(
-        TiRexClassificationEstimator,
-        cast(
-            object,
-            RandomForestClassifier(
-                n_estimators=N_ESTIMATORS,
-                n_jobs=-1,
-                random_state=42,
-                class_weight="balanced",
-            ),
-        ),
-    )
-    _ = rf_final.fit(embeddings[train_pool], labels[train_pool])
-    logger.info("  RF trained in %.1fs", time.time() - t0)
-
-    # ── Evaluate on held-out test set ──
-    logger.info("═══ Evaluating on held-out test (%d samples) ═══", len(test_indices))
-    raw_test_predictions = rf_final.predict(embeddings[test_indices])
-    y_pred_test = canonical_class_label_array(
-        raw_test_predictions,
-        "predictions",
-    )
-    y_proba_test = np.asarray(
-        rf_final.predict_proba(embeddings[test_indices]), dtype=np.float64
-    )
-
     test_metrics = _compute_metrics(
+        embeddings[train_pool],
+        labels[train_pool],
+        embeddings[test_indices],
         labels[test_indices],
-        y_pred_test,
-        y_proba_test,
-        classes,
         groups[test_indices],
     )
+    logger.info("  RF trained and evaluated in %.1fs", time.time() - t0)
     logger.info(
         "TEST: acc=%s  f1m=%s  auc=%s",
         format_metric(read_direct_metric(test_metrics, "accuracy"), precision=4),

@@ -43,7 +43,7 @@ from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
 from offshore_dl.models.patchtst import PatchTSTModel
-from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.experiment import ExperimentRunner, RunResult
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
@@ -85,7 +85,7 @@ def _run_model(
     max_epochs: int,
     batch_size: int,
     device: str,
-) -> dict:
+) -> RunResult:
     """Train one model on the full 3W dataset with group-aware CV."""
     set_global_seed(42)
 

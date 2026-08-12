@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import Any
 
 from offshore_dl.analysis.fkmad_confirmatory_evidence import seed_result_path
-from tests.fkmad_canonical_fixtures import canonical_cv, canonical_hpo_result
+from tests.fkmad_canonical_fixtures import (
+    canonical_cv,
+    canonical_hpo_result,
+    valid_auc_pr_metric,
+)
 
 
 def source_result(path: Path) -> dict[str, Any]:
@@ -23,7 +27,7 @@ def source_result(path: Path) -> dict[str, Any]:
         test_metrics={
             "f1_macro": 0.959,
             "accuracy": 0.964,
-            "auc_pr": 0.949,
+            **valid_auc_pr_metric(0.949),
         },
         n_train=80,
         n_test=20,

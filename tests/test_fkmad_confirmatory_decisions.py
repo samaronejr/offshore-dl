@@ -12,7 +12,7 @@ from offshore_dl.evaluation.scalar_metric import (
     is_json_object,
     parse_metric_json_object,
 )
-from tests.fkmad_canonical_fixtures import canonical_cv
+from tests.fkmad_canonical_fixtures import canonical_cv, valid_auc_pr_series
 from tests.test_fkmad_a1_decision import run_cli as run_a1_cli
 from tests.test_fkmad_a3_decision import run_cli as run_a3_cli
 
@@ -65,7 +65,8 @@ def _a1_confirm_payload(
         },
         "baseline": {"test_f1_macro": 0.9522824665859513},
         "aggregate": canonical_cv(
-            {"f1_macro": f1_values, "auc_pr": [auc_mean] * len(f1_values)}
+            {"f1_macro": f1_values},
+            auc_pr_fixtures=valid_auc_pr_series([auc_mean] * len(f1_values)),
         ),
         "normal_hydrate_errors": {"mean": nh_mean, "median": nh_mean},
         "source_hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
@@ -88,10 +89,10 @@ def _a3_confirm_payload(f1_values: list[float]) -> JsonObject:
         "aggregate": canonical_cv(
             {
                 "accuracy": [0.966] * count,
-                "auc_pr": [0.956] * count,
                 "f1_macro": f1_values,
                 "f1_weighted": [0.968] * count,
-            }
+            },
+            auc_pr_fixtures=valid_auc_pr_series([0.956] * count),
         ),
         "normal_hydrate_errors": {"mean": 390.0, "median": 390.0},
         "source_hpo": {"best_params": {"branch_mode": "single"}},
@@ -186,10 +187,10 @@ def test_a3_confirmation_promotes_only_after_five_seed_evidence(
     expected = canonical_cv(
         {
             "accuracy": [0.966] * 5,
-            "auc_pr": [0.956] * 5,
             "f1_macro": f1_values,
             "f1_weighted": [0.968] * 5,
-        }
+        },
+        auc_pr_fixtures=valid_auc_pr_series([0.956] * 5),
     )
     source = _write_confirm_json(tmp_path / "confirm.json", _a3_confirm_payload(f1_values))
 
