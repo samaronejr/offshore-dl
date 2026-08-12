@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from importlib import import_module
+from types import ModuleType, SimpleNamespace
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -10,6 +12,9 @@ import pytest
 import torch
 from typing_extensions import override
 
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
 from offshore_dl.evaluation.classification_evaluation import ClassificationObservations
 from offshore_dl.models.base import BaseModel
 from offshore_dl.models.convtimenet import ConvTimeNetModel
@@ -66,6 +71,118 @@ def test_lstm_constructor_and_forward_preserve_inert_labels() -> None:
     output = model.forward(torch.randn(2, 8, 3))
 
     assert output.shape == (2, 2)
+
+
+class _IdentityMamba(torch.nn.Module):
+    def __init__(self, **_kwargs: object) -> None:
+        super().__init__()
+
+    @override
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+
+def _classification_model_from_production_registry(
+    model_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> BaseModel:
+    run_experiment = import_module("offshore_dl.run_experiment")
+
+    if model_name == "fkmad":
+        mamba_stub = ModuleType("mamba_ssm")
+        setattr(mamba_stub, "Mamba", _IdentityMamba)
+        monkeypatch.setitem(sys.modules, "mamba_ssm", mamba_stub)
+        monkeypatch.delitem(
+            sys.modules,
+            "offshore_dl.models.fkmad",
+            raising=False,
+        )
+        fkmad_module = import_module("offshore_dl.models.fkmad")
+        monkeypatch.setitem(
+            run_experiment.MODEL_REGISTRY,
+            "fkmad",
+            fkmad_module.FKMADModel,
+        )
+    elif model_name == "mambasl":
+        mambasl_module = import_module("offshore_dl.models.mambasl")
+        monkeypatch.setattr(mambasl_module, "_MAMBASL_AVAILABLE", True)
+
+    dataset = SimpleNamespace(n_vars=3)
+    cfg = SimpleNamespace(
+        data=SimpleNamespace(
+            n_classes=3,
+            preprocessing=SimpleNamespace(window_size=6),
+        )
+    )
+    model_kwargs = run_experiment.DATASET_REGISTRY["3w"]["model_kwargs"](
+        dataset,
+        cfg,
+    )
+    model_kwargs.update(
+        {
+            "deeponet": {"rank": 8, "branch_hidden": [8], "trunk_hidden": [8]},
+            "fkmad": {
+                "d_model": 8,
+                "d_state": 4,
+                "n_fourier_freqs": 2,
+                "fourier_rank": 4,
+                "n_mamba_layers": 1,
+            },
+            "inception_time": {
+                "n_filters": 2,
+                "kernel_sizes": (2, 3),
+                "depth": 1,
+            },
+            "mambasl": {
+                "d_model": 8,
+                "d_state": 4,
+                "d_ff": 8,
+                "n_heads": 1,
+            },
+        }[model_name]
+    )
+    model = run_experiment.MODEL_REGISTRY[model_name](**model_kwargs)
+    assert isinstance(model, BaseModel)
+    return model
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ("deeponet", "fkmad", "inception_time", "mambasl"),
+)
+def test_declared_class_labels_bind_auc_pr_score_columns(
+    model_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = _classification_model_from_production_registry(model_name, monkeypatch)
+    declared_labels = model.class_labels
+
+    assert declared_labels == (0, 1, 2)
+    assert declared_labels is not None
+
+    logits = torch.tensor(
+        [
+            [6.0, 1.0, -4.0],
+            [1.0, 6.0, -4.0],
+            [5.0, 2.0, -4.0],
+            [2.0, 5.0, -4.0],
+        ]
+    )
+    inference = model._format_classification_inference(logits)
+    targets = np.asarray([0, 1, 0, 1], dtype=np.int64)
+    statistics = macro_average_precision_statistics(
+        targets,
+        declared_labels,
+        inference.scores.values,
+        inference.scores.column_labels,
+    )
+
+    assert inference.scores.column_labels == declared_labels
+    assert statistics.value == 1.0
+    assert statistics.expected_count == 3
+    assert statistics.valid_count == 2
+    assert statistics.coverage == pytest.approx(2 / 3)
+    assert statistics.reason is None
 
 
 class _PatchTSTForwardingContract(BaseModel):

@@ -315,6 +315,7 @@ class DeepONetModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=(tuple(range(n_classes)) if task == "classification" else None),
         )
         self.rank = rank
         self.trunk_clf = trunk_clf

@@ -421,6 +421,7 @@ class MambaSLModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=tuple(range(n_classes)),
         )
 
         # Store hyperparams for checkpoint / HPO
