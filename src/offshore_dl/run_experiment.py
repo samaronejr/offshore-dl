@@ -19,7 +19,10 @@ import numpy as np
 from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.utils.atomic_output import atomic_write_text
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from offshore_dl.utils.serialization import (
+    make_serializable as _make_serializable,
+    serialize_feature_predictions,
+)
 from offshore_dl.data.datasets import (
     CDFDataset,
     GanymedeDataset,
@@ -44,6 +47,7 @@ from offshore_dl.data.forecasting_well_selection import (
     apply_forecasting_dataset_options,
     resolve_forecasting_well_selection,
 )
+from offshore_dl.data.feature_schema import FeatureSchema
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
     SlidingWindowCV,
@@ -208,6 +212,17 @@ if MambaSLModel is not None:
 if ConvTimeNetModel is not None:
     MODEL_REGISTRY["convtimenet"] = ConvTimeNetModel
 
+
+def _model_input_width(dataset: object) -> int:
+    schema = getattr(dataset, "feature_schema", None)
+    if isinstance(schema, FeatureSchema):
+        return schema.model_input_width
+    n_vars = getattr(dataset, "n_vars", None)
+    if n_vars is not None:
+        return int(n_vars)
+    raise TypeError("dataset must expose feature_schema or n_vars")
+
+
 DATASET_REGISTRY: dict[str, dict] = {
     "3w": {
         "class": ThreeWDataset,
@@ -289,7 +304,7 @@ DATASET_REGISTRY: dict[str, dict] = {
         ),
         "model_kwargs": lambda ds, cfg: {
             "task": "forecasting",
-            "n_vars": ds[0][0].shape[-1],  # infer from actual data
+            "n_vars": _model_input_width(ds),
             "horizon": ds.horizon,
             "window_size": ds[0][0].shape[0],  # actual input window length
             "target_channel": ds._target_col_idx,
@@ -307,7 +322,7 @@ DATASET_REGISTRY: dict[str, dict] = {
         ),
         "model_kwargs": lambda ds, cfg: {
             "task": "forecasting",
-            "n_vars": ds[0][0].shape[-1],
+            "n_vars": _model_input_width(ds),
             "horizon": ds.horizon,
             "window_size": ds[0][0].shape[0],
             "target_channel": ds._target_col_idx,
@@ -325,7 +340,7 @@ DATASET_REGISTRY: dict[str, dict] = {
         ),
         "model_kwargs": lambda ds, cfg: {
             "task": "forecasting",
-            "n_vars": ds[0][0].shape[-1],
+            "n_vars": _model_input_width(ds),
             "horizon": ds.horizon,
             "window_size": ds[0][0].shape[0],
             "target_channel": ds._target_col_idx,
@@ -343,7 +358,7 @@ DATASET_REGISTRY: dict[str, dict] = {
         ),
         "model_kwargs": lambda ds, cfg: {
             "task": "forecasting",
-            "n_vars": ds[0][0].shape[-1],
+            "n_vars": _model_input_width(ds),
             "horizon": ds.horizon,
             "window_size": ds[0][0].shape[0],
             "target_channel": ds._target_col_idx,
@@ -613,6 +628,13 @@ def run_and_save(
     results = _make_serializable(raw_results)
     if not isinstance(results, dict):
         raise TypeError("experiment result must be a mapping")
+    if runner.feature_schema is not None and "test_predictions" in results:
+        results["feature_predictions"] = _make_serializable(
+            serialize_feature_predictions(
+                runner.feature_schema,
+                results["test_predictions"],
+            )
+        )
 
     # Make results JSON-serializable
     results = attach_campaign_metadata(

@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 from omegaconf import DictConfig
 
+from offshore_dl.data.missingness import add_missingness_indicators
 from offshore_dl.data.transforms import causal_forward_fill, detect_frozen_values
 from offshore_dl.utils.config import load_merged_config
 
@@ -70,9 +71,18 @@ def preprocess_instance(
 
     # Apply transforms only to available sensor columns
     df = detect_frozen_values(df, window=frozen_window, columns=available_sensors)
-    df = causal_forward_fill(df, limit=ffill_limit, columns=available_sensors)
+    metadata_columns = [column for column in df.columns if column not in SENSOR_COLUMNS]
+    sensors = add_missingness_indicators(
+        df,
+        expected_columns=list(SENSOR_COLUMNS),
+    )
+    sensors = causal_forward_fill(
+        sensors,
+        limit=ffill_limit,
+        columns=available_sensors,
+    )
 
-    return df
+    return pd.concat((sensors, df.loc[:, metadata_columns]), axis=1)
 
 
 def preprocess_3w(

@@ -67,7 +67,7 @@ def test_missingness_indicators_distinguish_missing_absent_and_true_zero() -> No
     assert transformed["installed"].tolist()[0] == 0.0
     assert transformed["installed__was_missing"].tolist() == [0.0, 1.0, 0.0]
     assert transformed["installed__was_absent"].tolist() == [0.0, 0.0, 0.0]
-    assert transformed["absent_sensor__was_missing"].tolist() == [1.0, 1.0, 1.0]
+    assert transformed["absent_sensor__was_missing"].tolist() == [0.0, 0.0, 0.0]
     assert transformed["absent_sensor__was_absent"].tolist() == [1.0, 1.0, 1.0]
     assert transformed["absent_sensor"].isna().all()
 

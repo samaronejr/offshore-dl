@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Final, NamedTuple, Never, TypeAlias, final
+from typing import Final, NamedTuple, Never, TypeAlias, TypedDict, final
 
 import numpy as np
 import numpy.typing as npt
@@ -22,6 +22,10 @@ CheckpointValue: TypeAlias = str | int | None | list[str] | list[int]
 CheckpointMetadata: TypeAlias = dict[str, CheckpointValue]
 FloatArray: TypeAlias = npt.NDArray[np.float64]
 BoolArray: TypeAlias = npt.NDArray[np.bool_]
+
+
+class FeatureModelInputKwargs(TypedDict):
+    n_vars: int
 
 
 @final
@@ -62,6 +66,13 @@ class FeatureSchema:
     imputation_policy: str
     model_input_shape: tuple[int, ...]
     feature_schema_hash: str
+
+    @property
+    def model_input_width(self) -> int:
+        return len(self.ordered_feature_names)
+
+    def model_input_kwargs(self) -> FeatureModelInputKwargs:
+        return {"n_vars": self.model_input_width}
 
     def to_payload(self) -> CheckpointMetadata:
         return {**_identity_payload(self), "feature_schema_hash": self.feature_schema_hash}

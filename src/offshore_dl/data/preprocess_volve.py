@@ -46,6 +46,7 @@ from offshore_dl.data.forecasting_target_scale import (
     snapshot_raw_target,
 )
 from offshore_dl.data.forecasting_well_selection import forecasting_well_artifact_stem
+from offshore_dl.data.missingness import preserve_missingness_before_fill
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -220,9 +221,6 @@ def preprocess_volve(
                 shutdown_col,
                 artifact_stem,
             )
-        # ffill gaps up to the max observed gap (12 days), then fill any leading NaN with 0.0
-        wdf = wdf.ffill().fillna(0.0)
-
         # ── 4d: Drop metadata columns ─────────────────────────────────────────
         cols_to_drop = [c for c in wdf.columns if c in all_drop]
         wdf = wdf.drop(columns=cols_to_drop)
@@ -249,9 +247,17 @@ def preprocess_volve(
             wdf = log_transform(wdf, columns=log_avail, eps=log_eps)
 
         # ── 4j: Fill remaining NaN ────────────────────────────────────────────
-        wdf = wdf.ffill().fillna(0.0)
         target_scale = restore_raw_target_and_add_log1p(wdf, raw_target, policy)
-        wdf = target_scale.frame
+        target_columns = tuple(
+            column
+            for column in (run.contract.target.column, policy.separate_log1p_output)
+            if column is not None
+        )
+        wdf = preserve_missingness_before_fill(
+            target_scale.frame,
+            target_columns,
+            policy.bounded_causal_fill_limit,
+        )
 
         # ── 4k: Save parquet ──────────────────────────────────────────────────
         out_path = out_dir / f"{artifact_stem}.parquet"

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
-from typing import Callable, TypeAlias, TypeGuard, cast
+from typing import Callable, TypeAlias, TypeGuard, TypedDict, cast
 
 import numpy as np
 import torch
+
+from offshore_dl.data.feature_schema import FeatureSchema, normalize_checkpoint_metadata
 
 JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
@@ -22,6 +25,14 @@ SerializableInput: TypeAlias = (
     | tuple["SerializableInput", ...]
     | Mapping[str, "SerializableInput"]
 )
+
+
+class FeaturePredictionPayload(TypedDict):
+    feature_schema_hash: str
+    preprocessing_profile: str
+    preprocessing_profile_version: int
+    ordered_feature_names: list[str]
+    predictions: JsonValue
 
 
 def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
@@ -96,3 +107,19 @@ def make_serializable_mapping(value: object) -> dict[str, JsonValue]:
     if not isinstance(serialized, dict):
         raise TypeError("result payload must serialize to an object")
     return serialized
+
+
+def serialize_feature_predictions(
+    schema: FeatureSchema,
+    predictions: SerializableInput,
+) -> FeaturePredictionPayload:
+    _ = normalize_checkpoint_metadata(schema.checkpoint_metadata())
+    payload: FeaturePredictionPayload = {
+        "feature_schema_hash": schema.feature_schema_hash,
+        "preprocessing_profile": schema.preprocessing_profile,
+        "preprocessing_profile_version": schema.preprocessing_profile_version,
+        "ordered_feature_names": list(schema.ordered_feature_names),
+        "predictions": make_serializable(predictions),
+    }
+    _ = json.dumps(payload, allow_nan=False)
+    return payload
