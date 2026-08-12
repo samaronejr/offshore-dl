@@ -10,7 +10,7 @@ import copy
 import logging
 import numbers
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NotRequired, Protocol, TypedDict, overload
@@ -24,6 +24,7 @@ from typing_extensions import override
 
 from offshore_dl.data.feature_schema import (
     CheckpointMetadata,
+    FeatureSchemaContractError,
     normalize_checkpoint_metadata,
     validate_checkpoint_metadata,
 )
@@ -58,6 +59,90 @@ from offshore_dl.models.base import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedTargetValues:
+    predictions: torch.Tensor
+    targets: torch.Tensor
+    mask: torch.Tensor
+    explicit_mask: bool
+    observed_count: int
+    excluded_count: int
+
+
+def observed_target_values(
+    predictions: torch.Tensor,
+    targets: torch.Tensor,
+    metadata: Any,
+) -> ObservedTargetValues:
+    if not isinstance(metadata, Mapping):
+        raise FeatureSchemaContractError(
+            "invalid_type",
+            "metadata",
+            "target metadata must be a mapping",
+        )
+    if "observed_target_mask" not in metadata:
+        if targets.is_floating_point() and not torch.isfinite(targets).all():
+            raise FeatureSchemaContractError(
+                "missing_mask",
+                "observed_target_mask",
+                "nonfinite targets require an explicit observation mask",
+            )
+        mask = torch.ones_like(targets, dtype=torch.bool)
+        return ObservedTargetValues(
+            predictions,
+            targets,
+            mask,
+            False,
+            int(mask.numel()),
+            0,
+        )
+    raw_mask = metadata["observed_target_mask"]
+    if isinstance(raw_mask, torch.Tensor):
+        mask = raw_mask.to(device=targets.device)
+    elif isinstance(raw_mask, (np.ndarray, list, tuple, bool)):
+        mask = torch.as_tensor(raw_mask, device=targets.device)
+    else:
+        raise FeatureSchemaContractError(
+            "invalid_type",
+            "observed_target_mask",
+            "expected boolean tensor or sequence",
+        )
+    if mask.dtype != torch.bool:
+        raise FeatureSchemaContractError(
+            "invalid_type",
+            "observed_target_mask",
+            "expected boolean values",
+        )
+    if mask.shape != targets.shape:
+        raise FeatureSchemaContractError(
+            "shape_mismatch",
+            "observed_target_mask",
+            "mask shape must match targets",
+        )
+    if predictions.shape != targets.shape:
+        raise FeatureSchemaContractError(
+            "shape_mismatch",
+            "predictions",
+            "prediction shape must match masked targets",
+        )
+    finite_targets = torch.isfinite(targets)
+    if not torch.equal(mask, finite_targets):
+        raise FeatureSchemaContractError(
+            "state_mismatch",
+            "observed_target_mask",
+            "mask must match finite raw target state",
+        )
+    observed_count = int(mask.sum().item())
+    return ObservedTargetValues(
+        predictions[mask],
+        targets[mask],
+        mask,
+        True,
+        observed_count,
+        int(mask.numel()) - observed_count,
+    )
 
 
 class _FixedFitConfigSelect(Protocol):
@@ -314,6 +399,57 @@ class Trainer:
         else:
             self.device = torch.device("cpu")
 
+    @staticmethod
+    def _training_loss(
+        model: nn.Module,
+        batch: FixedFitBatch,
+    ) -> torch.Tensor | None:
+        features, targets, metadata = batch
+        target_contract = observed_target_values(targets, targets, metadata)
+        if not target_contract.explicit_mask:
+            return model.training_step(batch)
+        if not isinstance(model, BaseModel):
+            raise FeatureSchemaContractError(
+                "unsupported_model",
+                "observed_target_mask",
+                "masked targets require a BaseModel loss contract",
+            )
+        if target_contract.observed_count == 0:
+            return None
+        outputs = model(features)
+        observed = observed_target_values(outputs, targets, metadata)
+        return model._compute_loss(observed.predictions, observed.targets)
+
+    @staticmethod
+    def _validation_result(
+        model: nn.Module,
+        batch: FixedFitBatch,
+    ) -> dict[str, Any]:
+        features, targets, metadata = batch
+        target_contract = observed_target_values(targets, targets, metadata)
+        if not target_contract.explicit_mask:
+            return model.validation_step(batch)
+        if not isinstance(model, BaseModel):
+            raise FeatureSchemaContractError(
+                "unsupported_model",
+                "observed_target_mask",
+                "masked targets require a BaseModel loss contract",
+            )
+        with torch.no_grad():
+            outputs = model(features)
+            observed = observed_target_values(outputs, targets, metadata)
+            loss = (
+                model._compute_loss(observed.predictions, observed.targets)
+                if observed.observed_count
+                else torch.tensor(float("nan"), device=targets.device)
+            )
+        return {
+            "loss": loss,
+            "predictions": observed.predictions,
+            "targets": observed.targets,
+            "metadata": metadata,
+        }
+
     def fit(
         self,
         model: BaseModel,
@@ -324,6 +460,7 @@ class Trainer:
         gradient_clip_val: float | None = None,
         checkpoint_dir: str | Path | None = None,
         classification_class_labels: tuple[int, ...] | None = None,
+        feature_schema_metadata: CheckpointMetadata | None = None,
     ) -> TrainingHistory:
         """Run the complete training loop.
 
@@ -408,7 +545,9 @@ class Trainer:
                 for batch in train_loader:
                     batch = self._to_device(batch)
                     optimizer.zero_grad()
-                    loss = model.training_step(batch)
+                    loss = self._training_loss(model, batch)
+                    if loss is None:
+                        continue
 
                     # Skip NaN batches — Mamba layers can produce rare
                     # NaN losses from specific input/weight combinations.
@@ -477,7 +616,7 @@ class Trainer:
                             )
                             preds = label_values[outputs.argmax(dim=-1)]
                     else:
-                        result = model.validation_step(batch)
+                        result = self._validation_result(model, batch)
                         val_loss = result["loss"]
                         preds = result.get("predictions")
                         targets = result.get("targets")
@@ -557,7 +696,13 @@ class Trainer:
                 ):
                     best_state = copy.deepcopy(model.state_dict())
                     if checkpoint_dir:
-                        self.save_checkpoint(model, optimizer, epoch, checkpoint_dir)
+                        self.save_checkpoint(
+                            model,
+                            optimizer,
+                            epoch,
+                            checkpoint_dir,
+                            metadata=feature_schema_metadata,
+                        )
 
                 # ── Early stopping ──
                 if monitored_value is not None and early_stopping.step(
@@ -858,6 +1003,12 @@ class Trainer:
             targets = targets.to(self.device, dtype=torch.float32)
         else:
             targets = targets.to(self.device)
+
+        if isinstance(metadata, Mapping):
+            metadata = {
+                key: value.to(self.device) if isinstance(value, torch.Tensor) else value
+                for key, value in metadata.items()
+            }
 
         return features, targets, metadata
 

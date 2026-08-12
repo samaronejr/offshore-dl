@@ -33,6 +33,7 @@ from offshore_dl.data.forecasting_target_scale import (
     restore_raw_target_and_add_log1p,
     snapshot_raw_target,
 )
+from offshore_dl.data.missingness import preserve_missingness_before_fill
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -123,16 +124,17 @@ def _read_static_features(xlsx_path: Path) -> dict[str, float]:
                 static[feature_name] = float(val)
             except (ValueError, TypeError):
                 logger.warning(
-                    "Could not convert static feature '%s' = %r to float; using 0.0",
+                    "Could not convert static feature '%s' = %r to float; preserving missing state",
                     row_label,
                     val,
                 )
-                static[feature_name] = 0.0
+                static[feature_name] = float("nan")
         else:
             logger.warning(
-                "Static feature row '%s' not found in Well Data; using 0.0", row_label
+                "Static feature row '%s' not found in Well Data; preserving missing state",
+                row_label,
             )
-            static[feature_name] = 0.0
+            static[feature_name] = float("nan")
 
     return static
 
@@ -262,10 +264,17 @@ def preprocess_spe_berg(
             df = log_transform(df, columns=log_avail, eps=log_eps)
 
         # ── 13: Fill remaining NaN ────────────────────────────────────────────
-        # ffill then fillna(0) handles any remaining leading gaps
-        df = df.ffill().fillna(0.0)
         target_scale = restore_raw_target_and_add_log1p(df, raw_target, policy)
-        df = target_scale.frame
+        target_columns = tuple(
+            column
+            for column in (run.contract.target.column, policy.separate_log1p_output)
+            if column is not None
+        )
+        df = preserve_missingness_before_fill(
+            target_scale.frame,
+            target_columns,
+            policy.bounded_causal_fill_limit,
+        )
 
         # ── 14: Save parquet ──────────────────────────────────────────────────
         out_path = out_dir / f"{well_name}.parquet"

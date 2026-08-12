@@ -31,6 +31,7 @@ from offshore_dl.data.forecasting_target_scale import (
     snapshot_raw_target,
 )
 from offshore_dl.data.forecasting_well_selection import forecasting_well_artifact_stem
+from offshore_dl.data.missingness import preserve_missingness_before_fill
 from offshore_dl.data.transforms import (
     compute_derived_ratios,
     compute_ema_features,
@@ -62,7 +63,7 @@ def preprocess_ganymede(
         4. Compute rate-of-change features
         5. Compute derived ratios (BHP/WHP)
         6. Log-transform gas production
-        7. Drop 100%-missing columns
+        7. Preserve 100%-missing columns with explicit state indicators
         8. Save per-well parquet
 
     Returns:
@@ -114,10 +115,7 @@ def preprocess_ganymede(
         drop_cols = [c for c in ["WELL_UWI", "FIELD", "WELLNAME"] if c in df.columns]
         df = df.drop(columns=drop_cols)
 
-        # Drop 100%-missing columns
         all_nan = [c for c in df.columns if df[c].isna().all()]
-        if all_nan:
-            df = df.drop(columns=all_nan)
 
         # Keep only feature columns that exist
         avail_features = [c for c in feature_cols if c in df.columns]
@@ -142,10 +140,17 @@ def preprocess_ganymede(
                 df, columns=log_avail, eps=policy.legacy_log_epsilon
             )
 
-        # Forward-fill remaining NaN, then replace any leading NaN with 0.0
-        df = df.ffill().fillna(0.0)
         target_scale = restore_raw_target_and_add_log1p(df, raw_target, policy)
-        df = target_scale.frame
+        target_columns = tuple(
+            column
+            for column in (target_col, policy.separate_log1p_output)
+            if column is not None
+        )
+        df = preserve_missingness_before_fill(
+            target_scale.frame,
+            target_columns,
+            policy.bounded_causal_fill_limit,
+        )
 
         # Save
         artifact_stem = forecasting_well_artifact_stem("ganymede", well_name)
@@ -169,7 +174,7 @@ def preprocess_ganymede(
             "rows": len(df),
             "columns": len(df.columns),
             "date_range": (str(df.index.min()), str(df.index.max())),
-            "dropped_columns": all_nan,
+            "all_missing_columns": all_nan,
         }
 
         logger.info(

@@ -115,11 +115,12 @@ class FittedClassificationWindowTransform:
             msg = f"Expected {self.input_n_vars} variables, got {arr.shape[-1]}."
             raise ValueError(msg)
 
-        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        if not np.isfinite(arr).all():
+            msg = "classification features must preserve state in explicit indicator channels"
+            raise ValueError(msg)
         base = self._apply_robust(arr) if self.robust_stats is not None else arr
         if self.branch_mode == "raw_plus_preprocessed":
             out = np.concatenate([arr, base], axis=1).astype(np.float32, copy=False)
-            np.nan_to_num(out, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
             return torch.as_tensor(out, dtype=dtype)
         blocks = [base]
         continuous = base[:, self.channel_policy.continuous_indices]
@@ -129,7 +130,6 @@ class FittedClassificationWindowTransform:
             blocks.append(causal_rolling_mean(continuous, self.rolling_window))
             blocks.append(causal_rolling_std(continuous, self.rolling_window))
         out = np.concatenate(blocks, axis=1).astype(np.float32, copy=False)
-        np.nan_to_num(out, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         return torch.as_tensor(out, dtype=dtype)
 
     def _apply_robust(self, arr: np.ndarray) -> np.ndarray:

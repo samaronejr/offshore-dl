@@ -77,7 +77,8 @@ class TestThreeWDataset:
     def test_tensor_shape(self, dataset: ThreeWDataset) -> None:
         """Feature tensor should be [window_size, n_vars]."""
         tensor, _, _ = dataset[0]
-        assert tensor.shape == (100, 27)  # window_size=100, 27 sensors
+        assert tensor.shape == (100, 81)
+        assert tensor.shape[-1] == len(dataset.feature_schema.ordered_feature_names)
 
     def test_tensor_dtype(self, dataset: ThreeWDataset) -> None:
         """Feature tensor should be float32."""
@@ -109,7 +110,7 @@ class TestThreeWDataset:
         meta = dataset.get_metadata()
         assert meta["class"] == "ThreeWDataset"
         assert meta["length"] == len(dataset)
-        assert meta["n_vars"] == 27
+        assert meta["n_vars"] == 81
         assert "class_counts" in meta
 
 

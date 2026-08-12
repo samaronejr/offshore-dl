@@ -23,6 +23,7 @@ from offshore_dl.data.forecasting_preprocessing_manifest import (
     write_forecasting_preprocessing_manifest,
 )
 from offshore_dl.data.forecasting_target_scale import restore_raw_target_and_add_log1p, snapshot_raw_target
+from offshore_dl.data.missingness import preserve_missingness_before_fill
 from offshore_dl.data.transforms import (
     compute_ema_features,
     compute_rate_of_change,
@@ -247,9 +248,17 @@ def preprocess_inner_mongolia(
             df = log_transform(df, columns=log_avail, eps=log_eps)
 
         # ── 8: Fill remaining NaN ─────────────────────────────────────────────
-        df = df.ffill().fillna(0.0)
         target_scale = restore_raw_target_and_add_log1p(df, raw_target, policy)
-        df = target_scale.frame
+        target_columns = tuple(
+            column
+            for column in (run.contract.target.column, policy.separate_log1p_output)
+            if column is not None
+        )
+        df = preserve_missingness_before_fill(
+            target_scale.frame,
+            target_columns,
+            policy.bounded_causal_fill_limit,
+        )
 
         # ── 9: Save parquet ───────────────────────────────────────────────────
         df.to_parquet(out_dir / f"{well_name}.parquet")

@@ -39,6 +39,7 @@ from offshore_dl.data.forecasting_transforms import (
     fit_forecasting_window_transform,
     normalize_window_profile,
 )
+from offshore_dl.data.feature_schema import FeatureSchema, FeatureSchemaContractError
 from offshore_dl.evaluation.aggregation import CvAggregate, aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.classification_evaluation import (
     batch_instance_id_values,
@@ -81,6 +82,8 @@ from offshore_dl.training.trainer import (
     FixedFitDataLoader,
     Trainer,
     TrainingHistory,
+    ObservedTargetValues,
+    observed_target_values,
     zero_cost_results,
 )
 from offshore_dl.utils.serialization import make_serializable_mapping
@@ -150,6 +153,9 @@ class RunFoldResult(TypedDict):
     validation_probabilities: NotRequired[NDArray[np.float64] | None]
     validation_probability_columns: NotRequired[NDArray[np.int64]]
     validation_score_matrix: NotRequired[ClassificationScoreArtifact | None]
+    observed_target_mask: NotRequired[NDArray[np.bool_]]
+    target_observation_count: NotRequired[int]
+    target_exclusion_count: NotRequired[int]
 
 
 class FinalFitMetadata(TypedDict):
@@ -446,6 +452,14 @@ class ExperimentRunner:
         self.cv_strategy = cv_strategy
         self.cfg = cfg
         self.model_kwargs: dict[str, ModelKwarg] = dict(model_kwargs or {})
+        feature_schema = getattr(dataset, "feature_schema", None)
+        self.feature_schema = (
+            feature_schema if isinstance(feature_schema, FeatureSchema) else None
+        )
+        if self.feature_schema is not None:
+            self.model_kwargs["n_vars"] = len(
+                self.feature_schema.ordered_feature_names
+            )
         self.runtime_adjustments: JsonObject = dict(runtime_adjustments or {})
         self.mase_seasonal_period = self._resolve_mase_seasonal_period()
         normalized_profile = (
@@ -944,6 +958,13 @@ class ExperimentRunner:
         batch_size = (
             self.cfg.training.batch_size if hasattr(self.cfg, "training") else 32
         )
+        fit_input_imputer = getattr(
+            self.dataset,
+            "fit_input_imputer_for_samples",
+            None,
+        )
+        if task == "forecasting" and callable(fit_input_imputer):
+            fit_input_imputer(train_pool_list)
 
         retrain_metadata: FinalFitMetadata
         if model is not None:
@@ -1328,7 +1349,11 @@ class ExperimentRunner:
             "preprocessing_metadata": (
                 make_serializable_mapping(retrain_feature_transform.metadata())
                 if retrain_feature_transform is not None
-                else None
+                else (
+                    {"imputation_channels": list(self.dataset.imputation_metadata)}
+                    if getattr(self.dataset, "imputation_metadata", None)
+                    else None
+                )
             ),
             "model_shape_metadata": self._model_shape_metadata(
                 retrain_feature_transform
@@ -1363,6 +1388,14 @@ class ExperimentRunner:
             raise ValueError(
                 f"LeakageGuard: {len(overlap)} indices overlap between train and val"
             )
+
+        fit_input_imputer = getattr(
+            self.dataset,
+            "fit_input_imputer_for_samples",
+            None,
+        )
+        if task == "forecasting" and callable(fit_input_imputer):
+            fit_input_imputer(train_indices)
 
         model = self._raw_zero_shot_model_for_task(task)
         is_zero_shot = model is not None
@@ -1479,6 +1512,11 @@ class ExperimentRunner:
                     classification_class_labels=self._classification_class_labels(
                         task
                     ),
+                    feature_schema_metadata=(
+                        self.feature_schema.checkpoint_metadata()
+                        if self.feature_schema is not None
+                        else None
+                    ),
                 )
 
             if mlflow and child_run:
@@ -1500,6 +1538,10 @@ class ExperimentRunner:
             all_instance_ids: list[str | None] = []
             all_groups: list[np.ndarray] = []
             all_orders: list[np.ndarray] = []
+            all_target_masks: list[torch.Tensor] = []
+            explicit_target_mask: bool | None = None
+            target_observation_count = 0
+            target_exclusion_count = 0
             for batch in val_loader:
                 batch = tuple(
                     t.to(trainer.device) if isinstance(t, torch.Tensor) else t
@@ -1534,25 +1576,53 @@ class ExperimentRunner:
                     with torch.no_grad():
                         outputs = model.forward(features)
                     preds = model._extract_predictions(outputs)
-                all_preds.append(preds.cpu())
                 if task == "classification":
+                    all_preds.append(preds.cpu())
                     all_instance_ids.extend(
                         batch_instance_id_values(metadata, int(preds.shape[0]))
                     )
+                    all_targets.append(targets.cpu())
                 if task == "forecasting":
-                    group_ids = self._extract_group_ids(metadata)
+                    observed = observed_target_values(preds, targets, metadata)
+                    if explicit_target_mask is None:
+                        explicit_target_mask = observed.explicit_mask
+                    elif explicit_target_mask != observed.explicit_mask:
+                        raise FeatureSchemaContractError(
+                            "state_mismatch",
+                            "observed_target_mask",
+                            "all evaluation batches must use the same mask contract",
+                        )
+                    all_preds.append(observed.predictions.cpu())
+                    all_targets.append(observed.targets.cpu())
+                    target_observation_count += observed.observed_count
+                    target_exclusion_count += observed.excluded_count
+                    if observed.explicit_mask:
+                        all_target_masks.append(observed.mask.cpu())
+                    group_ids = self._ids_for_observed_targets(
+                        self._extract_group_ids(metadata),
+                        observed,
+                    )
                     if group_ids is not None:
                         all_groups.append(group_ids)
-                    order_ids = self._extract_order_ids(metadata)
+                    order_ids = self._ids_for_observed_targets(
+                        self._extract_order_ids(metadata),
+                        observed,
+                    )
                     if order_ids is not None:
                         all_orders.append(order_ids)
-                if isinstance(targets, torch.Tensor):
-                    all_targets.append(targets.cpu())
-                else:
+                if task == "anomaly" and not isinstance(targets, torch.Tensor):
                     all_targets.append(torch.tensor(targets))
+                elif task == "anomaly":
+                    all_preds.append(preds.cpu())
+                    all_targets.append(targets.cpu())
 
             predictions = torch.cat(all_preds).numpy()
             targets = torch.cat(all_targets).numpy()
+            combined_target_mask = (
+                torch.cat(all_target_masks).numpy()
+                if explicit_target_mask
+                else None
+            )
             classification_scores = (
                 np.concatenate(all_classification_scores)
                 if all_classification_scores
@@ -1564,7 +1634,12 @@ class ExperimentRunner:
                 else None
             )
             if task == "forecasting":
-                if len(predictions) != len(val_idx):
+                expected_predictions = (
+                    target_observation_count
+                    if explicit_target_mask
+                    else len(val_idx)
+                )
+                if len(predictions) != expected_predictions:
                     raise ValueError(
                         "forecasting validation predictions differ from split population"
                     )
@@ -1687,10 +1762,26 @@ class ExperimentRunner:
                 "preprocessing_metadata": (
                     make_serializable_mapping(feature_transform.metadata())
                     if feature_transform is not None
-                    else None
+                    else (
+                        {"imputation_channels": list(self.dataset.imputation_metadata)}
+                        if getattr(self.dataset, "imputation_metadata", None)
+                        else None
+                    )
                 ),
                 "model_shape_metadata": self._model_shape_metadata(feature_transform),
             }
+            if combined_target_mask is not None:
+                row_counts = combined_target_mask.reshape(
+                    combined_target_mask.shape[0],
+                    -1,
+                ).sum(axis=1)
+                fold_result["instance_ids"] = np.repeat(
+                    val_idx.astype(np.int64, copy=True),
+                    row_counts.astype(np.int64, copy=False),
+                )
+                fold_result["observed_target_mask"] = combined_target_mask
+                fold_result["target_observation_count"] = target_observation_count
+                fold_result["target_exclusion_count"] = target_exclusion_count
             if task == "classification" and retain_prediction_evidence:
                 fold_result["validation_indices"] = val_idx.copy()
                 fold_result["validation_targets"] = targets.copy()
@@ -1990,6 +2081,23 @@ class ExperimentRunner:
             else None
         )
         return y_train, y_train_groups, y_train_order
+
+    @staticmethod
+    def _ids_for_observed_targets(
+        values: np.ndarray | None,
+        observed: ObservedTargetValues,
+    ) -> np.ndarray | None:
+        if values is None or not observed.explicit_mask:
+            return values
+        mask = observed.mask.detach().cpu()
+        row_counts = mask.reshape(mask.shape[0], -1).sum(dim=1).numpy()
+        if len(values) != len(row_counts):
+            raise FeatureSchemaContractError(
+                "shape_mismatch",
+                "observed_target_mask",
+                "metadata rows must match target-mask rows",
+            )
+        return np.repeat(values, row_counts.astype(np.int64, copy=False))
 
     @staticmethod
     def _extract_group_ids(metadata: Any) -> np.ndarray | None:
