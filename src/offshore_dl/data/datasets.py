@@ -80,6 +80,9 @@ class _ThreeWWindow(TypedDict):
 
 
 class _ProfiledForecastingDataset:
+    cfg: DictConfig
+    selection: ForecastingWellSelection
+    split_identity: ForecastingSplitIdentity
     _samples: list[tuple[int, int]] = []
     input_window: int = 0
     _profiled_arrays: list[np.ndarray] = []
@@ -87,6 +90,82 @@ class _ProfiledForecastingDataset:
     missingness_layout: MissingnessLayout = MissingnessLayout(("pending",))
     feature_columns: list[str] = []
     imputation_metadata: list[dict[str, ContractValue]] = []
+
+    def production_state_metadata(
+        self,
+        *,
+        well_name: str,
+        start: int,
+        target_start: int,
+        target_data: np.ndarray,
+    ) -> dict[str, object]:
+        if not hasattr(self, "cfg"):
+            return {}
+        raw_policy = OmegaConf.to_container(
+            self.cfg.data.production_state_policy,
+            resolve=True,
+        )
+        if not isinstance(raw_policy, dict):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy",
+                "expected object",
+            )
+        comparison = raw_policy.get("comparison")
+        if not isinstance(comparison, dict):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy.comparison",
+                "expected object",
+            )
+        operator = comparison.get("operator")
+        threshold = comparison.get("threshold")
+        if (
+            operator != "greater_than"
+            or isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or raw_policy.get("temporal_rule") != "pointwise"
+            or raw_policy.get("equality_rule") != "nonproductive"
+            or raw_policy.get("below_threshold_rule") != "nonproductive"
+            or raw_policy.get("nonfinite_rule") != "unknown"
+        ):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy",
+                "unsupported production-state rule",
+            )
+        states = np.full(target_data.shape, "unknown", dtype=object)
+        finite = np.isfinite(target_data)
+        states[finite & (target_data > float(threshold))] = "productive"
+        states[finite & (target_data <= float(threshold))] = "nonproductive"
+        origin_id = f"{self.selection.dataset_name}:{well_name}:origin:{target_start}"
+        logical_sample_id = f"{self.selection.dataset_name}:{well_name}:sample:{start}"
+        point_identity = [
+            {
+                "logical_sample_id": logical_sample_id,
+                "forecast_origin_id": origin_id,
+                "horizon_offset": offset,
+            }
+            for offset in range(target_data.size)
+        ]
+        target_policy = raw_policy.get("target")
+        if not isinstance(target_policy, dict):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy.target",
+                "expected object",
+            )
+        return {
+            "production_state": list(states),
+            "forecast_point_identity": point_identity,
+            "production_state_policy": raw_policy,
+            "production_state_source": (
+                f"configs/data/{self.selection.dataset_name}.yaml:"
+                "data.production_state_policy"
+            ),
+            "raw_target_identity": target_policy.get("identity"),
+            "raw_target_unit": target_policy.get("unit"),
+        }
 
     def fit_input_imputer(self, training_rows: list[tuple[int, int]]) -> None:
         if not training_rows:
@@ -1262,6 +1341,13 @@ class GanymedeDataset(_ProfiledForecastingDataset, BaseDataset):
             "horizon": self.horizon,
             "mode": self.mode,
             "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
             **self.selection.metadata(),
             **self.split_identity.metadata(),
         }
@@ -1490,6 +1576,13 @@ class SPEBergDataset(_ProfiledForecastingDataset, BaseDataset):
             "horizon": self.horizon,
             "mode": self.mode,
             "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
             **self.selection.metadata(),
             **self.split_identity.metadata(),
         }
@@ -1724,6 +1817,13 @@ class VolveDataset(_ProfiledForecastingDataset, BaseDataset):
             "horizon": self.horizon,
             "mode": self.mode,
             "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
             **self.selection.metadata(),
             **self.split_identity.metadata(),
         }
@@ -1954,6 +2054,13 @@ class InnerMongoliaDataset(_ProfiledForecastingDataset, BaseDataset):
             "horizon": self.horizon,
             "mode": self.mode,
             "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
             **self.selection.metadata(),
             **self.split_identity.metadata(),
         }

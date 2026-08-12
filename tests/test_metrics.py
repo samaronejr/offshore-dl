@@ -133,7 +133,12 @@ class TestForecastingMetrics:
     def test_perfect_predictions(self) -> None:
         targets = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
         preds = targets.copy()
-        results = MetricRegistry.compute("forecasting", preds, targets)
+        results = MetricRegistry.compute(
+            "forecasting",
+            preds,
+            targets,
+            observed_target_mask=np.ones(targets.shape, dtype=np.bool_),
+        )
         assert results["mae"] == pytest.approx(0.0)
         assert results["rmse"] == pytest.approx(0.0)
         assert results["r2"] == pytest.approx(1.0)
@@ -141,7 +146,12 @@ class TestForecastingMetrics:
     def test_constant_prediction_r2_zero(self) -> None:
         targets = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
         preds = np.full_like(targets, targets.mean())
-        results = MetricRegistry.compute("forecasting", preds, targets)
+        results = MetricRegistry.compute(
+            "forecasting",
+            preds,
+            targets,
+            observed_target_mask=np.ones(targets.shape, dtype=np.bool_),
+        )
         assert results["r2"] == pytest.approx(0.0, abs=0.05)
 
     def test_mae_known_value(self) -> None:
@@ -193,7 +203,6 @@ class TestForecastingMetrics:
         assert results["mase_seasonal_period"] == 2
 
     def test_r2_prod_productive_mask(self) -> None:
-        """R²_prod should only use non-shutdown, non-zero production samples."""
         predictions = np.array(
             [
                 1.0,
@@ -239,19 +248,31 @@ class TestForecastingMetrics:
             ]
         )
 
-        results = MetricRegistry.compute("forecasting", predictions, targets)
+        results = MetricRegistry.compute(
+            "forecasting",
+            predictions,
+            targets,
+            observed_target_mask=np.ones(targets.shape, dtype=np.bool_),
+        )
 
-        assert "r2_prod" in results
-        assert _metric_float(results, "r2_prod") > _metric_float(results, "r2")
+        assert results["r2_prod"] is None
+        assert results["r2_prod_valid"] is False
+        assert results["r2_prod_reason"] == "production_state_missing"
 
     def test_negative_r2_not_clipped(self) -> None:
         """Negative R² values must not be clipped to 0."""
         predictions = np.ones(10) * 5.0
         targets = np.arange(10, dtype=float)
 
-        results = MetricRegistry.compute("forecasting", predictions, targets)
+        results = MetricRegistry.compute(
+            "forecasting",
+            predictions,
+            targets,
+            observed_target_mask=np.ones(targets.shape, dtype=np.bool_),
+        )
 
-        assert _metric_float(results, "r2_prod") < 0
+        assert _metric_float(results, "r2") < 0
+        assert results["r2_valid"] is True
 
     def test_mase_uses_y_train(self) -> None:
         """MASE denominator should use y_train, not evaluation targets."""
