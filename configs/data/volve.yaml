@@ -7,6 +7,27 @@ data:
   target_column: "BORE_OIL_VOL"
   cv_gap_policy: "causal_horizon"
   cv_gap: null
+  production_state_policy:
+    schema_version: 1
+    state_domain: ["productive", "nonproductive", "unknown"]
+    unknown_action: "exclude"
+    granularity: "forecast_point"
+    source:
+      identity: "bore_oil_volume_sm3_daily"
+      column: "BORE_OIL_VOL"
+      unit: "Sm3/day"
+    target:
+      identity: "bore_oil_volume_sm3_daily"
+      column: "BORE_OIL_VOL"
+      unit: "Sm3/day"
+    comparison:
+      operator: "greater_than"
+      threshold: 0.0
+    temporal_rule: "pointwise"
+    equality_rule: "nonproductive"
+    below_threshold_rule: "nonproductive"
+    nonfinite_rule: "unknown"
+    overlapping_window_policy: "repeat_physical_point_with_distinct_forecast_origin"
   preprocessing_contract:
     preprocessing_schema_version: 1
     preprocessing_profile:

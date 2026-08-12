@@ -156,6 +156,7 @@ class RunFoldResult(TypedDict):
     observed_target_mask: NotRequired[NDArray[np.bool_]]
     target_observation_count: NotRequired[int]
     target_exclusion_count: NotRequired[int]
+    forecasting_metric_evidence: NotRequired[MetricPayload]
 
 
 class FinalFitMetadata(TypedDict):
@@ -210,6 +211,7 @@ class NestedRunResult(TypedDict):
     model_shape_metadata: dict[str, ModelKwarg] | None
     status: NotRequired[str]
     prediction_material: NotRequired[ThreeWPredictionMaterial]
+    forecasting_metric_evidence: NotRequired[MetricPayload]
 
 
 class NormalizedSubset(Dataset):
@@ -754,6 +756,11 @@ class ExperimentRunner:
             }
 
         task = self._configured_task("classification")
+        aggregate_names = (
+            ("mae", "rmse", "mase", "r2", "r2_prod")
+            if task == "forecasting"
+            else None
+        )
 
         if experiment_name is None:
             prefix = (
@@ -803,11 +810,11 @@ class ExperimentRunner:
 
         finally:
             if parent_run and mlflow:
-                agg = self._aggregate_folds(fold_results)
+                agg = self._aggregate_folds(fold_results, aggregate_names)
                 self._log_mlflow_values(mlflow, "", agg)
                 mlflow.end_run()
 
-        aggregate = self._aggregate_folds(fold_results)
+        aggregate = self._aggregate_folds(fold_results, aggregate_names)
 
         return {
             "fold_results": fold_results,
@@ -941,7 +948,12 @@ class ExperimentRunner:
             cv_fold_results.append(fold_result)
             best_epochs.append(fold_result["history"]["best_epoch"])
 
-        cv_aggregate = self._aggregate_folds(cv_fold_results)
+        cv_aggregate = self._aggregate_folds(
+            cv_fold_results,
+            ("mae", "rmse", "mase", "r2", "r2_prod")
+            if task == "forecasting"
+            else None,
+        )
         logger.info("Inner CV aggregate: %s", cv_aggregate)
 
         logger.info("═══ Final fit on full training pool (%d samples) ═══", len(train_pool))
@@ -1107,6 +1119,8 @@ class ExperimentRunner:
         _ = model.eval()
         all_preds: list[torch.Tensor] = []
         all_targets: list[torch.Tensor] = []
+        all_raw_forecasting_preds: list[torch.Tensor] = []
+        all_raw_forecasting_targets: list[torch.Tensor] = []
         all_classification_scores: list[NDArray[np.float64]] = []
         classification_class_labels = self._classification_class_labels(task)
         all_instance_ids: list[str | None] = []
@@ -1149,21 +1163,36 @@ class ExperimentRunner:
                 with torch.no_grad():
                     outputs = model.forward(features)
                 preds = model._extract_predictions(outputs)
-            all_preds.append(preds.cpu())
+            if task == "forecasting":
+                if not isinstance(targets, torch.Tensor):
+                    raise TypeError("forecasting evaluation requires tensor targets")
+                observed = observed_target_values(preds, targets, metadata)
+                all_raw_forecasting_preds.append(preds.cpu())
+                all_raw_forecasting_targets.append(targets.cpu())
+                all_preds.append(observed.predictions.cpu())
+                all_targets.append(observed.targets.cpu())
+            else:
+                all_preds.append(preds.cpu())
             if task == "classification":
                 all_instance_ids.extend(
                     batch_instance_id_values(metadata, int(preds.shape[0]))
                 )
             if task == "forecasting":
-                group_ids = self._extract_group_ids(metadata)
+                group_ids = self._ids_for_observed_targets(
+                    self._extract_group_ids(metadata),
+                    observed,
+                )
                 if group_ids is not None:
                     all_groups.append(group_ids)
-                order_ids = self._extract_order_ids(metadata)
+                order_ids = self._ids_for_observed_targets(
+                    self._extract_order_ids(metadata),
+                    observed,
+                )
                 if order_ids is not None:
                     all_orders.append(order_ids)
-            if isinstance(targets, torch.Tensor):
+            if task != "forecasting" and isinstance(targets, torch.Tensor):
                 all_targets.append(targets.cpu())
-            elif targets is not None:
+            elif task != "forecasting" and targets is not None:
                 all_targets.append(torch.tensor(targets))
             if eval_progress_every and (
                 batch_idx % eval_progress_every == 0 or batch_idx == len(test_loader)
@@ -1188,6 +1217,16 @@ class ExperimentRunner:
             )
         else:
             targets = torch.cat(all_targets).numpy()
+        raw_forecasting_predictions = (
+            torch.cat(all_raw_forecasting_preds).numpy()
+            if all_raw_forecasting_preds
+            else None
+        )
+        raw_forecasting_targets = (
+            torch.cat(all_raw_forecasting_targets).numpy()
+            if all_raw_forecasting_targets
+            else None
+        )
         instance_ids = (
             instance_id_array(all_instance_ids)
             if task == "classification"
@@ -1277,15 +1316,27 @@ class ExperimentRunner:
                 }
             )
         elif task == "forecasting":
+            if raw_forecasting_predictions is None or raw_forecasting_targets is None:
+                raise ValueError("forecasting held-out population is unavailable")
+            forecasting_context = self._forecasting_metric_context(test_index_list)
             test_metrics = MetricRegistry.compute_forecasting(
-                predictions,
-                targets,
+                raw_forecasting_predictions,
+                raw_forecasting_targets,
                 seasonal_period=self.mase_seasonal_period,
                 y_train=y_train_for_mase,
                 groups=groups,
                 y_train_groups=y_train_groups_for_mase,
                 order=orders,
                 y_train_order=y_train_order_for_mase,
+                observed_target_mask=forecasting_context["observed_target_mask"],
+                production_state=forecasting_context["production_state"],
+                forecast_point_identity=forecasting_context["forecast_point_identity"],
+                production_state_policy=forecasting_context["production_state_policy"],
+                production_state_source=forecasting_context["production_state_source"],
+                split_fingerprint=forecasting_context["split_fingerprint"],
+                data_fingerprint=forecasting_context["data_fingerprint"],
+                raw_target_identity=forecasting_context["raw_target_identity"],
+                raw_target_unit=forecasting_context["raw_target_unit"],
             )
         elif task == "anomaly":
             test_metrics = metric_payload(
@@ -1359,6 +1410,10 @@ class ExperimentRunner:
                 retrain_feature_transform
             ),
         }
+        if task == "forecasting":
+            evidence = test_metrics.get("forecasting_metric_evidence")
+            if isinstance(evidence, dict):
+                result["forecasting_metric_evidence"] = evidence
         if prediction_plan is not None:
             result["prediction_material"] = self.three_w_prediction_material(
                 prediction_plan,
@@ -1539,6 +1594,8 @@ class ExperimentRunner:
             all_groups: list[np.ndarray] = []
             all_orders: list[np.ndarray] = []
             all_target_masks: list[torch.Tensor] = []
+            all_raw_forecasting_preds: list[torch.Tensor] = []
+            all_raw_forecasting_targets: list[torch.Tensor] = []
             explicit_target_mask: bool | None = None
             target_observation_count = 0
             target_exclusion_count = 0
@@ -1583,6 +1640,8 @@ class ExperimentRunner:
                     )
                     all_targets.append(targets.cpu())
                 if task == "forecasting":
+                    all_raw_forecasting_preds.append(preds.cpu())
+                    all_raw_forecasting_targets.append(targets.cpu())
                     observed = observed_target_values(preds, targets, metadata)
                     if explicit_target_mask is None:
                         explicit_target_mask = observed.explicit_mask
@@ -1621,6 +1680,16 @@ class ExperimentRunner:
             combined_target_mask = (
                 torch.cat(all_target_masks).numpy()
                 if explicit_target_mask
+                else None
+            )
+            raw_forecasting_predictions = (
+                torch.cat(all_raw_forecasting_preds).numpy()
+                if all_raw_forecasting_preds
+                else None
+            )
+            raw_forecasting_targets = (
+                torch.cat(all_raw_forecasting_targets).numpy()
+                if all_raw_forecasting_targets
                 else None
             )
             classification_scores = (
@@ -1701,15 +1770,27 @@ class ExperimentRunner:
                     }
                 )
             elif task == "forecasting":
+                if raw_forecasting_predictions is None or raw_forecasting_targets is None:
+                    raise ValueError("forecasting validation population is unavailable")
+                forecasting_context = self._forecasting_metric_context(val_indices)
                 metrics = MetricRegistry.compute_forecasting(
-                    predictions,
-                    targets,
+                    raw_forecasting_predictions,
+                    raw_forecasting_targets,
                     seasonal_period=self.mase_seasonal_period,
                     y_train=y_train_for_mase,
                     groups=groups,
                     y_train_groups=y_train_groups_for_mase,
                     order=orders,
                     y_train_order=y_train_order_for_mase,
+                    observed_target_mask=forecasting_context["observed_target_mask"],
+                    production_state=forecasting_context["production_state"],
+                    forecast_point_identity=forecasting_context["forecast_point_identity"],
+                    production_state_policy=forecasting_context["production_state_policy"],
+                    production_state_source=forecasting_context["production_state_source"],
+                    split_fingerprint=forecasting_context["split_fingerprint"],
+                    data_fingerprint=forecasting_context["data_fingerprint"],
+                    raw_target_identity=forecasting_context["raw_target_identity"],
+                    raw_target_unit=forecasting_context["raw_target_unit"],
                 )
             elif task == "anomaly":
                 metrics = metric_payload(
@@ -1782,6 +1863,10 @@ class ExperimentRunner:
                 fold_result["observed_target_mask"] = combined_target_mask
                 fold_result["target_observation_count"] = target_observation_count
                 fold_result["target_exclusion_count"] = target_exclusion_count
+            if task == "forecasting":
+                evidence = metrics.get("forecasting_metric_evidence")
+                if isinstance(evidence, dict):
+                    fold_result["forecasting_metric_evidence"] = evidence
             if task == "classification" and retain_prediction_evidence:
                 fold_result["validation_indices"] = val_idx.copy()
                 fold_result["validation_targets"] = targets.copy()
@@ -1998,9 +2083,15 @@ class ExperimentRunner:
         )
 
     @staticmethod
-    def _aggregate_folds(fold_results: Sequence[MetricFold]) -> CvAggregate:
+    def _aggregate_folds(
+        fold_results: Sequence[MetricFold],
+        metric_names: Sequence[str] | None = None,
+    ) -> CvAggregate:
         scalar_folds = [{"metrics": fold["metrics"]} for fold in fold_results]
-        return aggregate_scalar_fold_metrics(scalar_folds)
+        return aggregate_scalar_fold_metrics(
+            scalar_folds,
+            metric_names=metric_names,
+        )
 
     def _configured_task(self, default: str) -> str:
         task = self.model_kwargs.get("task", default)
@@ -2081,6 +2172,105 @@ class ExperimentRunner:
             else None
         )
         return y_train, y_train_groups, y_train_order
+
+    def _forecasting_metric_context(
+        self,
+        indices: Sequence[int],
+    ) -> dict[str, object]:
+        masks: list[np.ndarray] = []
+        states: list[np.ndarray] = []
+        identities: list[dict[str, object]] = []
+        policy: dict[str, object] | None = None
+        source: str | None = None
+        raw_target_identity: str | None = None
+        raw_target_unit: str | None = None
+        split_fingerprint: str | None = None
+        data_fingerprint: str | None = None
+        position = 0
+        expected_points = 0
+        for index in indices:
+            _features, target, metadata = self.dataset[int(index)]
+            if not isinstance(metadata, dict):
+                continue
+            target_array = (
+                target.detach().cpu().numpy()
+                if isinstance(target, torch.Tensor)
+                else np.asarray(target)
+            )
+            expected_points += target_array.size
+            mask = np.asarray(metadata.get("observed_target_mask"))
+            state = np.asarray(metadata.get("production_state"), dtype=object)
+            raw_identities = metadata.get("forecast_point_identity")
+            if mask.shape != target_array.shape:
+                continue
+            masks.append(mask.astype(np.bool_, copy=False))
+            if (
+                state.shape != target_array.shape
+                or not isinstance(raw_identities, Sequence)
+                or isinstance(raw_identities, (str, bytes))
+                or len(raw_identities) != target_array.size
+            ):
+                continue
+            sample_identities: list[dict[str, object]] = []
+            for raw_identity in raw_identities:
+                if not isinstance(raw_identity, Mapping):
+                    continue
+                logical_sample_id = raw_identity.get("logical_sample_id")
+                forecast_origin_id = raw_identity.get("forecast_origin_id")
+                horizon_offset = raw_identity.get("horizon_offset")
+                if (
+                    not isinstance(logical_sample_id, str)
+                    or not isinstance(forecast_origin_id, str)
+                    or isinstance(horizon_offset, bool)
+                    or not isinstance(horizon_offset, int)
+                ):
+                    continue
+                sample_identities.append(
+                    {
+                        "logical_sample_id": logical_sample_id,
+                        "forecast_origin_id": forecast_origin_id,
+                        "position": position,
+                        "horizon_offset": horizon_offset,
+                    }
+                )
+                position += 1
+            if len(sample_identities) != target_array.size:
+                continue
+            states.append(state)
+            identities.extend(sample_identities)
+            raw_policy = metadata.get("production_state_policy")
+            if isinstance(raw_policy, dict):
+                policy = raw_policy
+            raw_source = metadata.get("production_state_source")
+            if isinstance(raw_source, str):
+                source = raw_source
+            raw_identity = metadata.get("raw_target_identity")
+            if isinstance(raw_identity, str):
+                raw_target_identity = raw_identity
+            raw_unit = metadata.get("raw_target_unit")
+            if isinstance(raw_unit, str):
+                raw_target_unit = raw_unit
+            split_value = metadata.get("split_fingerprint")
+            if isinstance(split_value, str):
+                split_fingerprint = split_value
+            data_value = metadata.get("data_fingerprint")
+            if isinstance(data_value, str):
+                data_fingerprint = data_value
+        return {
+            "observed_target_mask": (
+                np.asarray(masks)
+                if masks and sum(mask.size for mask in masks) == expected_points
+                else None
+            ),
+            "production_state": np.asarray(states, dtype=object) if states else None,
+            "forecast_point_identity": identities or None,
+            "production_state_policy": policy,
+            "production_state_source": source,
+            "split_fingerprint": split_fingerprint,
+            "data_fingerprint": data_fingerprint,
+            "raw_target_identity": raw_target_identity,
+            "raw_target_unit": raw_target_unit,
+        }
 
     @staticmethod
     def _ids_for_observed_targets(
