@@ -392,8 +392,8 @@ class ThreeWDataset(BaseDataset):
     Loads preprocessed parquet instances, applies sliding window segmentation,
     and returns ``(tensor[w, n_vars], label: int, metadata: dict)`` tuples.
 
-    Handles variable sensor availability across wells by using a fixed column
-    set and filling missing columns with zeros.
+    Handles variable sensor availability with explicit missing/absent indicators
+    and runner-triggered, training-split input imputation.
 
     Args:
         config: Path to 3W YAML config or pre-loaded DictConfig.
@@ -631,24 +631,23 @@ class ThreeWDataset(BaseDataset):
             return None
 
     def _extract_features(self, df: pd.DataFrame) -> np.ndarray:
-        """Extract sensor columns into a numpy array.
+        """Extract profiled sensor inputs without inventing measurements.
 
-        Missing columns are filled with zeros. Remaining NaNs/Infs filled with 0.
-        Nullable integer columns (e.g. pd.Int16) are handled via pd.to_numeric.
+        Nonfinite base values remain nonfinite until the runner fits the input
+        imputer on its training split. Missing and absent indicators remain
+        finite and preserve the recorded state throughout that fit boundary.
         """
         profiled = self._extract_profiled_features(df)
-        batch = profiled_imputation_batch(profiled, self.missingness_layout)
-        return np.concatenate(
-            (
-                np.nan_to_num(batch.values, nan=0.0, posinf=0.0, neginf=0.0),
-                batch.missing_mask.astype(np.float64),
-                batch.absent_mask.astype(np.float64),
-            ),
-            axis=1,
-        ).astype(np.float32, copy=False)
+        _ = profiled_imputation_batch(profiled, self.missingness_layout)
+        return profiled.astype(np.float32, copy=False)
 
     def _extract_profiled_features(self, df: pd.DataFrame) -> np.ndarray:
-        aligned = align_missingness_frame(df, self.base_sensor_columns)
+        expected = frozenset(self.missingness_layout.ordered_columns)
+        feature_columns = [column for column in df.columns if column in expected]
+        aligned = align_missingness_frame(
+            df.loc[:, feature_columns],
+            self.base_sensor_columns,
+        )
         return np.asarray(
             aligned.loc[:, self.missingness_layout.ordered_columns],
             dtype=np.float64,

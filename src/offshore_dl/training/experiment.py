@@ -975,7 +975,7 @@ class ExperimentRunner:
             "fit_input_imputer_for_samples",
             None,
         )
-        if task == "forecasting" and callable(fit_input_imputer):
+        if callable(fit_input_imputer):
             fit_input_imputer(train_pool_list)
 
         retrain_metadata: FinalFitMetadata
@@ -1449,7 +1449,7 @@ class ExperimentRunner:
             "fit_input_imputer_for_samples",
             None,
         )
-        if task == "forecasting" and callable(fit_input_imputer):
+        if callable(fit_input_imputer):
             fit_input_imputer(train_indices)
 
         model = self._raw_zero_shot_model_for_task(task)
