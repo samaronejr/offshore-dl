@@ -23,8 +23,8 @@ provenance until regenerated or recomputed under the corrected implementation.
 `rerun_required=true`; `performance_status=unknown`;
 `benchmark_rerun_performed=false`; `promotion_allowed=false`. The repaired
 source range is
-`c7f96d41f72bffd239963c9238e0d410fb5b58b4..864b300a9428deb9169e53ebcf2ed90cd4c6d9e1`
-(22 commits). Affected historical claims cannot be promoted until regenerated
+`c7f96d41f72bffd239963c9238e0d410fb5b58b4..55b2a37b43763f3d1248b6ea3ccd41297a661c03`
+(23 commits). Affected historical claims cannot be promoted until regenerated
 artifacts pass their repaired validators. No performance improvement is claimed.
 
 | Paradigm | Model family | Training | Main tasks |
