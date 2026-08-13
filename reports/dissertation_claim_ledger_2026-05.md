@@ -1,7 +1,7 @@
 # Dissertation Claim Ledger — 2026-05
 
 Historical evidence revision: `44402db9fc6eef8bc731c57445bbb9c8f07b5319`
-Source-contract repair endpoint: `864b300a9428deb9169e53ebcf2ed90cd4c6d9e1`
+Source-contract repair endpoint: `55b2a37b43763f3d1248b6ea3ccd41297a661c03`
 
 Purpose: map every dissertation-facing benchmark claim to its source, protocol
 dependency, and validity status. Historical values remain visible as provenance;
@@ -11,14 +11,15 @@ this ledger does not regenerate them or assert replacement performance.
 
 | Field | Value |
 | --- | --- |
-| `source_fix_range` | `c7f96d41f72bffd239963c9238e0d410fb5b58b4..864b300a9428deb9169e53ebcf2ed90cd4c6d9e1` |
-| `source_fix_commit_count` | `27` |
+| `source_fix_range` | `c7f96d41f72bffd239963c9238e0d410fb5b58b4..55b2a37b43763f3d1248b6ea3ccd41297a661c03` |
+| `source_fix_commit_count` | `23` |
 | `release_status` | `source_only` |
 | `rerun_required` | `true` |
 | `performance_status` | `unknown` |
 | `benchmark_rerun_performed` | `false` |
 | `promotion_allowed` | `false` |
 
+Commits after this endpoint are Final-Verification-Wave remediation, not source fixes.
 The source-only release gate validates repaired contracts and synthetic flows;
 it is not a benchmark, HPO, HPC, GPU, production, or SLURM rerun. Affected
 claims cannot be promoted until the applicable artifacts are regenerated under
