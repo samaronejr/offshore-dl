@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Final, cast
+from typing import Final, Protocol, runtime_checkable
 
 from omegaconf import DictConfig
 
@@ -28,6 +28,29 @@ _DATASET_CLASS: Final = {
 }
 
 
+@runtime_checkable
+class _LauncherMain(Protocol):
+    def __call__(self) -> None: ...
+
+
+def _dataset_config(module: ModuleType) -> DictConfig:
+    config = getattr(module, "DATASET_CONFIG", None)
+    if not isinstance(config, DictConfig):
+        raise TypeError("forecasting launcher DATASET_CONFIG must be a DictConfig")
+    return config
+
+
+def _launcher_main(module: ModuleType) -> _LauncherMain:
+    main = getattr(module, "main", None)
+    if not isinstance(main, _LauncherMain):
+        raise TypeError("forecasting launcher main must be callable")
+    try:
+        _ = inspect.signature(main).bind()
+    except (TypeError, ValueError) as error:
+        raise TypeError("forecasting launcher main must accept no arguments") from error
+    return main
+
+
 def run_skip_with_synthetic_current_split(
     script: str,
     results_dir: str,
@@ -36,9 +59,7 @@ def run_skip_with_synthetic_current_split(
 ) -> None:
     module_name = Path(script).stem
     module: ModuleType = importlib.import_module(f"scripts.{module_name}")
-    config = cast(
-        DictConfig, cast(object, getattr(module, "DATASET_CONFIG"))
-    )
+    config = _dataset_config(module)
     selection = resolve_forecasting_well_selection(
         config, mode, selected_well if mode == "per_well" else None
     )
@@ -75,7 +96,7 @@ def run_skip_with_synthetic_current_split(
     ]
     if mode == "per_well":
         sys.argv.extend(("--wells", selected_well))
-    main = cast(Callable[[], None], cast(object, getattr(module, "main")))
+    main = _launcher_main(module)
     main()
 
 

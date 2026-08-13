@@ -9,9 +9,7 @@ Covers:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -90,21 +88,25 @@ def _assert_dataset_feature_schema(dataset: VolveDataset) -> MissingnessLayout:
     return layout
 
 
-class _ReadExcel(Protocol):
-    def __call__(self, path: Path, *, sheet_name: str) -> pd.DataFrame: ...
-
-
 def _series(frame: pd.DataFrame, column: str) -> pd.Series:
-    return cast(pd.Series, cast(object, frame[column]))
+    values = frame[column]
+    if not isinstance(values, pd.Series):
+        raise TypeError(f"expected column {column!r} to select a Series")
+    return values
 
 
 def _equals(series: pd.Series, value: object) -> pd.Series:
-    equal = cast(Callable[[object], pd.Series], cast(object, getattr(series, "eq")))
-    return equal(value)
+    result = series.eq(value)
+    if not isinstance(result, pd.Series):
+        raise TypeError("expected Series.eq() to return a Series")
+    return result
 
 
 def _select(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
-    return cast(pd.DataFrame, cast(object, frame.loc[mask]))
+    selected = frame.loc[mask]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("expected a row mask to select a DataFrame")
+    return selected
 
 
 @pytest.fixture(scope="module")
@@ -146,14 +148,13 @@ class TestVolvePreprocessing:
             / "Volve production data.xlsx"
             / "Volve production data.xlsx"
         )
-        read_excel = cast(_ReadExcel, cast(object, getattr(pd, "read_excel")))
-        raw = read_excel(raw_path, sheet_name="Daily Production Data")
+        raw = pd.read_excel(raw_path, sheet_name="Daily Production Data")
         f4_rows = _select(
             raw,
             _equals(_series(raw, "WELL_BORE_CODE"), "NO 15/9-F-4 AH"),
         )
         assert len(f4_rows) == 181
-        assert set(cast(Iterable[object], _series(f4_rows, "FLOW_KIND"))) == {
+        assert set(_series(f4_rows, "FLOW_KIND").to_numpy()) == {
             "injection"
         }
         f4_path = volve_dir / "NO_15_9-F-4_AH.parquet"

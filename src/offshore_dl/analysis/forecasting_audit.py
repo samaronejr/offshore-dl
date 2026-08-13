@@ -11,10 +11,10 @@ import argparse
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from pathlib import Path
 from statistics import median
-from typing import Any, Protocol, TypeAlias, cast
+from typing import Any, Literal, Protocol, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -27,7 +27,6 @@ from offshore_dl.evaluation.aggregation import (
 )
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
-    JsonValue,
     is_json_object,
     parse_metric_json_object,
 )
@@ -375,7 +374,9 @@ def load_expected_scenarios(config_dir: Path = Path("configs/data")) -> pd.DataF
                             "well": "",
                         }
                     )
-    frame = cast(pd.DataFrame, cast(object, pd.DataFrame(rows).drop_duplicates()))
+    frame = pd.DataFrame(rows).drop_duplicates()
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError("expected scenario rows to form a DataFrame")
     return _sort_frame(frame, ["dataset", "horizon", "mode", "well"])
 
 
@@ -385,7 +386,7 @@ def _flat_metrics(
     """Return flat numeric test metrics and whether the payload is malformed."""
     if not isinstance(payload, dict):
         return {}, payload is not None
-    metric_payload = cast(dict[str, MetricContainerInput], payload)
+    metric_payload: dict[str, MetricContainerInput] = payload
     metrics: dict[str, MetricContainerInput] = {}
     malformed = False
     for metric in METRICS:
@@ -717,17 +718,19 @@ def _metric_scalar(value: MetricContainerInput) -> float | None:
 
 
 def _series(frame: pd.DataFrame, column: str) -> pd.Series:
-    return cast(pd.Series, cast(object, frame[column]))
+    series = frame[column]
+    if not isinstance(series, pd.Series):
+        raise TypeError(f"expected column {column!r} to select a Series")
+    return series
 
 
 def _map_series(
     series: pd.Series, function: Callable[[MetricContainerInput], MetricContainerInput]
 ) -> pd.Series:
-    mapper = cast(
-        Callable[[Callable[[MetricContainerInput], MetricContainerInput]], pd.Series],
-        cast(object, getattr(series, "map")),
-    )
-    return mapper(function)
+    mapped = series.map(function)
+    if not isinstance(mapped, pd.Series):
+        raise TypeError("expected Series.map to return a Series")
+    return mapped
 
 
 def _is_finite_metric(value: MetricContainerInput) -> bool:
@@ -752,50 +755,67 @@ def _finite_metric_mask(values: pd.Series) -> pd.Series:
 
 
 def _select_rows(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
-    return cast(pd.DataFrame, cast(object, frame[mask]))
+    selected = frame.loc[mask]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("expected a row mask to select a DataFrame")
+    return selected
 
 
 def _sort_frame(
     frame: pd.DataFrame,
     columns: str | list[str],
     *,
-    na_position: str | None = None,
+    na_position: Literal["first", "last"] | None = None,
 ) -> pd.DataFrame:
-    sorter = cast(
-        Callable[..., pd.DataFrame],
-        cast(object, getattr(frame, "sort_values")),
+    sorted_frame = (
+        frame.sort_values(columns, na_position=na_position)
+        if na_position is not None
+        else frame.sort_values(columns)
     )
-    if na_position is not None:
-        return sorter(columns, na_position=na_position)
-    return sorter(columns)
+    if not isinstance(sorted_frame, pd.DataFrame):
+        raise TypeError("expected DataFrame.sort_values to return a DataFrame")
+    return sorted_frame
 
 
 def _group_frames(
     frame: pd.DataFrame, columns: str | list[str]
 ) -> Iterable[tuple[GroupKey, pd.DataFrame]]:
-    groupby = cast(
-        Callable[..., Iterable[tuple[GroupKey, pd.DataFrame]]],
-        cast(object, getattr(frame, "groupby")),
-    )
-    for key, group in groupby(columns, dropna=False):
-        yield key, group
+    for key, group in frame.groupby(columns, dropna=False):
+        if not isinstance(group, pd.DataFrame):
+            raise TypeError("expected DataFrame.groupby to yield DataFrame groups")
+        if isinstance(key, tuple):
+            group_key: GroupKey = tuple(
+                _require_group_scalar(value) for value in key
+            )
+        else:
+            group_key = _require_group_scalar(key)
+        yield group_key, group
+
+
+def _require_group_scalar(
+    value: Hashable,
+) -> GroupScalar:
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError("expected a scalar DataFrame group key")
 
 
 def _series_values(series: pd.Series) -> list[MetricContainerInput]:
-    to_list = cast(
-        Callable[[], list[MetricContainerInput]],
-        cast(object, getattr(series, "tolist")),
-    )
-    return to_list()
+    values: list[MetricContainerInput] = series.tolist()
+    return values
 
 
 def _take_positions(frame: pd.DataFrame, positions: list[int]) -> pd.DataFrame:
-    indexer = cast(object, getattr(frame, "iloc"))
-    get_items = cast(
-        Callable[[list[int]], object],
-        cast(object, getattr(indexer, "__getitem__")),
-    )
-    return cast(pd.DataFrame, get_items(positions))
+    selected = frame.iloc[positions]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("expected positional row selection to return a DataFrame")
+    return selected
 
 
 def _nearest_to_median(
@@ -806,9 +826,16 @@ def _nearest_to_median(
     if not numeric:
         return frame.head(0)
     center = median(numeric)
+
+    def distance_from_center(index: int) -> float:
+        value = values[index]
+        if value is None:
+            raise TypeError("expected a finite metric while selecting median controls")
+        return abs(value - center)
+
     positions = sorted(
         range(len(values)),
-        key=lambda index: abs(cast(float, values[index]) - center),
+        key=distance_from_center,
     )[:count]
     return _take_positions(frame, positions)
 
@@ -819,56 +846,34 @@ def _group_metric_mean(
     metric_column: str,
     result_column: str,
 ) -> pd.DataFrame:
-    groupby = cast(
-        Callable[..., object],
-        cast(object, getattr(frame, "groupby")),
-    )
-    grouped = groupby(group_columns, dropna=False)
-    get_metric = cast(
-        Callable[[str], object],
-        cast(object, getattr(grouped, "__getitem__")),
-    )
-    metric_group = get_metric(metric_column)
-    mean_metric = cast(
-        Callable[[], object],
-        cast(object, getattr(metric_group, "mean")),
-    )()
-    reset_index = cast(
-        Callable[..., object],
-        cast(object, getattr(mean_metric, "reset_index")),
-    )
-    return cast(pd.DataFrame, reset_index(name=result_column))
+    mean_metric = frame.groupby(group_columns, dropna=False)[metric_column].mean()
+    if not isinstance(mean_metric, pd.Series):
+        raise TypeError("expected grouped metric means to form a Series")
+    mean_metric.name = result_column
+    result = mean_metric.reset_index()
+    if not isinstance(result, pd.DataFrame):
+        raise TypeError("expected grouped metric means to form a DataFrame")
+    return result
 
 
 def _rank_metric(series: pd.Series) -> pd.Series:
-    rank = cast(
-        Callable[..., pd.Series],
-        cast(object, getattr(series, "rank")),
-    )
-    return rank(ascending=True, method="average")
+    ranked = series.rank(ascending=True, method="average")
+    if not isinstance(ranked, pd.Series):
+        raise TypeError("expected Series.rank to return a Series")
+    return ranked
 
 
 def _model_mase_summary(frame: pd.DataFrame) -> pd.DataFrame:
-    groupby = cast(
-        Callable[..., object],
-        cast(object, getattr(frame, "groupby")),
-    )
-    grouped = groupby("model")
-    aggregate = cast(
-        Callable[..., object],
-        cast(object, getattr(grouped, "agg")),
-    )
-    aggregated = aggregate(
+    aggregated = frame.groupby("model").agg(
         scenario_count=("scenario_mase", "count"),
         mean_mase=("scenario_mase", "mean"),
         median_mase=("scenario_mase", "median"),
         mean_rank=("scenario_rank", "mean"),
     )
-    reset_index = cast(
-        Callable[[], object],
-        cast(object, getattr(aggregated, "reset_index")),
-    )
-    return cast(pd.DataFrame, reset_index())
+    result = aggregated.reset_index()
+    if not isinstance(result, pd.DataFrame):
+        raise TypeError("expected model MASE aggregates to form a DataFrame")
+    return result
 
 
 def _metric_value(
@@ -959,7 +964,7 @@ def audit_mase_denominators(
     for candidate in candidates.to_dict("records"):
         model = str(candidate.get("model", ""))
         status = str(candidate.get("status", "missing"))
-        raw = cast(JsonValue, candidate.get("_validated_payload"))
+        raw = candidate.get("_validated_payload")
         data: JsonObject = raw if is_json_object(raw) else {}
 
         metric_payloads: list[tuple[str, Mapping[str, MetricContainerInput]]] = []

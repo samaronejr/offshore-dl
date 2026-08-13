@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from collections.abc import Callable
-from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -19,16 +17,24 @@ from tests.exact_dataset_suite_support import config_ints
 
 
 def _series(frame: pd.DataFrame, column: str) -> pd.Series:
-    return cast(pd.Series, cast(object, frame[column]))
+    series = frame[column]
+    if not isinstance(series, pd.Series):
+        raise TypeError(f"expected column {column!r} to select a Series")
+    return series
 
 
 def _equals(series: pd.Series, value: object) -> pd.Series:
-    equal = cast(Callable[[object], pd.Series], cast(object, getattr(series, "eq")))
-    return equal(value)
+    equal = series.eq(value)
+    if not isinstance(equal, pd.Series):
+        raise TypeError("expected Series.eq to return a Series")
+    return equal
 
 
 def _select(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
-    return cast(pd.DataFrame, cast(object, frame.loc[mask]))
+    selected = frame.loc[mask]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("expected a row mask to select a DataFrame")
+    return selected
 
 
 def _identity_payload(
