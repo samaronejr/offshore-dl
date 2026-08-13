@@ -12,7 +12,7 @@ this ledger does not regenerate them or assert replacement performance.
 | Field | Value |
 | --- | --- |
 | `source_fix_range` | `c7f96d41f72bffd239963c9238e0d410fb5b58b4..864b300a9428deb9169e53ebcf2ed90cd4c6d9e1` |
-| `source_fix_commit_count` | `22` |
+| `source_fix_commit_count` | `27` |
 | `release_status` | `source_only` |
 | `rerun_required` | `true` |
 | `performance_status` | `unknown` |

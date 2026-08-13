@@ -27,6 +27,7 @@ from offshore_dl.analysis.fkmad_confirmatory_paths import (
     validate_report_stem,
 )
 from offshore_dl.evaluation.aggregation import (
+    FoldResult,
     aggregate_scalar_fold_metrics,
     read_direct_metric,
 )
@@ -67,7 +68,7 @@ def build_confirmatory_report(
 
     seed_rows: list[dict[str, Any]] = []
     f1_values: list[float] = []
-    aggregate_folds: list[dict[str, dict[str, Any]]] = []
+    aggregate_folds: list[FoldResult] = []
 
     for seed in seeds:
         path = seed_result_path(output_dir, campaign_id, seed)

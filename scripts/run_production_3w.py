@@ -33,7 +33,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
-import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.data.datasets import ThreeWDataset
@@ -47,6 +46,7 @@ from offshore_dl.training.experiment import ExperimentRunner, RunResult
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -74,10 +74,6 @@ MODELS: dict[str, dict] = {
 }
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
-
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
 
 def _run_model(
     model_name: str,
@@ -239,7 +235,7 @@ def main() -> None:
     total_elapsed = time.time() - sweep_start
 
     print(f"\n{'═'*70}")
-    print(f"  3W PRODUCTION TRAINING COMPLETE")
+    print("  3W PRODUCTION TRAINING COMPLETE")
     print(f"{'═'*70}")
     print(f"  Total time: {total_elapsed:.0f}s ({total_elapsed/60:.1f} min)")
     for model_name, s in summary.items():
