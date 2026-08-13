@@ -7,7 +7,153 @@ data:
   target_column: "daily_gas_volume_1e4m3"
   cv_gap_policy: "causal_horizon"
   cv_gap: null
-  strict_target_column: true
+  production_state_policy:
+    schema_version: 1
+    state_domain: ["productive", "nonproductive", "unknown"]
+    unknown_action: "exclude"
+    granularity: "forecast_point"
+    source:
+      identity: "daily_gas_volume_1e4m3"
+      column: "daily_gas_volume_1e4m3"
+      unit: "10^4 m3/day"
+    target:
+      identity: "daily_gas_volume_1e4m3"
+      column: "daily_gas_volume_1e4m3"
+      unit: "10^4 m3/day"
+    comparison:
+      operator: "greater_than"
+      threshold: 0.0
+    temporal_rule: "pointwise"
+    equality_rule: "nonproductive"
+    below_threshold_rule: "nonproductive"
+    nonfinite_rule: "unknown"
+    overlapping_window_policy: "repeat_physical_point_with_distinct_forecast_origin"
+  preprocessing_contract:
+    preprocessing_schema_version: 1
+    preprocessing_profile:
+      name: "inner_mongolia_daily_causal"
+      version: 1
+    target:
+      identity: "daily_gas_volume_1e4m3"
+      column: "daily_gas_volume_1e4m3"
+      kind: "physical_quantity"
+      unit: "10^4 m3/day"
+      semantics: "daily natural gas production volume"
+    cadence:
+      interval: 1
+      unit: "day"
+      resampling: "as_recorded_daily"
+    shutdown:
+      applicability: "applicable"
+      column: "daily_gas_volume_1e4m3"
+      threshold: 0.0
+      minimum_consecutive_samples: 2
+      emitted_mask: "is_shutdown"
+      reason: null
+    raw_target_policy:
+      preserve: true
+      impute: false
+      observed_mask: "observed_target_mask"
+      unobserved_action: "exclude_from_loss_and_evaluation"
+    bounded_causal_fill:
+      method: "forward_fill"
+      max_gap: 7
+      gap_unit: "days"
+      causal: true
+      leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns: &inner_mongolia_dynamic_columns
+          - "wellhead_pressure_mpa"
+          - "casing_pressure_mpa"
+          - "daily_methanol_injection_L"
+          - "inlet_pressure_mpa"
+          - "inlet_temperature_C"
+          - "daily_gas_volume_1e4m3"
+          - "daily_water_volume_m3"
+          - "daily_oil_volume_m3"
+          - "daily_vent_volume_1e4m3"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns: *inner_mongolia_dynamic_columns
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: []
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: true
+      source_column: "daily_gas_volume_1e4m3"
+      output_column: "daily_gas_volume_1e4m3__log1p"
+      epsilon: 1.0e-8
+    train_input_imputation:
+      strategy: "median_finite_observed"
+      fit_scope: "training_split_only"
+      all_missing_fallback: 0.0
+      fallback_requires_indicator: true
+      fallback_reason: "no_training_observation"
+      preserve_measured_zero: true
+    missingness_profile:
+      name: "forecasting_absent_missing"
+      version: 1
+      emit_missing_indicator: true
+      emit_absent_indicator: true
+      missing_indicator_suffix: "__was_missing"
+      absent_indicator_suffix: "__was_absent"
+    ordered_feature_policy:
+      name: "base_then_missing_then_absent"
+      version: 1
+      include_missing_indicators: true
+      include_absent_indicators: true
+      generated_indicators_in_schema: true
+    excluded_fields: ["date"]
+    dropped_fields: []
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells: &inner_mongolia_wells
+        - "54-16X"
+        - "54-21X"
+        - "54-22X"
+        - "55-15"
+        - "55-16X"
+        - "55-21"
+        - "55-22"
+        - "56-21"
+        - "56-23"
+        - "57-14X"
+        - "57-15X"
+        - "57-21X"
+        - "57-22X"
+        - "57-23X"
+        - "58-18X"
+        - "58-24X"
+        - "58-25"
+        - "59-18X"
+        - "59-19X"
+        - "59-20"
+        - "59-24X"
+        - "59-31X"
+        - "59-32X"
+        - "60-28X"
+        - "60-29X"
+        - "60-30X"
+        - "60-31"
+        - "60-32"
+        - "60-34H"
+      selected_wells: *inner_mongolia_wells
+      excluded_wells: ["56-14X"]
+    input_policy:
+      format: "xlsx"
+      logical_identity_template: "inner_mongolia/{well}/workbook"
+      path_template: "{well}.xlsx"
+    minimum_rows_per_well: 180
+    manifest:
+      schema: "offshore_dl.preprocessing_manifest"
+      version: 1
+      deterministic_encoding: "canonical_json_sha256"
   preprocessing:
     shutdown_zero_days: 2
     shutdown_column: "daily_gas_volume_1e4m3"
@@ -22,8 +168,7 @@ data:
       - "daily_oil_volume_m3"
       - "daily_vent_volume_1e4m3"
     ema_windows: [7, 14, 30, 90]
-    log_transform_columns:
-      - "daily_gas_volume_1e4m3"
+    log_transform_columns: []
     log_eps: 1.0e-8
     min_production_days: 180
   forecasting:

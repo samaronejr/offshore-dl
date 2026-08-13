@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import logging
+import numbers
 import sys
 from pathlib import Path
+from typing import Protocol, TypeAlias, runtime_checkable
 
 import numpy as np
 from scipy import stats
@@ -20,6 +22,18 @@ from scipy import stats
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.evaluation.aggregation import MetricContainerInput, read_direct_metric
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    finite_json_float,
+    is_json_object,
+    parse_json_value,
+)
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.utils.config import load_merged_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -70,8 +84,107 @@ VOLVE_FMS = ["chronos", "timesfm", "tirex"]
 IM_TRAINED = ["lstm", "deeponet", "patchtst", "tcn"]
 IM_FMS = ["chronos", "timesfm", "tirex"]
 
+FoldResult: TypeAlias = JsonObject
+FoldScores: TypeAlias = dict[int, float]
+MetricFoldScores: TypeAlias = dict[str, FoldScores]
+ModelScores: TypeAlias = dict[str, FoldScores]
 
-def _load_3w_folds(model: str) -> dict[str, list[float]] | None:
+
+@runtime_checkable
+class _StatisticResult(Protocol):
+    @property
+    def statistic(self) -> numbers.Real: ...
+
+    @property
+    def pvalue(self) -> numbers.Real: ...
+
+
+def _statistic_values(
+    result: _StatisticResult,
+) -> tuple[float | None, float | None]:
+    return finite_json_float(result.statistic), finite_json_float(result.pvalue)
+
+def read_fold_results(
+    path: Path,
+    dataset_name: str | None = None,
+) -> list[FoldResult] | None:
+    if dataset_name is not None:
+        cfg = load_merged_config(
+            "configs/base.yaml", f"configs/data/{dataset_name}.yaml"
+        )
+        try:
+            raw, _identity = load_forecasting_artifact_for_consumer(cfg, path)
+        except (FeatureSchemaContractError, ValueError, OSError) as exc:
+            logger.warning("Skipping invalid forecasting result %s: %s", path, exc)
+            return None
+        if raw["status"] != "ok":
+            return None
+    else:
+        with open(path) as f:
+            value = parse_json_value(f.read())
+        if not is_json_object(value):
+            return None
+        raw = value
+    folds = raw.get("cv_fold_results")
+    if not isinstance(folds, list) or not folds:
+        return None
+    parsed: list[FoldResult] = []
+    for fold in folds:
+        if not is_json_object(fold):
+            return None
+        parsed.append(fold)
+    return parsed
+
+
+def _friedman_dimensions(
+    result: dict[str, MetricContainerInput],
+) -> tuple[int, int] | None:
+    n_models = result.get("n_models")
+    n_folds = result.get("n_folds")
+    if (
+        isinstance(n_models, bool)
+        or not isinstance(n_models, int)
+        or isinstance(n_folds, bool)
+        or not isinstance(n_folds, int)
+    ):
+        return None
+    return n_models, n_folds
+
+
+def fold_metric_values(folds: list[FoldResult], metric: str) -> FoldScores | None:
+    values: FoldScores = {}
+    for fold in folds:
+        fold_idx = fold.get("fold_idx")
+        if (
+            isinstance(fold_idx, bool)
+            or not isinstance(fold_idx, int)
+            or fold_idx in values
+        ):
+            return None
+        metrics_value = fold.get("metrics")
+        metrics = metrics_value if is_json_object(metrics_value) else None
+        parsed = read_direct_metric(metrics, metric)
+        if parsed.value is None:
+            return None
+        values[fold_idx] = parsed.value
+    return values
+
+
+_fold_metric_values = fold_metric_values
+
+
+def _usable_fold_metrics(
+    folds: list[FoldResult], metrics: list[str]
+) -> MetricFoldScores:
+    usable: MetricFoldScores = {}
+    for metric in metrics:
+        values = fold_metric_values(folds, metric)
+        if values is not None:
+            usable[metric] = values
+    return usable
+
+
+def _load_3w_folds(model: str) -> MetricFoldScores | None:
     """Load inner CV fold metrics for a 3W model."""
     if model == "tirex":
         path = RESULTS_DIR / "tirex_3w_nested.json"
@@ -80,37 +193,48 @@ def _load_3w_folds(model: str) -> dict[str, list[float]] | None:
 
     if not path.exists():
         return None
-    with open(path) as f:
-        data = json.load(f)
-    folds = data.get("cv_fold_results", [])
-    if not folds:
+    folds = read_fold_results(path)
+    if folds is None:
         return None
-    return {
-        metric: [fr["metrics"][metric] for fr in folds]
-        for metric in CLS_METRICS
-        if all(metric in fr["metrics"] for fr in folds)
-    }
+    return _usable_fold_metrics(folds, CLS_METRICS)
 
 
-def _load_ganymede_folds(model: str, horizon: int, mode: str = "multi_well") -> dict[str, list[float]] | None:
+def _load_ganymede_folds(model: str, horizon: int, mode: str = "multi_well") -> MetricFoldScores | None:
     """Load inner CV fold metrics for a Ganymede model."""
     path = RESULTS_DIR / model / f"ganymede_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    with open(path) as f:
-        data = json.load(f)
-    folds = data.get("cv_fold_results", data.get("fold_results", []))
-    if not folds:
+    folds = read_fold_results(path, "ganymede")
+    if folds is None:
         return None
-    return {
-        metric: [fr["metrics"].get(metric, fr["metrics"].get(metric, float("nan")))
-                 for fr in folds]
-        for metric in FC_METRICS
-        if all(metric in fr.get("metrics", {}) for fr in folds)
-    }
+    return _usable_fold_metrics(folds, FC_METRICS)
 
 
-def _friedman_test(scores: dict[str, list[float]]) -> dict:
+def _score_error(
+    scores: ModelScores,
+) -> dict[str, MetricContainerInput] | None:
+    populations = {model: sorted(values) for model, values in scores.items()}
+    if len({tuple(indices) for indices in populations.values()}) > 1:
+        return {
+            "status": "unaligned_fold_populations",
+            "fold_populations": populations,
+        }
+    for model, values in scores.items():
+        for fold_idx, value in values.items():
+            parsed = read_direct_metric({"score": value}, "score")
+            if not parsed.available:
+                return {
+                    "status": "invalid_scores",
+                    "model": model,
+                    "fold_idx": fold_idx,
+                    "reason": parsed.unavailable_reason,
+                }
+    return None
+
+
+def friedman_test(
+    scores: ModelScores,
+) -> dict[str, MetricContainerInput]:
     """Run Friedman test on model scores (each value = list of fold scores).
 
     Requires ≥ 3 models and ≥ 3 folds.
@@ -120,20 +244,53 @@ def _friedman_test(scores: dict[str, list[float]]) -> dict:
     if n_models < 3:
         return {"status": "insufficient_models", "n_models": n_models}
 
-    arrays = [np.array(scores[m]) for m in models]
+    if error := _score_error(scores):
+        return error
+
+    fold_indices = sorted(next(iter(scores.values())))
+    arrays = [np.array([scores[m][fold_idx] for fold_idx in fold_indices]) for m in models]
     n_folds = len(arrays[0])
     if n_folds < 3:
         return {"status": "insufficient_folds", "n_folds": n_folds}
+    if all(np.array_equal(array, arrays[0]) for array in arrays[1:]):
+        return {
+            "status": "unavailable",
+            "reason": "degenerate_friedman_input",
+            "statistic": None,
+            "p_value": None,
+            "significant": None,
+            "n_models": n_models,
+            "n_folds": n_folds,
+            "models": models,
+            "fold_indices": fold_indices,
+        }
 
-    stat, p = stats.friedmanchisquare(*arrays)
+    friedman_result = stats.friedmanchisquare(*arrays)
+    statistic, probability = _statistic_values(friedman_result)
+    if statistic is None or probability is None:
+        return {
+            "status": "unavailable",
+            "reason": "nonfinite_friedman_result",
+            "statistic": None,
+            "p_value": None,
+            "significant": None,
+            "n_models": n_models,
+            "n_folds": n_folds,
+            "models": models,
+            "fold_indices": fold_indices,
+        }
     return {
-        "statistic": float(stat),
-        "p_value": float(p),
-        "significant": bool(p < 0.05),
+        "statistic": statistic,
+        "p_value": probability,
+        "significant": probability < 0.05,
         "n_models": n_models,
         "n_folds": n_folds,
         "models": models,
+        "fold_indices": fold_indices,
     }
+
+
+_friedman_test = friedman_test
 
 
 def _nemenyi_cd(n_models: int, n_folds: int, alpha: float = 0.05) -> float:
@@ -153,10 +310,15 @@ def _nemenyi_cd(n_models: int, n_folds: int, alpha: float = 0.05) -> float:
     return q * np.sqrt(n_models * (n_models + 1) / (6 * n_folds))
 
 
-def _compute_ranks(scores: dict[str, list[float]], higher_is_better: bool = True) -> dict:
+def _compute_ranks(scores: ModelScores, higher_is_better: bool = True) -> dict:
     """Compute average ranks across folds (with proper tie handling)."""
+    if _score_error(scores):
+        return {}
     models = sorted(scores.keys())
-    arrays = np.array([scores[m] for m in models])  # (n_models, n_folds)
+    fold_indices = sorted(next(iter(scores.values())))
+    arrays = np.array(
+        [[scores[m][fold_idx] for fold_idx in fold_indices] for m in models]
+    )
     n_models, n_folds = arrays.shape
 
     # Rank per fold (1 = best) using scipy.stats.rankdata for correct tie handling
@@ -186,15 +348,20 @@ def _holm_correct(p_values: list[float]) -> list[float]:
     return corrected
 
 
-def _wilcoxon_pairwise(scores: dict[str, list[float]]) -> list[dict]:
+def _wilcoxon_pairwise(
+    scores: ModelScores,
+) -> list[dict[str, MetricContainerInput]]:
     """Pairwise Wilcoxon signed-rank tests with Holm correction."""
+    if error := _score_error(scores):
+        return [error]
     models = sorted(scores.keys())
-    results = []
-    raw_pvals = []
+    results: list[dict[str, MetricContainerInput]] = []
+    raw_pvals: list[float] = []
+    fold_indices = sorted(next(iter(scores.values())))
     for i in range(len(models)):
         for j in range(i + 1, len(models)):
-            a = np.array(scores[models[i]])
-            b = np.array(scores[models[j]])
+            a = np.array([scores[models[i]][fold_idx] for fold_idx in fold_indices])
+            b = np.array([scores[models[j]][fold_idx] for fold_idx in fold_indices])
             diff = a - b
             if np.all(diff == 0):
                 results.append({
@@ -206,12 +373,35 @@ def _wilcoxon_pairwise(scores: dict[str, list[float]]) -> list[dict]:
                 raw_pvals.append(1.0)
                 continue
             try:
-                stat, p = stats.wilcoxon(a, b)
-                results.append({
-                    "model_a": models[i], "model_b": models[j],
-                    "statistic": float(stat), "p_value_raw": float(p),
-                })
-                raw_pvals.append(float(p))
+                wilcoxon_result = stats.wilcoxon(a, b)
+                if not isinstance(wilcoxon_result, _StatisticResult):
+                    results.append({
+                        "model_a": models[i], "model_b": models[j],
+                        "status": "unavailable",
+                        "reason": "invalid_wilcoxon_result_shape",
+                        "statistic": None,
+                        "p_value": None,
+                        "significant": None,
+                    })
+                    raw_pvals.append(1.0)
+                    continue
+                statistic, probability = _statistic_values(wilcoxon_result)
+                if statistic is None or probability is None:
+                    results.append({
+                        "model_a": models[i], "model_b": models[j],
+                        "status": "unavailable",
+                        "reason": "nonfinite_wilcoxon_result",
+                        "statistic": None,
+                        "p_value": None,
+                        "significant": None,
+                    })
+                    raw_pvals.append(1.0)
+                else:
+                    results.append({
+                        "model_a": models[i], "model_b": models[j],
+                        "statistic": statistic, "p_value_raw": probability,
+                    })
+                    raw_pvals.append(probability)
             except ValueError as e:
                 results.append({
                     "model_a": models[i], "model_b": models[j],
@@ -225,7 +415,7 @@ def _wilcoxon_pairwise(scores: dict[str, list[float]]) -> list[dict]:
     if raw_pvals:
         valid_idx = [
             i for i, r in enumerate(results)
-            if "error" not in r and "note" not in r
+            if "error" not in r and "note" not in r and "status" not in r
         ]
         if valid_idx:
             valid_p = [raw_pvals[i] for i in valid_idx]
@@ -246,7 +436,7 @@ def _run_3w_tests() -> dict:
     """Run statistical tests on 3W classification results."""
     logger.info("═══ 3W Classification Statistical Tests ═══")
 
-    all_folds = {}
+    all_folds: dict[str, MetricFoldScores] = {}
     for model in CLS_MODELS:
         folds = _load_3w_folds(model)
         if folds:
@@ -262,21 +452,21 @@ def _run_3w_tests() -> dict:
         scores = {m: all_folds[m][metric] for m in all_folds if metric in all_folds[m]}
         higher_is_better = True  # all classification metrics are higher=better
 
-        friedman = _friedman_test(scores)
+        friedman = friedman_test(scores)
         ranks = _compute_ranks(scores, higher_is_better=higher_is_better)
         wilcoxon = _wilcoxon_pairwise(scores)
 
-        metric_result = {
+        metric_result: dict[str, MetricContainerInput] = {
             "models": sorted(scores.keys()),
             "friedman": friedman,
             "average_ranks": ranks,
             "wilcoxon_pairwise": wilcoxon,
         }
 
-        if friedman.get("significant"):
-            n_models = friedman["n_models"]
-            n_folds = friedman["n_folds"]
-            cd = _nemenyi_cd(n_models, n_folds)
+        if friedman.get("significant") and (
+            dimensions := _friedman_dimensions(friedman)
+        ):
+            cd = _nemenyi_cd(*dimensions)
             metric_result["nemenyi_cd"] = float(cd)
             # Check which pairs differ significantly
             sig_pairs = []
@@ -292,7 +482,7 @@ def _run_3w_tests() -> dict:
             metric_result["nemenyi_significant_pairs"] = sig_pairs
 
         results["metrics"][metric] = metric_result
-        logger.info("  %s: Friedman p=%.4f sig=%s | ranks: %s",
+        logger.info("  %s: Friedman p=%s sig=%s | ranks: %s",
                      metric, friedman.get("p_value", -1), friedman.get("significant"),
                      {k: f"{v:.2f}" for k, v in ranks.items()})
 
@@ -307,7 +497,7 @@ def _run_ganymede_tests() -> dict:
     all_models = FC_TRAINED + FC_TREE + FC_FMS
 
     for horizon in HORIZONS:
-        all_folds = {}
+        all_folds: dict[str, MetricFoldScores] = {}
         for model in all_models:
             folds = _load_ganymede_folds(model, horizon)
             if folds:
@@ -333,17 +523,17 @@ def _run_ganymede_tests() -> dict:
             ranks = _compute_ranks(scores, higher_is_better=higher_is_better)
             wilcoxon = _wilcoxon_pairwise(scores)
 
-            metric_result = {
+            metric_result: dict[str, MetricContainerInput] = {
                 "models": sorted(scores.keys()),
                 "friedman": friedman,
                 "average_ranks": ranks,
                 "wilcoxon_pairwise": wilcoxon,
             }
 
-            if friedman.get("significant"):
-                n_models = friedman["n_models"]
-                n_folds = friedman["n_folds"]
-                cd = _nemenyi_cd(n_models, n_folds)
+            if friedman.get("significant") and (
+                dimensions := _friedman_dimensions(friedman)
+            ):
+                cd = _nemenyi_cd(*dimensions)
                 metric_result["nemenyi_cd"] = float(cd)
                 sig_pairs = []
                 models = sorted(ranks.keys())
@@ -358,7 +548,7 @@ def _run_ganymede_tests() -> dict:
                 metric_result["nemenyi_significant_pairs"] = sig_pairs
 
             horizon_results["metrics"][metric] = metric_result
-            logger.info("    %s %s: Friedman p=%.4f sig=%s",
+            logger.info("    %s %s: Friedman p=%s sig=%s",
                          f"h{horizon}", metric,
                          friedman.get("p_value", -1), friedman.get("significant"))
 
@@ -367,22 +557,15 @@ def _run_ganymede_tests() -> dict:
     return results
 
 
-def _load_spe_berg_folds(model: str, horizon: int, mode: str = "multi_well") -> dict[str, list[float]] | None:
+def _load_spe_berg_folds(model: str, horizon: int, mode: str = "multi_well") -> MetricFoldScores | None:
     """Load inner CV fold metrics for a SPE BERG model."""
     path = RESULTS_DIR / model / f"spe_berg_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    with open(path) as f:
-        data = json.load(f)
-    folds = data.get("cv_fold_results", data.get("fold_results", []))
-    if not folds:
+    folds = read_fold_results(path, "spe_berg")
+    if folds is None:
         return None
-    return {
-        metric: [fr["metrics"].get(metric, float("nan"))
-                 for fr in folds]
-        for metric in FC_METRICS
-        if all(metric in fr.get("metrics", {}) for fr in folds)
-    }
+    return _usable_fold_metrics(folds, FC_METRICS)
 
 
 def _run_spe_berg_tests() -> dict:
@@ -393,7 +576,7 @@ def _run_spe_berg_tests() -> dict:
     all_models = SPE_BERG_TRAINED + SPE_BERG_FMS
 
     for horizon in HORIZONS:
-        all_folds = {}
+        all_folds: dict[str, MetricFoldScores] = {}
         for model in all_models:
             folds = _load_spe_berg_folds(model, horizon)
             if folds:
@@ -415,21 +598,21 @@ def _run_spe_berg_tests() -> dict:
 
             higher_is_better = metric in ("r2", "r2_prod")  # MAE/RMSE lower=better
 
-            friedman = _friedman_test(scores)
+            friedman = friedman_test(scores)
             ranks = _compute_ranks(scores, higher_is_better=higher_is_better)
             wilcoxon = _wilcoxon_pairwise(scores)
 
-            metric_result = {
+            metric_result: dict[str, MetricContainerInput] = {
                 "models": sorted(scores.keys()),
                 "friedman": friedman,
                 "average_ranks": ranks,
                 "wilcoxon_pairwise": wilcoxon,
             }
 
-            if friedman.get("significant"):
-                n_models = friedman["n_models"]
-                n_folds = friedman["n_folds"]
-                cd = _nemenyi_cd(n_models, n_folds)
+            if friedman.get("significant") and (
+                dimensions := _friedman_dimensions(friedman)
+            ):
+                cd = _nemenyi_cd(*dimensions)
                 metric_result["nemenyi_cd"] = float(cd)
                 sig_pairs = []
                 models = sorted(ranks.keys())
@@ -444,7 +627,7 @@ def _run_spe_berg_tests() -> dict:
                 metric_result["nemenyi_significant_pairs"] = sig_pairs
 
             horizon_results["metrics"][metric] = metric_result
-            logger.info("    %s %s: Friedman p=%.4f sig=%s",
+            logger.info("    %s %s: Friedman p=%s sig=%s",
                          f"h{horizon}", metric,
                          friedman.get("p_value", -1), friedman.get("significant"))
 
@@ -453,22 +636,15 @@ def _run_spe_berg_tests() -> dict:
     return results
 
 
-def _load_volve_folds(model: str, horizon: int, mode: str = "multi_well") -> dict[str, list[float]] | None:
+def _load_volve_folds(model: str, horizon: int, mode: str = "multi_well") -> MetricFoldScores | None:
     """Load inner CV fold metrics for a Volve model."""
     path = RESULTS_DIR / model / f"volve_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    with open(path) as f:
-        data = json.load(f)
-    folds = data.get("cv_fold_results", data.get("fold_results", []))
-    if not folds:
+    folds = read_fold_results(path, "volve")
+    if folds is None:
         return None
-    return {
-        metric: [fr["metrics"].get(metric, float("nan"))
-                 for fr in folds]
-        for metric in FC_METRICS
-        if all(metric in fr.get("metrics", {}) for fr in folds)
-    }
+    return _usable_fold_metrics(folds, FC_METRICS)
 
 
 def _run_volve_tests() -> dict:
@@ -479,7 +655,7 @@ def _run_volve_tests() -> dict:
     all_models = VOLVE_TRAINED + VOLVE_FMS
 
     for horizon in HORIZONS:
-        all_folds = {}
+        all_folds: dict[str, MetricFoldScores] = {}
         for model in all_models:
             folds = _load_volve_folds(model, horizon)
             if folds:
@@ -501,21 +677,21 @@ def _run_volve_tests() -> dict:
 
             higher_is_better = metric in ("r2", "r2_prod")  # MAE/RMSE lower=better
 
-            friedman = _friedman_test(scores)
+            friedman = friedman_test(scores)
             ranks = _compute_ranks(scores, higher_is_better=higher_is_better)
             wilcoxon = _wilcoxon_pairwise(scores)
 
-            metric_result = {
+            metric_result: dict[str, MetricContainerInput] = {
                 "models": sorted(scores.keys()),
                 "friedman": friedman,
                 "average_ranks": ranks,
                 "wilcoxon_pairwise": wilcoxon,
             }
 
-            if friedman.get("significant"):
-                n_models = friedman["n_models"]
-                n_folds = friedman["n_folds"]
-                cd = _nemenyi_cd(n_models, n_folds)
+            if friedman.get("significant") and (
+                dimensions := _friedman_dimensions(friedman)
+            ):
+                cd = _nemenyi_cd(*dimensions)
                 metric_result["nemenyi_cd"] = float(cd)
                 sig_pairs = []
                 models = sorted(ranks.keys())
@@ -530,7 +706,7 @@ def _run_volve_tests() -> dict:
                 metric_result["nemenyi_significant_pairs"] = sig_pairs
 
             horizon_results["metrics"][metric] = metric_result
-            logger.info("    %s %s: Friedman p=%.4f sig=%s",
+            logger.info("    %s %s: Friedman p=%s sig=%s",
                          f"h{horizon}", metric,
                          friedman.get("p_value", -1), friedman.get("significant"))
 
@@ -539,22 +715,15 @@ def _run_volve_tests() -> dict:
     return results
 
 
-def _load_inner_mongolia_folds(model: str, horizon: int, mode: str = "multi_well") -> dict[str, list[float]] | None:
+def _load_inner_mongolia_folds(model: str, horizon: int, mode: str = "multi_well") -> MetricFoldScores | None:
     """Load inner CV fold metrics for an Inner Mongolia model."""
     path = RESULTS_DIR / model / f"inner_mongolia_h{horizon}_{mode}.json"
     if not path.exists():
         return None
-    with open(path) as f:
-        data = json.load(f)
-    folds = data.get("cv_fold_results", data.get("fold_results", []))
-    if not folds:
+    folds = read_fold_results(path, "inner_mongolia")
+    if folds is None:
         return None
-    return {
-        metric: [fr["metrics"].get(metric, float("nan"))
-                 for fr in folds]
-        for metric in FC_METRICS
-        if all(metric in fr.get("metrics", {}) for fr in folds)
-    }
+    return _usable_fold_metrics(folds, FC_METRICS)
 
 
 def _run_inner_mongolia_tests() -> dict:
@@ -565,7 +734,7 @@ def _run_inner_mongolia_tests() -> dict:
     all_models = IM_TRAINED + IM_FMS
 
     for horizon in HORIZONS:
-        all_folds = {}
+        all_folds: dict[str, MetricFoldScores] = {}
         for model in all_models:
             folds = _load_inner_mongolia_folds(model, horizon)
             if folds:
@@ -587,21 +756,21 @@ def _run_inner_mongolia_tests() -> dict:
 
             higher_is_better = metric in ("r2", "r2_prod")  # MAE/RMSE lower=better
 
-            friedman = _friedman_test(scores)
+            friedman = friedman_test(scores)
             ranks = _compute_ranks(scores, higher_is_better=higher_is_better)
             wilcoxon = _wilcoxon_pairwise(scores)
 
-            metric_result = {
+            metric_result: dict[str, MetricContainerInput] = {
                 "models": sorted(scores.keys()),
                 "friedman": friedman,
                 "average_ranks": ranks,
                 "wilcoxon_pairwise": wilcoxon,
             }
 
-            if friedman.get("significant"):
-                n_models = friedman["n_models"]
-                n_folds = friedman["n_folds"]
-                cd = _nemenyi_cd(n_models, n_folds)
+            if friedman.get("significant") and (
+                dimensions := _friedman_dimensions(friedman)
+            ):
+                cd = _nemenyi_cd(*dimensions)
                 metric_result["nemenyi_cd"] = float(cd)
                 sig_pairs = []
                 models = sorted(ranks.keys())
@@ -616,7 +785,7 @@ def _run_inner_mongolia_tests() -> dict:
                 metric_result["nemenyi_significant_pairs"] = sig_pairs
 
             horizon_results["metrics"][metric] = metric_result
-            logger.info("    %s %s: Friedman p=%.4f sig=%s",
+            logger.info("    %s %s: Friedman p=%s sig=%s",
                          f"h{horizon}", metric,
                          friedman.get("p_value", -1), friedman.get("significant"))
 
@@ -627,29 +796,23 @@ def _run_inner_mongolia_tests() -> dict:
 
 def _load_cdf_folds(
     model: str, metrics: list[str] | None = None
-) -> dict[str, list[float]] | None:
+) -> MetricFoldScores | None:
     """Load inner CV fold metrics for a CDF model."""
     metrics = metrics or CDF_METRICS
     path = RESULTS_DIR / model / "cdf.json"
     if not path.exists():
         return None
-    with open(path) as f:
-        data = json.load(f)
-    folds = data.get("cv_fold_results", [])
-    if not folds:
+    folds = read_fold_results(path)
+    if folds is None:
         return None
-    return {
-        metric: [fr["metrics"][metric] for fr in folds]
-        for metric in metrics
-        if all(metric in fr.get("metrics", {}) for fr in folds)
-    }
+    return _usable_fold_metrics(folds, metrics)
 
 
 def _run_cdf_group_tests(
     models: list[str], metrics: list[str], *, label: str
 ) -> dict:
     """Run CDF tests for models that share metric semantics."""
-    all_folds = {}
+    all_folds: dict[str, MetricFoldScores] = {}
     for model in models:
         folds = _load_cdf_folds(model, metrics)
         if folds:
@@ -676,21 +839,21 @@ def _run_cdf_group_tests(
             continue
         higher_is_better = False  # error metrics: lower is better
 
-        friedman = _friedman_test(scores)
+        friedman = friedman_test(scores)
         ranks = _compute_ranks(scores, higher_is_better=higher_is_better)
         wilcoxon = _wilcoxon_pairwise(scores)
 
-        metric_result = {
+        metric_result: dict[str, MetricContainerInput] = {
             "models": sorted(scores.keys()),
             "friedman": friedman,
             "average_ranks": ranks,
             "wilcoxon_pairwise": wilcoxon,
         }
 
-        if friedman.get("significant"):
-            n_models = friedman["n_models"]
-            n_folds = friedman["n_folds"]
-            cd = _nemenyi_cd(n_models, n_folds)
+        if friedman.get("significant") and (
+            dimensions := _friedman_dimensions(friedman)
+        ):
+            cd = _nemenyi_cd(*dimensions)
             metric_result["nemenyi_cd"] = float(cd)
             sig_pairs = []
             models = sorted(ranks.keys())
@@ -705,7 +868,7 @@ def _run_cdf_group_tests(
             metric_result["nemenyi_significant_pairs"] = sig_pairs
 
         results["metrics"][metric] = metric_result
-        logger.info("  %s: Friedman p=%.4f sig=%s | ranks: %s",
+        logger.info("  %s: Friedman p=%s sig=%s | ranks: %s",
                      metric, friedman.get("p_value", -1), friedman.get("significant"),
                      {k: f"{v:.2f}" for k, v in ranks.items()})
 
@@ -754,7 +917,7 @@ def main():
     }
 
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(json.dumps(report, indent=2))
+    REPORT_PATH.write_text(json.dumps(report, indent=2, allow_nan=False))
     logger.info("Results saved: %s", REPORT_PATH)
 
 

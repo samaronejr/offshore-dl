@@ -14,15 +14,55 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Final
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, Generic, NotRequired, TypeAlias, TypeVar, TypedDict
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    from offshore_dl.evaluation.classification_evaluation import (
+        ClassificationEvaluation,
+        ClassificationInference,
+        ClassificationObservations,
+    )
 
 logger = logging.getLogger(__name__)
 FEATURE_MATRIX_LENGTH_THRESHOLD: Final = 30
 INSTANCE_NORM_CLAMP_VALUE: Final = 10.0
+
+
+MetadataT = TypeVar("MetadataT")
+BatchMetadataScalar: TypeAlias = str | bytes | int | float | bool | None
+BatchMetadataValue: TypeAlias = (
+    BatchMetadataScalar
+    | torch.Tensor
+    | NDArray[np.generic]
+    | Sequence["BatchMetadataValue"]
+    | Mapping[str, "BatchMetadataValue"]
+)
+FixedFitMetadata: TypeAlias = Mapping[str, BatchMetadataValue]
+ModelBatchMetadata: TypeAlias = FixedFitMetadata | Sequence[FixedFitMetadata]
+ModelBatch: TypeAlias = tuple[torch.Tensor, torch.Tensor, ModelBatchMetadata]
+FixedFitBatch: TypeAlias = tuple[torch.Tensor, torch.Tensor, FixedFitMetadata]
+
+
+@dataclass(frozen=True, slots=True)
+class OptimizerConfiguration:
+    learning_rate: float | None = None
+    weight_decay: float | None = None
+
+
+class ValidationStepResult(TypedDict, Generic[MetadataT]):
+    loss: torch.Tensor
+    predictions: torch.Tensor
+    targets: torch.Tensor
+    metadata: MetadataT
+    classification_inference: NotRequired[ClassificationInference]
 
 
 class FocalLoss(nn.Module):
@@ -100,11 +140,16 @@ class BaseModel(nn.Module, ABC):
         focal_gamma: float = 2.0,
         label_smoothing: float = 0.0,
         class_weights: torch.Tensor | None = None,
-        **kwargs,
+        class_labels: tuple[int, ...] | None = None,
+        **kwargs: object,
     ) -> None:
+        canonical_class_labels = (
+            None if class_labels is None else tuple(class_labels)
+        )
         super().__init__(**kwargs)
         self.task = task
         self.n_vars = n_vars
+        self.class_labels: tuple[int, ...] | None = canonical_class_labels
         self.loss_type = loss_type
         self.focal_gamma = focal_gamma
         self.label_smoothing = label_smoothing
@@ -168,7 +213,7 @@ class BaseModel(nn.Module, ABC):
                 - anomaly: ``(batch, window, n_vars)`` reconstruction
         """
 
-    def training_step(self, batch: tuple) -> torch.Tensor:
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor:
         """Compute training loss for one batch.
 
         Args:
@@ -181,7 +226,10 @@ class BaseModel(nn.Module, ABC):
         outputs = self.forward(features)
         return self._compute_loss(outputs, targets)
 
-    def validation_step(self, batch: tuple) -> dict:
+    def validation_step(
+        self,
+        batch: tuple[torch.Tensor, torch.Tensor, MetadataT],
+    ) -> ValidationStepResult[MetadataT]:
         """Compute validation metrics for one batch.
 
         Args:
@@ -190,19 +238,32 @@ class BaseModel(nn.Module, ABC):
         Returns:
             Dict with 'loss' (scalar), 'predictions' (tensor), 'targets' (tensor).
         """
-        features, targets, _metadata = batch
+        features, targets, metadata = batch
         with torch.no_grad():
             outputs = self.forward(features)
             loss = self._compute_loss(outputs, targets)
 
-        predictions = self._extract_predictions(outputs)
-        return {
+        classification_inference = (
+            self._format_classification_inference(outputs)
+            if self.task == "classification"
+            else None
+        )
+        predictions = (
+            torch.tensor(classification_inference.predictions, device=outputs.device)
+            if classification_inference is not None
+            else self._extract_predictions(outputs)
+        )
+        result: ValidationStepResult[MetadataT] = {
             "loss": loss,
             "predictions": predictions,
             "targets": targets,
+            "metadata": metadata,
         }
+        if classification_inference is not None:
+            result["classification_inference"] = classification_inference
+        return result
 
-    def predict(self, batch: tuple) -> torch.Tensor:
+    def predict(self, batch: ModelBatch) -> torch.Tensor:
         """Generate predictions for a batch (no loss computation).
 
         Args:
@@ -214,9 +275,12 @@ class BaseModel(nn.Module, ABC):
         features, _targets, _metadata = batch
         with torch.no_grad():
             outputs = self.forward(features)
+        if self.task == "classification":
+            inference = self._format_classification_inference(outputs)
+            return torch.tensor(inference.predictions, device=outputs.device)
         return self._extract_predictions(outputs)
 
-    def predict_scores(self, batch: tuple) -> torch.Tensor:
+    def predict_scores(self, batch: ModelBatch) -> torch.Tensor:
         """Generate prediction scores for a batch.
 
         For classification this returns softmax probabilities. For other tasks
@@ -227,7 +291,10 @@ class BaseModel(nn.Module, ABC):
             outputs = self.forward(features)
         return self._extract_prediction_scores(outputs)
 
-    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
+    def configure_optimizers(
+        self,
+        cfg: OptimizerConfiguration | None = None,
+    ) -> torch.optim.Optimizer:
         """Create AdamW optimizer with configurable lr and weight decay.
 
         Args:
@@ -240,12 +307,10 @@ class BaseModel(nn.Module, ABC):
         wd = self.weight_decay
 
         if cfg is not None:
-            if hasattr(cfg, "model") and hasattr(cfg.model, "training"):
-                lr = getattr(cfg.model.training, "lr", lr)
-                wd = getattr(cfg.model.training, "weight_decay", wd)
-            elif hasattr(cfg, "training"):
-                lr = getattr(cfg.training, "lr", lr)
-                wd = getattr(cfg.training, "weight_decay", wd)
+            if cfg.learning_rate is not None:
+                lr = cfg.learning_rate
+            if cfg.weight_decay is not None:
+                wd = cfg.weight_decay
 
         return torch.optim.AdamW(self.parameters(), lr=lr, weight_decay=wd)
 
@@ -267,6 +332,14 @@ class BaseModel(nn.Module, ABC):
             msg = f"Unknown task: {self.task!r}"
             raise ValueError(msg)
 
+    def loss_from_outputs(
+        self,
+        outputs: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> torch.Tensor:
+        """Compute task loss for outputs already produced by the model."""
+        return self._compute_loss(outputs, targets)
+
     def _extract_predictions(self, outputs: torch.Tensor) -> torch.Tensor:
         """Extract predictions from raw model output."""
         if self.task == "classification":
@@ -279,6 +352,84 @@ class BaseModel(nn.Module, ABC):
         if self.task == "classification":
             return torch.softmax(outputs, dim=-1)
         return outputs
+
+    def _format_classification_inference(
+        self,
+        outputs: torch.Tensor,
+    ) -> ClassificationInference:
+        from offshore_dl.evaluation.classification_evaluation import (
+            ClassificationInference,
+        )
+        from offshore_dl.evaluation.classification_scores import (
+            AucPrInputError,
+            ClassificationScoreArtifact,
+            ClassificationScoreKind,
+            canonical_auc_pr_labels,
+            validated_score_matrix,
+        )
+
+        if self.task != "classification":
+            raise AucPrInputError(
+                "prediction_scores",
+                "classification output requires a classification model",
+            )
+        logits = validated_score_matrix(outputs.detach().cpu().numpy())
+        labels = (
+            tuple(range(len(logits.T)))
+            if self.class_labels is None
+            else canonical_auc_pr_labels(
+                self.class_labels,
+                "score_column_labels",
+            )
+        )
+        if logits.shape[1] != len(labels):
+            raise AucPrInputError(
+                "prediction_scores",
+                "score column count mismatch",
+            )
+        predictions = np.asarray(labels, dtype=np.int64)[np.argmax(logits, axis=1)]
+        predictions.setflags(write=False)
+        return ClassificationInference(
+            predictions,
+            ClassificationScoreArtifact.from_values(
+                logits,
+                labels,
+                ClassificationScoreKind.LOGITS,
+            ),
+        )
+
+    def infer_classification(
+        self,
+        features: torch.Tensor,
+    ) -> ClassificationInference:
+        with torch.no_grad():
+            return self._format_classification_inference(self.forward(features))
+
+    def evaluate_classification(
+        self,
+        features: torch.Tensor,
+        observations: ClassificationObservations,
+    ) -> ClassificationEvaluation:
+        from offshore_dl.evaluation.classification_evaluation import (
+            ClassificationEvaluation,
+        )
+        from offshore_dl.evaluation.event_detection import canonical_class_label_array
+        from offshore_dl.evaluation.metrics import MetricRegistry
+        from offshore_dl.evaluation.scalar_metric import metric_payload
+
+        inference = self.infer_classification(features)
+        targets = canonical_class_label_array(observations.targets, "targets")
+        metrics = MetricRegistry.compute_classification(
+            inference.predictions,
+            targets,
+            class_labels=observations.class_labels,
+            instance_ids=observations.instance_ids,
+        )
+        return ClassificationEvaluation(
+            observations,
+            inference,
+            metric_payload(metrics),
+        )
 
 
 def instance_normalize(

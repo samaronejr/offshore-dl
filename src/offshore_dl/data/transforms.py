@@ -95,7 +95,7 @@ def sliding_window_segmentation(
     window_size: int,
     stride: int,
     labels: np.ndarray | None = None,
-) -> list[dict]:
+) -> list[dict[str, int]]:
     """Segment a time series into fixed-size windows.
 
     Args:
@@ -112,10 +112,10 @@ def sliding_window_segmentation(
     if n_timesteps < window_size:
         return []
 
-    windows = []
+    windows: list[dict[str, int]] = []
     for start in range(0, n_timesteps - window_size + 1, stride):
         end = start + window_size
-        entry = {"start": start, "end": end}
+        entry: dict[str, int] = {"start": start, "end": end}
 
         if labels is not None:
             window_labels = labels[start:end]
@@ -220,31 +220,39 @@ def detect_shutdowns(
     df: pd.DataFrame,
     gas_column: str = "ALLOC_GAS_VOL_SM3",
     zero_days_threshold: int = 2,
+    *,
+    shutdown_threshold: float = 0.0,
 ) -> pd.DataFrame:
-    """Flag periods where gas production is zero for consecutive days.
+    """Flag periods where production equals a physical threshold consecutively.
 
     Uses a **causal** rolling count: a day is flagged as shutdown only when
-    it has been zero for at least ``zero_days_threshold`` consecutive days
-    *up to and including* that day.  The original non-causal implementation
-    used ``groupby.transform("sum")`` which labels the first day of a zero
-    run using the *total* run length (future information).
+    it has been a finite threshold observation for at least
+    ``zero_days_threshold`` consecutive days *up to and including* that day.
+    Nonfinite values reset the run.
 
     Args:
         df: Daily production DataFrame (must be sorted by date ascending).
         gas_column: Column containing gas production values.
         zero_days_threshold: Minimum consecutive zero days to flag.
+        shutdown_threshold: Physical value identifying a shutdown observation.
 
     Returns:
         DataFrame with added ``is_shutdown`` boolean column.
     """
     df = df.copy()
-    is_zero = (df[gas_column] == 0) | df[gas_column].isna()
-
-    # Causal consecutive-zero counter: reset to 0 on any non-zero day.
-    # Each day only sees its own history, not future days.
-    consecutive = is_zero.astype(int).groupby((~is_zero).cumsum()).cumsum()
-
-    df["is_shutdown"] = (consecutive >= zero_days_threshold) & is_zero
+    raw_values = df[gas_column].to_numpy(dtype=np.float64, copy=True, na_value=np.nan)
+    is_candidate = pd.Series(
+        np.isfinite(raw_values) & (raw_values == shutdown_threshold),
+        index=df.index,
+    )
+    consecutive = (
+        is_candidate.astype(int)
+        .groupby((~is_candidate).cumsum())
+        .cumsum()
+    )
+    df["is_shutdown"] = (
+        consecutive >= zero_days_threshold
+    ) & is_candidate
     return df
 
 

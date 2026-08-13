@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
-import time
 from pathlib import Path
 
 import numpy as np
@@ -17,20 +15,19 @@ import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.data.datasets import ThreeWDataset
+from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.models.convtimenet import ConvTimeNetModel
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 RESULTS_DIR = Path("results")
-
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
 
 def main():
     set_global_seed(42)
@@ -97,18 +94,27 @@ def main():
 
     out_path = RESULTS_DIR / "convtimenet_raw" / "3w.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(_make_serializable(results), indent=2))
+    out_path.write_text(
+        json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+    )
     logger.info("Results saved: %s", out_path)
 
-    test_metrics = results.get("test_metrics", {})
-    acc = test_metrics.get("accuracy", 0)
-    f1 = test_metrics.get("f1_macro", 0)
-    logger.info("ConvTimeNet raw: accuracy=%.4f, f1_macro=%.4f", acc, f1)
+    test_metrics = parse_metric_json_object(
+        json.dumps(results.get("test_metrics", {}))
+    )
+    acc = read_direct_metric(test_metrics, "accuracy")
+    f1 = read_direct_metric(test_metrics, "f1_macro")
+    logger.info(
+        "ConvTimeNet raw: accuracy=%s, f1_macro=%s",
+        format_metric(acc, precision=4),
+        format_metric(f1, precision=4),
+    )
 
     folds = results.get("cv_fold_results", [])
     logger.info("CV folds: %d", len(folds))
     assert len(folds) == 5, f"Expected 5 folds, got {len(folds)}"
-    assert acc > 0.10, f"Expected accuracy > 10%, got {acc:.4f}"
+    assert acc.value is not None, f"Accuracy unavailable: {acc.unavailable_reason}"
+    assert acc.value > 0.10, f"Expected accuracy > 10%, got {acc.value:.4f}"
     logger.info("All checks passed!")
 
 

@@ -135,6 +135,7 @@ class FKMADModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=tuple(range(n_classes)),
         )
 
         # Store all hyperparams for checkpoint / HPO

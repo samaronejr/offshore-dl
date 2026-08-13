@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 import torch
 
+from offshore_dl.data.missingness import add_missingness_indicators
+
 ScaleMode = Literal["none", "standard", "robust"]
 BASELINE_PROFILE_NAMES = {"", "none", "current", "A0_current_baseline"}
 SUPPORTED_WINDOW_PROFILES = BASELINE_PROFILE_NAMES | {
@@ -247,33 +249,6 @@ def fit_forecasting_window_transform(
         transform_fit_scope="train_only",
         handles_feature_scaling=True,
     )
-
-
-def add_missingness_indicators(
-    frame: pd.DataFrame,
-    *,
-    expected_columns: list[str] | None = None,
-    columns: list[str] | None = None,
-    missing_suffix: str = "__was_missing",
-    absent_suffix: str = "__was_absent",
-) -> pd.DataFrame:
-    """Add masks that separate temporary missingness from absent sensors.
-
-    Missingness is captured before any imputation/fill. If an expected column is
-    not present, the column is added with NaN values and an all-one absent mask.
-    Existing zeros are left unchanged so true zero remains distinguishable from
-    missing/absent values through the masks.
-    """
-    out = frame.copy()
-    selected = list(expected_columns or columns or frame.columns)
-    for col in selected:
-        absent = col not in out.columns
-        if absent:
-            out[col] = np.nan
-        missing = out[col].isna().astype(np.float32)
-        out[f"{col}{missing_suffix}"] = missing
-        out[f"{col}{absent_suffix}"] = np.float32(1.0 if absent else 0.0)
-    return out
 
 
 def build_causal_feature_bank(

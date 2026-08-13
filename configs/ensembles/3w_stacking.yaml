@@ -1,0 +1,26 @@
+protocol_schema_version: 1
+manifest_schema_version: 2
+prediction_artifact_schema_version: 4
+execution_kind: actual
+claim_grade: true
+seed: 42
+holdout:
+  fraction: 0.2
+  mode: stratified_group
+oof:
+  folds: 5
+  mode: stratified_group
+class_labels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+final_fit_policy: full_pool_fixed_budget
+selection_metric: f1_macro
+receipt_path: summary.json
+witness_path: prediction_artifacts/three_w_benchmark_witness.v1.json
+members:
+  - name: random_forest
+    artifact_path: prediction_artifacts/random_forest.prediction.v4.json
+  - name: convtimenet
+    artifact_path: prediction_artifacts/convtimenet.prediction.v4.json
+  - name: fkmad
+    artifact_path: prediction_artifacts/fkmad.prediction.v4.json
+  - name: mambasl
+    artifact_path: prediction_artifacts/mambasl.prediction.v4.json

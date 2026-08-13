@@ -9,6 +9,18 @@ from typing import Any
 
 import numpy as np
 
+from offshore_dl.evaluation.aggregation import (
+    MetricAvailability,
+    MetricContainerInput,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    MetricPayload,
+    is_json_object,
+    parse_metric_json_object,
+)
+
 DEFAULT_ARTIFACT = Path("results/pre_fix/fkmad/3w.json")
 DEFAULT_OUTPUT_DIR = Path("reports/fkmad_improvement")
 DEFAULT_NORMAL_CLASS = 0
@@ -174,16 +186,17 @@ def build_diagnostics(
     hydrate_class: int = DEFAULT_HYDRATE_CLASS,
 ) -> dict[str, Any]:
     confusion = confusion_from_payload(payload)
-    metrics = payload.get("test_metrics", {})
+    metrics = parse_metric_json_object(
+        json.dumps(payload.get("test_metrics", {}))
+    )
+    metric_summary: MetricPayload = {}
+    for name in ("f1_macro", "f1_weighted", "accuracy", "auc_pr", "edr"):
+        parsed = read_direct_metric(metrics, name)
+        metric_summary[name] = parsed.value
+        metric_summary[f"{name}_unavailable_reason"] = parsed.unavailable_reason
     return {
         "artifact_path": str(artifact_path),
-        "metric_summary": {
-            "f1_macro": metrics.get("f1_macro"),
-            "f1_weighted": metrics.get("f1_weighted"),
-            "accuracy": metrics.get("accuracy"),
-            "auc_pr": metrics.get("auc_pr"),
-            "edr": metrics.get("edr"),
-        },
+        "metric_summary": metric_summary,
         "n_samples": int(confusion.sum()),
         "per_class": per_class_metrics(confusion),
         "top_confusion_pairs": top_confusion_pairs(confusion),
@@ -197,26 +210,33 @@ def build_diagnostics(
     }
 
 
-def fmt_float(value: Any) -> str:
-    if isinstance(value, (int, float)):
-        return f"{value:.6f}"
-    return "-"
+def fmt_float(value: MetricContainerInput) -> str:
+    return format_metric(read_direct_metric({"metric": value}, "metric"))
 
 
 def write_markdown(diag: dict[str, Any], path: Path) -> None:
+    typed_diag = parse_metric_json_object(json.dumps(diag))
     lines = [
         "# FK-MAD 3W Diagnostics",
         "",
-        f"Artifact: `{diag['artifact_path']}`",
+        f"Artifact: `{typed_diag['artifact_path']}`",
         "",
         "## Metric summary",
         "",
     ]
-    for key, value in diag["metric_summary"].items():
-        lines.append(f"- {key}: {fmt_float(value)}")
+    metric_summary_value = typed_diag.get("metric_summary")
+    metric_summary = (
+        metric_summary_value if is_json_object(metric_summary_value) else {}
+    )
+    for key in ("f1_macro", "f1_weighted", "accuracy", "auc_pr", "edr"):
+        parsed = read_direct_metric(metric_summary, key)
+        reason = metric_summary.get(f"{key}_unavailable_reason")
+        if parsed.value is None and isinstance(reason, str) and reason:
+            parsed = MetricAvailability(None, reason)
+        lines.append(f"- {key}: {format_metric(parsed)}")
     lines.extend(
         [
-            f"- n_samples: {diag['n_samples']}",
+            f"- n_samples: {typed_diag['n_samples']}",
             "",
             "## Worst per-class F1",
             "",
@@ -224,7 +244,20 @@ def write_markdown(diag: dict[str, Any], path: Path) -> None:
             "|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
-    for row in sorted(diag["per_class"], key=lambda item: item["f1"])[:10]:
+    per_class_value = typed_diag.get("per_class")
+    per_class = (
+        [item for item in per_class_value if is_json_object(item)]
+        if isinstance(per_class_value, list)
+        else []
+    )
+    for row in sorted(
+        per_class,
+        key=lambda item: (
+            value
+            if (value := read_direct_metric(item, "f1").value) is not None
+            else float("inf")
+        ),
+    )[:10]:
         lines.append(
             f"| {row['class_id']} | {row['support']} | {fmt_float(row['precision'])} | "
             f"{fmt_float(row['recall'])} | {fmt_float(row['f1'])} | "
@@ -239,12 +272,21 @@ def write_markdown(diag: dict[str, Any], path: Path) -> None:
             "|---:|---:|---:|---:|",
         ]
     )
-    for row in diag["top_confusion_pairs"]:
+    top_pairs_value = typed_diag.get("top_confusion_pairs")
+    top_pairs = (
+        [item for item in top_pairs_value if is_json_object(item)]
+        if isinstance(top_pairs_value, list)
+        else []
+    )
+    for row in top_pairs:
         lines.append(
             f"| {row['true_class']} | {row['predicted_class']} | {row['count']} | "
             f"{fmt_float(row['share_of_true_class'])} |"
         )
-    nh = diag["normal_hydrate_slice"]
+    nh_value = typed_diag.get("normal_hydrate_slice")
+    nh = (
+        nh_value if is_json_object(nh_value) else {}
+    )
     lines.extend(
         [
             "",
@@ -262,10 +304,13 @@ def write_markdown(diag: dict[str, Any], path: Path) -> None:
             "",
         ]
     )
-    for key, value in diag["confidence_summary"].items():
+    confidence_value = typed_diag.get("confidence_summary")
+    confidence = confidence_value if is_json_object(confidence_value) else {}
+    for key, value in confidence.items():
         lines.append(f"- {key}: {fmt_float(value) if isinstance(value, float) else value}")
     lines.extend(["", "## Per-group breakdown", ""])
-    gb = diag["group_breakdown"]
+    group_breakdown_value = typed_diag.get("group_breakdown")
+    gb = group_breakdown_value if is_json_object(group_breakdown_value) else {}
     if gb.get("available"):
         lines.append("Worst groups are available in the JSON diagnostics.")
     else:
@@ -291,7 +336,7 @@ def write_diagnostics(
     )
     json_path = output_dir / f"{stem}.json"
     md_path = output_dir / f"{stem}.md"
-    json_path.write_text(json.dumps(diag, indent=2, sort_keys=True))
+    json_path.write_text(json.dumps(diag, indent=2, sort_keys=True, allow_nan=False))
     write_markdown(diag, md_path)
     diag["json_path"] = str(json_path)
     diag["markdown_path"] = str(md_path)

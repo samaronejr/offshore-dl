@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from statistics import mean, median
+from statistics import median
 from typing import Any
 
 import numpy as np
+
+from offshore_dl.evaluation.scalar_metric import stable_scalar_summary
 
 
 NORMAL_LABEL = 0
@@ -95,7 +97,8 @@ def normal_hydrate_errors(test_metrics: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def metric_stats(values: list[float]) -> dict[str, float | int | None]:
+def metric_stats(values: list[float]) -> dict[str, float | int | str | None]:
+    summary = stable_scalar_summary(values)
     if not values:
         return {
             "count": 0,
@@ -104,12 +107,14 @@ def metric_stats(values: list[float]) -> dict[str, float | int | None]:
             "min": None,
             "max": None,
             "median": None,
+            "unavailable_reason": summary.unavailable_reason,
         }
     return {
         "count": len(values),
-        "mean": float(mean(values)),
-        "std": float(np.std(values, ddof=1)) if len(values) > 1 else 0.0,
+        "mean": summary.mean,
+        "std": summary.std,
         "min": float(min(values)),
         "max": float(max(values)),
         "median": float(median(values)),
+        "unavailable_reason": summary.unavailable_reason,
     }

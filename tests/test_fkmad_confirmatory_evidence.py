@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from offshore_dl.analysis.fkmad_confirmatory_evidence import (
     build_confirmatory_report,
     write_confirmatory_report,
@@ -41,7 +43,7 @@ def test_confirmatory_report_promotes_stable_five_seed_candidate(tmp_path: Path)
 
     assert report["gate"]["decision"] == "promote_candidate"
     assert report["gate"]["win_count"] == 5
-    assert report["aggregate"]["f1_macro"]["count"] == 5
+    assert report["aggregate"]["f1_macro_valid_count"] == 5
     assert all(row["status"] == "ok" for row in report["seeds"])
 
 
@@ -60,7 +62,7 @@ def test_confirmatory_report_rejects_mismatched_best_params(tmp_path: Path) -> N
     )
     data = json.loads(path.read_text())
     data["hpo"]["best_params"]["d_model"] = 128
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data))
 
     report = build_confirmatory_report(
         campaign_id="confirm",
@@ -72,6 +74,35 @@ def test_confirmatory_report_rejects_mismatched_best_params(tmp_path: Path) -> N
 
     assert report["seeds"][0]["status"] == "invalid"
     assert "hpo.best_params_mismatch" in report["seeds"][0]["reasons"]
+
+
+def test_confirmatory_report_rejects_legacy_source_before_using_best_params(
+    tmp_path: Path,
+) -> None:
+    source_path = tmp_path / "legacy-source.json"
+    baseline_path = tmp_path / "baseline.json"
+    source_path.write_text(
+        json.dumps(
+            {
+                "hpo": {
+                    "best_params": {"input_norm_mode": "gated"},
+                    "best_value": 0.99,
+                    "n_trials": 30,
+                },
+                "test_metrics": {"f1_macro": 0.99},
+            }
+        )
+    )
+    baseline_report(baseline_path)
+
+    with pytest.raises(ValueError, match="invalid claim-grade HPO source"):
+        _ = build_confirmatory_report(
+            campaign_id="confirm",
+            output_dir=tmp_path / "hpo",
+            source_result=source_path,
+            baseline_report=baseline_path,
+            seeds=[],
+        )
 
 
 def test_confirmatory_report_marks_unstable_when_not_enough_seeds(tmp_path: Path) -> None:

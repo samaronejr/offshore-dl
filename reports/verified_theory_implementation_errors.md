@@ -1,119 +1,111 @@
-# Verified Theory Implementation Errors Validity Report
+# Verified Audit Repairs and Historical-Evidence Validity
 
-Status: final source-controlled validity report for known
-implementation-theory mismatches repaired by
-`.omo/plans/fix-verified-theory-implementation-errors.md`.
+Status: source-only validity guard at source endpoint
+`55b2a37b43763f3d1248b6ea3ccd41297a661c03`.
 
-This report does not rewrite historical evidence, does not promote corrected
-metrics, and does not claim any production/HPC rerun. Todos 2-16 repaired source
-semantics and local tests for future runs. Generated benchmark artifacts remain
-unchanged and need rerun or recomputation before they can support claims about
-the corrected implementation semantics.
+## Release status
 
-## Scope Boundary
-
-- Preserved historical/generated results remain provenance records of the code
-  and configuration that produced them.
-- Preserved historical/generated results are not automatically valid evidence
-  for future corrected semantics.
-- No generated `results/`, `data/`, `logs/`, `mlruns`, `.omx`, `.omc`, or
-  `results/README.md` content is changed by this report.
-- Rows below use `needs_rerun` conservatively whenever the existing artifact can
-  be affected by the verified implementation error.
-- Todo 17 local verification checks source compilation, targeted regression
-  tests, CLI help surfaces, and a baseline-vs-post generated-artifact diff. It
-  does not launch HPO, HPC, production sweeps, or data/result regeneration.
-
-## Completed Source Fixes
-
-| Todo | Source repair | Result interpretation effect |
-| --- | --- | --- |
-| 2 | MambaSL applies the time-step projection bias exactly once in the `tv_dt=True` selective-scan path. | Existing MambaSL 3W rows remain historical until rerun. |
-| 3 | Short compact feature matrices bypass descriptor-axis instance normalization, while long raw windows keep instance normalization; FK-MAD gated bypass is clamped. | Existing compact 3W feature-matrix rows remain historical until rerun. |
-| 4 | Generic zero-shot forecasting through `ExperimentRunner` is evaluated on raw scale; generic zero-shot anomaly now fails closed. | Existing generic FM runner artifacts remain historical until rerun or replaced by a supported raw-scale sweep. |
-| 5 | Forecasting MASE period is routed explicitly from dataset config with non-seasonal default `1`. | Existing MASE tables are metric-sensitive and need recomputation or rerun. |
-| 6 | Seasonal naive baseline uses each validation sample's own context and target-channel history. | Existing naive-baseline comparisons need recomputation or rerun. |
-| 7 | Integration coverage ties zero-shot raw-scale forecasting to configured MASE period. | Future zero-shot forecasting runs have a local regression guard. |
-| 8 | Shutdown-target normalization policy is documented in metadata/warnings and MASE fallback non-NaN behavior is explicit. | Existing forecasting rows are unaffected unless they depend on newly reported shutdown metadata. |
-| 9 | Standalone TiRex/MANTIS EDR semantics use event-instance EDR where instance IDs exist, otherwise report class coverage as `class_detection_rate`. | Standalone zero-shot classification rows using prior `edr` naming need interpretation review. |
-| 10 | SupCon pretraining refuses classifier logits and requires an explicit representation extractor. | Existing SupCon evidence is invalid until rerun. |
-| 11 | FK-MAD, InceptionTime, SupCon, and 3W label-policy docs/comments now match implementation semantics. | Claim text is corrected; generated metrics are unchanged. |
-| 12 | Unimplemented warmup configuration claims were removed instead of implying active warmup. | Config/prose claim fix; generated metrics are unchanged. |
-| 13 | Trainer preserves explicit zero overrides for `max_epochs`, `patience`, and `gradient_clip_val`. | Future controlled tests respect explicit-zero settings; existing ordinary training rows are not reinterpreted unless they used those overrides. |
-| 14 | Wavelet features require PyWavelets and record backend policy instead of falling back silently. | Existing wavelet-feature artifacts remain historical unless their backend provenance is established. |
-| 15 | Preprocessing avoids anti-causal leading backfill, and balanced sampling is seedable. | Future preprocessing/sampling is deterministic and causal; existing generated rows remain historical if they used the repaired paths. |
-| 16 | Statistical tests pair by fold identity and keep reported Friedman model order aligned to matrix order. | Existing statistical-test reports using old pairing/order semantics need regeneration before corrected statistical claims. |
-
-## Affected Families
-
-| Family | Affected surface | Validity marker | Conservative interpretation |
-| --- | --- | --- | --- |
-| MambaSL 3W | MambaSL raw-window and feature-path 3W classification where time-step spacing or feature input semantics affect model behavior. | `needs_rerun` | Keep historical MambaSL 3W numbers as generated evidence only. Do not use them as corrected architecture comparisons until the 3W rows are rerun under the repaired MambaSL time-step implementation. |
-| feature-matrix normalization models | Models that consume compact 3W feature matrices, including FK-MAD, DeepONet classification, ConvTimeNet, and MambaSL feature-path variants. | `needs_rerun` | Treat existing feature-matrix results as historical outputs under prior normalization behavior. Future claims about feature-matrix normalization models require fresh validation under corrected short-matrix handling. |
-| generic FM `run_experiment.py` | Generic foundation-model execution through `run_experiment.py`, especially zero-shot forecasting scale handling and unsupported generic zero-shot anomaly routing. | `needs_rerun` | Preserve existing FM outputs as historical zero-shot artifacts. Do not claim corrected raw-scale zero-shot forecasting semantics, or generic anomaly support, until the runner path is rerun or replaced by a supported raw-scale sweep. |
-| MASE/naive forecasting comparisons | Forecasting metrics and baseline comparisons whose MASE denominator, seasonal period, or naive forecast construction can change the reported scaled-error ranking. | `needs_rerun` | Existing MASE and naive-baseline comparison tables are audit/provenance records. Future corrected forecasting comparisons must use the explicit MASE period and repaired context-aware naive baseline before promotion. |
-| SupCon classification evidence | Any SupCon pre-training evidence produced before explicit representation extraction is enforced. | `invalid_until_rerun` | Existing SupCon claims must not be used as success evidence; rerun only after the pretrainer consumes model representations rather than classification logits. |
-| standalone EDR/class coverage | TiRex/MANTIS standalone classification outputs that used `edr` for per-class coverage without event-instance IDs. | `needs_review` | Keep those rows as historical outputs. Corrected reports should use event-instance `edr` only when IDs exist, otherwise `class_detection_rate`. |
-| statistical-test reports | Wilcoxon/Friedman outputs generated before fold-identity pairing and order alignment. | `needs_regeneration` | Preserve as historical analysis output. Regenerate statistical reports before making corrected paired-test or model-order claims. |
-
-## Claim Guidance
-
-For dissertation, paper, or README-facing claims, use language that separates
-historical generation from corrected semantics:
-
-- Acceptable: "The preserved historical artifact reported MambaSL 3W accuracy
-  under the pre-repair implementation; this family is marked `needs_rerun` for
-  corrected semantics."
-- Acceptable: "Feature-matrix normalization model evidence is preserved for
-  provenance, but corrected feature-matrix handling requires rerun validation."
-- Acceptable: "Generic FM `run_experiment.py` zero-shot forecasting artifacts
-  require repaired raw-scale evaluation before future corrected claims."
-- Acceptable: "MASE and naive forecasting comparisons are metric-sensitive and
-  remain `needs_rerun` until explicit period routing and context-aware naive
-  baselines are verified."
-- Not acceptable: "Historical generated rows already prove the corrected
-  implementation semantics."
-
-## Rerun Matrix
-
-| Marker | Required before corrected claim |
+| Field | Value |
 | --- | --- |
-| `MambaSL 3W needs_rerun` | Repair MambaSL time-step behavior, rerun targeted 3W classification validation, and cite the new artifact path. |
-| `feature-matrix needs_rerun` | Repair short feature-matrix normalization handling, rerun affected feature-path model validations, and keep raw-window comparisons separate. |
-| `zero-shot FM needs_rerun` | Verify `run_experiment.py` evaluates zero-shot forecasting on raw scale and fails closed for unsupported generic anomaly evaluation. |
-| `MASE needs_rerun` | Route MASE period explicitly, repair naive forecasting comparison construction, and regenerate or recompute affected forecasting tables under documented semantics. |
-| `SupCon invalid_until_rerun` | Repair SupCon representation extraction and rerun before making any SupCon-success claim. |
-| `standalone EDR needs_review` | Review affected standalone TiRex/MANTIS outputs; regenerate reports with `edr` or `class_detection_rate` according to available event-instance IDs. |
-| `statistical tests needs_regeneration` | Regenerate analysis outputs from the corrected fold-identity pairing and Friedman ordering code before citing corrected statistical-test results. |
+| `source_fix_range` | `c7f96d41f72bffd239963c9238e0d410fb5b58b4..55b2a37b43763f3d1248b6ea3ccd41297a661c03` |
+| `source_fix_commit_count` | `23` |
+| `release_status` | `source_only` |
+| `rerun_required` | `true` |
+| `performance_status` | `unknown` |
+| `benchmark_rerun_performed` | `false` |
+| `promotion_allowed` | `false` |
 
-## Unaffected By This Report
+This report records repaired source contracts and synthetic tests. It does not
+rewrite generated artifacts, fabricate corrected metrics, erase historical
+values, or claim a performance improvement. An affected historical claim may
+be reconsidered only after its artifacts are regenerated under the repaired
+protocol and the regenerated validators pass.
 
-This report is a validity marker only. It does not change train/test splits,
-model weights, stored predictions, generated CSV/JSON outputs, or historical
-run provenance. It also does not decide final model rankings. Corrected rankings
-must come from the later repair and verification tasks in the plan.
+## Audit closure map
 
-The following families are unaffected by this report unless they overlap one of
-the affected surfaces above:
+| Issue | Repaired source semantics | Source fix commit | Focused regression evidence | Historical-evidence disposition |
+| --- | --- | --- | --- | --- |
+| A1 | Optuna consumes only a fully covered finite declared objective; no loss/zero substitution. | `3719f6b4ab344b9d4dbf3ffecfe7a32e03cb0a79` | `tests/test_optuna_aggregate_objective.py`; `tests/test_loss_and_metric_edge_cases.py` | HPO-selected winners remain historical pending rerun. |
+| A2 | Scalar fold aggregation records valid/invalid/missing coverage; singleton std is null. | `29c51b345331531b438138db7193778e5e879228` | `tests/test_fold_aggregation.py` | Old CV summaries and FK-MAD/CDF dispersion require regeneration. |
+| A3 | Claim-grade HPO artifacts require versioned kinds and full complete-trial CV evidence. | `9f1c702a984c002f8c5dcddc91579aa6159ac91c` | `tests/test_hpo_result_schema.py`; `tests/test_hpo_artifact_pipeline.py` | Legacy completeness/skip claims are non-claim-grade. |
+| A4 | Trial states are counted exactly and attributed to one invocation. | `fc6b07e6c39eda883f45c8af02eceaaa5fd10609` | `tests/test_optuna_state_accounting.py` | Old completed-trial counts are historical. |
+| A5 | Trial MASE values retain definition/denominator/period provenance. | `3f294bdadd9409659bd144f3d5f1c3146fa996a8` | `tests/test_trial_metric_provenance.py` | Old MASE selection/ranking values await regeneration. |
+| A6 | Compact summaries hash-link and reopen immutable source trial artifacts. | `c13cdea442caf945aba6b61dc4ca7041e3894ff3` | `tests/test_hpo_summary_integrity.py` | Old summary pointers exist but are not independently verified claim evidence. |
+| A7 | CV std is explicitly population dispersion across fold scores, not a CI. | `29c51b345331531b438138db7193778e5e879228` | `tests/test_fold_aggregation.py` | Old fold-dispersion claims require regeneration. |
+| B1 | The exact four-member 3W stacker fits once on aligned training-pool OOF scores only. | `edbbe606d5e7eb4d221e8ef252b080b970c9b597` | `tests/test_ensemble_3w.py`; `tests/test_3w_ensemble_pipeline.py` | Existing `stacking_rf`/deep-ensemble held-out claims are invalid until rerun. |
+| B2 | Trainable final fit uses every outer-training-pool sample for a lower-median fixed epoch budget. | `59d2646f428cc495bf3531a78ad004c852b4efbb` | `tests/test_final_retraining.py` | Trainable Stage-1, FK-MAD, forecasting, and CDF performance awaits rerun. |
+| B3 | Forecasting targets/metrics stay on raw physical scale; optional log1p is a separate input. | `3898e90fa52c7668783949918bd9e73e35f9f3bc` | `tests/test_forecasting_target_scale.py` | Affected Volve/Inner Mongolia and aggregate forecasting claims await rerun. |
+| B4 | All four forecasting preprocessors validate complete config before I/O and emit deterministic manifests. | `54c61135e2fe0c1c2d5cfb2f2e6ec34af7849743` | `tests/test_forecasting_preprocessing_contract.py` | Old reproducibility/completeness is provenance only. |
+| B5 | EDR uses event key `(instance_id, true_non_normal_class)`; class coverage is separate. | `616727157a17ca5c06010157a8f5f4e813f6c281` | `tests/test_event_detection_rate.py` | Every old EDR value, including FK-MAD A0, is pending rerun. |
+| B6 | AUC-PR is score-only macro one-vs-rest over declared labels with valid-class counts. | `4bbf981d61bc1902fac5a56e8a4ec61002009ef9` | `tests/test_auc_pr_contract.py`; `tests/test_auc_pr_model_constructor_contract.py` | Every old classification AUC-PR value is pending rerun. |
+| B7 | Overall/productive R2 use observed raw targets and verified productive-mask provenance; undefined is null. | `be6441de9c5222c7875f50b26a69f7c6c0ea19cf` | `tests/test_forecasting_r2_contract.py` | Old R2/R2_prod values and Borda rankings are pending rerun. |
+| B8 | Per-well mode requires one exact known well and binds metadata, filename, and split identity. | `91e62019906533161397402445d7cbd2869eb6b5` | `tests/test_forecasting_well_selection.py` | Sparse/per-well interpretations await exact-well re-audit/rerun. |
+| B9 | Absent, missing, measured-zero, and unobserved-target states remain distinct end to end. | `713c6c2ffe510d63c014bbb9d0ef6a54b05be858` | `tests/test_missingness_contract.py`; `tests/test_feature_checkpoint_compatibility.py` | 3W and four-dataset forecasting performance families await missingness-aware rerun. |
 
-- CDF trained reconstruction versus foundation forecast-error separation and the
-  CDF strict raw-row gap policy.
-- Stage 1/Stage 2 3W separation as a reporting boundary.
-- FK-MAD A0 five-seed classification-only scope statements, except for any
-  compact feature-matrix normalization rerun need identified above.
-- Historical manifests, checksum manifests, and post-fix sync summaries as
-  provenance records.
-- Data-coverage caveats such as sparse h90 per-well exclusions.
+The two final commits `a6a19a9101b1125c7f0cce5a03ca96903085f438`
+and `864b300a9428deb9169e53ebcf2ed90cd4c6d9e1` close integration regressions
+without changing the scientific dispositions above.
 
-## Todo 17 Verification Contract
+## Affected historical families
 
-Todo 17 is satisfied only when the local evidence directory contains:
+| Family | Machine status | Why affected | Required before promotion |
+| --- | --- | --- | --- |
+| 3W Stage-1 winner/comparative claims | `pending_rerun` | A1/A3/A4 objective/completeness and B2/B6/B9 final-fit/metric/input semantics changed. | Complete repaired Stage-1 rerun and regenerated validator approval. |
+| FK-MAD A0 artifact existence | `provenance_only` | Campaign and five-seed files can exist while dependent metrics are non-promotable. | Existence remains citable; all performance requires repaired five-seed rerun. |
+| FK-MAD A0 F1/accuracy | `pending_rerun` | B2 full-pool fit and B9 missingness can affect values. | Repaired five-seed rerun and confirmatory gate. |
+| FK-MAD A0 AUC-PR | `pending_rerun` | B6 requires aligned scores, declared labels, and `auc_pr_valid_class_count`. | Repaired score-based rerun. |
+| FK-MAD A0 EDR | `pending_rerun` | B5 requires identifiable event keys. | Repaired event-aware rerun. |
+| FK-MAD A0 CV means/dispersion | `pending_rerun` | A2/A7 require explicit fold coverage and descriptive nullable dispersion. | Regenerated full-coverage CV summaries. |
+| FK-MAD A0 `promote_candidate`/delta conclusion | `invalid` | It combines affected final-fit, metric, missingness, and dispersion evidence. | A new decision only after all regenerated validators pass. |
+| `stacking_rf` and deep ensemble | `invalid` | B1 old stacker used held-out labels and lacked exact OOF membership. | Exact four-member OOF rerun and ensemble validator approval. |
+| Ganymede winner/MASE/R2 | `pending_rerun` | A5 and B2/B7/B9 affect final fit, MASE provenance, masks, and inputs. | Regenerated repaired-protocol artifacts. |
+| Full forecasting performance/completeness/Borda | `pending_rerun` or `provenance_only` | B2/B3/B4/B7/B8/B9 affect target, input, well, R2, final fit, and coverage meaning. | Rerun affected cells, rebuild summaries, pass regenerated validators. |
+| Sparse h90 per-well interpretation | `pending_rerun` | B8/B9 can change selected population and exclusion classification. | Exact-well/missingness re-audit. |
+| CDF trained winner/CV dispersion | `pending_rerun` | B2 changes trainable final fit; A2/A7 change CV dispersion. | Repaired trained-model rerun and CV regeneration. |
+| HPO trial/completeness/summary claims | `historical` | A1-A7 changed objectives, coverage, schema, states, provenance, summary integrity, and dispersion. | Claim-grade v2 regeneration and validation. |
 
-- `task-17-manual-qa.md`: affected/unaffected result matrix, rerun needs, and
-  UltraQA checks.
-- `task-17-final-green.txt`: compileall, targeted tests, CLI help capture, and
-  generated-artifact baseline diff transcript.
-- `task-17-run-experiment-help.txt` and `task-17-run-optuna-help.txt`: CLI help
-  artifacts proving no rerun was launched.
-- `task-17-generated-post.txt`: post-task generated-artifact status, expected to
-  match the empty Todo 1 baseline.
+## Explicitly preserved claims
+
+| Claim family | Machine status | Unaffected rationale |
+| --- | --- | --- |
+| CDF reconstruction-versus-foundation semantic separation (`C-CDF-001`) | `preserved` | None of the repairs makes reconstruction error comparable to one-step forecast error; reporting them separately remains a methodology requirement. |
+| Foundation CDF held-out point-error comparison (`C-CDF-003`) | `preserved` | These zero-shot rows have no trainable final fit, their claim basis is held-out `forecast_error_*` rather than R2/productive masks or fold dispersion, and B9 governs 3W plus the four forecasting datasets rather than CDF. Old foundation CV-dispersion claims are not preserved. |
+| Forecasting artifact/checksum/archive existence (`C-FC-ARTIFACT-001`) | `preserved` | File and checksum-manifest existence is provenance, not a claim that metric semantics or winners are valid. |
+| Stage-1/Stage-2 separation | `preserved` | Distinct experimental questions still cannot be pooled even though affected performance rows await rerun. |
+| Historical run/job/artifact identifiers | `preserved` | Existence facts identify provenance and do not promote corrected performance. |
+
+## Promotion prohibition
+
+For every affected family:
+
+1. retain old artifacts and numbers as history;
+2. do not label them current, verified, corrected, or claim-grade;
+3. rerun under the repaired protocol;
+4. regenerate summaries/validators rather than editing old bytes;
+5. permit promotion only after all applicable regenerated validators pass.
+
+The repaired source contracts predict neither the direction nor magnitude of a
+future metric change. Performance remains unknown.
+
+## Source-only verification boundary
+
+The integrated gate is a regression comparison, not “all tests green.” Two
+environmental collection errors are pre-existing and explicitly excluded:
+
+- `tests/test_patchtst.py`: installed `transformers` lacks
+  `PatchTSTForClassification`;
+- `tests/test_fkmad.py`: `selective_scan_cuda` has a PyTorch/CUDA ABI symbol
+  mismatch.
+
+The permitted suite excludes those collection blockers and requires the sorted
+`FAILED` node-ID set to introduce zero failures relative to the stored
+`4bbf981` baseline. These exclusions are environment limitations, not passing
+results.
+
+## Known F4 provenance gap
+
+The Todo-1 start-of-campaign protected-root provenance receipt was never
+created and is not recoverable from Git, as documented in
+`task-1-protected-root-receipt-recovery.md`. Current endpoint hashes can prove
+selected files were unchanged during Todo 21, but cannot retroactively prove
+the unknown pre-capture interval. No baseline is fabricated to hide that gap.

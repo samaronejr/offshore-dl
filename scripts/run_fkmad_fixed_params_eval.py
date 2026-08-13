@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Run FK-MAD fixed-parameter confirmation for one or more training seeds.
-
-This script confirms an already validated FK-MAD A0 HPO candidate.  It reads
-``hpo.best_params`` from a source result JSON and runs final nested 3W
-classification evaluation directly; it does not create or run an Optuna study.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -19,13 +12,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from offshore_dl.analysis.fkmad_fixed_params_outputs import (
-    result_path,
-    source_profile,
-    write_summary,
-)
+from offshore_dl.analysis.fkmad_fixed_params_outputs import result_path, source_profile, write_summary
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
+from offshore_dl.evaluation.scalar_metric import JsonObject, is_json_object
 from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.hpo_result_schema import ResultContractError, ValidationStatus
+from offshore_dl.training.hpo_source_state import assess_current_hpo_source
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable
@@ -44,17 +36,13 @@ DEFAULT_OUTPUT_DIR = Path("results/hpo")
 DEFAULT_SEEDS = [41, 42, 73, 104, 137]
 
 
-def load_source_result(path: str | Path) -> dict[str, Any]:
-    source_path = Path(path)
-    data = json.loads(source_path.read_text())
-    valid, reasons = validate_result(data, required_best_params=("input_norm_mode",))
-    if not valid:
-        msg = f"Source result is not validator-acceptable: {source_path} ({reasons})"
-        raise ValueError(msg)
-    if not data.get("hpo", {}).get("best_params"):
-        msg = f"Source result lacks hpo.best_params: {source_path}"
-        raise ValueError(msg)
-    return data
+def load_source_result(path: str | Path) -> tuple[Path, JsonObject]:
+    state = assess_current_hpo_source(Path(path), "3w")
+    valid, reasons = validate_result(state.payload, required_best_params=("input_norm_mode",))
+    if state.status is not ValidationStatus.COMPLETE or not valid or state.payload is None:
+        details = list(state.reasons) or reasons
+        raise ResultContractError("nonclaim_authoritative_source", "source_result", f"{state.path}: {details}")
+    return state.path, state.payload
 
 
 def _prepare_fixed_eval(
@@ -68,7 +56,7 @@ def _prepare_fixed_eval(
     dataset = _load_3w_feature_dataset_for_hpo()
     labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
     groups = np.array(
-        [dataset[i][2].get("instance_id", i) for i in range(len(dataset))]
+        [dataset[i][2]["instance_id"] for i in range(len(dataset))]
     )
     holdout = HoldoutSplitter(
         test_ratio=0.2,
@@ -176,7 +164,11 @@ def run_one_seed(
     }
     path = result_path(output_dir, campaign_id, seed)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(make_serializable(result), indent=2, sort_keys=True))
+    path.write_text(
+        json.dumps(
+            make_serializable(result), indent=2, sort_keys=True, allow_nan=False
+        )
+    )
     LOGGER.info("Wrote fixed-param seed result: %s", path)
     return result
 
@@ -212,8 +204,10 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     )
     args = parse_args(argv)
-    source_path = Path(args.source_result)
-    source = load_source_result(source_path)
+    source_path, source = load_source_result(Path(args.source_result))
+    source_hpo = source.get("hpo")
+    if not is_json_object(source_hpo):
+        raise ResultContractError("missing_hpo", "hpo", "claim-grade source has no HPO object")
     source_label = args.source_result_label or str(source_path)
     planned = [
         result_path(args.output_dir, args.campaign_id, seed) for seed in args.seeds
@@ -228,10 +222,11 @@ def main(argv: list[str] | None = None) -> int:
                     "campaign_id": args.campaign_id,
                     "seeds": args.seeds,
                     "planned_outputs": [str(path) for path in planned],
-                    "best_params": source["hpo"]["best_params"],
+                    "best_params": source_hpo["best_params"],
                 },
                 indent=2,
                 sort_keys=True,
+                allow_nan=False,
             )
         )
         return 0

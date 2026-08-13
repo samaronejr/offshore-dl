@@ -74,6 +74,7 @@ class PatchTSTModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=(tuple(range(n_classes)) if task == "classification" else None),
         )
         self.n_classes = n_classes
         self.horizon = horizon
@@ -167,5 +168,4 @@ class PatchTSTModel(BaseModel):
 
         msg = f"Unknown task: {self.task!r}"
         raise ValueError(msg)
-
 

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, TypeAlias
+from typing import Final, TypeAlias, final
 
 PREFERRED_NORMAL_HYDRATE_TARGET: Final = 407
 A1_MIN_CV_F1_MACRO_MEAN: Final = 0.951673
@@ -29,9 +29,13 @@ class Mode(StrEnum):
     CONFIRMATORY_PROMOTION = "confirmatory-promotion"
 
 
-@dataclass(frozen=True, slots=True)
+@final
 class DecisionInputError(Exception):
-    message: str
+    __slots__ = ("message",)
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
     def __str__(self) -> str:
         return self.message
@@ -72,11 +76,6 @@ class A0Status:
     @property
     def a1_min_mean_f1_macro(self) -> float:
         return self.f1_mean + 2 * self.f1_std
-
-
-def metric(data: JsonMapping, key: str) -> float | None:
-    value = data.get(key)
-    return float(value) if isinstance(value, int | float) else None
 
 
 def is_missing_a1_best_param(source: JsonMapping) -> bool:

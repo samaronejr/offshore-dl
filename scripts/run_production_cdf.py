@@ -23,6 +23,7 @@ import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.data.datasets import CDFDataset
+from offshore_dl.evaluation.aggregation import aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.cv import HoldoutSplitter, SlidingWindowCV, resolve_cv_gap_from_config
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
@@ -31,6 +32,7 @@ from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -88,10 +90,6 @@ TRAINED_MODELS: dict[str, dict] = {
         },
     },
 }
-
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
 
 def _cdf_gap(data_cfg) -> int:
     """Resolve the CDF raw-row embargo gap from central config."""
@@ -264,20 +262,7 @@ def run_fm_cdf(model_name: str, dataset: CDFDataset, device: str) -> dict:
         )
         fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
 
-    # CV aggregate
-    cv_agg = {}
-    all_keys = set()
-    for fr in fold_results:
-        all_keys.update(fr["metrics"].keys())
-    for key in sorted(all_keys):
-        vals = [
-            fr["metrics"].get(key, 0)
-            for fr in fold_results
-            if isinstance(fr["metrics"].get(key, 0), (int, float))
-        ]
-        if vals:
-            cv_agg[f"{key}_mean"] = float(np.mean(vals))
-            cv_agg[f"{key}_std"] = float(np.std(vals))
+    cv_agg = aggregate_scalar_fold_metrics(fold_results)
 
     # ── Evaluate on held-out test set ──
     logger.info(

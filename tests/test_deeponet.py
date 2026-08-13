@@ -1,22 +1,20 @@
 """Tests for DeepONetModel — all 3 task types."""
 
-import sys
-from pathlib import Path
-
 import pytest
 import torch
 import torch.nn as nn
+from omegaconf import OmegaConf
+from torch.utils.data import Dataset
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-
-from offshore_dl.models.deeponet import (  # noqa: E402
+from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.models.base import FocalLoss, model_summary
+from offshore_dl.models.deeponet import (
     CNNBranch,
     DeepONetModel,
     SensorAttentionBranch,
     SensorConv1dBranch,
 )
-from offshore_dl.models.base import model_summary  # noqa: E402
+from offshore_dl.training.experiment import ExperimentRunner
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -164,7 +162,8 @@ class TestDeepONetMisc:
 
         x = torch.randn(8, 20, 10)
         y = torch.randn(8, 5)
-        batch = (x, y, [{}] * 8)
+        metadata: dict[str, torch.Tensor] = {}
+        batch = (x, y, metadata)
 
         losses = []
         for _ in range(10):
@@ -181,13 +180,6 @@ class TestDeepONetMisc:
 # ═══════════════════════════════════════════════════════════════════
 # Integration: DeepONet through ExperimentRunner
 # ═══════════════════════════════════════════════════════════════════
-
-from omegaconf import OmegaConf
-from torch.utils.data import Dataset
-
-from offshore_dl.evaluation.cv import TemporalSplitCV
-from offshore_dl.training.experiment import ExperimentRunner
-
 
 class _TinyDataset(Dataset):
     def __init__(self, task="classification", n=40, n_vars=10, window=20, n_classes=3, horizon=5):
@@ -431,7 +423,8 @@ class TestDeepONetConv1dConvergence:
 
         x = torch.randn(8, 14, 10)
         y = torch.randint(0, 5, (8,))
-        batch = (x, y, [{}] * 8)
+        metadata: dict[str, torch.Tensor] = {}
+        batch = (x, y, metadata)
 
         losses = []
         for _ in range(10):
@@ -462,7 +455,8 @@ class TestDeepONetAttentionConvergence:
 
         x = torch.randn(8, 14, 10)
         y = torch.randint(0, 5, (8,))
-        batch = (x, y, [{}] * 8)
+        metadata: dict[str, torch.Tensor] = {}
+        batch = (x, y, metadata)
 
         losses = []
         for _ in range(10):
@@ -480,9 +474,6 @@ class TestDeepONetAttentionConvergence:
 # ═══════════════════════════════════════════════════════════════════
 # FocalLoss Unit Tests
 # ═══════════════════════════════════════════════════════════════════
-
-from offshore_dl.models.base import FocalLoss
-
 
 class TestFocalLoss:
     """Unit tests for the FocalLoss module."""
@@ -617,7 +608,8 @@ class TestDeepONetFocalLossClassification:
         )
         x = torch.randn(4, 14, 27)
         y = torch.randint(0, 10, (4,))
-        loss = model.training_step((x, y, [{}] * 4))
+        metadata: dict[str, torch.Tensor] = {}
+        loss = model.training_step((x, y, metadata))
         assert loss.dim() == 0
         assert loss.requires_grad
 
@@ -630,7 +622,8 @@ class TestDeepONetFocalLossClassification:
         )
         x = torch.randn(4, 14, 27)
         y = torch.randint(0, 10, (4,))
-        loss = model.training_step((x, y, [{}] * 4))
+        metadata: dict[str, torch.Tensor] = {}
+        loss = model.training_step((x, y, metadata))
         assert loss.dim() == 0
         assert loss.requires_grad
 
