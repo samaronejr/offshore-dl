@@ -628,10 +628,11 @@ def run_and_save(
     results = _make_serializable(raw_results)
     if not isinstance(results, dict):
         raise TypeError("experiment result must be a mapping")
-    if runner.feature_schema is not None and "test_predictions" in results:
+    feature_schema = getattr(runner, "feature_schema", None)
+    if isinstance(feature_schema, FeatureSchema) and "test_predictions" in results:
         results["feature_predictions"] = _make_serializable(
             serialize_feature_predictions(
-                runner.feature_schema,
+                feature_schema,
                 results["test_predictions"],
             )
         )

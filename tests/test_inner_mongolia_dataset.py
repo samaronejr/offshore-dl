@@ -12,14 +12,88 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol, cast
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import InnerMongoliaDataset
+from offshore_dl.data.feature_schema import (
+    ABSENT_INDICATOR_SUFFIX,
+    MISSING_INDICATOR_SUFFIX,
+)
+from offshore_dl.data.missingness import MissingnessLayout, add_missingness_indicators
 from offshore_dl.data.preprocessing_schema import PreprocessingContractError
-from tests.exact_dataset_suite_support import config_path, forecasting_dataset_config
+from tests.exact_dataset_suite_support import (
+    config_ints,
+    config_path,
+    config_strings,
+    forecasting_dataset_config,
+)
+
+
+def _assert_ordered_missingness_schema(
+    columns: tuple[str, ...],
+) -> MissingnessLayout:
+    base_columns = tuple(
+        column
+        for column in columns
+        if not column.endswith((MISSING_INDICATOR_SUFFIX, ABSENT_INDICATOR_SUFFIX))
+    )
+    layout = MissingnessLayout(base_columns)
+    assert columns == layout.ordered_columns
+    assert len(layout.missing_columns) == len(layout.base_columns)
+    assert len(layout.absent_columns) == len(layout.base_columns)
+    assert set(layout.base_columns).isdisjoint(layout.missing_columns)
+    assert set(layout.base_columns).isdisjoint(layout.absent_columns)
+    assert set(layout.missing_columns).isdisjoint(layout.absent_columns)
+    return layout
+
+
+def _assert_profiled_frame_states(frame: pd.DataFrame) -> MissingnessLayout:
+    layout = _assert_ordered_missingness_schema(tuple(str(c) for c in frame.columns))
+    values = frame.loc[:, list(layout.base_columns)].to_numpy(dtype=np.float64)
+    missing = frame.loc[:, list(layout.missing_columns)].to_numpy(dtype=np.float64)
+    absent = frame.loc[:, list(layout.absent_columns)].to_numpy(dtype=np.float64)
+    assert np.isin(missing, (0.0, 1.0)).all()
+    assert np.isin(absent, (0.0, 1.0)).all()
+    missing_mask = missing.astype(np.bool_)
+    absent_mask = absent.astype(np.bool_)
+    assert not np.any(missing_mask & absent_mask)
+    np.testing.assert_array_equal(~np.isfinite(values), missing_mask | absent_mask)
+    assert missing_mask.any()
+
+    probe = add_missingness_indicators(
+        pd.DataFrame({"measured_sensor": [0.0, np.nan]}),
+        expected_columns=["measured_sensor", "absent_sensor"],
+    )
+    assert probe.loc[0, "measured_sensor"] == 0.0
+    assert probe.loc[0, "measured_sensor__was_missing"] == 0.0
+    assert probe.loc[0, "measured_sensor__was_absent"] == 0.0
+    assert np.isnan(probe.loc[1, "measured_sensor"])
+    assert probe.loc[1, "measured_sensor__was_missing"] == 1.0
+    assert probe.loc[1, "measured_sensor__was_absent"] == 0.0
+    assert np.isnan(probe.loc[0, "absent_sensor"])
+    assert probe.loc[0, "absent_sensor__was_missing"] == 0.0
+    assert probe.loc[0, "absent_sensor__was_absent"] == 1.0
+    return layout
+
+
+def _assert_dataset_feature_schema(
+    dataset: InnerMongoliaDataset,
+) -> MissingnessLayout:
+    columns = tuple(dataset.feature_columns)
+    layout = _assert_ordered_missingness_schema(columns)
+    assert layout == dataset.missingness_layout
+    assert columns == dataset.feature_schema.ordered_feature_names
+    assert dataset.n_vars == len(columns)
+    assert dataset.n_vars == dataset.feature_schema.model_input_width
+    assert dataset.feature_schema.model_input_shape == (
+        dataset.input_window,
+        dataset.n_vars,
+    )
+    return layout
 
 
 class _ReadExcel(Protocol):
@@ -89,11 +163,8 @@ class TestInnerMongoliaPreprocessing:
     # ── Schema / column quality ────────────────────────────────────
 
     def test_parquet_has_no_nan(self, sample_df: pd.DataFrame) -> None:
-        """No NaN values allowed — preprocessing fills all gaps."""
-        total_nan = sample_df.isna().sum().sum()
-        assert total_nan == 0, (
-            f"Found {total_nan} NaN values in 58-25.parquet"
-        )
+        """Raw NaN, measured zero, and absent states remain distinguishable."""
+        _assert_profiled_frame_states(sample_df)
 
     def test_target_column_present(self, sample_df: pd.DataFrame) -> None:
         """daily_gas_volume_1e4m3 must be present in the parquet."""
@@ -103,12 +174,36 @@ class TestInnerMongoliaPreprocessing:
         """liquid_level_severity must be present as an auxiliary feature."""
         assert "liquid_level_severity" in sample_df.columns
 
-    def test_ema_columns_exist(self, sample_df: pd.DataFrame) -> None:
-        """EMA columns must be generated for dynamic features."""
-        ema_cols = [c for c in sample_df.columns if "_ema_" in c]
-        assert len(ema_cols) > 0, "No EMA columns found"
-        # 9 dynamic cols × 4 windows = 36 EMA columns
-        assert len(ema_cols) == 36, f"Expected 36 EMA columns, got {len(ema_cols)}"
+    def test_ema_columns_exist(
+        self,
+        sample_df: pd.DataFrame,
+        inner_mongolia_config: DictConfig,
+    ) -> None:
+        source_columns = config_strings(
+            inner_mongolia_config,
+            "data.preprocessing_contract.causal_features.ema.columns",
+        )
+        windows = config_ints(
+            inner_mongolia_config,
+            "data.preprocessing_contract.causal_features.ema.windows",
+        )
+        expected_bases = tuple(
+            f"{column}_ema_{window}"
+            for column in source_columns
+            for window in windows
+        )
+        actual_bases = tuple(
+            str(column)
+            for column in sample_df.columns
+            if "_ema_" in str(column)
+            and not str(column).endswith(
+                (MISSING_INDICATOR_SUFFIX, ABSENT_INDICATOR_SUFFIX)
+            )
+        )
+        assert actual_bases == expected_bases
+        for column in expected_bases:
+            assert f"{column}{MISSING_INDICATOR_SUFFIX}" in sample_df.columns
+            assert f"{column}{ABSENT_INDICATOR_SUFFIX}" in sample_df.columns
 
     def test_roc_columns_exist(self, sample_df: pd.DataFrame) -> None:
         """ROC (rate of change) columns must be generated."""
@@ -126,11 +221,22 @@ class TestInnerMongoliaPreprocessing:
                 f"Column {col} has non-numeric dtype: {sample_df[col].dtype}"
             )
 
-    def test_expected_column_count(self, sample_df: pd.DataFrame) -> None:
-        """56 columns: 10 base + 36 EMA + 9 ROC + 1 shutdown_flag."""
-        assert len(sample_df.columns) == 56, (
-            f"Expected 56 columns, got {len(sample_df.columns)}"
+    def test_expected_column_count(
+        self,
+        sample_df: pd.DataFrame,
+        inner_mongolia_config: DictConfig,
+    ) -> None:
+        dataset = InnerMongoliaDataset(
+            config=inner_mongolia_config,
+            mode="multi_well",
+            horizon=30,
+            input_window=90,
         )
+        _assert_dataset_feature_schema(dataset)
+        assert tuple(str(column) for column in sample_df.columns) == (
+            dataset.feature_schema.ordered_feature_names
+        )
+        assert len(sample_df.columns) == dataset.feature_schema.model_input_width
 
     def test_date_index_is_datetime(self, sample_df: pd.DataFrame) -> None:
         """Index must be a DatetimeIndex."""
@@ -205,10 +311,13 @@ class TestInnerMongoliaMultiWell:
         assert required.issubset(meta.keys())
 
     def test_get_metadata(self, ds: InnerMongoliaDataset) -> None:
-        """get_metadata() must return InnerMongoliaDataset class name."""
+        """Metadata width and columns bind to the declared feature schema."""
         md = ds.get_metadata()
+        _assert_dataset_feature_schema(ds)
         assert md["class"] == "InnerMongoliaDataset"
-        assert md["n_vars"] == 56
+        assert md["n_vars"] == ds.feature_schema.model_input_width
+        assert md["feature_columns"] == list(ds.feature_schema.ordered_feature_names)
+        assert md["feature_schema_hash"] == ds.feature_schema.feature_schema_hash
 
 
 # ════════════════════════════════════════════════════════════════════

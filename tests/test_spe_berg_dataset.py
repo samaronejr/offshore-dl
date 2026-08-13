@@ -11,14 +11,81 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import SPEBergDataset
+from offshore_dl.data.feature_schema import (
+    ABSENT_INDICATOR_SUFFIX,
+    MISSING_INDICATOR_SUFFIX,
+)
+from offshore_dl.data.missingness import MissingnessLayout, add_missingness_indicators
 from offshore_dl.data.preprocessing_schema import PreprocessingContractError
 from tests.exact_dataset_suite_support import config_path, forecasting_dataset_config
+
+
+def _assert_ordered_missingness_schema(
+    columns: tuple[str, ...],
+) -> MissingnessLayout:
+    base_columns = tuple(
+        column
+        for column in columns
+        if not column.endswith((MISSING_INDICATOR_SUFFIX, ABSENT_INDICATOR_SUFFIX))
+    )
+    layout = MissingnessLayout(base_columns)
+    assert columns == layout.ordered_columns
+    assert len(layout.missing_columns) == len(layout.base_columns)
+    assert len(layout.absent_columns) == len(layout.base_columns)
+    assert set(layout.base_columns).isdisjoint(layout.missing_columns)
+    assert set(layout.base_columns).isdisjoint(layout.absent_columns)
+    assert set(layout.missing_columns).isdisjoint(layout.absent_columns)
+    return layout
+
+
+def _assert_profiled_frame_states(frame: pd.DataFrame) -> MissingnessLayout:
+    layout = _assert_ordered_missingness_schema(tuple(str(c) for c in frame.columns))
+    values = frame.loc[:, list(layout.base_columns)].to_numpy(dtype=np.float64)
+    missing = frame.loc[:, list(layout.missing_columns)].to_numpy(dtype=np.float64)
+    absent = frame.loc[:, list(layout.absent_columns)].to_numpy(dtype=np.float64)
+    assert np.isin(missing, (0.0, 1.0)).all()
+    assert np.isin(absent, (0.0, 1.0)).all()
+    missing_mask = missing.astype(np.bool_)
+    absent_mask = absent.astype(np.bool_)
+    assert not np.any(missing_mask & absent_mask)
+    np.testing.assert_array_equal(~np.isfinite(values), missing_mask | absent_mask)
+    assert missing_mask.any()
+
+    probe = add_missingness_indicators(
+        pd.DataFrame({"measured_sensor": [0.0, np.nan]}),
+        expected_columns=["measured_sensor", "absent_sensor"],
+    )
+    assert probe.loc[0, "measured_sensor"] == 0.0
+    assert probe.loc[0, "measured_sensor__was_missing"] == 0.0
+    assert probe.loc[0, "measured_sensor__was_absent"] == 0.0
+    assert np.isnan(probe.loc[1, "measured_sensor"])
+    assert probe.loc[1, "measured_sensor__was_missing"] == 1.0
+    assert probe.loc[1, "measured_sensor__was_absent"] == 0.0
+    assert np.isnan(probe.loc[0, "absent_sensor"])
+    assert probe.loc[0, "absent_sensor__was_missing"] == 0.0
+    assert probe.loc[0, "absent_sensor__was_absent"] == 1.0
+    return layout
+
+
+def _assert_dataset_feature_schema(dataset: SPEBergDataset) -> MissingnessLayout:
+    columns = tuple(dataset.feature_columns)
+    layout = _assert_ordered_missingness_schema(columns)
+    assert layout == dataset.missingness_layout
+    assert columns == dataset.feature_schema.ordered_feature_names
+    assert dataset.n_vars == len(columns)
+    assert dataset.n_vars == dataset.feature_schema.model_input_width
+    assert dataset.feature_schema.model_input_shape == (
+        dataset.input_window,
+        dataset.n_vars,
+    )
+    return layout
 
 
 @pytest.fixture(scope="module")
@@ -53,9 +120,8 @@ class TestSPEBergPreprocessing:
     # ── Schema / column quality ────────────────────────────────────
 
     def test_parquet_has_no_nan(self, sample_df: pd.DataFrame) -> None:
-        """No NaN values allowed — preprocessing fills all gaps."""
-        total_nan = sample_df.isna().sum().sum()
-        assert total_nan == 0, f"Found {total_nan} NaN values in well_1.parquet"
+        """Raw NaN, measured zero, and absent states remain distinguishable."""
+        _assert_profiled_frame_states(sample_df)
 
     def test_static_features_present(self, sample_df: pd.DataFrame) -> None:
         """All six static geological / completion features must be present."""
@@ -109,15 +175,15 @@ class TestSPEBergPreprocessing:
         )
 
     def test_all_wells_have_same_column_count(self, spe_dir: Path) -> None:
-        """All 53 wells should expose the same 67-column schema."""
+        """All wells expose the same complete ordered missingness schema."""
         files = sorted(spe_dir.glob("*.parquet"))
-        col_counts = {p.stem: len(pd.read_parquet(p).columns) for p in files}
-        unique_counts = set(col_counts.values())
-        assert len(unique_counts) == 1, (
-            f"Wells have inconsistent column counts: {unique_counts}"
-        )
-        (n_cols,) = unique_counts
-        assert n_cols == 67, f"Expected 67 columns, got {n_cols}"
+        schemas = {
+            path.stem: tuple(str(column) for column in pd.read_parquet(path).columns)
+            for path in files
+        }
+        expected = next(iter(schemas.values()))
+        _assert_ordered_missingness_schema(expected)
+        assert all(schema == expected for schema in schemas.values()), schemas
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -177,8 +243,8 @@ class TestSPEBergDatasetMultiWell:
         assert dataset.n_vars > 40, f"n_vars={dataset.n_vars} seems too low"
 
     def test_n_vars_is_67(self, dataset: SPEBergDataset) -> None:
-        """SPE BERG produces exactly 67 feature columns per well."""
-        assert dataset.n_vars == 67, f"Expected 67, got {dataset.n_vars}"
+        """Width is derived from the complete profile-declared feature schema."""
+        _assert_dataset_feature_schema(dataset)
 
     # ── Target column index ───────────────────────────────────────
 
@@ -190,17 +256,22 @@ class TestSPEBergDatasetMultiWell:
         )
 
     def test_target_col_idx_not_zero(self, dataset: SPEBergDataset) -> None:
-        """Per D028: Gas_Volume_MMscf is NOT alphabetically first (idx must be > 0)."""
-        assert dataset._target_col_idx > 0, (
-            f"_target_col_idx={dataset._target_col_idx} — Gas_Volume_MMscf cannot "
-            f"be at index 0 in alphabetical sort"
+        """The target index selects the raw base channel, never an indicator."""
+        layout = _assert_dataset_feature_schema(dataset)
+        assert dataset.target_col in layout.base_columns
+        assert not dataset.target_col.endswith(
+            (MISSING_INDICATOR_SUFFIX, ABSENT_INDICATOR_SUFFIX)
         )
+        assert dataset._common_columns[dataset._target_col_idx] == dataset.target_col
+        assert f"{dataset.target_col}{MISSING_INDICATOR_SUFFIX}" in layout.missing_columns
+        assert f"{dataset.target_col}{ABSENT_INDICATOR_SUFFIX}" in layout.absent_columns
 
     def test_target_col_idx_is_30(self, dataset: SPEBergDataset) -> None:
-        """Gas_Volume_MMscf lands at sorted index 30 in the SPE BERG column union."""
-        assert dataset._target_col_idx == 30, (
-            f"Expected index 30, got {dataset._target_col_idx}"
-        )
+        """The target index is resolved by name in the ordered base schema."""
+        layout = _assert_dataset_feature_schema(dataset)
+        expected_index = layout.base_columns.index(dataset.target_col)
+        assert dataset._target_col_idx == expected_index
+        assert dataset.feature_schema.ordered_feature_names[expected_index] == dataset.target_col
 
     # ── NaN / data quality ─────────────────────────────────────────
 
@@ -370,6 +441,5 @@ class TestSPEBergDatasetEdgeCases:
             assert inp.shape[0] == 90, (
                 f"horizon={h}: input window should be 90, got {inp.shape[0]}"
             )
-            assert inp.shape[1] == 67, (
-                f"horizon={h}: n_vars should be 67, got {inp.shape[1]}"
-            )
+            _assert_dataset_feature_schema(ds)
+            assert inp.shape[1] == ds.feature_schema.model_input_width

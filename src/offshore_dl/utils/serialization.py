@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from typing import Callable, TypeAlias, TypeGuard, TypedDict, cast
+from typing import TYPE_CHECKING, Callable, TypeAlias, TypeGuard, TypedDict, cast
 
 import numpy as np
 import torch
 
-from offshore_dl.data.feature_schema import FeatureSchema, normalize_checkpoint_metadata
+if TYPE_CHECKING:
+    from offshore_dl.data.feature_schema import FeatureSchema
 
 JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
@@ -113,6 +114,8 @@ def serialize_feature_predictions(
     schema: FeatureSchema,
     predictions: SerializableInput,
 ) -> FeaturePredictionPayload:
+    from offshore_dl.data.feature_schema import normalize_checkpoint_metadata
+
     _ = normalize_checkpoint_metadata(schema.checkpoint_metadata())
     payload: FeaturePredictionPayload = {
         "feature_schema_hash": schema.feature_schema_hash,
