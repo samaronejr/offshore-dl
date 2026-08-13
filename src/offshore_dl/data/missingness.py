@@ -110,9 +110,10 @@ def add_missingness_indicators(
         if absent_by_column[column]:
             numeric = np.full(len(frame), np.nan, dtype=np.float64)
         else:
-            numeric = np.asarray(
+            numeric = np.array(
                 pd.to_numeric(frame.loc[:, column], errors="coerce"),
                 dtype=np.float64,
+                copy=True,
             )
             numeric[~np.isfinite(numeric)] = np.nan
         values[column] = numeric
@@ -189,6 +190,9 @@ def preserve_missingness_before_fill(
     profiled.loc[:, fill_columns] = profiled.loc[:, fill_columns].ffill(
         limit=fill_limit
     )
+    for column in targets:
+        if column in frame.columns:
+            profiled.loc[:, column] = frame.loc[:, column]
     return profiled
 
 

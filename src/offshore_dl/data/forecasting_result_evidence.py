@@ -76,6 +76,10 @@ _DETAILED_FOLD_FIELDS = {
     "preprocessing_metadata",
     "model_shape_metadata",
 }
+_DETAILED_FOLD_FIELDS_WITH_METRIC_EVIDENCE = {
+    *_DETAILED_FOLD_FIELDS,
+    "forecasting_metric_evidence",
+}
 
 
 def _positive_int(value: ContractValue) -> int | None:
@@ -212,6 +216,7 @@ def _successful_fold(
         _COUNT_FOLD_FIELDS,
         _INDEX_FOLD_FIELDS,
         _DETAILED_FOLD_FIELDS,
+        _DETAILED_FOLD_FIELDS_WITH_METRIC_EVIDENCE,
     ):
         return None
     fold_idx = _nonnegative_int(value.get("fold_idx"))
@@ -237,7 +242,10 @@ def _successful_fold(
     indices = tuple(item for item in parsed_indices if item is not None)
     if len(set(indices)) != len(indices):
         return None
-    if fields == _DETAILED_FOLD_FIELDS:
+    if fields in (
+        _DETAILED_FOLD_FIELDS,
+        _DETAILED_FOLD_FIELDS_WITH_METRIC_EVIDENCE,
+    ):
         row_count = len(indices)
         if (
             not _valid_instance_ids(value.get("instance_ids"), indices)
@@ -247,6 +255,10 @@ def _successful_fold(
             or not isinstance(value.get("cost"), Mapping)
             or _positive_int(value.get("mase_seasonal_period")) is None
             or not isinstance(value.get("model_shape_metadata"), Mapping)
+            or (
+                fields == _DETAILED_FOLD_FIELDS_WITH_METRIC_EVIDENCE
+                and not isinstance(value.get("forecasting_metric_evidence"), Mapping)
+            )
         ):
             return None
     return {"fold_idx": fold_idx, "metrics": metrics}

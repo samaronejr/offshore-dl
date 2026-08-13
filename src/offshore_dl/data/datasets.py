@@ -25,6 +25,7 @@ from offshore_dl.data.base import BaseDataset
 from offshore_dl.data.forecasting_target_scale import (
     ForecastingTargetContractError,
     ForecastWindowSpec,
+    complete_target_samples,
     non_shutdown_target_samples,
     snapshot_dataset_raw_targets,
 )
@@ -37,7 +38,12 @@ from offshore_dl.data.forecasting_well_selection import (
     resolve_forecasting_well_selection,
     selected_well_paths,
 )
-from offshore_dl.data.feature_schema import FeatureSchema, FeatureSchemaSpec, build_feature_schema
+from offshore_dl.data.feature_schema import (
+    IMPUTATION_POLICY,
+    FeatureSchema,
+    FeatureSchemaSpec,
+    build_feature_schema,
+)
 from offshore_dl.data.missingness import (
     MissingnessLayout,
     align_missingness_frame,
@@ -339,6 +345,23 @@ def _target_observation_counts(
     return observed, total - observed, excluded_windows
 
 
+def _exclude_profiled_nonfinite_target_samples(
+    samples: list[tuple[int, int]],
+    well_data: list[tuple[str, pd.DataFrame]],
+    raw_targets: list[np.ndarray],
+    target_column: str,
+    window: ForecastWindowSpec,
+) -> list[tuple[int, int]]:
+    missing_indicator = f"{target_column}__was_missing"
+    absent_indicator = f"{target_column}__was_absent"
+    if all(
+        missing_indicator in frame.columns and absent_indicator in frame.columns
+        for _well_name, frame in well_data
+    ):
+        return complete_target_samples(samples, raw_targets, window)
+    return samples
+
+
 def _reject_shutdown_only_population(
     selection: ForecastingWellSelection,
     raw_targets: list[np.ndarray],
@@ -414,20 +437,52 @@ class ThreeWDataset(BaseDataset):
         self.missingness_layout = MissingnessLayout(base_sensor_columns)
         self.sensor_columns = list(self.missingness_layout.ordered_columns)
         self.feature_columns = list(self.sensor_columns)
-        contract = validate_preprocessing_config(self.cfg)
+        contract = (
+            validate_preprocessing_config(self.cfg)
+            if self.cfg.data.get("preprocessing_contract") is not None
+            else None
+        )
         self.feature_schema = build_feature_schema(
             FeatureSchemaSpec(
                 base_feature_names=base_sensor_columns,
                 missing_indicator_features=base_sensor_columns,
                 absent_indicator_features=base_sensor_columns,
-                target_identity=contract.target.identity,
-                target_unit=contract.target.unit,
-                preprocessing_schema_version=contract.preprocessing_schema_version,
-                preprocessing_profile=contract.preprocessing_profile,
-                preprocessing_profile_version=contract.preprocessing_profile_version,
-                missingness_profile=contract.missingness_profile.name,
-                missingness_profile_version=contract.missingness_profile.version,
-                imputation_policy=contract.imputation_policy,
+                target_identity=(
+                    contract.target.identity
+                    if contract is not None
+                    else "nonclaim_3w_folder_class"
+                ),
+                target_unit=None,
+                preprocessing_schema_version=(
+                    contract.preprocessing_schema_version
+                    if contract is not None
+                    else 1
+                ),
+                preprocessing_profile=(
+                    contract.preprocessing_profile
+                    if contract is not None
+                    else "nonclaim_runtime_profile"
+                ),
+                preprocessing_profile_version=(
+                    contract.preprocessing_profile_version
+                    if contract is not None
+                    else 1
+                ),
+                missingness_profile=(
+                    contract.missingness_profile.name
+                    if contract is not None
+                    else "runtime_missingness_indicators"
+                ),
+                missingness_profile_version=(
+                    contract.missingness_profile.version
+                    if contract is not None
+                    else 1
+                ),
+                imputation_policy=(
+                    contract.imputation_policy
+                    if contract is not None
+                    else IMPUTATION_POLICY
+                ),
                 model_input_shape=(
                     self.window_size,
                     len(self.missingness_layout.ordered_columns),
@@ -1276,6 +1331,13 @@ class GanymedeDataset(_ProfiledForecastingDataset, BaseDataset):
             self.target_unobserved_count,
             self.excluded_unobserved_target_windows,
         ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED column order.
         self._target_col_idx = _resolve_target_col_idx(
@@ -1507,6 +1569,13 @@ class SPEBergDataset(_ProfiledForecastingDataset, BaseDataset):
             self.target_unobserved_count,
             self.excluded_unobserved_target_windows,
         ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED column order.
         self._target_col_idx = _resolve_target_col_idx(
@@ -1748,6 +1817,13 @@ class VolveDataset(_ProfiledForecastingDataset, BaseDataset):
             self.target_unobserved_count,
             self.excluded_unobserved_target_windows,
         ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED (sorted) column order.
         self._target_col_idx = _resolve_target_col_idx(
@@ -1991,6 +2067,13 @@ class InnerMongoliaDataset(_ProfiledForecastingDataset, BaseDataset):
             self.target_unobserved_count,
             self.excluded_unobserved_target_windows,
         ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED (sorted) column order.
         self._target_col_idx = _resolve_target_col_idx(
