@@ -20,13 +20,18 @@ from offshore_dl.utils.config import load_merged_config
 
 
 @pytest.mark.parametrize(
-    ("dataset_name", "target_kind", "target_unit"),
+    (
+        "dataset_name",
+        "target_kind",
+        "target_unit",
+        "expected_preprocessing_profile_version",
+    ),
     [
-        ("3w", "classification", None),
-        ("ganymede", "physical_quantity", "MMSCF/day"),
-        ("spe_berg", "physical_quantity", "MMscf/day"),
-        ("volve", "physical_quantity", "Sm3/day"),
-        ("inner_mongolia", "physical_quantity", "10^4 m3/day"),
+        ("3w", "classification", None, 2),
+        ("ganymede", "physical_quantity", "MMSCF/day", 1),
+        ("spe_berg", "physical_quantity", "MMscf/day", 1),
+        ("volve", "physical_quantity", "Sm3/day", 1),
+        ("inner_mongolia", "physical_quantity", "10^4 m3/day", 1),
     ],
 )
 def test_checked_in_preprocessing_contracts_are_complete(
@@ -34,6 +39,7 @@ def test_checked_in_preprocessing_contracts_are_complete(
     dataset_name: str,
     target_kind: str,
     target_unit: str | None,
+    expected_preprocessing_profile_version: int,
 ) -> None:
     # Given: one governed checked-in dataset configuration.
     cfg = load_merged_config(
@@ -49,7 +55,10 @@ def test_checked_in_preprocessing_contracts_are_complete(
     assert contract.target.kind.value == target_kind
     assert contract.target.unit == target_unit
     assert contract.preprocessing_schema_version == 1
-    assert contract.preprocessing_profile_version == 1
+    assert (
+        contract.preprocessing_profile_version
+        == expected_preprocessing_profile_version
+    )
     assert contract.missingness_profile.version == 1
     if dataset_name == "3w":
         assert "categorical" in contract.target.semantics
