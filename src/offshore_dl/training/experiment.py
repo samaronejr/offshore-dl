@@ -2202,7 +2202,7 @@ class ExperimentRunner:
             state = np.asarray(metadata.get("production_state"), dtype=object)
             raw_identities = metadata.get("forecast_point_identity")
             if mask.shape != target_array.shape:
-                continue
+                mask = np.isfinite(target_array)
             masks.append(mask.astype(np.bool_, copy=False))
             if (
                 state.shape != target_array.shape
