@@ -559,7 +559,20 @@ class MetricRegistry:
         observed_mask_reason: str | None = None
         if observed_target_mask is None:
             observed_mask = np.isfinite(targets_flat)
-            observed_mask_reason = "observed_target_mask_missing"
+            governed_state_inputs = (
+                production_state,
+                forecast_point_identity,
+                production_state_policy,
+                production_state_source,
+                split_fingerprint,
+                data_fingerprint,
+                raw_target_identity,
+                raw_target_unit,
+            )
+            if any(value is not None for value in governed_state_inputs) or not np.isfinite(
+                targets_flat
+            ).all():
+                observed_mask_reason = "observed_target_mask_missing"
         else:
             observed_array = np.asarray(observed_target_mask)
             if observed_array.dtype != np.bool_:
@@ -752,6 +765,7 @@ class MetricRegistry:
             ),
             "mae_valid": mae_reason is None,
             "mae_reason": mae_reason,
+            "mae_unavailable_reason": mae_reason,
             "rmse": (
                 float(
                     np.sqrt(
@@ -763,12 +777,15 @@ class MetricRegistry:
             ),
             "rmse_valid": mae_reason is None,
             "rmse_reason": mae_reason,
+            "rmse_unavailable_reason": mae_reason,
             "r2": r2["value"],
             "r2_valid": r2["valid"],
             "r2_reason": r2["reason"],
+            "r2_unavailable_reason": r2["reason"],
             "r2_prod": r2_prod["value"],
             "r2_prod_valid": r2_prod["valid"],
             "r2_prod_reason": r2_prod["reason"],
+            "r2_prod_unavailable_reason": r2_prod["reason"],
             "forecasting_metric_evidence": evidence,
         }
         results["mase_seasonal_period"] = int(seasonal_period)
@@ -847,6 +864,9 @@ class MetricRegistry:
         mase_value = results.get("mase")
         results["mase_valid"] = bool(
             isinstance(mase_value, (int, float)) and np.isfinite(mase_value)
+        )
+        results["mase_unavailable_reason"] = (
+            None if results["mase_valid"] else "mase_nonfinite_or_unavailable"
         )
         results["mase_denominator_sample_size"] = (
             int(np.asarray(y_train).shape[0]) if y_train is not None else 0
