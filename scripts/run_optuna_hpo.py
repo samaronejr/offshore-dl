@@ -19,6 +19,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -27,16 +28,17 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final, Protocol, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 import optuna
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.data.datasets import (
+    ThreeWDataset,
     ThreeWFeatureDataset,
     GanymedeDataset,
     SPEBergDataset,
@@ -49,7 +51,128 @@ from offshore_dl.evaluation.cv import (
     StratifiedGroupKFoldSKLearn,
     resolve_cv_gap,
 )
-from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationObservations,
+)
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
+from offshore_dl.evaluation.event_detection import (
+    canonical_class_label_array,
+    canonical_instance_id_array,
+)
+from offshore_dl.evaluation.three_w_campaign_registry import (
+    build_effective_execution_snapshot,
+    canonical_repository_root,
+    dataset_config_sha256,
+    load_registered_model_class,
+    load_three_w_protocol,
+    member_spec,
+)
+from offshore_dl.evaluation.three_w_hpo_publication import (
+    bind_hpo_source_identity,
+    capture_repository_identity,
+    recompute_prediction_receipt,
+    require_repository_identity,
+    validate_prediction_evidence_binding,
+)
+from offshore_dl.evaluation.prediction_artifact_io import (
+    prediction_artifact_receipt,
+    resolve_relative,
+    write_benchmark_witness,
+    write_prediction_artifact,
+)
+from offshore_dl.evaluation.three_w_prediction_builder import (
+    preserve_probability_columns,
+    sorted_fold_prediction,
+    sorted_heldout_prediction_with_targets,
+    validate_prediction_material,
+)
+from offshore_dl.evaluation.three_w_prediction_contract import (
+    CLASS_LABELS,
+    FoldValidationPrediction,
+    OrdinaryThreeWPredictionEvidence,
+    ProbabilityRows,
+    PredictionContractError,
+    REQUIRED_MEMBER_NAMES,
+    ThreeWPredictionMaterial,
+)
+from offshore_dl.evaluation.three_w_identity import partition_alignment
+from offshore_dl.evaluation.three_w_split_authority import (
+    ThreeWProducerPlan,
+    build_three_w_split_authority,
+)
+from offshore_dl.evaluation.aggregation import (
+    FoldResult,
+    format_direct_metrics,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+    parse_metric_json_object,
+    parse_json_value,
+)
+from offshore_dl.evaluation.three_w_effective_execution import (
+    effective_execution_payload,
+    parse_effective_execution,
+)
+from offshore_dl.evaluation.three_w_summary_receipt import build_selection_receipt
+from offshore_dl.evaluation.three_w_wire_payload import (
+    canonical_file_bytes,
+    prediction_evidence_payload,
+    witness_payload,
+)
+from offshore_dl.training import optuna_objective_metric
+from offshore_dl.training.hpo_result_schema import (
+    ResultContractError,
+    ValidationStatus,
+    is_claim_grade_hpo_result,
+)
+from offshore_dl.training.hpo_summary_publication import (
+    SummaryPublication as _SummaryPublication,
+    complete_summary_row as _complete_summary_row,
+    diagnostic_summary_row as _diagnostic_summary_row,
+    publish_summary as _publish_summary,
+    skipped_summary_row as _skipped_summary_row,
+)
+from offshore_dl.training.hpo_summary_integrity import (
+    SummaryArtifact as _SummaryArtifact,
+)
+from offshore_dl.training.hpo_claim_parser import (
+    HpoClaimContractError,
+    parse_complete_trial_evidence,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    PendingJsonPublication as _PendingJsonPublication,
+    artifact_authority_exists as _artifact_authority_exists,
+    claim_grade_output_path as _claim_grade_output_path,
+    claim_grade_payload as _claim_grade_payload,
+    current_artifact_path as _current_artifact_path,
+    diagnostic_error_path as _diagnostic_error_path,
+    hpo_error_payload as _hpo_error_payload,
+    path_component as _path_component,
+    resolve_output_dir as _resolve_output_dir,
+    result_dir as _result_dir,
+    storage_safe as _storage_safe, atomic_write_json, should_skip_existing,
+)
+from offshore_dl.training.hpo_random_forest_schema import (
+    random_forest_kwargs as _random_forest_kwargs,
+)
+from offshore_dl.training.hpo_runtime_helpers import (
+    forecast_model_kwargs as _forecast_model_kwargs,
+    load_pytorch_deps as _load_pytorch_deps,
+)
+from offshore_dl.training.optuna_trial_metrics import (
+    AggregateStage,
+    TrialMetricContext,
+    TrialWithCvAttrs,
+    reset_trial_metric_attrs,
+    set_trial_aggregate_stage,
+    store_trial_metric_snapshot,
+)
+from offshore_dl.training.optuna_utils import copy_trial_state_fields
 from offshore_dl.utils.campaign import (
     attach_campaign_metadata,
     build_campaign_metadata,
@@ -57,6 +180,11 @@ from offshore_dl.utils.campaign import (
 )
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
+
+if TYPE_CHECKING:
+    from offshore_dl.training.optuna_utils import HpoResult
+
+__all__ = ("_forecast_model_kwargs", "should_skip_existing")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -73,6 +201,40 @@ A2_DUAL_BRANCH_PROFILE: Final = "a2_dual_branch_raw_plus_preprocessed"
 A2_BRANCH_MODE: Final = "raw_plus_preprocessed"
 A3_SINGLE_BRANCH_CAMPAIGN_PREFIX: Final = "fkmad-a3-single-branch"
 A3_BRANCH_MODE: Final = "single"
+
+
+class _RandomForestObjectiveTrial(TrialWithCvAttrs, Protocol):
+    def report(self, value: float, step: int) -> None: ...
+
+    def should_prune(self) -> bool: ...
+
+
+_ModelEntry = TypedDict(
+    "_ModelEntry",
+    {"class": type[object], "config": str, "kwargs": JsonObject},
+)
+
+
+
+
+class _Args(argparse.Namespace):
+    dataset: str = ""
+    models: list[str] | None = None
+    horizon: str = "h7"
+    n_trials: int = 30
+    device: str = "cuda"
+    campaign_id: str | None = None
+    preprocessing_profile: str | None = None
+    evaluation_track: str | None = None
+    output_dir: str = str(DEFAULT_HPO_OUTPUT_DIR)
+    storage_dir: str | None = None
+    skip_existing: bool = False
+    force: bool = False
+    no_summary: bool = False
+    summary_only: bool = False
+    trial_folds: int | None = None
+    resume: bool = False
+    final_eval: bool = True
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -93,7 +255,10 @@ def _load_model_manifest(path: Path = STAGE1_3W_MANIFEST) -> list[str]:
     return models
 
 
-def _load_3w_feature_dataset_for_hpo() -> ThreeWFeatureDataset:
+def _load_3w_feature_dataset_for_hpo(
+    *,
+    prediction_only: bool = False,
+) -> ThreeWFeatureDataset:
     """Load 3W statistical features with an HPO-safe memory profile.
 
     The default 3W config keeps raw instance DataFrames in memory.  That is
@@ -103,33 +268,23 @@ def _load_3w_feature_dataset_for_hpo() -> ThreeWFeatureDataset:
     extraction, then release those raw caches because the feature dataset serves
     pre-computed ``(14, 27)`` matrices afterwards.
     """
-    dataset = ThreeWFeatureDataset("configs/data/3w.yaml", cache_in_memory=False)
+    if prediction_only:
+        root = canonical_repository_root()
+        dataset = ThreeWFeatureDataset(
+            root / "configs/data/3w.yaml",
+            base_config=root / "configs/base.yaml",
+            cache_in_memory=False,
+            prediction_only=True,
+        )
+    else:
+        dataset = ThreeWFeatureDataset(
+            "configs/data/3w.yaml",
+            cache_in_memory=False,
+        )
     dataset.release_inner_cache()
     return dataset
 
 
-def _resolve_output_dir(output_dir: str | Path) -> Path:
-    """Resolve the HPO output root."""
-    return Path(output_dir)
-
-
-def _result_dir(
-    output_dir: Path,
-    dataset: str,
-    campaign_id: str | None,
-    preprocessing_profile: str | None = None,
-    evaluation_track: str | None = None,
-) -> Path:
-    """Directory for per-model HPO artifacts."""
-    base = output_dir / dataset
-    if not campaign_id:
-        return base
-    path = base / campaign_id
-    if dataset == "3w" and preprocessing_profile:
-        return path / preprocessing_profile
-    if preprocessing_profile and evaluation_track:
-        path = path / preprocessing_profile / evaluation_track
-    return path
 
 
 def _result_path(
@@ -142,7 +297,15 @@ def _result_path(
     evaluation_track: str | None = None,
 ) -> Path:
     """Path to a per-model result JSON."""
-    suffix = f"_{horizon}" if dataset in {"ganymede", "spe_berg", "volve"} else ""
+    model = _path_component(model_name, "model")
+    checked_horizon = (
+        _path_component(horizon, "horizon") if horizon is not None else None
+    )
+    suffix = (
+        f"_{checked_horizon}"
+        if dataset in {"ganymede", "spe_berg", "volve"}
+        else ""
+    )
     return (
         _result_dir(
             output_dir,
@@ -151,7 +314,7 @@ def _result_path(
             preprocessing_profile=preprocessing_profile,
             evaluation_track=evaluation_track,
         )
-        / f"{model_name}{suffix}.json"
+        / f"{model}{suffix}.json"
     )
 
 
@@ -163,6 +326,10 @@ def _summary_path(
     evaluation_track: str | None = None,
 ) -> Path:
     """Path to a campaign or legacy summary JSON."""
+    if preprocessing_profile:
+        _ = _path_component(preprocessing_profile, "preprocessing_profile")
+    if evaluation_track:
+        _ = _path_component(evaluation_track, "evaluation_track")
     if campaign_id:
         return (
             _result_dir(
@@ -177,13 +344,6 @@ def _summary_path(
     return output_dir / f"summary_{dataset}.json"
 
 
-def _storage_safe(value: str | None) -> str:
-    """Return a filesystem/study-name safe token for campaign HPO scoping."""
-    if value in (None, ""):
-        return ""
-    token = str(value)
-    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in token)
-    return safe.strip("_") or "empty"
 
 
 def _campaign_study_name(
@@ -206,64 +366,11 @@ def _campaign_study_name(
     return "_".join(parts)
 
 
-def _has_nonempty_mapping(value: object) -> bool:
-    return isinstance(value, dict) and bool(value)
+is_complete_hpo_result = (
+    is_claim_grade_hpo_result
+)
 
 
-def _is_complete_hpo_result(data: dict, dataset: str = "3w") -> bool:
-    """Return True only for final, benchmark-usable HPO JSON artifacts."""
-    if not isinstance(data, dict):
-        return False
-    hpo = data.get("hpo")
-    if not _has_nonempty_mapping(hpo):
-        return False
-    if not _has_nonempty_mapping(hpo.get("best_params")):
-        return False
-    if hpo.get("best_value") is None or hpo.get("n_trials") is None:
-        return False
-
-    test_metrics = data.get("test_metrics")
-    cv_aggregate = data.get("cv_aggregate")
-    if not _has_nonempty_mapping(test_metrics) or not _has_nonempty_mapping(
-        cv_aggregate
-    ):
-        return False
-    required_metric = "f1_macro" if dataset == "3w" else None
-    if required_metric and test_metrics.get(required_metric) is None:
-        return False
-
-    split_meta = data.get("split_metadata", {})
-    if not _has_nonempty_mapping(split_meta):
-        split_meta = {
-            k: data.get(k)
-            for k in ("n_train", "n_test", "n_cv_folds")
-            if data.get(k) is not None
-        }
-    return all(
-        split_meta.get(k) is not None for k in ("n_train", "n_test", "n_cv_folds")
-    )
-
-
-def _load_json(path: Path) -> dict | None:
-    try:
-        return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
-def _should_skip_existing(path: Path, dataset: str, skip_existing: bool) -> bool:
-    """Decide whether an existing artifact is good enough to skip."""
-    if not skip_existing or not path.exists():
-        return False
-    data = _load_json(path)
-    if data is not None and _is_complete_hpo_result(data, dataset=dataset):
-        logger.info("Skipping valid complete artifact: %s", path)
-        return True
-    if os.environ.get("ALLOW_INCOMPLETE") == "1":
-        logger.warning("ALLOW_INCOMPLETE=1 — skipping incomplete artifact: %s", path)
-        return True
-    logger.warning("Existing artifact is incomplete/invalid; rerunning: %s", path)
-    return False
 
 
 def _configure_optuna_storage(
@@ -363,11 +470,11 @@ def _reject_forbidden_a3_preprocessing(
 
 def _best_params_for_result(
     *,
-    best_params: dict,
-    best_kwargs: dict,
+    best_params: JsonObject,
+    best_kwargs: JsonObject,
     required_params: tuple[str, ...] = (),
-) -> dict:
-    result_params = dict(best_params)
+) -> JsonObject:
+    result_params: JsonObject = dict(best_params)
     for param_name in required_params:
         if not _is_missing_required_result_param(result_params.get(param_name)):
             continue
@@ -389,6 +496,17 @@ def _required_result_params(
     elif model_name == "fkmad" and _is_a3_single_branch_campaign(campaign_id):
         required.append("branch_mode")
     return tuple(required)
+
+
+def _required_best_trial(result: HpoResult) -> int:
+    best_trial = result.get("best_trial")
+    if best_trial is None:
+        raise ResultContractError(
+            "missing_best_trial",
+            "hpo.best_trial",
+            "complete producer result requires selected trial identity",
+        )
+    return best_trial
 
 
 def _forecast_cv_gap(cfg, dataset) -> int:
@@ -415,21 +533,12 @@ def _forecast_cv_gap(cfg, dataset) -> int:
     )
 
 
-def _forecast_model_kwargs(entry: dict, dataset, horizon_days: int) -> dict:
-    """Derive shape-sensitive forecasting model kwargs from the dataset."""
-    kwargs = dict(entry["kwargs"])
-    sample_x, _sample_y, _meta = dataset[0]
-    kwargs.update(
-        {
-            "task": "forecasting",
-            "n_vars": int(sample_x.shape[-1]),
-            "window_size": int(sample_x.shape[0]),
-            "horizon": int(horizon_days),
-        }
-    )
+
+
+def _forecast_target_channel(dataset) -> int | None:
     if hasattr(dataset, "_target_col_idx"):
-        kwargs["target_channel"] = int(dataset._target_col_idx)
-    return kwargs
+        return int(dataset._target_col_idx)
+    return None
 
 
 def _forecast_split_metadata(
@@ -472,10 +581,10 @@ def _forecast_split_metadata(
 
 def _apply_best_params_to_final_eval(
     *,
-    best_params: dict,
-    base_kwargs: dict,
-    cfg,
-) -> dict:
+    best_params: JsonObject,
+    base_kwargs: JsonObject,
+    cfg: DictConfig,
+) -> JsonObject:
     """Apply selected HPO params consistently for final retraining/eval.
 
     ``BaseModel.configure_optimizers`` reads optimizer settings from config
@@ -485,7 +594,7 @@ def _apply_best_params_to_final_eval(
     """
     from offshore_dl.training.optuna_utils import OptunaObjective
 
-    final_kwargs = dict(base_kwargs)
+    final_kwargs: JsonObject = dict(base_kwargs)
     for param_name, value in best_params.items():
         if param_name in OptunaObjective.OPTIMIZER_PARAMS:
             final_kwargs[param_name] = value
@@ -516,48 +625,12 @@ def _apply_best_params_to_final_eval(
     return final_kwargs
 
 
-def _load_pytorch_deps():
-    """Lazy-load PyTorch model classes and training utilities.
-
-    Deferred to avoid importing transformers/torchvision at module level,
-    which can fail when torchvision version is incompatible.
-    """
-    from offshore_dl.models.deeponet import DeepONetModel
-    from offshore_dl.models.lstm import LSTMModel
-    from offshore_dl.models.patchtst import PatchTSTModel
-    from offshore_dl.models.tcn import TCNModel
-    from offshore_dl.training.experiment import ExperimentRunner
-    from offshore_dl.training.optuna_utils import run_hpo
-
-    try:
-        from offshore_dl.models.fkmad import FKMADModel
-    except (ImportError, ModuleNotFoundError, RuntimeError):
-        FKMADModel = None
-    try:
-        from offshore_dl.models.mambasl import MambaSLModel
-    except (ImportError, ModuleNotFoundError, RuntimeError):
-        MambaSLModel = None
-    try:
-        from offshore_dl.models.convtimenet import ConvTimeNetModel
-    except (ImportError, ModuleNotFoundError, RuntimeError):
-        ConvTimeNetModel = None
-    return {
-        "LSTMModel": LSTMModel,
-        "DeepONetModel": DeepONetModel,
-        "PatchTSTModel": PatchTSTModel,
-        "TCNModel": TCNModel,
-        "FKMADModel": FKMADModel,
-        "MambaSLModel": MambaSLModel,
-        "ConvTimeNetModel": ConvTimeNetModel,
-        "ExperimentRunner": ExperimentRunner,
-        "run_hpo": run_hpo,
-    }
 
 
-def _get_3w_models():
+def _get_3w_models() -> dict[str, _ModelEntry]:
     """Build 3W model registry (lazy, imports PyTorch models)."""
     deps = _load_pytorch_deps()
-    models = {
+    models: dict[str, _ModelEntry] = {
         "lstm": {
             "class": deps["LSTMModel"],
             "config": "configs/models/lstm.yaml",
@@ -657,7 +730,7 @@ def _get_3w_models():
     return models
 
 
-def _get_ganymede_models():
+def _get_ganymede_models() -> dict[str, _ModelEntry]:
     """Build Ganymede model registry (lazy, imports PyTorch models)."""
     deps = _load_pytorch_deps()
     return {
@@ -719,7 +792,7 @@ def _get_ganymede_models():
     }
 
 
-def _get_spe_berg_models():
+def _get_spe_berg_models() -> dict[str, _ModelEntry]:
     """Build SPE BERG model registry (lazy, imports PyTorch models)."""
     deps = _load_pytorch_deps()
     return {
@@ -781,7 +854,7 @@ def _get_spe_berg_models():
     }
 
 
-def _get_volve_models():
+def _get_volve_models() -> dict[str, _ModelEntry]:
     """Build Volve model registry (lazy, imports PyTorch models).
 
     n_vars=73 (Volve has 73 feature columns), window_size=90.
@@ -848,6 +921,107 @@ def _get_volve_models():
     }
 
 
+def model_search_space(config_path: str) -> JsonObject:
+    model_cfg = OmegaConf.load(config_path)
+    raw = OmegaConf.to_container(
+        model_cfg.model.optuna_search_space,
+        resolve=True,
+    )
+    parsed = parse_json_value(json.dumps(raw, allow_nan=False))
+    if not is_json_object(parsed):
+        raise ResultContractError(
+            "invalid_search_space",
+            config_path,
+            "expected JSON object",
+        )
+    return parsed
+
+
+def model_architecture(config_path: str) -> JsonObject:
+    model_cfg = OmegaConf.load(config_path)
+    raw = OmegaConf.to_container(
+        model_cfg.model.architecture,
+        resolve=True,
+    )
+    parsed = parse_json_value(json.dumps(raw, allow_nan=False))
+    if not is_json_object(parsed):
+        raise ResultContractError(
+            "invalid_model_architecture",
+            config_path,
+            "expected JSON object",
+        )
+    return parsed
+
+
+def claim_three_w_model_kwargs(
+    config: DictConfig,
+    *,
+    n_vars: int,
+    window_size: int,
+) -> JsonObject:
+    raw_architecture = OmegaConf.to_container(
+        config.model.architecture,
+        resolve=True,
+    )
+    architecture = parse_json_value(
+        json.dumps(raw_architecture, allow_nan=False)
+    )
+    if not is_json_object(architecture):
+        raise ResultContractError(
+            "invalid_model_architecture",
+            "model.architecture",
+            "expected JSON object",
+        )
+    configured_classes = architecture.get("n_classes")
+    if configured_classes not in (None, len(CLASS_LABELS)):
+        raise PredictionContractError(
+            "class",
+            "model.architecture.n_classes",
+            str(configured_classes),
+        )
+    kwargs: JsonObject = dict(architecture)
+    kwargs.update(
+        {
+            "task": "classification",
+            "n_vars": n_vars,
+            "window_size": window_size,
+            "n_classes": len(CLASS_LABELS),
+            "lr": config.model.training.lr,
+            "weight_decay": config.model.training.weight_decay,
+        }
+    )
+    return kwargs
+
+
+def _probability_rows(value: object, field: str) -> ProbabilityRows:
+    matrix = np.asarray(value, dtype=np.float64)
+    if matrix.ndim != 2:
+        raise PredictionContractError(
+            "type",
+            field,
+            "expected probability matrix",
+        )
+    return tuple(
+        tuple(
+            float(matrix[row_index, column_index])
+            for column_index in range(matrix.shape[1])
+        )
+        for row_index in range(matrix.shape[0])
+    )
+
+
+def _strict_json_object(value: object, field: str) -> JsonObject:
+    try:
+        parsed = parse_json_value(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError) as error:
+        raise PredictionContractError("type", field, str(error)) from error
+    if not is_json_object(parsed):
+        raise PredictionContractError("type", field, "expected JSON object")
+    return parsed
+
+
+
+
 # ═══════════════════════════════════════════════════════════════════
 # 3W CLASSIFICATION
 # ═══════════════════════════════════════════════════════════════════
@@ -865,7 +1039,8 @@ def run_3w_hpo(
     trial_folds: int | None = None,
     final_eval: bool = True,
     preprocessing_profile: str | None = None,
-) -> dict:
+    prediction_plan: ThreeWProducerPlan | None = None,
+) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial]:
     """Run HPO for a 3W model."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
@@ -876,21 +1051,47 @@ def run_3w_hpo(
     )
     set_global_seed(42)
 
-    THREE_W_MODELS = _get_3w_models()
-    entry = THREE_W_MODELS[model_name]
-    model_cfg = OmegaConf.load(entry["config"])
-    search_space = OmegaConf.to_container(
-        model_cfg.model.optuna_search_space, resolve=True
+    entry: _ModelEntry
+    if prediction_plan is None:
+        entry = _get_3w_models()[model_name]
+        model_class = entry["class"]
+    else:
+        spec = member_spec(model_name)
+        model_class = load_registered_model_class(model_name)
+        entry = {
+            "class": model_class,
+            "config": spec.config_relative_path,
+            "kwargs": {},
+        }
+    config_path = entry["config"]
+    if prediction_plan is not None:
+        config_path = str(canonical_repository_root() / config_path)
+    base_config_path = (
+        str(canonical_repository_root() / "configs/base.yaml")
+        if prediction_plan is not None
+        else "configs/base.yaml"
     )
+    data_config_path = (
+        str(canonical_repository_root() / "configs/data/3w.yaml")
+        if prediction_plan is not None
+        else "configs/data/3w.yaml"
+    )
+    search_space = model_search_space(config_path)
     logger.info("  Search space: %s", list(search_space.keys()))
 
     cfg = load_merged_config(
-        "configs/base.yaml", "configs/data/3w.yaml", entry["config"]
+        base_config_path,
+        data_config_path,
+        config_path,
     )
     cfg.training.max_epochs = 50  # shorter per trial for HPO
     cfg.training.batch_size = 64
     cfg.device = device
-    cfg.training.scheduler = "cosine"
+    cfg.training.scheduler = (
+        cfg.model.training.scheduler
+        if prediction_plan is not None
+        else "cosine"
+    )
     cfg.training.checkpoint_metric = "f1_macro"
     cfg.training.checkpoint_mode = "max"
     study_name = _campaign_study_name(
@@ -907,30 +1108,63 @@ def run_3w_hpo(
         force=force,
     )
 
-    dataset = _load_3w_feature_dataset_for_hpo()
+    dataset = (
+        _load_3w_feature_dataset_for_hpo(prediction_only=True)
+        if prediction_plan is not None
+        else _load_3w_feature_dataset_for_hpo()
+    )
     logger.info("  3W loaded: %d samples", len(dataset))
+    base_model_kwargs = (
+        claim_three_w_model_kwargs(
+            cfg,
+            n_vars=int(dataset.n_vars),
+            window_size=int(dataset.window_size),
+        )
+        if prediction_plan is not None
+        else entry["kwargs"]
+    )
 
     # Holdout split for final evaluation
-    labels = np.array([int(dataset[i][1]) for i in range(len(dataset))])
-    groups = np.array(
-        [dataset[i][2].get("instance_id", i) for i in range(len(dataset))]
-    )
-    holdout = HoldoutSplitter(
-        test_ratio=0.2,
-        mode="stratified_group",
-        labels=labels,
-        groups=groups,
-    )
-    train_pool, test_indices = holdout.split(len(dataset))
+    if prediction_plan is None:
+        labels = canonical_class_label_array(
+            [dataset[i][1] for i in range(len(dataset))],
+            "targets",
+        )
+        groups = canonical_instance_id_array(
+            [dataset[i][2]["instance_id"] for i in range(len(dataset))]
+        )
+        holdout = HoldoutSplitter(
+            test_ratio=0.2,
+            mode="stratified_group",
+            labels=labels,
+            groups=groups,
+        )
+        train_pool, test_indices = holdout.split(len(dataset))
+        pool_labels = labels[train_pool]
+        pool_groups = groups[train_pool]
+    else:
+        train_pool = np.asarray(prediction_plan.training_indices, dtype=np.int64)
+        test_indices = np.asarray(prediction_plan.heldout_indices, dtype=np.int64)
+        pool_labels = np.asarray(
+            prediction_plan.training_targets,
+            dtype=np.int64,
+        )
+        pool_groups = np.asarray(
+            [
+                dataset.prediction_item(index)[1]["instance_id"]
+                for index in prediction_plan.training_indices
+            ],
+            dtype=object,
+        )
     logger.info("  Holdout: train=%d, test=%d", len(train_pool), len(test_indices))
 
     # Inner CV for HPO trials — needs labels/groups for stratified split
-    pool_labels = labels[train_pool]
-    pool_groups = groups[train_pool]
-
     from torch.utils.data import Subset
 
-    train_dataset = Subset(dataset, train_pool.tolist())
+    train_dataset = Subset(
+        dataset,
+        [int(train_pool[index]) for index in range(len(train_pool))],
+    )
 
     n_trial_folds = trial_folds or 5
     cv = StratifiedGroupKFoldSKLearn(
@@ -941,11 +1175,11 @@ def run_3w_hpo(
     )
 
     hpo_result = run_hpo(
-        model_class=entry["class"],
+        model_class=model_class,
         dataset=train_dataset,
         cv_strategy=cv,
         cfg=cfg,
-        model_kwargs=entry["kwargs"],
+        model_kwargs=base_model_kwargs,
         primary_metric="f1_macro",
         search_space=search_space,
         n_trials=n_trials,
@@ -959,18 +1193,24 @@ def run_3w_hpo(
         "  Best params: %s (value=%.4f, trials=%d)",
         hpo_result["best_params"],
         hpo_result["best_value"],
-        hpo_result["n_trials_completed"],
+        hpo_result["n_trials_started_this_run"],
     )
 
     # ── Final evaluation with best params ──
-    best_kwargs = dict(entry["kwargs"])
+    best_kwargs: JsonObject = dict(base_model_kwargs)
     best_cfg = load_merged_config(
-        "configs/base.yaml", "configs/data/3w.yaml", entry["config"]
+        base_config_path,
+        data_config_path,
+        config_path,
     )
     best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
     best_cfg.training.batch_size = 64
     best_cfg.device = device
-    best_cfg.training.scheduler = "cosine"
+    best_cfg.training.scheduler = (
+        best_cfg.model.training.scheduler
+        if prediction_plan is not None
+        else "cosine"
+    )
     best_cfg.training.checkpoint_metric = "f1_macro"
     best_cfg.training.checkpoint_mode = "max"
 
@@ -1001,6 +1241,7 @@ def run_3w_hpo(
         n_cv_folds=5,
         n_trial_folds=n_trial_folds,
     )
+    nested_result = None
     if final_eval:
         final_cv = StratifiedGroupKFoldSKLearn(
             n_folds=5,
@@ -1009,24 +1250,36 @@ def run_3w_hpo(
             seed=42,
         )
         runner = ExperimentRunner(
-            model_class=entry["class"],
+            model_class=model_class,
             dataset=dataset,
             cv_strategy=final_cv,
             cfg=best_cfg,
             model_kwargs=best_kwargs,
             classification_preprocessing_profile=preprocessing_profile,
         )
-        nested_result = runner.run_nested(
-            train_pool=train_pool,
-            test_indices=test_indices,
-            use_mlflow=True,
-        )
+        if prediction_plan is None:
+            nested_result = runner.run_nested(
+                train_pool=train_pool,
+                test_indices=test_indices,
+                use_mlflow=True,
+            )
+        else:
+            nested_result = runner.run_nested(
+                train_pool=train_pool,
+                test_indices=test_indices,
+                use_mlflow=True,
+                prediction_plan=prediction_plan,
+            )
         test_metrics = nested_result["test_metrics"]
         cv_aggregate = nested_result["cv_aggregate"]
         retrain_history = nested_result.get("retrain_history", {})
         preprocessing_metadata = nested_result.get("preprocessing_metadata")
         model_shape_metadata = nested_result.get("model_shape_metadata")
         if model_shape_metadata is not None:
+            serialized_shape_metadata = _strict_json_object(
+                model_shape_metadata,
+                "effective_execution.model_shape_metadata",
+            )
             for model_kwarg_key in (
                 "branch_mode",
                 "n_vars",
@@ -1034,7 +1287,7 @@ def run_3w_hpo(
                 "profile_n_vars",
                 "profile_name",
             ):
-                metadata_value = model_shape_metadata.get(model_kwarg_key)
+                metadata_value = serialized_shape_metadata.get(model_kwarg_key)
                 if metadata_value is not None:
                     best_kwargs[model_kwarg_key] = metadata_value
     else:
@@ -1047,12 +1300,41 @@ def run_3w_hpo(
         preprocessing_metadata = None
         model_shape_metadata = None
 
-    return {
-        "hpo": {
-            "best_params": result_best_params,
-            "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
-        },
+    serialized_trials = parse_json_value(
+        json.dumps(hpo_result.get("trials", []), allow_nan=False)
+    )
+    serialized_best_params = parse_json_value(
+        json.dumps(result_best_params, allow_nan=False)
+    )
+    if not is_json_object(serialized_best_params):
+        raise ResultContractError(
+            "invalid_best_params",
+            "hpo.best_params",
+            "expected JSON object",
+        )
+    serialized_state = parse_json_value(
+        json.dumps(copy_trial_state_fields(hpo_result), allow_nan=False)
+    )
+    if not is_json_object(serialized_state):
+        raise ResultContractError(
+            "invalid_trial_state",
+            "hpo",
+            "expected JSON object",
+        )
+    hpo_payload: JsonObject = dict(serialized_state)
+    hpo_payload["best_params"] = serialized_best_params
+    hpo_payload["best_value"] = hpo_result["best_value"]
+    hpo_payload["trials"] = serialized_trials
+    best_trial = hpo_result.get("best_trial")
+    if best_trial is None:
+        logger.warning(
+            "  HPO result has no best_trial; output remains diagnostic-only"
+        )
+    else:
+        hpo_payload["best_trial"] = best_trial
+
+    result: dict[str, object] = {
+        "hpo": hpo_payload,
         "selection_metric": "f1_macro",
         "checkpoint_metric": "f1_macro",
         "test_metrics": test_metrics,
@@ -1062,9 +1344,37 @@ def run_3w_hpo(
         "preprocessing_metadata": preprocessing_metadata,
         "model_shape_metadata": model_shape_metadata,
         "preprocessing_profile": preprocessing_profile or "A0_current_baseline",
-        "baseline_kwargs": entry["kwargs"],
+        "baseline_kwargs": base_model_kwargs,
         "best_kwargs": best_kwargs,
     }
+    if prediction_plan is None or not final_eval:
+        return result
+    if nested_result is None:
+        raise PredictionContractError(
+            "prediction_material",
+            model_name,
+            "final evaluation did not run",
+        )
+    material = nested_result.get("prediction_material")
+    if not isinstance(material, ThreeWPredictionMaterial):
+        raise PredictionContractError(
+            "prediction_material",
+            model_name,
+            "ordinary final evaluation did not retain typed predictions",
+        )
+    final_model_kwargs = _strict_json_object(
+        best_kwargs,
+        "effective_execution.final_model_kwargs",
+    )
+    snapshot = build_effective_execution_snapshot(
+        member_spec(model_name),
+        best_cfg,
+        serialized_best_params,
+        final_model_kwargs,
+        repository_root=canonical_repository_root(),
+    )
+    result["effective_execution"] = effective_execution_payload(snapshot)
+    return result, material
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1072,7 +1382,7 @@ def run_3w_hpo(
 # ═══════════════════════════════════════════════════════════════════
 
 
-def _suggest_param(trial, name: str, spec: dict):
+def _suggest_param(trial, name: str, spec: JsonObject):
     """Sample a hyperparameter from its YAML spec (replicates OptunaObjective._suggest)."""
     suggest_type = spec.get("type", "float")
     if suggest_type == "float":
@@ -1102,7 +1412,8 @@ def run_3w_rf_hpo(
     trial_folds: int | None = None,
     final_eval: bool = True,
     preprocessing_profile: str | None = None,
-) -> dict:
+    prediction_plan: ThreeWProducerPlan | None = None,
+) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial]:
     """Run sklearn Random Forest HPO for 3W classification.
 
     Custom Optuna objective: each trial samples RF hyperparameters from
@@ -1110,7 +1421,18 @@ def run_3w_rf_hpo(
     and maximizes mean f1_macro.  After the study completes, the best params
     are used to retrain on the full training pool and evaluate on held-out test.
     """
-    from sklearn.ensemble import RandomForestClassifier
+    registered_model_class: type[object] | None = None
+    if prediction_plan is not None:
+        registered_model_class = load_registered_model_class("random_forest")
+        if (
+            registered_model_class.__module__,
+            registered_model_class.__qualname__,
+        ) != ("sklearn.ensemble._forest", "RandomForestClassifier"):
+            raise PredictionContractError(
+                "model_class",
+                "random_forest",
+                "registered class differs from executable classifier",
+            )
 
     _reject_forbidden_a3_preprocessing(
         campaign_id=campaign_id,
@@ -1118,51 +1440,96 @@ def run_3w_rf_hpo(
     )
     set_global_seed(42)
 
-    model_cfg = OmegaConf.load("configs/models/random_forest.yaml")
-    search_space = OmegaConf.to_container(
-        model_cfg.model.optuna_search_space,
-        resolve=True,
+    repository_root = canonical_repository_root()
+    rf_config_path = (
+        repository_root / "configs/models/random_forest.yaml"
+        if prediction_plan is not None
+        else Path("configs/models/random_forest.yaml")
     )
-    base_arch = OmegaConf.to_container(
-        model_cfg.model.architecture,
-        resolve=True,
+    base_config_path = (
+        repository_root / "configs/base.yaml"
+        if prediction_plan is not None
+        else Path("configs/base.yaml")
     )
+    data_config_path = (
+        repository_root / "configs/data/3w.yaml"
+        if prediction_plan is not None
+        else Path("configs/data/3w.yaml")
+    )
+    search_space = model_search_space(str(rf_config_path))
+    base_arch = model_architecture(str(rf_config_path))
     logger.info("  RF search space: %s", list(search_space.keys()))
 
     # Load dataset and extract numpy arrays
-    dataset = _load_3w_feature_dataset_for_hpo()
+    dataset = (
+        _load_3w_feature_dataset_for_hpo(prediction_only=True)
+        if prediction_plan is not None
+        else _load_3w_feature_dataset_for_hpo()
+    )
     n = len(dataset)
     logger.info("  3W loaded: %d samples", n)
 
-    n_features = dataset[0][0].shape[0]  # window_size (14)
-    n_sensors = dataset[0][0].shape[1]  # 27
+    first_features = (
+        dataset.prediction_item(0)[0]
+        if prediction_plan is not None
+        else dataset[0][0]
+    )
+    n_features = first_features.shape[0]  # window_size (14)
+    n_sensors = first_features.shape[1]  # 27
     flat_dim = n_features * n_sensors
 
     X_all = np.empty((n, flat_dim), dtype=np.float32)
-    Y_all = np.empty(n, dtype=np.int64)
+    raw_event_instance_ids = np.empty(n, dtype=object)
     for i in range(n):
-        x, y, _ = dataset[i]
+        if prediction_plan is not None:
+            x, metadata = dataset.prediction_item(i)
+        else:
+            x, _target, metadata = dataset[i]
         X_all[i] = x.numpy().reshape(-1)
-        Y_all[i] = int(y)
+        raw_event_instance_ids[i] = metadata["instance_id"]
 
-    labels = np.array([int(dataset[i][1]) for i in range(n)])
-    groups = np.array([dataset[i][2].get("instance_id", i) for i in range(n)])
+    event_instance_ids = canonical_instance_id_array(raw_event_instance_ids)
 
-    # Holdout split
-    holdout = HoldoutSplitter(
-        test_ratio=0.2,
-        mode="stratified_group",
-        labels=labels,
-        groups=groups,
-    )
-    train_pool, test_indices = holdout.split(n)
+    if prediction_plan is not None:
+        canonical_instance_ids = canonical_instance_id_array(
+            prediction_plan.instance_ids_by_index
+        )
+        if not np.array_equal(event_instance_ids, canonical_instance_ids):
+            raise ValueError("dataset instance IDs differ from prediction plan")
+        event_instance_ids = canonical_instance_ids
+
+    Y_test = None
+    if prediction_plan is None:
+        Y_all = canonical_class_label_array(
+            [dataset[i][1] for i in range(n)],
+            "targets",
+        )
+        labels = Y_all.copy()
+        groups = event_instance_ids
+        holdout = HoldoutSplitter(
+            test_ratio=0.2,
+            mode="stratified_group",
+            labels=labels,
+            groups=groups,
+        )
+        train_pool, test_indices = holdout.split(n)
+        Y_train_pool = Y_all[train_pool]
+        Y_test = Y_all[test_indices]
+        pool_labels = labels[train_pool]
+        pool_groups = groups[train_pool]
+    else:
+        train_pool = np.asarray(prediction_plan.training_indices, dtype=np.int64)
+        test_indices = np.asarray(prediction_plan.heldout_indices, dtype=np.int64)
+        Y_train_pool = np.asarray(
+            prediction_plan.training_targets,
+            dtype=np.int64,
+        )
+        pool_labels = Y_train_pool.copy()
+        pool_groups = event_instance_ids[train_pool]
     logger.info("  Holdout: train=%d, test=%d", len(train_pool), len(test_indices))
 
-    X_train_pool, Y_train_pool = X_all[train_pool], Y_all[train_pool]
-    X_test, Y_test = X_all[test_indices], Y_all[test_indices]
-
-    pool_labels = labels[train_pool]
-    pool_groups = groups[train_pool]
+    X_train_pool = X_all[train_pool]
+    X_test = X_all[test_indices]
 
     # Inner CV for trials
     n_trial_folds = trial_folds or 5
@@ -1173,52 +1540,120 @@ def run_3w_rf_hpo(
         seed=42,
     )
     inner_splits = inner_cv.get_splits(len(train_pool))
-    final_cv = StratifiedGroupKFoldSKLearn(
-        n_folds=5,
-        labels=pool_labels,
-        groups=pool_groups,
-        seed=42,
-    )
-    final_splits = final_cv.get_splits(len(train_pool))
+    if prediction_plan is None:
+        final_cv = StratifiedGroupKFoldSKLearn(
+            n_folds=5,
+            labels=pool_labels,
+            groups=pool_groups,
+            seed=42,
+        )
+        final_splits = final_cv.get_splits(len(train_pool))
+    else:
+        local_offset = {
+            global_index: offset
+            for offset, global_index in enumerate(prediction_plan.training_indices)
+        }
+        final_splits = [
+            (
+                np.asarray(
+                    [local_offset[index] for index in fold.training_indices],
+                    dtype=np.int64,
+                ),
+                np.asarray(
+                    [local_offset[index] for index in fold.validation_indices],
+                    dtype=np.int64,
+                ),
+            )
+            for fold in prediction_plan.folds
+        ]
 
     # Optuna objective
-    def objective(trial):
-        params = {
-            name: _suggest_param(trial, name, spec)
-            for name, spec in search_space.items()
-        }
+    def objective(trial: _RandomForestObjectiveTrial) -> float:
+        reset_trial_metric_attrs(trial)
+        params: JsonObject = {}
+        for name, spec in search_space.items():
+            if not is_json_object(spec):
+                raise ResultContractError(
+                    "invalid_random_forest_search_space",
+                    name,
+                    "expected JSON object",
+                )
+            params[name] = _suggest_param(trial, name, spec)
         # Merge sampled params with base architecture defaults
-        rf_kwargs = dict(base_arch)
-        rf_kwargs.update(params)
+        params_value = parse_json_value(json.dumps(params, allow_nan=False))
+        if not is_json_object(params_value):
+            raise ResultContractError(
+                "invalid_random_forest_trial_params",
+                "study.trial.params",
+                "expected JSON object",
+            )
+        rf_payload: JsonObject = dict(base_arch)
+        rf_payload.update(params_value)
+        rf_kwargs = _random_forest_kwargs(rf_payload)
 
-        fold_f1s = []
-        for fold_idx, (local_train, local_val) in enumerate(inner_splits):
+        fold_results: list[FoldResult] = []
+        for local_train, local_val in inner_splits:
             X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
             X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
-            clf = RandomForestClassifier(**rf_kwargs)
-            clf.fit(X_tr, Y_tr)
-            preds = clf.predict(X_va)
-            probs = clf.predict_proba(X_va)
-
-            metrics = MetricRegistry.compute(
-                "classification",
-                preds,
-                Y_va,
-                prediction_scores=probs,
+            fold_evaluation = fit_evaluate_random_forest_classification(
+                rf_kwargs,
+                X_tr,
+                Y_tr,
+                X_va,
+                ClassificationObservations(
+                    targets=Y_va,
+                    class_labels=CLASS_LABELS,
+                    instance_ids=pool_groups[local_val],
+                ),
             )
-            fold_f1s.append(metrics["f1_macro"])
-            trial.report(float(np.mean(fold_f1s)), step=fold_idx)
-            if trial.should_prune():
-                raise optuna.TrialPruned(f"RF trial pruned after fold {fold_idx + 1}")
+            metrics: JsonObject = dict(fold_evaluation.metrics)
+            fold_results.append({"metrics": metrics})
 
-        return float(np.mean(fold_f1s))
+        canonical_folds = optuna_objective_metric.canonicalize_objective_folds(
+            fold_results
+        )
+        coverage = optuna_objective_metric.complete_fold_coverage(
+            n_trial_folds, None, len(canonical_folds)
+        )
+        aggregate_stage = (
+            AggregateStage.COMPLETE
+            if coverage.observed_fold_count == coverage.planned_fold_count
+            else AggregateStage.PARTIAL
+        )
+        cv_agg = store_trial_metric_snapshot(
+            trial,
+            canonical_folds,
+            TrialMetricContext(
+                primary_metric="f1_macro",
+                planned_fold_count=coverage.planned_fold_count,
+                aggregate_stage=aggregate_stage,
+            ),
+        )
+
+        try:
+            value = optuna_objective_metric.declared_objective_value(
+                "f1_macro", cv_agg, coverage
+            )
+        except optuna.TrialPruned as error:
+            trial.set_user_attr("objective_unavailable_reason", str(error))
+            if coverage.observed_fold_count == coverage.planned_fold_count:
+                set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+            raise
+
+        trial.report(value, step=coverage.observed_fold_count - 1)
+        if trial.should_prune():
+            set_trial_aggregate_stage(trial, AggregateStage.PRUNED)
+            raise optuna.TrialPruned(
+                f"RF trial pruned after fold {coverage.observed_fold_count}"
+            )
+        return value
 
     # Create study and run optimization
     cfg = load_merged_config(
-        "configs/base.yaml",
-        "configs/data/3w.yaml",
-        "configs/models/random_forest.yaml",
+        base_config_path,
+        data_config_path,
+        rf_config_path,
     )
     study_name = (
         f"3w_random_forest_{campaign_id}" if campaign_id else "3w_random_forest"
@@ -1230,7 +1665,15 @@ def run_3w_rf_hpo(
         resume=resume,
         force=force,
     )
-    from offshore_dl.training.optuna_utils import create_study
+    from offshore_dl.training.optuna_utils import (
+        HpoTrialStateFields,
+        aggregate_cv_fold_metrics,
+        attribute_objective_to_invocation,
+        create_study,
+        start_optuna_invocation,
+        trial_state_accounting,
+        trial_metric_summaries,
+    )
 
     study = create_study(
         cfg,
@@ -1238,21 +1681,50 @@ def run_3w_rf_hpo(
         direction="maximize",
         load_if_exists=resume,
     )
-    study.optimize(objective, n_trials=n_trials)
 
-    best_params = study.best_trial.params
-    best_value = study.best_value
-    n_completed = len(study.trials)
+    def run_attributed_optimization() -> HpoTrialStateFields:
+        invocation = start_optuna_invocation(study)
+        study.optimize(
+            attribute_objective_to_invocation(objective, invocation),
+            n_trials=n_trials,
+        )
+        return trial_state_accounting(study, invocation).serialized_fields()
+
+    state_fields = run_attributed_optimization()
+    trial_summaries = trial_metric_summaries(study)
+    _ = parse_complete_trial_evidence(
+        parse_json_value(json.dumps(trial_summaries, allow_nan=False)),
+        "f1_macro",
+    )
+    best_trial = study.best_trial
+    best_value = best_trial.value
+    if best_value is None:
+        raise HpoClaimContractError(
+            "missing_best_trial_value",
+            "study.best_trial.value",
+            "claim-grade COMPLETE trial must have a finite value",
+        )
+    best_params_value = parse_json_value(
+        json.dumps(best_trial.params, allow_nan=False)
+    )
+    if not is_json_object(best_params_value):
+        raise HpoClaimContractError(
+            "invalid_best_trial_params",
+            "study.best_trial.params",
+            "claim-grade COMPLETE trial params must be a JSON object",
+        )
+    best_params = best_params_value
     logger.info(
         "  Best params: %s (f1_macro=%.4f, trials=%d)",
         best_params,
         best_value,
-        n_completed,
+        state_fields["n_trials_started_this_run"],
     )
 
     # ── Final evaluation with best params ──
-    final_kwargs = dict(base_arch)
+    final_kwargs: JsonObject = dict(base_arch)
     final_kwargs.update(best_params)
+    final_rf_kwargs = _random_forest_kwargs(final_kwargs)
     split_metadata = _split_metadata(
         n_train=len(train_pool),
         n_test=len(test_indices),
@@ -1263,11 +1735,12 @@ def run_3w_rf_hpo(
         logger.warning(
             "  Final evaluation disabled; artifact will not validate as complete"
         )
-        return {
+        diagnostic_result: dict[str, object] = {
             "hpo": {
                 "best_params": best_params,
                 "best_value": best_value,
-                "n_trials": n_completed,
+                **state_fields,
+                "trials": trial_summaries,
             },
             "selection_metric": "f1_macro",
             "checkpoint_metric": "not_applicable_sklearn",
@@ -1278,6 +1751,7 @@ def run_3w_rf_hpo(
             "baseline_kwargs": base_arch,
             "best_kwargs": final_kwargs,
         }
+        return diagnostic_result
 
     # Setup MLflow
     mlflow = None
@@ -1300,68 +1774,132 @@ def run_3w_rf_hpo(
 
     # Inner CV with best params for cv_aggregate
     cv_fold_results = []
+    prediction_folds: list[FoldValidationPrediction] = []
     for fold_idx, (local_train, local_val) in enumerate(final_splits):
         X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
         X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
-        clf = RandomForestClassifier(**final_kwargs)
-        clf.fit(X_tr, Y_tr)
-        preds = clf.predict(X_va)
-        probs = clf.predict_proba(X_va)
-        metrics = MetricRegistry.compute(
-            "classification",
-            preds,
-            Y_va,
-            prediction_scores=probs,
+        fold_evaluation = fit_evaluate_random_forest_classification(
+            final_rf_kwargs,
+            X_tr,
+            Y_tr,
+            X_va,
+            ClassificationObservations(
+                targets=Y_va,
+                class_labels=CLASS_LABELS,
+                instance_ids=pool_groups[local_val],
+            ),
+        )
+        fold_output = fold_evaluation.inference
+        raw_probs = fold_output.scores.values
+        if prediction_plan is not None:
+            columns = fold_output.scores.column_labels
+            probability_rows = preserve_probability_columns(
+                _probability_rows(raw_probs, "validation_probabilities"),
+                columns,
+            )
+            validation_indices = prediction_plan.folds[fold_idx].validation_indices
+            prediction_folds.append(
+                sorted_fold_prediction(
+                    fold_idx,
+                    tuple(
+                        prediction_plan.sample_ids_by_index[index]
+                        for index in validation_indices
+                    ),
+                    tuple(
+                        int(Y_va[index])
+                        for index in range(len(Y_va))
+                    ),
+                    probability_rows,
+                    columns,
+                    tuple(
+                        prediction_plan.instance_ids_by_index[index]
+                        for index in validation_indices
+                    ),
+                )
+            )
+        metrics = parse_metric_json_object(
+            json.dumps(fold_evaluation.metrics, allow_nan=False)
         )
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         if mlflow:
-            mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", metrics["f1_macro"])
+            metric_payload = parse_metric_json_object(
+                json.dumps(metrics, allow_nan=False)
+            )
+            f1 = read_direct_metric(metric_payload, "f1_macro")
+            if f1.available and f1.value is not None:
+                mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", f1.value)
 
-    cv_agg = {}
-    if cv_fold_results:
-        metric_keys = [
-            k
-            for k in cv_fold_results[0]["metrics"]
-            if isinstance(cv_fold_results[0]["metrics"][k], (int, float))
-        ]
-        for k in metric_keys:
-            vals = [f["metrics"][k] for f in cv_fold_results]
-            cv_agg[f"{k}_mean"] = float(np.mean(vals))
-            cv_agg[f"{k}_std"] = float(np.std(vals))
+    cv_agg = aggregate_cv_fold_metrics(cv_fold_results)
 
     # Retrain on full pool → held-out test
-    final_clf = RandomForestClassifier(**final_kwargs)
-    final_clf.fit(X_train_pool, Y_train_pool)
-    test_preds = final_clf.predict(X_test)
-    test_probs = final_clf.predict_proba(X_test)
-    test_metrics = MetricRegistry.compute(
-        "classification",
-        test_preds,
-        Y_test,
-        prediction_scores=test_probs,
+    if prediction_plan is None:
+        if Y_test is None:
+            raise PredictionContractError(
+                "targets",
+                "random_forest",
+                "ordinary heldout targets are unavailable",
+            )
+        evaluation_targets = Y_test
+    else:
+        evaluation_targets = canonical_class_label_array(
+            [
+                dataset.target_item(index)
+                for index in prediction_plan.heldout_indices
+            ],
+            "targets",
+        )
+    test_observations = ClassificationObservations(
+        targets=evaluation_targets,
+        class_labels=CLASS_LABELS,
+        instance_ids=event_instance_ids[test_indices],
+    )
+    test_evaluation = fit_evaluate_random_forest_classification(
+        final_rf_kwargs,
+        X_train_pool,
+        Y_train_pool,
+        X_test,
+        test_observations,
+    )
+    test_output = test_evaluation.inference
+    raw_test_probs = test_output.scores.values
+    test_probability_rows: ProbabilityRows | None = None
+    if prediction_plan is not None:
+        test_probability_rows = preserve_probability_columns(
+            _probability_rows(raw_test_probs, "test_probabilities"),
+            test_output.scores.column_labels,
+        )
+    test_metrics = parse_metric_json_object(
+        json.dumps(test_evaluation.metrics, allow_nan=False)
+    )
+    test_metric_payload = parse_metric_json_object(
+        json.dumps(test_metrics, allow_nan=False)
     )
 
     if mlflow:
-        for k, v in test_metrics.items():
-            if isinstance(v, (int, float)):
-                mlflow.log_metric(f"test_{k}", v)
+        for name in ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"):
+            metric = read_direct_metric(test_metric_payload, name)
+            if metric.available and metric.value is not None:
+                mlflow.log_metric(f"test_{name}", metric.value)
         mlflow.end_run()
 
-    metric_str = ", ".join(
-        f"{k}={v:.4f}"
-        for k, v in sorted(test_metrics.items())
-        if isinstance(v, (int, float))
+    metric_str = format_direct_metrics(
+        test_metric_payload,
+        ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"),
+        precision=4,
     )
     logger.info("  RF HPO final — TEST: %s", metric_str)
 
-    return {
+    result: dict[str, object] = {
         "hpo": {
+            "best_trial": best_trial.number,
             "best_params": best_params,
             "best_value": best_value,
-            "n_trials": n_completed,
+            **state_fields,
+            "trials": trial_summaries,
         },
         "test_metrics": test_metrics,
+        "test_instance_ids": event_instance_ids[test_indices].tolist(),
         "cv_aggregate": cv_agg,
         "cv_fold_results": cv_fold_results,
         "selection_metric": "f1_macro",
@@ -1370,6 +1908,44 @@ def run_3w_rf_hpo(
         "baseline_kwargs": base_arch,
         "best_kwargs": final_kwargs,
     }
+    if prediction_plan is None:
+        return result
+    if test_probability_rows is None or registered_model_class is None:
+        raise PredictionContractError(
+            "prediction_material",
+            "random_forest",
+            "claim prediction evidence was not retained",
+        )
+    heldout, heldout_targets = sorted_heldout_prediction_with_targets(
+        tuple(
+            prediction_plan.sample_ids_by_index[index]
+            for index in prediction_plan.heldout_indices
+        ),
+        tuple(
+            int(evaluation_targets[index])
+            for index in range(len(evaluation_targets))
+        ),
+        test_probability_rows,
+        test_output.scores.column_labels,
+        tuple(
+            prediction_plan.instance_ids_by_index[index]
+            for index in prediction_plan.heldout_indices
+        ),
+    )
+    material = ThreeWPredictionMaterial(
+        tuple(prediction_folds),
+        heldout,
+        heldout_targets,
+    )
+    snapshot = build_effective_execution_snapshot(
+        member_spec("random_forest"),
+        cfg,
+        best_params,
+        final_kwargs,
+        repository_root=repository_root,
+    )
+    result["effective_execution"] = effective_execution_payload(snapshot)
+    return result, material
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1398,10 +1974,7 @@ def run_ganymede_hpo(
 
     GANYMEDE_MODELS = _get_ganymede_models()
     entry = GANYMEDE_MODELS[model_name]
-    model_cfg = OmegaConf.load(entry["config"])
-    search_space = OmegaConf.to_container(
-        model_cfg.model.optuna_search_space, resolve=True
-    )
+    search_space = model_search_space(entry["config"])
 
     cfg = load_merged_config(
         "configs/base.yaml", "configs/data/ganymede.yaml", entry["config"]
@@ -1435,7 +2008,12 @@ def run_ganymede_hpo(
     logger.info("  Ganymede %s loaded: %d samples", horizon, len(dataset))
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
-    model_kwargs = _forecast_model_kwargs(entry, dataset, horizon_days)
+    model_kwargs = _forecast_model_kwargs(
+        entry["kwargs"],
+        dataset[0][0].shape,
+        horizon_days,
+        target_channel=_forecast_target_channel(dataset),
+    )
 
     # Temporal holdout
     holdout = GroupedTemporalHoldoutSplitter(test_ratio=0.2, groups=groups, gap=cv_gap)
@@ -1501,9 +2079,11 @@ def run_ganymede_hpo(
 
     return {
         "hpo": {
+            "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
@@ -1550,10 +2130,7 @@ def run_spe_berg_hpo(
 
     SPE_BERG_MODELS = _get_spe_berg_models()
     entry = SPE_BERG_MODELS[model_name]
-    model_cfg = OmegaConf.load(entry["config"])
-    search_space = OmegaConf.to_container(
-        model_cfg.model.optuna_search_space, resolve=True
-    )
+    search_space = model_search_space(entry["config"])
 
     cfg = load_merged_config(
         "configs/base.yaml", "configs/data/spe_berg.yaml", entry["config"]
@@ -1587,7 +2164,12 @@ def run_spe_berg_hpo(
     logger.info("  SPE BERG %s loaded: %d samples", horizon, len(dataset))
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
-    model_kwargs = _forecast_model_kwargs(entry, dataset, horizon_days)
+    model_kwargs = _forecast_model_kwargs(
+        entry["kwargs"],
+        dataset[0][0].shape,
+        horizon_days,
+        target_channel=_forecast_target_channel(dataset),
+    )
 
     # Temporal holdout
     holdout = GroupedTemporalHoldoutSplitter(test_ratio=0.2, groups=groups, gap=cv_gap)
@@ -1653,9 +2235,11 @@ def run_spe_berg_hpo(
 
     return {
         "hpo": {
+            "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
@@ -1702,10 +2286,7 @@ def run_volve_hpo(
 
     VOLVE_MODELS = _get_volve_models()
     entry = VOLVE_MODELS[model_name]
-    model_cfg = OmegaConf.load(entry["config"])
-    search_space = OmegaConf.to_container(
-        model_cfg.model.optuna_search_space, resolve=True
-    )
+    search_space = model_search_space(entry["config"])
 
     cfg = load_merged_config(
         "configs/base.yaml", "configs/data/volve.yaml", entry["config"]
@@ -1739,7 +2320,12 @@ def run_volve_hpo(
     logger.info("  Volve %s loaded: %d samples", horizon, len(dataset))
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
-    model_kwargs = _forecast_model_kwargs(entry, dataset, horizon_days)
+    model_kwargs = _forecast_model_kwargs(
+        entry["kwargs"],
+        dataset[0][0].shape,
+        horizon_days,
+        target_channel=_forecast_target_channel(dataset),
+    )
 
     # Temporal holdout
     holdout = GroupedTemporalHoldoutSplitter(test_ratio=0.2, groups=groups, gap=cv_gap)
@@ -1805,9 +2391,11 @@ def run_volve_hpo(
 
     return {
         "hpo": {
+            "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
-            "n_trials": hpo_result["n_trials_completed"],
+            **copy_trial_state_fields(hpo_result),
+            "trials": hpo_result.get("trials", []),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
@@ -1828,7 +2416,7 @@ def run_volve_hpo(
     }
 
 
-def _merge_summary(
+def merge_summary(
     *,
     output_dir: Path,
     dataset: str,
@@ -1837,9 +2425,17 @@ def _merge_summary(
     horizon: str,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
-) -> dict:
+) -> tuple[JsonObject, dict[str, Path]]:
     """Merge per-model result JSONs into a compact status summary."""
-    summary = {}
+    summary_path = _summary_path(
+        output_dir,
+        dataset,
+        campaign_id,
+        preprocessing_profile=preprocessing_profile,
+        evaluation_track=evaluation_track,
+    )
+    summary: JsonObject = {}
+    expected_sources: dict[str, Path] = {}
     for model_name in models:
         path = _result_path(
             output_dir,
@@ -1850,36 +2446,55 @@ def _merge_summary(
             preprocessing_profile=preprocessing_profile,
             evaluation_track=evaluation_track,
         )
-        data = _load_json(path)
-        if data is None:
-            summary[model_name] = {
-                "status": "error",
-                "error": "missing_or_invalid_json",
-                "path": str(path),
-            }
-            continue
-        if not _is_complete_hpo_result(data, dataset=dataset):
-            summary[model_name] = {
-                "status": "error",
-                "error": "incomplete_hpo_result",
-                "path": str(path),
-                "hpo": data.get("hpo", {}),
-                "test_metrics": data.get("test_metrics", {}),
-            }
-            continue
-        summary[model_name] = {
-            "status": "ok",
-            "path": str(path),
-            "best_params": data.get("hpo", {}).get("best_params", {}),
-            "best_value": data.get("hpo", {}).get("best_value"),
-            "n_trials": data.get("hpo", {}).get("n_trials"),
-            "test_metrics": data.get("test_metrics", {}),
-            "cv_aggregate": data.get("cv_aggregate", {}),
-        }
-    return summary
+        path = _current_artifact_path(path)
+        artifact = _SummaryArtifact(model_name, dataset, summary_path, path)
+        expected_sources[model_name] = path
+        try:
+            prediction_receipt = None
+            if (
+                dataset == "3w"
+                and model_name in REQUIRED_MEMBER_NAMES
+                and path.is_file()
+            ):
+                try:
+                    source_value = parse_json_value(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    source_value = None
+                if (
+                    is_json_object(source_value)
+                    and isinstance(source_value.get("source_commit"), str)
+                    and isinstance(
+                        source_value.get("repository_snapshot_sha256"),
+                        str,
+                    )
+                ):
+                    prediction_receipt = recompute_prediction_receipt(
+                        summary_path.parent,
+                        load_three_w_protocol(),
+                        model_name,
+                        path,
+                    )
+            summary[model_name] = _complete_summary_row(
+                artifact,
+                prediction_receipt,
+            )
+        except (ResultContractError, PredictionContractError) as error:
+            if error.code == "source_missing":
+                status = (
+                    ValidationStatus.INVALID
+                    if _artifact_authority_exists(path)
+                    else ValidationStatus.WAITING
+                )
+            else:
+                status = ValidationStatus.INCOMPLETE
+            row = _diagnostic_summary_row(artifact, status)
+            row["error"] = "incomplete_hpo_result"
+            row["reasons"] = [f"{error.code}:{error.field}"]
+            summary[model_name] = row
+    return summary, expected_sources
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Optuna HPO for trained models")
     parser.add_argument(
         "--dataset",
@@ -1974,7 +2589,8 @@ def main():
         help="Skip final nested evaluation; useful only for smoke/preflight runs",
     )
     parser.set_defaults(final_eval=True)
-    args = parser.parse_args()
+    args = _Args()
+    _ = parser.parse_args(namespace=args)
 
     if args.dataset == "3w":
         # Valid 3W models — names only for validation (lazy import of PyTorch deps)
@@ -2049,8 +2665,15 @@ def main():
             )
         storage_dir = storage_dir / "optuna"
 
+    campaign_summary_path = _summary_path(
+        output_dir,
+        args.dataset,
+        campaign_id,
+        preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
+        evaluation_track=campaign_metadata.get("evaluation_track"),
+    )
     if args.summary_only:
-        summary = _merge_summary(
+        summary, expected_sources = merge_summary(
             output_dir=output_dir,
             dataset=args.dataset,
             campaign_id=campaign_id,
@@ -2059,19 +2682,48 @@ def main():
             preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
-        path = _summary_path(
-            output_dir,
-            args.dataset,
-            campaign_id,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
-            evaluation_track=campaign_metadata.get("evaluation_track"),
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(_make_serializable(summary), indent=2))
-        logger.info("HPO summary saved: %s", path)
-        if any(row.get("status") != "ok" for row in summary.values()):
+        if any(
+            not is_json_object(row) or row.get("status") != "ok"
+            for row in summary.values()
+        ):
+            logger.error("Refusing to write HPO summary: one or more artifacts are incomplete")
             raise SystemExit(1)
+        _publish_summary(
+            _SummaryPublication(
+                campaign_summary_path,
+                args.dataset,
+                expected_sources,
+            ),
+            summary,
+        )
+        logger.info("HPO summary saved: %s", campaign_summary_path)
         return
+
+    prediction_protocol = None
+    prediction_plan = None
+    repository_identity = None
+    repository_root: Path | None = None
+    eligible_members = tuple(
+        model_name
+        for model_name in models
+        if model_name in REQUIRED_MEMBER_NAMES
+    )
+    if args.dataset == "3w" and args.final_eval and eligible_members:
+        for model_name in eligible_members:
+            _ = load_registered_model_class(model_name)
+        prediction_protocol = load_three_w_protocol()
+        repository_root = canonical_repository_root()
+        authority_dataset = ThreeWDataset(
+            repository_root / "configs/data/3w.yaml",
+            base_config=repository_root / "configs/base.yaml",
+            cache_in_memory=False,
+        )
+        prediction_plan = build_three_w_split_authority(
+            authority_dataset,
+            prediction_protocol,
+            dataset_config_sha256(repository_root),
+        ).producer
+        repository_identity = capture_repository_identity(repository_root)
 
     logger.info("═" * 70)
     logger.info("OPTUNA HPO — %s", args.dataset.upper())
@@ -2087,18 +2739,11 @@ def main():
     )
     logger.info("═" * 70)
 
-    summary = {}
+    summary: JsonObject = {}
+    expected_sources: dict[str, Path] = {}
     had_errors = False
     for model_name in models:
-        if model_name not in valid_models:
-            logger.warning("Unknown model: %s (skipping)", model_name)
-            continue
-
-        logger.info("─" * 60)
-        logger.info("HPO: %s", model_name)
-        logger.info("─" * 60)
-        start = time.time()
-        out_path = _result_path(
+        source_path = _result_path(
             output_dir,
             args.dataset,
             campaign_id,
@@ -2107,23 +2752,65 @@ def main():
             preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
             evaluation_track=campaign_metadata.get("evaluation_track"),
         )
-        if not args.force and _should_skip_existing(
-            out_path,
+        if model_name not in valid_models:
+            had_errors = True
+            logger.error("Unknown model: %s", model_name)
+            artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                source_path,
+            )
+            row = _diagnostic_summary_row(artifact, ValidationStatus.INVALID)
+            row["status"] = "error"
+            row["error"] = "unknown_model"
+            summary[model_name] = row
+            continue
+
+        logger.info("─" * 60)
+        logger.info("HPO: %s", model_name)
+        logger.info("─" * 60)
+        start = time.time()
+        inspection_path = _current_artifact_path(source_path)
+        if not args.force and should_skip_existing(
+            source_path,
             args.dataset,
             args.skip_existing,
         ):
-            data = _load_json(out_path) or {}
-            summary[model_name] = {
-                "status": "ok",
-                "elapsed": 0.0,
-                "skipped": True,
-                "path": str(out_path),
-                "best_params": data.get("hpo", {}).get("best_params", {}),
-                "test_metrics": data.get("test_metrics", {}),
-            }
+            artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                inspection_path,
+            )
+            expected_sources[model_name] = inspection_path
+            try:
+                row = _skipped_summary_row(artifact)
+            except ResultContractError as error:
+                had_errors = True
+                row = _diagnostic_summary_row(
+                    artifact,
+                    ValidationStatus.INCOMPLETE,
+                )
+                row["error"] = "incomplete_hpo_result"
+                row["reasons"] = [f"{error.code}:{error.field}"]
+            else:
+                row["elapsed"] = 0.0
+            summary[model_name] = row
             continue
+        out_path = _claim_grade_output_path(source_path)
+        preserve_existing_on_failure = source_path.exists()
+        publication = _PendingJsonPublication(out_path)
+        ordinary_result_finalized = False
+        new_prediction_paths: list[Path] = []
+        claim_publication_expected = (
+            args.dataset == "3w"
+            and prediction_plan is not None
+            and model_name in REQUIRED_MEMBER_NAMES
+        )
 
         try:
+            prediction_material = None
             if args.dataset == "3w":
                 if model_name == "random_forest":
                     result = run_3w_rf_hpo(
@@ -2136,6 +2823,7 @@ def main():
                         trial_folds=args.trial_folds,
                         final_eval=args.final_eval,
                         preprocessing_profile=args.preprocessing_profile,
+                        prediction_plan=prediction_plan,
                     )
                 else:
                     result = run_3w_hpo(
@@ -2149,6 +2837,11 @@ def main():
                         trial_folds=args.trial_folds,
                         final_eval=args.final_eval,
                         preprocessing_profile=args.preprocessing_profile,
+                        prediction_plan=(
+                            prediction_plan
+                            if model_name in REQUIRED_MEMBER_NAMES
+                            else None
+                        ),
                     )
             elif args.dataset == "spe_berg":
                 result = run_spe_berg_hpo(
@@ -2190,87 +2883,357 @@ def main():
                     evaluation_track=forecasting_evaluation_track,
                 )
 
+            if isinstance(result, tuple):
+                result, prediction_material = result
             elapsed = time.time() - start
 
-            # Save per-model result
-            out_path.parent.mkdir(parents=True, exist_ok=True)
             attach_campaign_metadata(result, campaign_metadata, output_path=out_path)
-            out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+            serialized_result = _make_serializable(result)
+            execution_snapshot = None
+            targets_canonical_json = None
+            if prediction_material is not None:
+                if prediction_plan is None:
+                    raise PredictionContractError(
+                        "prediction_material",
+                        model_name,
+                        "ordinary route did not return typed final predictions",
+                    )
+                if (
+                    not is_json_object(serialized_result)
+                    or campaign_id is None
+                    or repository_identity is None
+                    or repository_root is None
+                ):
+                    raise PredictionContractError(
+                        "publication",
+                        model_name,
+                        "missing campaign source identity",
+                    )
+                execution_snapshot = parse_effective_execution(
+                    serialized_result.get("effective_execution")
+                )
+                targets_canonical_json = validate_prediction_material(
+                    prediction_plan.witness,
+                    prediction_material.folds,
+                    prediction_material.heldout,
+                    prediction_material.heldout_targets,
+                )
+                serialized_result = bind_hpo_source_identity(
+                    serialized_result,
+                    campaign_id,
+                    repository_identity,
+                )
+            claim_payload = _claim_grade_payload(serialized_result, args.dataset)
+            if prediction_material is not None:
+                if repository_root is None or repository_identity is None:
+                    raise PredictionContractError(
+                        "publication",
+                        model_name,
+                        "missing repository identity",
+                    )
+                require_repository_identity(
+                    repository_root,
+                    repository_identity,
+                )
+            atomic_write_json(out_path, claim_payload, publication=publication)
+            prediction_receipt = None
+            prepared_row = None
+            if prediction_material is not None:
+                if (
+                    prediction_protocol is None
+                    or prediction_plan is None
+                    or repository_identity is None
+                    or repository_root is None
+                    or execution_snapshot is None
+                    or targets_canonical_json is None
+                ):
+                    raise PredictionContractError(
+                        "protocol",
+                        model_name,
+                        "prediction protocol unavailable",
+                    )
+                artifact = _SummaryArtifact(
+                    model_name,
+                    args.dataset,
+                    campaign_summary_path,
+                    out_path,
+                )
+                selection = build_selection_receipt(artifact)
+                if selection.effective_execution != execution_snapshot:
+                    raise PredictionContractError(
+                        "config_binding",
+                        model_name,
+                        "HPO source execution snapshot differs",
+                    )
+                witness = prediction_plan.witness
+                witness_sha256 = hashlib.sha256(
+                    canonical_file_bytes(witness_payload(witness))
+                ).hexdigest()
+                oof_rows = sorted(
+                    (
+                        (identity, target)
+                        for fold in prediction_material.folds
+                        for identity, target in zip(
+                            fold.identities,
+                            fold.targets,
+                            strict=True,
+                        )
+                    ),
+                    key=lambda row: row[0],
+                )
+                oof_ids = tuple(row[0] for row in oof_rows)
+                oof_targets = tuple(row[1] for row in oof_rows)
+                target_bytes = targets_canonical_json.encode("utf-8")
+                evidence = OrdinaryThreeWPredictionEvidence(
+                    member_name=model_name,
+                    model_identity=member_spec(model_name).model_identity,
+                    execution_kind="actual",
+                    claim_grade=True,
+                    promotable=True,
+                    source_commit=selection.source_commit,
+                    witness_sha256=witness_sha256,
+                    dataset_fingerprint=witness.dataset_fingerprint,
+                    split_fingerprint=witness.split_fingerprint,
+                    class_labels=witness.class_labels,
+                    executed_config=execution_snapshot,
+                    selection=selection,
+                    folds=prediction_material.folds,
+                    heldout=prediction_material.heldout,
+                    targets_canonical_json=targets_canonical_json,
+                    targets_sha256=hashlib.sha256(target_bytes).hexdigest(),
+                    oof_alignment_fingerprint=partition_alignment(
+                        "oof",
+                        witness.dataset_fingerprint,
+                        witness.split_fingerprint,
+                        witness.class_labels,
+                        oof_ids,
+                        oof_targets,
+                    ),
+                    test_alignment_fingerprint=partition_alignment(
+                        "test",
+                        witness.dataset_fingerprint,
+                        witness.split_fingerprint,
+                        witness.class_labels,
+                        prediction_material.heldout.identities,
+                        prediction_material.heldout_targets,
+                    ),
+                )
+                validate_prediction_evidence_binding(
+                    evidence,
+                    model_name,
+                    witness,
+                    witness_sha256,
+                    selection,
+                )
+                protocol_member = next(
+                    (
+                        member
+                        for member in prediction_protocol.members
+                        if member.name == model_name
+                    ),
+                    None,
+                )
+                if protocol_member is None:
+                    raise PredictionContractError(
+                        "member",
+                        model_name,
+                        "member missing from protocol",
+                    )
+                sidecar_sha256 = hashlib.sha256(
+                    canonical_file_bytes(prediction_evidence_payload(evidence))
+                ).hexdigest()
+                prediction_receipt = prediction_artifact_receipt(
+                    protocol_member.artifact_path,
+                    sidecar_sha256,
+                    prediction_protocol.witness_path,
+                    evidence,
+                )
+                prepared_row = _complete_summary_row(
+                    artifact,
+                    prediction_receipt,
+                )
+                require_repository_identity(
+                    repository_root,
+                    repository_identity,
+                )
+                witness_path = resolve_relative(
+                    campaign_summary_path.parent,
+                    prediction_protocol.witness_path,
+                    "witness_path",
+                )
+                if not witness_path.exists():
+                    new_prediction_paths.append(witness_path)
+                observed_witness_sha256 = write_benchmark_witness(
+                    campaign_summary_path.parent,
+                    prediction_protocol.witness_path,
+                    witness,
+                )
+                if observed_witness_sha256 != witness_sha256:
+                    raise PredictionContractError(
+                        "witness",
+                        model_name,
+                        "published witness digest differs",
+                    )
+                require_repository_identity(
+                    repository_root,
+                    repository_identity,
+                )
+                sidecar_path = resolve_relative(
+                    campaign_summary_path.parent,
+                    protocol_member.artifact_path,
+                    "prediction_artifact",
+                )
+                if not sidecar_path.exists():
+                    new_prediction_paths.append(sidecar_path)
+                observed_sidecar_sha256 = write_prediction_artifact(
+                    campaign_summary_path.parent,
+                    protocol_member.artifact_path,
+                    evidence,
+                )
+                if observed_sidecar_sha256 != sidecar_sha256:
+                    raise PredictionContractError(
+                        "artifact_digest",
+                        model_name,
+                        "published sidecar digest differs",
+                    )
+                require_repository_identity(
+                    repository_root,
+                    repository_identity,
+                )
+                publication.complete()
+                ordinary_result_finalized = True
 
-            tm = result.get("test_metrics", {})
+            tm = parse_metric_json_object(
+                json.dumps(
+                    claim_payload.get("test_metrics", {}), allow_nan=False
+                )
+            )
+            hpo_metrics = parse_metric_json_object(
+                json.dumps(claim_payload.get("hpo", {}), allow_nan=False)
+            )
+            best_value = format_metric(
+                read_direct_metric(hpo_metrics, "best_value"), precision=4
+            )
             if args.dataset == "3w":
                 logger.info(
-                    "✓ %s: test acc=%.4f, F1m=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
+                    "✓ %s: %s (best_trial_value=%s, %d trials, %.0fs)",
                     model_name,
-                    tm.get("accuracy", 0),
-                    tm.get("f1_macro", 0),
-                    result["hpo"]["best_value"],
-                    result["hpo"]["n_trials"],
+                    format_direct_metrics(
+                        tm, ("accuracy", "f1_macro"), precision=4
+                    ),
+                    best_value,
+                    hpo_metrics.get("n_trials", 0),
                     elapsed,
                 )
             else:
                 logger.info(
-                    "✓ %s: test MAE=%.4f, R2p=%.4f (best_trial_value=%.4f, %d trials, %.0fs)",
+                    "✓ %s: %s (best_trial_value=%s, %d trials, %.0fs)",
                     model_name,
-                    tm.get("mae", 0),
-                    tm.get("r2_prod", 0),
-                    result["hpo"]["best_value"],
-                    result["hpo"]["n_trials"],
+                    format_direct_metrics(tm, ("mae", "r2_prod"), precision=4),
+                    best_value,
+                    hpo_metrics.get("n_trials", 0),
                     elapsed,
                 )
 
-            summary[model_name] = {
-                "status": "ok",
-                "elapsed": round(elapsed, 1),
-                "path": str(out_path),
-                "best_params": result["hpo"]["best_params"],
-                "test_metrics": tm,
-            }
+            if prepared_row is None:
+                artifact = _SummaryArtifact(
+                    model_name,
+                    args.dataset,
+                    campaign_summary_path,
+                    out_path,
+                )
+                row = _complete_summary_row(artifact, prediction_receipt)
+            else:
+                row = prepared_row
+            row["elapsed"] = round(elapsed, 1)
+            summary[model_name] = row
+            expected_sources[model_name] = out_path
+            publication.complete()
+            ordinary_result_finalized = True
 
-        except Exception as e:
+        except (Exception, KeyboardInterrupt) as e:
+            publication.rollback()
+            if not ordinary_result_finalized:
+                for created_path in reversed(new_prediction_paths):
+                    created_path.unlink(missing_ok=True)
+                for created_parent in sorted(
+                    {path.parent for path in new_prediction_paths},
+                    key=lambda path: len(path.parts),
+                    reverse=True,
+                ):
+                    try:
+                        created_parent.rmdir()
+                    except OSError as cleanup_error:
+                        logger.debug(
+                            "Prediction rollback kept directory %s: %s",
+                            created_parent,
+                            cleanup_error,
+                        )
             had_errors = True
             elapsed = time.time() - start
             logger.error("✗ %s failed: %s (%.1fs)", model_name, e, elapsed)
             traceback.print_exc()
-            error_result = {
-                "status": "error",
-                "error": str(e),
-                "traceback": traceback.format_exc(),
-                "elapsed": round(elapsed, 1),
-                "path": str(out_path),
-            }
+            error_result = _hpo_error_payload(e, elapsed=elapsed, path=out_path)
+            error_result["status"] = "error"
+            error_result["traceback"] = traceback.format_exc()
+            error_artifact = _SummaryArtifact(
+                model_name,
+                args.dataset,
+                campaign_summary_path,
+                out_path,
+            )
+            error_result["trial_metrics"] = _diagnostic_summary_row(
+                error_artifact,
+                ValidationStatus.INVALID,
+            )["trial_metrics"]
             summary[model_name] = error_result
             try:
-                out_path.parent.mkdir(parents=True, exist_ok=True)
                 attach_campaign_metadata(
                     error_result, campaign_metadata, output_path=out_path
                 )
-                out_path.write_text(
-                    json.dumps(_make_serializable(error_result), indent=2)
+                serialized_error = _make_serializable(error_result)
+                if not is_json_object(serialized_error):
+                    raise ResultContractError(
+                        "invalid_json_root",
+                        "hpo_error",
+                        "expected object",
+                    )
+                error_path = (
+                    _diagnostic_error_path(source_path)
+                    if (
+                        preserve_existing_on_failure
+                        or ordinary_result_finalized
+                        or claim_publication_expected
+                    )
+                    else out_path
                 )
+                atomic_write_json(error_path, serialized_error)
             except OSError as write_err:
                 logger.warning(
-                    "Could not write error artifact %s: %s", out_path, write_err
+                    "Could not write error artifact for %s: %s", out_path, write_err
                 )
+            if isinstance(e, KeyboardInterrupt):
+                raise SystemExit(130) from e
 
     # Save summary unless this is an array task.
     if args.no_summary:
         logger.info("HPO summary skipped (--no-summary)")
+    elif had_errors:
+        logger.error("Refusing to write HPO summary: one or more models failed")
     else:
-        summary_path = _summary_path(
-            output_dir,
-            args.dataset,
-            campaign_id,
-            preprocessing_profile=campaign_metadata.get("preprocessing_profile"),
-            evaluation_track=campaign_metadata.get("evaluation_track"),
+        _publish_summary(
+            _SummaryPublication(
+                campaign_summary_path,
+                args.dataset,
+                expected_sources,
+            ),
+            summary,
         )
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
-        logger.info("HPO summary saved: %s", summary_path)
+        logger.info("HPO summary saved: %s", campaign_summary_path)
 
     if had_errors:
         raise SystemExit(1)
 
 
 if __name__ == "__main__":
-    main()
+    _ = main()

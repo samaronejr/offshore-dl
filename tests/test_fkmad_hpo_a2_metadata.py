@@ -80,12 +80,27 @@ def test_fkmad_hpo_a2_routes_profile_and_records_effective_shape(
                 },
             }
 
-    def fake_run_hpo(**kwargs):
+    def fake_run_hpo(**kwargs: object) -> dict[str, object]:
         hpo_call.update(kwargs)
         return {
             "best_params": {"d_model": 128},
             "best_value": 0.92,
-            "n_trials_completed": 2,
+            "invocation_id": "00000000-0000-4000-8000-000000000001",
+            "n_trials": 2,
+            "n_trials_total": 2,
+            "n_trials_complete": 2,
+            "n_trials_pruned": 0,
+            "n_trials_failed": 0,
+            "n_trials_running": 0,
+            "n_trials_waiting": 0,
+            "n_trials_existing_before_run": 0,
+            "n_trials_started_this_run": 2,
+            "n_trials_foreign_started_during_run": 0,
+            "n_trials_complete_this_run": 2,
+            "n_trials_pruned_this_run": 0,
+            "n_trials_failed_this_run": 0,
+            "n_trials_running_this_run": 0,
+            "n_trials_waiting_this_run": 0,
         }
 
     monkeypatch.setattr(
@@ -117,6 +132,7 @@ def test_fkmad_hpo_a2_routes_profile_and_records_effective_shape(
     assert runner_calls[0]["classification_preprocessing_profile"] == A2_PROFILE
     assert result["hpo"]["best_params"]["input_norm_mode"] == "instance"
     assert result["hpo"]["best_params"]["branch_mode"] == "raw_plus_preprocessed"
+    assert "best_trial" not in result["hpo"]
     assert result["best_kwargs"]["branch_mode"] == "raw_plus_preprocessed"
     assert result["best_kwargs"]["n_vars"] == 54
     assert result["best_kwargs"]["raw_n_vars"] == 27

@@ -197,7 +197,18 @@ class TestDetectShutdowns:
         result = detect_shutdowns(df, gas_column="gas", zero_days_threshold=2)
         assert result["is_shutdown"].tolist() == [False, True, True, False]
 
-    def test_nan_counts_as_zero_and_resets_after_nonzero(self) -> None:
-        df = pd.DataFrame({"gas": [1.0, np.nan, 0.0, 2.0, np.nan]})
+    @pytest.mark.parametrize("nonfinite", [np.nan, np.inf, -np.inf])
+    def test_nonfinite_value_resets_candidate_run(self, nonfinite: float) -> None:
+        df = pd.DataFrame({"gas": [0.0, nonfinite, 0.0, 0.0]})
         result = detect_shutdowns(df, gas_column="gas", zero_days_threshold=2)
+        assert result["is_shutdown"].tolist() == [False, False, False, True]
+
+    def test_configured_physical_threshold_defines_candidate(self) -> None:
+        df = pd.DataFrame({"gas": [5.0, -2.0, -2.0, 0.0, 0.0]})
+        result = detect_shutdowns(
+            df,
+            gas_column="gas",
+            shutdown_threshold=-2.0,
+            zero_days_threshold=2,
+        )
         assert result["is_shutdown"].tolist() == [False, False, True, False, False]

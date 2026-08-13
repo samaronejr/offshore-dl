@@ -7,15 +7,312 @@ per-well dataset variability, and CV performance fast-paths.
 from __future__ import annotations
 
 import argparse
+from array import array
+from dataclasses import dataclass
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import (
+    ClassVar,
+    Final,
+    Protocol,
+    TypedDict,
+    final,
+    override,
+    runtime_checkable,
+)
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from numpy.typing import NDArray
 import pytest
+import torch
+import torch.nn as nn
+from omegaconf import DictConfig, OmegaConf
+from sklearn.metrics import mean_absolute_error, r2_score
+from torch.utils.data import Dataset
+
+import offshore_dl.run_experiment as run_experiment
+from offshore_dl.data.forecasting_well_selection import (
+    ContractValue,
+    ExperimentDatasetOptions,
+    ForecastingSplitIdentity,
+    ForecastingWellSelection,
+)
+from offshore_dl.evaluation.aggregation import read_direct_metric
+from offshore_dl.evaluation.cv import GroupedExpandingWindowCV, TemporalSplitCV
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.models.base import BaseModel
+from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.trainer import FixedFitBatch
+from offshore_dl.utils.campaign import CampaignMetadata
+from offshore_dl.utils.serialization import make_serializable
+from tests.exact_dataset_suite_support import config_ints, config_strings
+
+
+@runtime_checkable
+class _ExperimentProducer(Protocol):
+    def run_and_save(
+        self,
+        model_name: str,
+        dataset_name: str,
+        max_epochs: int | None = None,
+        batch_size: int | None = None,
+        device: str = "cpu",
+        use_mlflow: bool = True,
+        output_dir: str | Path | None = None,
+        dataset_kwargs: ExperimentDatasetOptions | None = None,
+        campaign_metadata: CampaignMetadata | None = None,
+        preprocessing_profile: str | None = None,
+    ) -> dict[str, object]: ...
+
+
+def _experiment_producer(module: object) -> _ExperimentProducer:
+    assert isinstance(module, _ExperimentProducer)
+    return module
+
+
+EXPERIMENT_PRODUCER = _experiment_producer(run_experiment)
+
+
+@dataclass(frozen=True, slots=True)
+class _ForecastingMetadataDataset:
+    metadata: dict[str, ContractValue]
+    horizon: int = 30
+
+    def get_metadata(self) -> dict[str, ContractValue]:
+        return self.metadata
+
+    def __len__(self) -> int:
+        length = self.metadata["length"]
+        assert isinstance(length, int)
+        return length
+
+
+def _complete_forecasting_metadata(
+    selection: ForecastingWellSelection,
+    horizon: int,
+) -> dict[str, ContractValue]:
+    split_identity = ForecastingSplitIdentity(
+        selection.dataset_name,
+        selection.selection_fingerprint,
+        selection.well_mode,
+        selection.selected_wells,
+        "a" * 64,
+        "b" * 64,
+        tuple((well, "c" * 64) for well in selection.selected_wells),
+        90,
+        horizon,
+        0,
+        False,
+    )
+    return {
+        **selection.metadata(),
+        **split_identity.metadata(),
+        "well_counts": {well: 1 for well in selection.selected_wells},
+        "length": len(selection.selected_wells),
+    }
+
+
+def _complete_forecasting_result(horizon: int = 7) -> dict[str, ContractValue]:
+    return {
+        "status": "ok",
+        "fold_results": [],
+        "aggregate": {},
+        "cost": {},
+        "experiment_name": "test",
+        "n_folds": 1,
+        "test_metrics": {"mae": 1.0},
+        "n_train": 2,
+        "n_test": 1,
+        "test_indices": make_serializable([0]),
+        "test_predictions": make_serializable([[0.0] * horizon]),
+        "test_targets": make_serializable([[1.0] * horizon]),
+        "n_cv_folds": 1,
+        "cv_fold_results": [
+            {
+                "fold_idx": 0,
+                "metrics": {"mae": 1.0},
+                "n_train": 1,
+                "n_val": 1,
+            }
+        ],
+    }
+
+
+@final
+class _RawPhysicalForecastDataset(
+    Dataset[tuple[torch.Tensor, torch.Tensor, dict[str, str | int]]]
+):
+    raw_targets: Final[torch.Tensor] = torch.tensor(
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 0.0, -2.0]
+    )
+
+    def __len__(self) -> int:
+        return len(self.raw_targets)
+
+    @override
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, dict[str, str | int]]:
+        return (
+            torch.tensor([[float(index + 1)]]),
+            self.raw_targets[index].reshape(1).clone(),
+            {"well_id": "raw-well", "target_start": index},
+        )
+
+
+@final
+class _RawPhysicalForecastModel(BaseModel):
+    instances: ClassVar[list[_RawPhysicalForecastModel]] = []
+
+    def __init__(self, task: str, n_vars: int, horizon: int) -> None:
+        super().__init__(task=task, n_vars=n_vars)
+        self.horizon = horizon
+        self.scale = nn.Parameter(torch.tensor(0.0))
+        self.bias = nn.Parameter(torch.tensor(0.0))
+        self.training_targets: list[torch.Tensor] = []
+        type(self).instances.append(self)
+
+    @override
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, -1, : self.horizon] * self.scale + self.bias
+
+    @override
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor:
+        self.training_targets.append(batch[1].detach().cpu().clone())
+        return super().training_step(batch)
+
+    @override
+    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
+        return torch.optim.SGD(self.parameters(), lr=0.01)
+
+
+def _raw_physical_forecast_config() -> DictConfig:
+    return OmegaConf.create(
+        {
+            "device": "cpu",
+            "data": {
+                "target_column": "physical_target",
+                "forecasting": {"mase_seasonal_period": 1},
+                "preprocessing_contract": {
+                    "target": {"identity": "physical_target", "unit": "bar"}
+                },
+            },
+            "training": {
+                "batch_size": 3,
+                "max_epochs": 1,
+                "early_stopping_patience": 1,
+                "gradient_clip_val": 0.0,
+                "scheduler": None,
+            },
+        }
+    )
+
+
+def _strict_json_load(path: Path) -> dict[str, object]:
+    def reject_nonfinite(token: str) -> None:
+        raise AssertionError(f"strict JSON rejected nonfinite constant: {token}")
+
+    payload = json.loads(path.read_text(), parse_constant=reject_nonfinite)
+    assert isinstance(payload, dict)
+    return payload
+
+
+def test_run_and_save_serializes_real_raw_forecasting_fold(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Given: a real one-fold runner with a temporal synthetic dataset and raw target contract.
+    dataset = _RawPhysicalForecastDataset()
+    runner = ExperimentRunner(
+        model_class=_RawPhysicalForecastModel,
+        dataset=dataset,
+        cv_strategy=TemporalSplitCV(train_ratio=0.75),
+        cfg=_raw_physical_forecast_config(),
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 1},
+    )
+    _RawPhysicalForecastModel.instances.clear()
+    monkeypatch.setattr(
+        run_experiment,
+        "build_experiment",
+        lambda **_kwargs: (runner, runner.cfg),
+    )
+
+    # When: the public producer runs, serializes, and chooses its real output path.
+    in_memory = EXPERIMENT_PRODUCER.run_and_save(
+        model_name="tiny_raw_model",
+        dataset_name="synthetic_raw_forecast",
+        max_epochs=1,
+        batch_size=3,
+        device="cpu",
+        use_mlflow=False,
+        output_dir=tmp_path,
+    )
+    output_paths = list(tmp_path.rglob("*.json"))
+    assert len(output_paths) == 1
+    reloaded = _strict_json_load(output_paths[0])
+
+    # Then: the emitted nonempty fold preserves physical values through metric parsing.
+    in_memory_folds = in_memory["fold_results"]
+    assert isinstance(in_memory_folds, list)
+    in_memory_fold = in_memory_folds[0]
+    assert isinstance(in_memory_fold, dict)
+    reloaded_folds = reloaded["fold_results"]
+    assert isinstance(reloaded_folds, list)
+    reloaded_fold = reloaded_folds[0]
+    assert isinstance(reloaded_fold, dict)
+    expected_validation_targets = dataset.raw_targets[9:].numpy().reshape(-1, 1)
+    reloaded_targets = np.asarray(reloaded_fold["targets"], dtype=np.float64)
+    reloaded_predictions = np.asarray(reloaded_fold["predictions"], dtype=np.float64)
+    assert reloaded_targets.size > 0
+    assert reloaded_predictions.size > 0
+    np.testing.assert_array_equal(reloaded_targets, expected_validation_targets)
+    np.testing.assert_array_equal(reloaded_targets, np.asarray(in_memory_fold["targets"]))
+    np.testing.assert_array_equal(reloaded_predictions, np.asarray(in_memory_fold["predictions"]))
+    metadata = reloaded_fold["target_normalization_metadata"]
+    assert metadata == {
+        "policy": "raw_physical_target",
+        "target_column": "physical_target",
+        "target_identity": "physical_target",
+        "target_unit": "bar",
+        "target_normalization_enabled": False,
+        "inverse_transform": False,
+    }
+    metrics = reloaded_fold["metrics"]
+    assert isinstance(metrics, dict)
+    parsed_metrics = parse_metric_json_object(json.dumps(metrics, allow_nan=False))
+    for metric_name in ("mae", "rmse", "mase", "r2"):
+        availability = read_direct_metric(parsed_metrics, metric_name)
+        assert availability.available
+        assert availability.value is not None
+    expected_targets_float64 = expected_validation_targets.astype(np.float64)
+    expected_mae = mean_absolute_error(
+        expected_targets_float64.ravel(), reloaded_predictions.ravel()
+    )
+    expected_rmse = float(
+        np.sqrt(np.mean((expected_targets_float64 - reloaded_predictions) ** 2))
+    )
+    expected_mase = expected_mae / np.mean(
+        np.abs(np.diff(dataset.raw_targets[:9].numpy()))
+    )
+    expected_r2 = r2_score(
+        expected_targets_float64.ravel(), reloaded_predictions.ravel()
+    )
+    assert parsed_metrics["mae"] == pytest.approx(expected_mae)
+    assert parsed_metrics["rmse"] == pytest.approx(expected_rmse)
+    assert parsed_metrics["mase"] == pytest.approx(expected_mase)
+    assert parsed_metrics["r2"] == pytest.approx(expected_r2)
+    trained_models = _RawPhysicalForecastModel.instances
+    assert len(trained_models) == 1
+    raw_optimization_targets = torch.cat(trained_models[0].training_targets).numpy()
+    np.testing.assert_array_equal(
+        np.sort(raw_optimization_targets.ravel()), dataset.raw_targets[:9].numpy()
+    )
+
+    shutil.rmtree(output_paths[0].parent)
+    assert not list(tmp_path.iterdir())
 
 
 # ────────────────────────────────────────────────────────────────
@@ -26,58 +323,68 @@ class TestGanymedeOutputNaming:
     """Verify that horizon+mode encode correctly in output filenames."""
 
     def test_default_naming(self):
-        """Without dataset_kwargs, ganymede output is ganymede.json."""
-        from offshore_dl.run_experiment import run_and_save  # noqa: F811
+        from offshore_dl.data.forecasting_well_selection import (
+            resolve_forecasting_well_selection,
+        )
+        from offshore_dl.utils.config import load_merged_config
 
-        # We only test the path-generation logic, not actual training.
-        # Patch build_experiment and runner.run to avoid I/O.
+        cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+        selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
         mock_runner = MagicMock()
-        mock_runner.run.return_value = {
-            "fold_results": [],
-            "aggregate": {},
-            "cost": {},
-            "experiment_name": "test",
-            "n_folds": 0,
-        }
+        mock_runner.dataset = _ForecastingMetadataDataset(
+            _complete_forecasting_metadata(selection, 30)
+        )
+        mock_runner.run.return_value = _complete_forecasting_result(30)
 
         with (
-            patch("offshore_dl.run_experiment.build_experiment", return_value=(mock_runner, MagicMock())),
+            patch("offshore_dl.run_experiment.build_experiment", return_value=(mock_runner, cfg)),
+            patch(
+                "offshore_dl.run_experiment.run_governed_forecasting",
+                return_value=_complete_forecasting_result(30),
+            ),
             patch("offshore_dl.run_experiment._make_serializable", side_effect=lambda x: x),
         ):
             import tempfile
 
             with tempfile.TemporaryDirectory() as tmpdir:
-                run_and_save(
+                _ = EXPERIMENT_PRODUCER.run_and_save(
                     model_name="lstm",
                     dataset_name="ganymede",
                     output_dir=tmpdir,
                     use_mlflow=False,
                     dataset_kwargs=None,
                 )
-                expected = Path(tmpdir) / "lstm" / "ganymede.json"
+                expected = Path(tmpdir) / "lstm" / "ganymede_h30_multi_well.json"
                 assert expected.exists(), f"Expected {expected}"
 
     def test_horizon_mode_naming(self):
         """dataset_kwargs with horizon=7 and mode=multi_well → ganymede_h7_multi_well.json."""
-        from offshore_dl.run_experiment import run_and_save
+        from offshore_dl.data.forecasting_well_selection import (
+            resolve_forecasting_well_selection,
+        )
+        from offshore_dl.utils.config import load_merged_config
 
+        cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+        selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
         mock_runner = MagicMock()
-        mock_runner.run.return_value = {
-            "fold_results": [],
-            "aggregate": {},
-            "cost": {},
-            "experiment_name": "test",
-            "n_folds": 0,
-        }
+        mock_runner.dataset = _ForecastingMetadataDataset(
+            _complete_forecasting_metadata(selection, 7),
+            horizon=7,
+        )
+        mock_runner.run.return_value = _complete_forecasting_result(7)
 
         with (
-            patch("offshore_dl.run_experiment.build_experiment", return_value=(mock_runner, MagicMock())),
+            patch("offshore_dl.run_experiment.build_experiment", return_value=(mock_runner, cfg)),
+            patch(
+                "offshore_dl.run_experiment.run_governed_forecasting",
+                return_value=_complete_forecasting_result(7),
+            ),
             patch("offshore_dl.run_experiment._make_serializable", side_effect=lambda x: x),
         ):
             import tempfile
 
             with tempfile.TemporaryDirectory() as tmpdir:
-                run_and_save(
+                _ = EXPERIMENT_PRODUCER.run_and_save(
                     model_name="lstm",
                     dataset_name="ganymede",
                     output_dir=tmpdir,
@@ -88,33 +395,49 @@ class TestGanymedeOutputNaming:
                 assert expected.exists(), f"Expected {expected}"
 
     def test_per_well_mode_naming(self):
-        """Per-well mode encodes correctly in filename."""
-        from offshore_dl.run_experiment import run_and_save
+        from offshore_dl.data.forecasting_well_selection import (
+            resolve_forecasting_well_selection,
+        )
+        from offshore_dl.utils.config import load_merged_config
 
+        cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+        selection = resolve_forecasting_well_selection(
+            cfg, "per_well", "49/22-Z01Z"
+        )
         mock_runner = MagicMock()
-        mock_runner.run.return_value = {
-            "fold_results": [],
-            "aggregate": {},
-            "cost": {},
-            "experiment_name": "test",
-            "n_folds": 0,
-        }
+        mock_runner.dataset = _ForecastingMetadataDataset(
+            _complete_forecasting_metadata(selection, 14),
+            horizon=14,
+        )
+        mock_runner.run.return_value = _complete_forecasting_result(14)
 
         with (
-            patch("offshore_dl.run_experiment.build_experiment", return_value=(mock_runner, MagicMock())),
+            patch("offshore_dl.run_experiment.build_experiment", return_value=(mock_runner, cfg)),
+            patch(
+                "offshore_dl.run_experiment.run_governed_forecasting",
+                return_value=_complete_forecasting_result(14),
+            ),
             patch("offshore_dl.run_experiment._make_serializable", side_effect=lambda x: x),
         ):
             import tempfile
 
             with tempfile.TemporaryDirectory() as tmpdir:
-                run_and_save(
+                _ = EXPERIMENT_PRODUCER.run_and_save(
                     model_name="deeponet",
                     dataset_name="ganymede",
                     output_dir=tmpdir,
                     use_mlflow=False,
-                    dataset_kwargs={"horizon": 14, "mode": "per_well"},
+                    dataset_kwargs={
+                        "horizon": 14,
+                        "mode": "per_well",
+                        "well_name": "49/22-Z01Z",
+                    },
                 )
-                expected = Path(tmpdir) / "deeponet" / "ganymede_h14_per_well.json"
+                expected = (
+                    Path(tmpdir)
+                    / "deeponet"
+                    / "ganymede_h14_per_well_49%2F22-Z01Z.json"
+                )
                 assert expected.exists(), f"Expected {expected}"
 
 
@@ -185,7 +508,9 @@ class TestForecastingCampaignCLISmoke:
         import offshore_dl.run_experiment as run_experiment
 
         class DummyRunner:
-            model_kwargs = {
+            dataset: _ForecastingMetadataDataset
+            cv_strategy: GroupedExpandingWindowCV
+            model_kwargs: ClassVar[dict[str, str | int]] = {
                 "task": "forecasting",
                 "n_vars": 3,
                 "horizon": 7,
@@ -193,16 +518,42 @@ class TestForecastingCampaignCLISmoke:
                 "target_channel": 0,
             }
 
-            def run(self, use_mlflow=True):
-                return {
-                    "fold_results": [],
-                    "aggregate": {"mae_mean": 1.0},
-                    "cost": {},
-                    "experiment_name": "smoke",
-                    "n_folds": 0,
-                }
+            def __init__(self, dataset: _ForecastingMetadataDataset) -> None:
+                self.dataset = dataset
+                self.cv_strategy = GroupedExpandingWindowCV(
+                    groups=np.zeros(len(dataset), dtype=np.int64),
+                    n_splits=1,
+                    min_train_ratio=0.5,
+                    gap=1,
+                )
+                self.nested_calls: list[tuple[set[int], set[int]]] = []
 
-            def _model_shape_metadata(self):
+            def run_nested(
+                self,
+                train_pool: NDArray[np.int64],
+                test_indices: NDArray[np.int64],
+                *,
+                use_mlflow: bool,
+            ) -> dict[str, ContractValue]:
+                assert not use_mlflow
+                train_set = set(array("q", train_pool.tobytes()))
+                test_set = set(array("q", test_indices.tobytes()))
+                assert train_set.isdisjoint(test_set)
+                self.nested_calls.append((train_set, test_set))
+                result = _complete_forecasting_result()
+                result["n_train"] = len(train_set)
+                result["n_test"] = len(test_set)
+                ordered_test = sorted(test_set)
+                result["test_indices"] = make_serializable(ordered_test)
+                result["test_predictions"] = make_serializable(
+                    [[0.0] * 7 for _index in ordered_test]
+                )
+                result["test_targets"] = make_serializable(
+                    [[1.0] * 7 for _index in ordered_test]
+                )
+                return result
+
+            def _model_shape_metadata(self) -> dict[str, int]:
                 return {
                     "n_vars": 3,
                     "input_n_vars": 3,
@@ -212,11 +563,31 @@ class TestForecastingCampaignCLISmoke:
                     "target_channel": 0,
                 }
 
-        captured = {}
+        class _Captured(TypedDict, total=False):
+            kwargs: dict[str, object]
+            runner: DummyRunner
 
-        def fake_build_experiment(*args, **kwargs):
-            captured["kwargs"] = kwargs
-            return DummyRunner(), MagicMock()
+        captured: _Captured = {}
+
+        def fake_build_experiment(
+            *args: object, **kwargs: object
+        ) -> tuple[DummyRunner, DictConfig]:
+            from offshore_dl.data.forecasting_well_selection import (
+                resolve_forecasting_well_selection,
+            )
+            from offshore_dl.utils.config import load_merged_config
+
+            _ = args
+            captured["kwargs"] = dict(kwargs)
+            cfg = load_merged_config(
+                "configs/base.yaml", f"configs/data/{dataset}.yaml"
+            )
+            selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
+            runner = DummyRunner(
+                _ForecastingMetadataDataset(_complete_forecasting_metadata(selection, 7))
+            )
+            captured["runner"] = runner
+            return runner, cfg
 
         monkeypatch.setattr(run_experiment, "build_experiment", fake_build_experiment)
         monkeypatch.setattr(
@@ -255,8 +626,10 @@ class TestForecastingCampaignCLISmoke:
             / expected_name
         )
         payload = json.loads(expected.read_text())
-        assert captured["kwargs"]["preprocessing_profile"] == "A1_missing_robust"
-        assert captured["kwargs"]["dataset_kwargs"] == {
+        captured_kwargs = captured.get("kwargs")
+        assert captured_kwargs is not None
+        assert captured_kwargs["preprocessing_profile"] == "A1_missing_robust"
+        assert captured_kwargs["dataset_kwargs"] == {
             "horizon": 7,
             "mode": "multi_well",
         }
@@ -266,6 +639,13 @@ class TestForecastingCampaignCLISmoke:
         assert payload["transform_fit_scope"] == "train_only"
         assert payload["output_path"] == str(expected)
         assert payload["model_shape_metadata"]["n_vars"] == 3
+        runner = captured.get("runner")
+        assert runner is not None
+        assert len(runner.nested_calls) == 1
+        train_indices, heldout_indices = runner.nested_calls[0]
+        assert train_indices
+        assert heldout_indices
+        assert train_indices.isdisjoint(heldout_indices)
 
 
 # ────────────────────────────────────────────────────────────────
@@ -641,20 +1021,22 @@ class TestTemporalSplitOnLargeDataset:
 class TestGanymedeMultiHorizonConfig:
     """Verify configs/data/ganymede.yaml declares expected horizons and modes."""
 
-    def test_ganymede_config_horizons(self):
+    def test_ganymede_config_horizons(self) -> None:
         """ganymede.yaml must declare horizons [7, 14, 30, 90]."""
         from omegaconf import OmegaConf
 
         cfg = OmegaConf.load("configs/data/ganymede.yaml")
-        horizons = list(cfg.data.forecasting.horizons)
+        assert isinstance(cfg, DictConfig)
+        horizons = list(config_ints(cfg, "data.forecasting.horizons"))
         assert horizons == [7, 14, 30, 90], f"Expected [7,14,30,90], got {horizons}"
 
-    def test_ganymede_config_modes(self):
+    def test_ganymede_config_modes(self) -> None:
         """ganymede.yaml must declare modes [per_well, multi_well]."""
         from omegaconf import OmegaConf
 
         cfg = OmegaConf.load("configs/data/ganymede.yaml")
-        modes = list(cfg.data.modes)
+        assert isinstance(cfg, DictConfig)
+        modes = list(config_strings(cfg, "data.modes"))
         assert set(modes) == {"per_well", "multi_well"}, f"Expected per_well+multi_well, got {modes}"
 
 
@@ -725,6 +1107,41 @@ class TestForecastingMaseManifest:
         }
         assert {row["results_root"] for row in rows} == {"results/forecast_preproc_test"}
 
+    def test_manifest_exact_grid_uses_validated_policy_for_all_datasets(self):
+        from scripts.build_forecasting_mase_manifest import build_rows
+        from offshore_dl.data.forecasting_well_selection import (
+            resolve_forecasting_well_selection,
+        )
+        from offshore_dl.utils.config import load_merged_config
+
+        datasets = ["ganymede", "spe_berg", "volve", "inner_mongolia"]
+
+        rows = build_rows(datasets, ["lstm"], wells_per_chunk=1)
+
+        for dataset in datasets:
+            cfg = load_merged_config(
+                "configs/base.yaml", f"configs/data/{dataset}.yaml"
+            )
+            selection = resolve_forecasting_well_selection(
+                cfg, "multi_well", None
+            )
+            horizons = config_ints(cfg, "data.forecasting.horizons")
+            dataset_rows = [row for row in rows if row["dataset"] == dataset]
+            assert len(dataset_rows) == len(horizons) * len(
+                selection.selected_wells
+            )
+            for horizon in horizons:
+                horizon_rows = [
+                    row for row in dataset_rows if row["horizon"] == str(horizon)
+                ]
+                assert tuple(row["wells"] for row in horizon_rows) == (
+                    selection.selected_wells
+                )
+                assert horizon_rows[0]["modes"] == "multi_well,per_well"
+                assert all(
+                    row["modes"] == "per_well" for row in horizon_rows[1:]
+                )
+
 
 class TestVolveProductionFilters:
     """Verify bounded Volve production plans used by rerun arrays."""
@@ -732,7 +1149,7 @@ class TestVolveProductionFilters:
     def test_build_plan_filters_horizon_mode_and_well(self):
         import scripts.run_production_volve as volve
 
-        plan = volve._build_plan(
+        plan = volve.build_plan(
             ["lstm"],
             horizons=[7],
             modes=["per_well"],

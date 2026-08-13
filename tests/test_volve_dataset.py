@@ -4,60 +4,114 @@ Covers:
 - Preprocessing output: 6 per-well parquets, schema, no NaN, EMA/ROC columns
 - VolveDataset multi-well mode: shapes, types, target column, NaN-free
 - VolveDataset per-well mode: single-well isolation, horizon shapes
-- Edge cases: F-5 AH boundary (160 rows), non-existent well fallback, multiple horizons
+- Edge cases: F-5 AH boundary (160 rows), fail-closed unknown wells, multiple horizons
 """
 
 from __future__ import annotations
 
-import glob
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
+from omegaconf import DictConfig
 
 from offshore_dl.data.datasets import VolveDataset
+from offshore_dl.data.feature_schema import (
+    ABSENT_INDICATOR_SUFFIX,
+    MISSING_INDICATOR_SUFFIX,
+)
+from offshore_dl.data.missingness import MissingnessLayout, add_missingness_indicators
+from offshore_dl.data.preprocessing_schema import PreprocessingContractError
+from tests.exact_dataset_suite_support import config_path, forecasting_dataset_config
 
 
-# ════════════════════════════════════════════════════════════════════
-# Module-level singletons — loaded once, reused across all tests
-# ════════════════════════════════════════════════════════════════════
-
-_volve_multi_cache: VolveDataset | None = None
-_volve_per_well_cache: VolveDataset | None = None
-
-
-def _get_multi_well(project_root: Path) -> VolveDataset:
-    """Singleton multi-well dataset — loads once, reused across all tests."""
-    global _volve_multi_cache
-    if _volve_multi_cache is None:
-        config_path = project_root / "configs" / "data" / "volve.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _volve_multi_cache = VolveDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="multi_well",
-            horizon=30,
-            input_window=90,
-        )
-    return _volve_multi_cache
+def _assert_ordered_missingness_schema(
+    columns: tuple[str, ...],
+) -> MissingnessLayout:
+    base_columns = tuple(
+        column
+        for column in columns
+        if not column.endswith((MISSING_INDICATOR_SUFFIX, ABSENT_INDICATOR_SUFFIX))
+    )
+    layout = MissingnessLayout(base_columns)
+    assert columns == layout.ordered_columns
+    assert len(layout.missing_columns) == len(layout.base_columns)
+    assert len(layout.absent_columns) == len(layout.base_columns)
+    assert set(layout.base_columns).isdisjoint(layout.missing_columns)
+    assert set(layout.base_columns).isdisjoint(layout.absent_columns)
+    assert set(layout.missing_columns).isdisjoint(layout.absent_columns)
+    return layout
 
 
-def _get_per_well(project_root: Path) -> VolveDataset:
-    """Singleton per-well dataset for NO_15_9-F-12_H — loads once, reused."""
-    global _volve_per_well_cache
-    if _volve_per_well_cache is None:
-        config_path = project_root / "configs" / "data" / "volve.yaml"
-        base_path = project_root / "configs" / "base.yaml"
-        _volve_per_well_cache = VolveDataset(
-            config=str(config_path),
-            base_config=str(base_path),
-            mode="per_well",
-            well_name="NO_15_9-F-12_H",
-            horizon=7,
-            input_window=90,
-        )
-    return _volve_per_well_cache
+def _assert_profiled_frame_states(frame: pd.DataFrame) -> MissingnessLayout:
+    layout = _assert_ordered_missingness_schema(tuple(str(c) for c in frame.columns))
+    values = frame.loc[:, list(layout.base_columns)].to_numpy(dtype=np.float64)
+    missing = frame.loc[:, list(layout.missing_columns)].to_numpy(dtype=np.float64)
+    absent = frame.loc[:, list(layout.absent_columns)].to_numpy(dtype=np.float64)
+    assert np.isin(missing, (0.0, 1.0)).all()
+    assert np.isin(absent, (0.0, 1.0)).all()
+    missing_mask = missing.astype(np.bool_)
+    absent_mask = absent.astype(np.bool_)
+    assert not np.any(missing_mask & absent_mask)
+    np.testing.assert_array_equal(~np.isfinite(values), missing_mask | absent_mask)
+    assert missing_mask.any()
+
+    probe = add_missingness_indicators(
+        pd.DataFrame({"measured_sensor": [0.0, np.nan]}),
+        expected_columns=["measured_sensor", "absent_sensor"],
+    )
+    assert probe.loc[0, "measured_sensor"] == 0.0
+    assert probe.loc[0, "measured_sensor__was_missing"] == 0.0
+    assert probe.loc[0, "measured_sensor__was_absent"] == 0.0
+    assert np.isnan(probe.loc[1, "measured_sensor"])
+    assert probe.loc[1, "measured_sensor__was_missing"] == 1.0
+    assert probe.loc[1, "measured_sensor__was_absent"] == 0.0
+    assert np.isnan(probe.loc[0, "absent_sensor"])
+    assert probe.loc[0, "absent_sensor__was_missing"] == 0.0
+    assert probe.loc[0, "absent_sensor__was_absent"] == 1.0
+    return layout
+
+
+def _assert_dataset_feature_schema(dataset: VolveDataset) -> MissingnessLayout:
+    columns = tuple(dataset.feature_columns)
+    layout = _assert_ordered_missingness_schema(columns)
+    assert layout == dataset.missingness_layout
+    assert columns == dataset.feature_schema.ordered_feature_names
+    assert dataset.n_vars == len(columns)
+    assert dataset.n_vars == dataset.feature_schema.model_input_width
+    assert dataset.feature_schema.model_input_shape == (
+        dataset.input_window,
+        dataset.n_vars,
+    )
+    return layout
+
+
+def _series(frame: pd.DataFrame, column: str) -> pd.Series:
+    values = frame[column]
+    if not isinstance(values, pd.Series):
+        raise TypeError(f"expected column {column!r} to select a Series")
+    return values
+
+
+def _equals(series: pd.Series, value: object) -> pd.Series:
+    result = series.eq(value)
+    if not isinstance(result, pd.Series):
+        raise TypeError("expected Series.eq() to return a Series")
+    return result
+
+
+def _select(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
+    selected = frame.loc[mask]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("expected a row mask to select a DataFrame")
+    return selected
+
+
+@pytest.fixture(scope="module")
+def volve_config(tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
+    return forecasting_dataset_config(tmp_path_factory.mktemp("volve"), "volve")
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -69,8 +123,8 @@ class TestVolvePreprocessing:
     """Verify the preprocessing pipeline output: 6 parquets, schema, quality."""
 
     @pytest.fixture
-    def volve_dir(self, project_root: Path) -> Path:
-        return project_root / "data" / "processed" / "volve"
+    def volve_dir(self, volve_config: DictConfig) -> Path:
+        return config_path(volve_config, "data.paths.processed")
 
     @pytest.fixture
     def sample_df(self, volve_dir: Path) -> pd.DataFrame:
@@ -84,21 +138,36 @@ class TestVolvePreprocessing:
         files = list(volve_dir.glob("*.parquet"))
         assert len(files) == 6, f"Expected 6 parquets, got {len(files)}"
 
-    def test_f4_excluded(self, volve_dir: Path) -> None:
-        """F-4 AH injection well must NOT appear in the output (filtered by FLOW_KIND)."""
+    def test_f4_excluded(
+        self,
+        volve_dir: Path,
+        volve_config: DictConfig,
+    ) -> None:
+        raw_path = (
+            config_path(volve_config, "data.paths.raw")
+            / "Volve production data.xlsx"
+            / "Volve production data.xlsx"
+        )
+        raw = pd.read_excel(raw_path, sheet_name="Daily Production Data")
+        f4_rows = _select(
+            raw,
+            _equals(_series(raw, "WELL_BORE_CODE"), "NO 15/9-F-4 AH"),
+        )
+        assert len(f4_rows) == 181
+        assert set(_series(f4_rows, "FLOW_KIND").to_numpy()) == {
+            "injection"
+        }
         f4_path = volve_dir / "NO_15_9-F-4_AH.parquet"
         assert not f4_path.exists(), (
             "NO_15_9-F-4_AH.parquet must be excluded (injection-only well)"
         )
+        assert (volve_dir / "NO_15_9-F-5_AH.parquet").exists()
 
     # ── Schema / column quality ────────────────────────────────────
 
     def test_parquet_has_no_nan(self, sample_df: pd.DataFrame) -> None:
-        """No NaN values allowed — preprocessing fills all gaps."""
-        total_nan = sample_df.isna().sum().sum()
-        assert total_nan == 0, (
-            f"Found {total_nan} NaN values in NO_15_9-F-12_H.parquet"
-        )
+        """Raw NaN, measured zero, and absent states remain distinguishable."""
+        _assert_profiled_frame_states(sample_df)
 
     def test_ema_columns_exist(self, sample_df: pd.DataFrame) -> None:
         """EMA-smoothed columns must be generated for BORE_OIL_VOL."""
@@ -125,15 +194,15 @@ class TestVolvePreprocessing:
         )
 
     def test_all_wells_same_column_count(self, volve_dir: Path) -> None:
-        """All 6 wells should expose the same 73-column schema."""
+        """All wells expose the same complete ordered missingness schema."""
         files = sorted(volve_dir.glob("*.parquet"))
-        col_counts = {p.stem: len(pd.read_parquet(p).columns) for p in files}
-        unique_counts = set(col_counts.values())
-        assert len(unique_counts) == 1, (
-            f"Wells have inconsistent column counts: {col_counts}"
-        )
-        (n_cols,) = unique_counts
-        assert n_cols == 73, f"Expected 73 columns, got {n_cols}"
+        schemas = {
+            path.stem: tuple(str(column) for column in pd.read_parquet(path).columns)
+            for path in files
+        }
+        expected = next(iter(schemas.values()))
+        _assert_ordered_missingness_schema(expected)
+        assert all(schema == expected for schema in schemas.values()), schemas
 
     def test_shutdown_flag_exists(self, sample_df: pd.DataFrame) -> None:
         """is_shutdown column must be present (marks well-offline days)."""
@@ -149,8 +218,10 @@ class TestVolveDatasetMultiWell:
     """Tests for VolveDataset in multi_well mode (horizon=30, window=90)."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> VolveDataset:
-        return _get_multi_well(project_root)
+    def dataset(self, volve_config: DictConfig) -> VolveDataset:
+        return VolveDataset(
+            config=volve_config, mode="multi_well", horizon=30, input_window=90
+        )
 
     # ── Length / existence ─────────────────────────────────────────
 
@@ -193,8 +264,8 @@ class TestVolveDatasetMultiWell:
     # ── Feature dimensionality ─────────────────────────────────────
 
     def test_n_vars_is_73(self, dataset: VolveDataset) -> None:
-        """Volve preprocessing produces exactly 73 feature columns per well."""
-        assert dataset.n_vars == 73, f"Expected 73, got {dataset.n_vars}"
+        """Width is derived from the complete profile-declared feature schema."""
+        _assert_dataset_feature_schema(dataset)
 
     # ── Target column index ────────────────────────────────────────
 
@@ -206,10 +277,17 @@ class TestVolveDatasetMultiWell:
         )
 
     def test_target_col_idx_is_48(self, dataset: VolveDataset) -> None:
-        """BORE_OIL_VOL lands at sorted index 48 in the Volve column set."""
-        assert dataset._target_col_idx == 48, (
-            f"Expected index 48, got {dataset._target_col_idx}"
+        """The target index resolves by name to the raw base target channel."""
+        layout = _assert_dataset_feature_schema(dataset)
+        expected_index = layout.base_columns.index(dataset.target_col)
+        assert not dataset.target_col.endswith(
+            (MISSING_INDICATOR_SUFFIX, ABSENT_INDICATOR_SUFFIX)
         )
+        assert dataset._target_col_idx == expected_index
+        assert dataset._common_columns[expected_index] == dataset.target_col
+        assert dataset.feature_schema.ordered_feature_names[expected_index] == dataset.target_col
+        assert f"{dataset.target_col}{MISSING_INDICATOR_SUFFIX}" in layout.missing_columns
+        assert f"{dataset.target_col}{ABSENT_INDICATOR_SUFFIX}" in layout.absent_columns
 
     # ── NaN / data quality ─────────────────────────────────────────
 
@@ -246,14 +324,22 @@ class TestVolveDatasetPerWell:
     """Tests for VolveDataset in per_well mode (NO_15_9-F-12_H, horizon=7)."""
 
     @pytest.fixture
-    def dataset(self, project_root: Path) -> VolveDataset:
-        return _get_per_well(project_root)
+    def dataset(self, volve_config: DictConfig) -> VolveDataset:
+        return VolveDataset(
+            config=volve_config,
+            mode="per_well",
+            well_name="NO_15_9-F-12_H",
+            horizon=7,
+            input_window=90,
+        )
 
     def test_single_well_only(self, dataset: VolveDataset) -> None:
         """Per-well mode with a valid well name must expose only that one well."""
         meta = dataset.get_metadata()
-        assert len(meta["well_counts"]) == 1, (
-            f"Expected 1 well, got {len(meta['well_counts'])}: {meta['well_counts']}"
+        well_counts = meta["well_counts"]
+        assert isinstance(well_counts, dict)
+        assert len(well_counts) == 1, (
+            f"Expected 1 well, got {len(well_counts)}: {well_counts}"
         )
 
     def test_correct_horizon_h7(self, dataset: VolveDataset) -> None:
@@ -276,24 +362,17 @@ class TestVolveDatasetPerWell:
 
 
 class TestVolveDatasetEdgeCases:
-    """Edge cases: F-5 AH boundary, non-existent well fallback, multiple horizons."""
-
     @pytest.fixture
-    def config_path(self, project_root: Path) -> str:
-        return str(project_root / "configs" / "data" / "volve.yaml")
+    def config_path(self, volve_config: DictConfig) -> DictConfig:
+        return volve_config
 
-    @pytest.fixture
-    def base_path(self, project_root: Path) -> str:
-        return str(project_root / "configs" / "base.yaml")
-
-    def test_f5_ah_h90_empty(self, config_path: str, base_path: str) -> None:
+    def test_f5_ah_h90_empty(self, config_path: DictConfig) -> None:
         """F-5 AH (160 rows) must yield 0 samples for h90 (needs 180 rows minimum).
 
         total_needed = input_window(90) + horizon(90) = 180 > 160 rows.
         """
         ds = VolveDataset(
             config=config_path,
-            base_config=base_path,
             mode="per_well",
             well_name="NO_15_9-F-5_AH",
             horizon=90,
@@ -303,14 +382,13 @@ class TestVolveDatasetEdgeCases:
             f"F-5 AH (160 rows) with h90+w90 must yield 0 samples, got {len(ds)}"
         )
 
-    def test_f5_ah_h7_nonempty(self, config_path: str, base_path: str) -> None:
+    def test_f5_ah_h7_nonempty(self, config_path: DictConfig) -> None:
         """F-5 AH (160 rows) must yield > 0 samples for h7 (needs 97 rows minimum).
 
         total_needed = input_window(90) + horizon(7) = 97 <= 160 rows.
         """
         ds = VolveDataset(
             config=config_path,
-            base_config=base_path,
             mode="per_well",
             well_name="NO_15_9-F-5_AH",
             horizon=7,
@@ -321,14 +399,13 @@ class TestVolveDatasetEdgeCases:
         )
 
     def test_multiple_horizons_correct_shapes(
-        self, config_path: str, base_path: str
+        self, config_path: DictConfig
     ) -> None:
         """Each horizon value must produce a correctly sized target tensor."""
         horizons = [7, 14, 30, 90]
         for h in horizons:
             ds = VolveDataset(
                 config=config_path,
-                base_config=base_path,
                 mode="multi_well",
                 horizon=h,
                 input_window=90,
@@ -339,22 +416,13 @@ class TestVolveDatasetEdgeCases:
                 f"horizon={h}: expected shape ({h},), got {tgt.shape}"
             )
 
-    def test_nonexistent_well_fallback(self, config_path: str, base_path: str) -> None:
-        """Per-well mode with a non-existent well name falls back to all 6 wells.
-
-        VolveDataset logs a warning and loads all 6 wells rather than returning
-        an empty dataset (mirrors SPEBergDataset fallback behaviour).
-        """
-        ds = VolveDataset(
-            config=config_path,
-            base_config=base_path,
-            mode="per_well",
-            well_name="nonexistent_well_xyz",
-            horizon=30,
-            input_window=90,
-        )
-        # Fallback: loads all 6 wells → dataset is NOT empty
-        assert len(ds) > 0, "Fallback to all wells should produce non-empty dataset"
-        assert len(ds._well_data) == 6, (
-            f"Expected fallback to 6 wells, got {len(ds._well_data)}"
-        )
+    def test_nonexistent_well_fails_closed(self, config_path: DictConfig) -> None:
+        with pytest.raises(PreprocessingContractError) as raised:
+            _ = VolveDataset(
+                config=config_path,
+                mode="per_well",
+                well_name="nonexistent_well_xyz",
+                horizon=30,
+                input_window=90,
+            )
+        assert raised.value.code == "well_selection"

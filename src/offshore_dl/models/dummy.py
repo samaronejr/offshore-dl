@@ -10,7 +10,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from offshore_dl.models.base import BaseModel
+from offshore_dl.models.base import BaseModel, OptimizerConfiguration
 
 
 class DummyModel(BaseModel):
@@ -37,7 +37,10 @@ class DummyModel(BaseModel):
         window_size: int = 48,
         lr: float = 0.01,
     ) -> None:
-        super().__init__(task=task, n_vars=n_vars)
+        super().__init__(
+            task=task,
+            n_vars=n_vars,
+        )
         self.n_classes = n_classes
         self.horizon = horizon
         self.window_size = window_size
@@ -75,9 +78,12 @@ class DummyModel(BaseModel):
 
         return out
 
-    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
+    def configure_optimizers(
+        self,
+        cfg: OptimizerConfiguration | None = None,
+    ) -> torch.optim.Optimizer:
         """Create Adam optimizer."""
         lr = self.lr
-        if cfg is not None and hasattr(cfg, "training") and hasattr(cfg.training, "lr"):
-            lr = cfg.training.lr
+        if cfg is not None and cfg.learning_rate is not None:
+            lr = cfg.learning_rate
         return torch.optim.Adam(self.parameters(), lr=lr)

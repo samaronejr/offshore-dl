@@ -90,6 +90,7 @@ def test_fixed_param_eval_dry_run_rejects_a1_source_missing_input_norm_mode(
     source_path = tmp_path / "source.json"
     source = source_result(source_path)
     del source["hpo"]["best_params"]["input_norm_mode"]
+    del source["hpo"]["trials"][0]["params"]["input_norm_mode"]
     source_path.write_text(json.dumps(source))
 
     proc = subprocess.run(

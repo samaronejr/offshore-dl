@@ -33,18 +33,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
-import torch
 from omegaconf import OmegaConf
 
 from offshore_dl.data.datasets import ThreeWDataset
+from offshore_dl.evaluation.aggregation import format_cv_metrics
 from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
 from offshore_dl.models.patchtst import PatchTSTModel
-from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.experiment import ExperimentRunner, RunResult
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -73,17 +75,13 @@ MODELS: dict[str, dict] = {
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
 
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
-
 def _run_model(
     model_name: str,
     dataset: ThreeWDataset,
     max_epochs: int,
     batch_size: int,
     device: str,
-) -> dict:
+) -> RunResult:
     """Train one model on the full 3W dataset with group-aware CV."""
     set_global_seed(42)
 
@@ -200,17 +198,23 @@ def main() -> None:
             # Save results — overwrites baseline (production supersedes)
             out_path = RESULTS_DIR / model_name / "3w.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(_make_serializable(results), indent=2))
+            out_path.write_text(
+                json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+            )
             logger.info("  Results saved: %s", out_path)
 
-            agg = results.get("aggregate", {})
-            metric_str = ", ".join(
-                f"{k}={v:.4f}" for k, v in sorted(agg.items()) if "_mean" in k
+            aggregate_payload = parse_metric_json_object(
+                json.dumps(results.get("aggregate", {}))
+            )
+            metric_str = format_cv_metrics(
+                aggregate_payload,
+                ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"),
+                precision=4,
             )
             summary[model_name] = {
                 "status": "ok",
                 "elapsed": round(elapsed, 1),
-                "aggregate": agg,
+                "aggregate": aggregate_payload,
                 "n_folds": results.get("n_folds", 0),
                 "split_protocol": results.get("split_protocol"),
                 "split_metadata": results.get("split_metadata", {}),
@@ -231,14 +235,18 @@ def main() -> None:
     total_elapsed = time.time() - sweep_start
 
     print(f"\n{'═'*70}")
-    print(f"  3W PRODUCTION TRAINING COMPLETE")
+    print("  3W PRODUCTION TRAINING COMPLETE")
     print(f"{'═'*70}")
     print(f"  Total time: {total_elapsed:.0f}s ({total_elapsed/60:.1f} min)")
     for model_name, s in summary.items():
         if s["status"] == "ok":
-            agg = s["aggregate"]
-            metric_str = ", ".join(
-                f"{k}={v:.4f}" for k, v in sorted(agg.items()) if "_mean" in k
+            summary_aggregate = parse_metric_json_object(
+                json.dumps(s["aggregate"])
+            )
+            metric_str = format_cv_metrics(
+                summary_aggregate,
+                ("accuracy", "f1_macro", "f1_weighted", "auc_pr", "edr"),
+                precision=4,
             )
             print(f"    {model_name:12s} ✓ {s['elapsed']:8.1f}s  {metric_str}")
         else:
@@ -248,7 +256,9 @@ def main() -> None:
     # Save summary
     summary_path = RESULTS_DIR / "summary_production_3w.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+    summary_path.write_text(
+        json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+    )
     logger.info("Summary saved: %s", summary_path)
 
 

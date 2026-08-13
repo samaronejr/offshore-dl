@@ -9,23 +9,32 @@ from typing import Any, TypedDict
 import pytest
 
 from offshore_dl.analysis.fkmad_a1_decision import decide, load_a0_status
+from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object
+from tests.fkmad_canonical_fixtures import (
+    A0_AUC_MEAN,
+    A0_F1_MEAN,
+    A0_F1_MEDIAN,
+    A0_F1_STD,
+    A0_PROMOTION_FLOOR,
+    canonical_hpo_result,
+    valid_auc_pr_metric,
+    write_a0_status,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-A0_STATUS = ROOT / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json"
 
 
 class HpoPayload(TypedDict):
+    artifact_kind: str
+    hpo_schema_version: int
+    trial_metric_schema_version: int
+    validation_status: str
+    claim_grade: bool
     hpo: dict[str, Any]
+    selection_metric: str
     test_metrics: dict[str, Any]
     cv_aggregate: dict[str, Any]
-
-
-class ConfirmatoryPayload(TypedDict):
-    gate: dict[str, Any]
-    baseline: dict[str, Any]
-    aggregate: dict[str, Any]
-    normal_hydrate_errors: dict[str, Any]
-    seeds: list[dict[str, Any]]
+    split_metadata: JsonObject
 
 
 class DecisionPayload(TypedDict, total=False):
@@ -33,79 +42,105 @@ class DecisionPayload(TypedDict, total=False):
     decision: str
     failed_thresholds: list[str]
     claim_boundary: dict[str, Any]
-    checks: dict[str, Any]
     thresholds: dict[str, Any]
+    checks: dict[str, Any]
 
 
-def _write_json(path: Path, payload: HpoPayload | ConfirmatoryPayload) -> Path:
+def _write_json(
+    path: Path,
+    payload: HpoPayload | JsonObject,
+) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload))
+    path.write_text(json.dumps(payload, allow_nan=False))
     return path
 
 
-def _confusion(normal_as_hydrate: int) -> list[list[int]]:
-    matrix = [[0 for _ in range(10)] for _ in range(10)]
+def _confusion(normal_as_hydrate: int) -> list[JsonValue]:
+    matrix: list[JsonValue] = []
     for label in range(10):
-        matrix[label][label] = 10
-    matrix[0][8] = normal_as_hydrate
+        row: list[JsonValue] = [0 for _ in range(10)]
+        row[label] = 10
+        matrix.append(row)
+    normal_row = matrix[0]
+    assert isinstance(normal_row, list)
+    normal_row[8] = normal_as_hydrate
     return matrix
 
 
-def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
-    return {
-        "hpo": {
-            "best_params": {"d_model": 256, "input_norm_mode": "gated"},
-            "n_trials": 30,
-        },
-        "test_metrics": {
-            "f1_macro": f1,
-            "auc_pr": auc,
-            "confusion_matrix": _confusion(nh),
-            "class_labels": list(range(10)),
-        },
-        "cv_aggregate": {
-            "f1_macro_mean": 0.952,
-            "f1_macro_std": 0.013,
-            "f1_macro_valid_count": 5,
-        },
-    }
-
-
-def _confirm_payload(
+def _canonical_hpo_payload(
     *,
-    f1_values: list[float],
-    auc_mean: float = 0.956,
-    nh_mean: float = 390.0,
-) -> ConfirmatoryPayload:
-    mean_f1 = sum(f1_values) / len(f1_values)
-    median_f1 = sorted(f1_values)[len(f1_values) // 2]
+    f1: float,
+    auc: float = 0.956,
+    nh: int = 390,
+) -> JsonObject:
+    test_metrics: JsonObject = {
+        "f1_macro": f1,
+        **valid_auc_pr_metric(auc),
+        "confusion_matrix": _confusion(nh),
+        "class_labels": [label for label in range(10)],
+    }
+    return canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.960, 0.964),
+        final_cv_values=(0.939, 0.965),
+        best_params={"d_model": 256, "input_norm_mode": "gated"},
+        test_metrics=test_metrics,
+        n_train=80,
+        n_test=20,
+    )
+
+
+def _hpo_payload(*, f1: float, auc: float = 0.956, nh: int = 390) -> HpoPayload:
+    payload = _canonical_hpo_payload(f1=f1, auc=auc, nh=nh)
+    hpo = payload["hpo"]
+    test_metrics = payload["test_metrics"]
+    cv_aggregate = payload["cv_aggregate"]
+    split_metadata = payload["split_metadata"]
+    assert is_json_object(hpo)
+    assert is_json_object(test_metrics)
+    assert is_json_object(cv_aggregate)
+    assert is_json_object(split_metadata)
     return {
-        "gate": {
-            "decision": "promote_candidate",
-            "passes_gate": True,
-            "reason": "multi_seed_gate_passed",
-        },
-        "baseline": {"test_f1_macro": 0.9522824665859513},
-        "aggregate": {
-            "f1_macro": {"mean": mean_f1, "median": median_f1, "count": len(f1_values)},
-            "auc_pr": {"mean": auc_mean, "count": len(f1_values)},
-        },
-        "normal_hydrate_errors": {"mean": nh_mean, "median": nh_mean},
-        "source_hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
-        "seeds": [
-            {
-                "seed": seed,
-                "hpo": {"best_params": {"d_model": 256, "input_norm_mode": "gated"}},
-                "test_metrics": {"f1_macro": f1},
-                "normal_hydrate_errors": {"bidirectional_errors": int(nh_mean)},
-            }
-            for seed, f1 in zip([41, 42, 73, 104, 137], f1_values, strict=True)
-        ],
+        "artifact_kind": "hpo_model_result",
+        "hpo_schema_version": 2,
+        "trial_metric_schema_version": 1,
+        "validation_status": "complete",
+        "claim_grade": True,
+        "hpo": hpo,
+        "selection_metric": "f1_macro",
+        "test_metrics": test_metrics,
+        "cv_aggregate": cv_aggregate,
+        "split_metadata": split_metadata,
     }
 
 
-def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
+def _legacy_hpo_payload(
+    *,
+    f1: float,
+    auc: float = 0.956,
+    nh: int = 390,
+) -> JsonObject:
+    payload = _canonical_hpo_payload(f1=f1, auc=auc, nh=nh)
+    for field in (
+        "artifact_kind",
+        "hpo_schema_version",
+        "trial_metric_schema_version",
+        "validation_status",
+        "claim_grade",
+        "selection_metric",
+        "split_metadata",
+    ):
+        _ = payload.pop(field, None)
+    hpo_value = payload["hpo"]
+    assert is_json_object(hpo_value)
+    _ = hpo_value.pop("trials", None)
+    hpo_value["n_trials"] = 30
+    return payload
+
+
+def run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
     output = tmp_path / "decision.json"
+    a0_status = write_a0_status(tmp_path / "a0-status.json")
     subprocess.run(
         [
             sys.executable,
@@ -116,7 +151,7 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
             "--source-result",
             str(source),
             "--a0-final-status",
-            str(A0_STATUS),
+            str(a0_status),
             "--output",
             str(output),
         ],
@@ -125,19 +160,17 @@ def _run_cli(tmp_path: Path, *, mode: str, source: Path) -> DecisionPayload:
         check=True,
     )
     return json.loads(output.read_text())
+def test_parses_canonical_a0_metric_families(tmp_path: Path) -> None:
+    status = load_a0_status(write_a0_status(tmp_path / "a0-status.json"))
 
-
-def test_parses_exact_a0_nested_final_status_keys() -> None:
-    status = load_a0_status(A0_STATUS)
-
-    assert status.f1_mean == pytest.approx(0.9595834640566182)
-    assert status.f1_std == pytest.approx(0.0008903086300956167)
-    assert status.f1_median == pytest.approx(0.9597761497328084)
-    assert status.auc_pr_mean == pytest.approx(0.9543307710305725)
+    assert status.f1_mean == pytest.approx(A0_F1_MEAN)
+    assert status.f1_std == pytest.approx(A0_F1_STD)
+    assert status.f1_median == pytest.approx(A0_F1_MEDIAN)
+    assert status.auc_pr_mean == pytest.approx(A0_AUC_MEAN)
     assert status.normal_hydrate_mean == pytest.approx(415.2)
     assert status.normal_hydrate_median == pytest.approx(397.0)
     assert status.baseline_test_f1_macro == pytest.approx(0.9522824665859513)
-    assert status.a1_min_mean_f1_macro == pytest.approx(0.9613640813168095)
+    assert status.a1_min_mean_f1_macro == pytest.approx(A0_PROMOTION_FLOOR)
 
 
 @pytest.mark.parametrize(
@@ -149,7 +182,7 @@ def test_parses_exact_a0_nested_final_status_keys() -> None:
 )
 def test_smoke_rejection_writes_reject_after_smoke(
     tmp_path: Path,
-    payload: dict,
+    payload: HpoPayload,
     log_text: str | None,
 ) -> None:
     source = _write_json(tmp_path / "smoke.json", payload)
@@ -161,7 +194,7 @@ def test_smoke_rejection_writes_reject_after_smoke(
     result = decide(
         mode="smoke-rejection",
         source_result=source,
-        a0_final_status=A0_STATUS,
+        a0_final_status=write_a0_status(tmp_path / "a0-status.json"),
         validator_log=validator_log,
     )
 
@@ -179,11 +212,31 @@ def test_hpo_qualification_qualifies_without_promoting(tmp_path: Path) -> None:
         tmp_path / "hpo.json", _hpo_payload(f1=0.962, auc=0.956, nh=390)
     )
 
-    result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
+    result = run_cli(tmp_path, mode="hpo-qualification", source=source)
 
     assert result["decision"] == "qualify_for_confirmation"
     assert result["decision"] != "promote_candidate"
     assert result["failed_thresholds"] == []
+
+
+def test_hpo_qualification_rejects_legacy_metrics_before_thresholds(
+    tmp_path: Path,
+) -> None:
+    source = _write_json(
+        tmp_path / "legacy-hpo.json",
+        _legacy_hpo_payload(f1=0.962, auc=0.956, nh=390),
+    )
+
+    result = decide(
+        mode="hpo-qualification",
+        source_result=source,
+        a0_final_status=write_a0_status(tmp_path / "a0-status.json"),
+    )
+    failed = result.get("failed_thresholds")
+
+    assert result.get("decision") == "reject_after_hpo"
+    assert isinstance(failed, list)
+    assert "invalid_claim_grade_hpo:invalid_type:artifact_kind" in failed
 
 
 def test_hpo_qualification_rejects_borderline_f1_with_failed_threshold_reason(
@@ -193,12 +246,12 @@ def test_hpo_qualification_rejects_borderline_f1_with_failed_threshold_reason(
         tmp_path / "hpo.json", _hpo_payload(f1=0.9600, auc=0.956, nh=390)
     )
 
-    result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
+    result = run_cli(tmp_path, mode="hpo-qualification", source=source)
 
     assert result["decision"] == "reject_after_hpo"
     assert "f1_macro_below_a1_confirmation_floor" in result["failed_thresholds"]
     assert result["thresholds"]["a1_min_mean_f1_macro"] == pytest.approx(
-        0.9613640813168095
+        A0_PROMOTION_FLOOR
     )
 
 
@@ -206,11 +259,13 @@ def test_hpo_qualification_rejects_when_normal_hydrate_evidence_is_absent(
     tmp_path: Path,
 ) -> None:
     payload = _hpo_payload(f1=0.9600, auc=0.956, nh=390)
-    del payload["test_metrics"]["confusion_matrix"]
-    del payload["test_metrics"]["class_labels"]
+    test_metrics = payload["test_metrics"]
+    assert is_json_object(test_metrics)
+    del test_metrics["confusion_matrix"]
+    del test_metrics["class_labels"]
     source = _write_json(tmp_path / "hpo.json", payload)
 
-    result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
+    result = run_cli(tmp_path, mode="hpo-qualification", source=source)
 
     assert result["decision"] == "reject_after_hpo"
     assert "missing_required_normal_hydrate_errors" in result["failed_thresholds"]
@@ -220,82 +275,21 @@ def test_hpo_qualification_rejects_a1_candidate_missing_input_norm_mode(
     tmp_path: Path,
 ) -> None:
     payload = _hpo_payload(f1=0.962, auc=0.956, nh=390)
-    del payload["hpo"]["best_params"]["input_norm_mode"]
+    hpo = payload["hpo"]
+    assert is_json_object(hpo)
+    best_params = hpo["best_params"]
+    assert is_json_object(best_params)
+    del best_params["input_norm_mode"]
+    trials = hpo["trials"]
+    assert isinstance(trials, list)
+    trial = trials[0]
+    assert is_json_object(trial)
+    trial_params = trial["params"]
+    assert is_json_object(trial_params)
+    del trial_params["input_norm_mode"]
     source = _write_json(tmp_path / "hpo.json", payload)
 
-    result = _run_cli(tmp_path, mode="hpo-qualification", source=source)
+    result = run_cli(tmp_path, mode="hpo-qualification", source=source)
 
     assert result["decision"] == "reject_after_hpo"
     assert "missing_a1_candidate_param" in result["failed_thresholds"]
-
-
-def test_confirmatory_promotion_promotes_when_five_seeds_clear_a1_a0_auc_and_nh_gates(
-    tmp_path: Path,
-) -> None:
-    source = _write_json(
-        tmp_path / "confirm.json",
-        _confirm_payload(f1_values=[0.9620, 0.9621, 0.9619, 0.9622, 0.9623]),
-    )
-
-    result = _run_cli(tmp_path, mode="confirmatory-promotion", source=source)
-
-    assert result["decision"] == "promote_candidate"
-    assert result["checks"]["seeds_above_a0_mean"] == 5
-    assert result["checks"]["preferred_normal_hydrate_target"] == 407
-
-
-def test_confirmatory_promotion_is_unstable_when_existing_gate_fails_despite_strong_metrics(
-    tmp_path: Path,
-) -> None:
-    payload = _confirm_payload(f1_values=[0.9622, 0.9622, 0.9622, 0.9622, 0.9622])
-    payload["gate"] = {
-        "decision": "unstable_candidate",
-        "passes_gate": False,
-        "reason": "multi_seed_gate_failed_or_insufficient_seeds",
-    }
-    payload["aggregate"]["f1_macro"]["count"] = 4
-    payload["aggregate"]["auc_pr"]["count"] = 4
-    payload["seeds"][-1]["status"] = "invalid"
-    payload["seeds"][-1]["reasons"] = ["hpo.best_params_mismatch"]
-    source = _write_json(tmp_path / "confirm.json", payload)
-
-    result = _run_cli(tmp_path, mode="confirmatory-promotion", source=source)
-
-    assert result["decision"] == "unstable_candidate"
-    assert result["decision"] != "promote_candidate"
-    assert "existing_confirmatory_gate_failed" in result["failed_thresholds"]
-    assert "invalid_confirmatory_seed_present" in result["failed_thresholds"]
-
-
-def test_confirmatory_promotion_rejects_when_mean_and_median_trail_a0(
-    tmp_path: Path,
-) -> None:
-    source = _write_json(
-        tmp_path / "confirm.json",
-        _confirm_payload(f1_values=[0.9580, 0.9585, 0.9590, 0.9591, 0.9592]),
-    )
-
-    result = _run_cli(tmp_path, mode="confirmatory-promotion", source=source)
-
-    assert result["decision"] == "reject_candidate"
-    assert "mean_and_median_below_a0_confirmatory" in result["failed_thresholds"]
-
-
-@pytest.mark.parametrize("missing_key", ["auc_pr", "normal_hydrate_errors"])
-def test_confirmatory_promotion_is_unstable_when_required_auc_or_nh_evidence_is_absent(
-    tmp_path: Path,
-    missing_key: str,
-) -> None:
-    payload = _confirm_payload(f1_values=[0.9620, 0.9621, 0.9619, 0.9622, 0.9623])
-    if missing_key == "auc_pr":
-        del payload["aggregate"]["auc_pr"]
-    else:
-        del payload["normal_hydrate_errors"]
-        for row in payload["seeds"]:
-            del row["normal_hydrate_errors"]
-    source = _write_json(tmp_path / "confirm.json", payload)
-
-    result = _run_cli(tmp_path, mode="confirmatory-promotion", source=source)
-
-    assert result["decision"] == "unstable_candidate"
-    assert f"missing_required_{missing_key}" in result["failed_thresholds"]

@@ -1,11 +1,27 @@
+from __future__ import annotations
+
 import numpy as np
 import pytest
 import torch
+import torch.nn as nn
+from typing import TypeVar
+from omegaconf import OmegaConf
 
 from offshore_dl.data.classification_transforms import (
     fit_classification_window_transform,
     infer_channel_policy,
 )
+from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.evaluation.scalar_metric import is_json_object
+from offshore_dl.models.base import (
+    BaseModel,
+    FixedFitBatch,
+    OptimizerConfiguration,
+    ValidationStepResult,
+)
+from offshore_dl.training.experiment import ExperimentRunner
+
+MetadataT = TypeVar("MetadataT")
 
 
 class TinyDataset:
@@ -13,10 +29,53 @@ class TinyDataset:
         self.windows = [torch.as_tensor(w, dtype=torch.float32) for w in windows]
 
     def __getitem__(self, idx):
-        return self.windows[idx], int(idx % 2), {"idx": idx}
+        return self.windows[idx], int(idx % 2), {
+            "idx": idx,
+            "instance_id": f"event-{idx}",
+        }
 
     def __len__(self):
         return len(self.windows)
+
+
+class _RecordingClassificationModel(BaseModel):
+    instances: list[_RecordingClassificationModel] = []
+
+    def __init__(self, task: str, n_vars: int, n_classes: int) -> None:
+        super().__init__(
+            task=task,
+            n_vars=n_vars,
+        )
+        self.n_classes = n_classes
+        self.weight = nn.Parameter(torch.tensor(0.0))
+        self.seen_indices: list[int] = []
+        self.validation_calls = 0
+        type(self).instances.append(self)
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        score = features.mean(dim=(1, 2)) * 0.0 + self.weight
+        return torch.stack((-score, score), dim=1)
+
+    def training_step(self, batch: FixedFitBatch) -> torch.Tensor:
+        indices = batch[2]["idx"]
+        if not isinstance(indices, torch.Tensor):
+            raise TypeError("collated index metadata must be a tensor")
+        self.seen_indices.extend(int(index) for index in indices.unbind())
+        return super().training_step(batch)
+
+    def validation_step(
+        self,
+        batch: tuple[torch.Tensor, torch.Tensor, MetadataT],
+    ) -> ValidationStepResult[MetadataT]:
+        self.validation_calls += 1
+        return super().validation_step(batch)
+
+    def configure_optimizers(
+        self,
+        cfg: OptimizerConfiguration | None = None,
+    ) -> torch.optim.Optimizer:
+        del cfg
+        return torch.optim.SGD(self.parameters(), lr=0.05)
 
 
 def test_infer_channel_policy_keeps_estado_channels_as_state():
@@ -85,3 +144,68 @@ def test_delta_rolling_rejects_short_feature_matrices():
 
     with pytest.raises(ValueError, match="raw temporal windows"):
         fit_classification_window_transform(dataset, [0], profile="delta_rolling")
+
+
+def test_final_retrain_fits_classification_transform_and_weights_on_full_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given
+    dataset = TinyDataset(
+        [np.full((4, 1), value, dtype=np.float32) for value in (1, 2, 3, 4, 5, 6, 1000, 2000)]
+    )
+    cfg = OmegaConf.create(
+        {
+            "training": {
+                "batch_size": 3,
+                "max_epochs": 1,
+                "gradient_clip_val": 0.0,
+                "scheduler": None,
+            }
+        }
+    )
+    runner = ExperimentRunner(
+        model_class=_RecordingClassificationModel,
+        dataset=dataset,
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=cfg,
+        model_kwargs={"task": "classification", "n_vars": 1, "n_classes": 2},
+        classification_preprocessing_profile="robust_clip_scale",
+    )
+    monkeypatch.setattr(
+        runner,
+        "_run_fold",
+        lambda fold_idx, *args, **kwargs: {
+            "fold_idx": fold_idx,
+            "metrics": {"accuracy": 0.5},
+            "history": {"best_epoch": 1},
+        },
+    )
+    class_weight_indices: list[int] = []
+    compute_class_weights = runner._compute_class_weights
+
+    def record_class_weights(dataset_arg, train_indices, **kwargs):
+        class_weight_indices.extend(train_indices)
+        return compute_class_weights(dataset_arg, train_indices, **kwargs)
+
+    monkeypatch.setattr(runner, "_compute_class_weights", record_class_weights)
+    _RecordingClassificationModel.instances.clear()
+
+    # When
+    result = runner.run_nested(np.arange(6), np.arange(6, 8), use_mlflow=False)
+
+    # Then
+    model = _RecordingClassificationModel.instances[-1]
+    assert class_weight_indices == list(range(6))
+    assert len(model.seen_indices) == 12
+    assert all(
+        sorted(model.seen_indices[offset : offset + 6]) == list(range(6))
+        for offset in (0, 6)
+    )
+    assert model.validation_calls == 0
+    assert result["retrain_history"]["epoch_budget"] == 2
+    metadata = result["preprocessing_metadata"]
+    assert is_json_object(metadata)
+    assert metadata["fit_indices_count"] == 6
+    robust_stats = metadata["robust_stats"]
+    assert is_json_object(robust_stats)
+    assert robust_stats["median"] == pytest.approx([3.5])

@@ -9,9 +9,34 @@ Requires: pip install momentfm
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, TypedDict
+
+import numpy as np
+from numpy.typing import NDArray
+
+from offshore_dl.evaluation.classification_evaluation import (
+    collated_classification_loader,
+)
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import JsonObject
+from offshore_dl.utils.serialization import make_serializable_mapping
+
+if TYPE_CHECKING:
+    import torch
+    from torch.utils.data import Dataset
 
 logger = logging.getLogger(__name__)
+
+
+class MomentClassificationResult(TypedDict):
+    predictions: NDArray[np.int64]
+    targets: NDArray[np.int64]
+    metrics: JsonObject
+
 
 _MOMENT_AVAILABLE = False
 try:
@@ -44,6 +69,8 @@ class MomentClassifier:
         lora_rank: LoRA rank. Default 4.
     """
 
+    _class_labels: tuple[int, ...]
+
     def __init__(
         self,
         n_classes: int = 10,
@@ -61,6 +88,7 @@ class MomentClassifier:
         self.model_name = model_name
         self.mode = mode
         self.lora_rank = lora_rank
+        self._class_labels = tuple(range(n_classes))
         self._model = None
 
     def _load_model(self) -> None:
@@ -88,22 +116,28 @@ class MomentClassifier:
 
     def run(
         self,
-        dataset,
-        train_indices,
-        val_indices,
+        dataset: Dataset[tuple[torch.Tensor, int, dict[str, str]]],
+        train_indices: Sequence[int],
+        val_indices: Sequence[int],
         epochs: int = 50,
         batch_size: int = 64,
         lr: float = 1e-4,
         device: str = "cpu",
-    ) -> dict:
+    ) -> MomentClassificationResult:
         """Train and evaluate MOMENT classifier.
 
         Returns dict with predictions, targets, metrics.
         """
         import torch
-        from torch.utils.data import DataLoader, Subset
+        from torch.utils.data import Subset
 
-        from offshore_dl.evaluation.metrics import MetricRegistry
+        from offshore_dl.evaluation.classification_evaluation import (
+            batch_instance_id_values,
+            instance_id_array,
+        )
+        from offshore_dl.evaluation.event_detection import (
+            canonical_class_label_array,
+        )
 
         self._load_model()
         model = self._model.to(device)
@@ -112,8 +146,12 @@ class MomentClassifier:
         train_subset = Subset(dataset, train_indices)
         val_subset = Subset(dataset, val_indices)
 
-        train_loader = DataLoader(train_subset, batch_size=batch_size, shuffle=True)
-        val_loader = DataLoader(val_subset, batch_size=batch_size, shuffle=False)
+        train_loader = collated_classification_loader(
+            train_subset, len(train_indices), batch_size, True
+        )
+        val_loader = collated_classification_loader(
+            val_subset, len(val_indices), batch_size, False
+        )
 
         # Train
         optimizer = torch.optim.AdamW(
@@ -130,26 +168,69 @@ class MomentClassifier:
 
                 optimizer.zero_grad()
                 output = model(features)
-                # MOMENT returns a ModelOutput object with logits
-                logits = output.logits if hasattr(output, "logits") else output
+                logits = output.logits
+                if not isinstance(logits, torch.Tensor):
+                    raise TypeError("MOMENT classification logits must be a tensor")
                 loss = criterion(logits, targets)
                 loss.backward()
                 optimizer.step()
 
         # Evaluate
         model.eval()
-        all_preds, all_targets = [], []
+        all_preds: list[torch.Tensor] = []
+        all_targets: list[torch.Tensor] = []
+        all_scores: list[torch.Tensor] = []
+        all_instance_ids: list[str | None] = []
         with torch.no_grad():
-            for features, targets, _meta in val_loader:
+            for features, targets, metadata in val_loader:
                 features = features.to(device)
                 output = model(features)
-                logits = output.logits if hasattr(output, "logits") else output
+                logits = output.logits
+                if not isinstance(logits, torch.Tensor):
+                    raise TypeError("MOMENT classification logits must be a tensor")
                 preds = logits.argmax(dim=-1)
                 all_preds.append(preds.cpu())
                 all_targets.append(targets)
+                all_scores.append(logits.cpu())
+                all_instance_ids.extend(
+                    batch_instance_id_values(metadata, int(targets.shape[0]))
+                )
 
-        predictions = torch.cat(all_preds).numpy()
-        targets = torch.cat(all_targets).numpy()
+        predictions = canonical_class_label_array(
+            torch.cat(all_preds).numpy(),
+            "predictions",
+        )
+        targets = canonical_class_label_array(
+            torch.cat(all_targets).numpy(),
+            "targets",
+        )
+        prediction_scores = np.asarray(torch.cat(all_scores).numpy())
+        class_labels = self._class_labels
 
-        metrics = MetricRegistry.compute("classification", predictions, targets)
-        return {"predictions": predictions, "targets": targets, "metrics": metrics}
+        metrics = MetricRegistry.compute_classification(
+            predictions,
+            targets,
+            instance_ids=instance_id_array(all_instance_ids),
+            class_labels=class_labels,
+        )
+        auc_pr = macro_average_precision_statistics(
+            targets,
+            class_labels,
+            prediction_scores,
+            class_labels,
+        )
+        metrics.update(
+            {
+                "auc_pr": auc_pr.value,
+                "auc_pr_valid": auc_pr.value is not None,
+                "auc_pr_expected_class_count": auc_pr.expected_count,
+                "auc_pr_valid_class_count": auc_pr.valid_count,
+                "auc_pr_coverage": auc_pr.coverage,
+                "auc_pr_unavailable_reason": auc_pr.reason,
+            }
+        )
+        return {
+            "predictions": predictions,
+            "targets": targets,
+            "metrics": make_serializable_mapping(metrics),
+        }

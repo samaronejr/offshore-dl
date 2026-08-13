@@ -16,17 +16,20 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import numbers
 import sys
 import time
 import traceback
+from collections.abc import Hashable, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypeGuard, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 import torch
-from omegaconf import OmegaConf
-from sklearn.ensemble import RandomForestClassifier
+from numpy.typing import NDArray
+from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.data.datasets import (
     ThreeWFeatureDataset,
@@ -35,17 +38,53 @@ from offshore_dl.data.datasets import (
     ThreeWWaveletDataset,
 )
 from offshore_dl.data.feature_extractor import N_FEATURES
+from offshore_dl.evaluation.aggregation import (
+    JsonValue,
+    MetricContainerInput,
+    aggregate_scalar_fold_metrics,
+    direct_metric_summary,
+    format_direct_metrics,
+    read_direct_metric,
+)
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
-from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationObservations,
+)
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
+from offshore_dl.evaluation.event_detection import (
+    canonical_class_label_array,
+    canonical_instance_id_array,
+)
+from offshore_dl.evaluation.three_w_prediction_contract import CLASS_LABELS
+from offshore_dl.models.base import BaseModel
 from offshore_dl.models.deeponet import DeepONetModel
 from offshore_dl.models.lstm import LSTMModel
-from offshore_dl.models.patchtst import PatchTSTModel
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
+
+try:
+    from offshore_dl.models.patchtst import PatchTSTModel
+except ImportError:
+    PatchTSTModel = None
 
 # MLflow functionality entirely commented/remains filed below
-from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.experiment import (
+    ExperimentRunner,
+    ModelKwarg,
+    NestedRunResult,
+)
+from offshore_dl.training.hpo_random_forest_schema import (
+    RandomForestKwargs,
+    random_forest_kwargs,
+)
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
+
+if TYPE_CHECKING:
+    from offshore_dl.data.datasets import ThreeWDataset
 
 try:
     from offshore_dl.models.fkmad import FKMADModel
@@ -77,10 +116,10 @@ except Exception as _convtimenet_err:  # noqa: BLE001
     )
     ConvTimeNetModel = None
 
-try:
-    from offshore_dl.models.hydra_rocket import HydraRocketModel
-except ImportError:
-    HydraRocketModel = None
+from offshore_dl.models.hydra_rocket import (
+    HydraRocketSpecification,
+    fit_evaluate_hydra_classification,
+)
 
 try:
     from offshore_dl.models.convtran import ConvTranModel
@@ -98,11 +137,53 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
 # ═══════════════════════════════════════════════════════════════════
 # Model registry — same models, tuned for the shorter (14, 27) input
 # ═══════════════════════════════════════════════════════════════════
 
-MODELS: dict[str, dict] = {
+ModelEntry = TypedDict(
+    "ModelEntry",
+    {
+        "class": type[BaseModel] | None,
+        "config": str,
+        "overrides": dict[str, ModelKwarg],
+        "dataset_config": NotRequired[str],
+        "window_size": NotRequired[int],
+    },
+)
+
+
+class ProductionArgs(argparse.Namespace):
+    device: str = "cuda"
+    max_epochs: int = 100
+    batch_size: int = 256
+    no_mlflow: bool = False
+    models: list[str] | None = None
+    results_dir: str = str(resolve_results_dir(for_write=True))
+
+
+class ClassificationWindowDataset(Protocol):
+    n_vars: int
+    window_size: int
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, object]: ...
+
+
+class SummaryEntry(TypedDict):
+    status: str
+    elapsed: NotRequired[float]
+    test_metrics: NotRequired[dict[str, JsonValue]]
+    cv_aggregate: NotRequired[JsonValue]
+    n_train: NotRequired[int]
+    n_test: NotRequired[int]
+    n_cv_folds: NotRequired[int]
+    error: NotRequired[str]
+
+
+MODELS: dict[str, ModelEntry] = {
     "lstm": {
         "class": LSTMModel,
         "config": "configs/models/lstm.yaml",
@@ -280,19 +361,243 @@ ALL_MODELS = list(
     )
 )
 
-RESULTS_DIR = resolve_results_dir(for_write=True)
+results_dir = resolve_results_dir(for_write=True)
+CLASSIFICATION_METRICS = (
+    "accuracy",
+    "f1_macro",
+    "f1_weighted",
+    "auc_pr",
+    "edr",
+)
+class ClassificationMetricContractError(TypeError):
+    __slots__: tuple[str, ...] = ()
 
 
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
+def _is_json_value_object(value: object) -> TypeGuard[JsonValue]:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, list):
+        return all(_is_json_value_object(item) for item in value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(name, str) and _is_json_value_object(item)
+            for name, item in value.items()
+        )
+    return False
 
-def _compute_class_weights(y_train: np.ndarray, n_classes: int) -> torch.Tensor:
+
+def _is_metric_container_input(value: object) -> TypeGuard[MetricContainerInput]:
+    if _is_json_value_object(value):
+        return True
+    if isinstance(value, (numbers.Real, np.integer, np.floating, np.bool_)):
+        return True
+    if isinstance(value, Mapping):
+        entries = tuple(value.items())
+        return all(
+            isinstance(name, str) and _is_metric_container_input(item)
+            for name, item in entries
+        ) or all(
+            isinstance(name, Hashable) and _is_json_value_object(item)
+            for name, item in entries
+        )
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return all(_is_metric_container_input(item) for item in value)
+    return False
+
+
+def _is_model_kwarg(value: object) -> TypeGuard[ModelKwarg]:
+    if _is_json_value_object(value) or isinstance(value, torch.Tensor):
+        return True
+    return isinstance(value, tuple) and all(
+        item is None or isinstance(item, (str, int, float, bool)) for item in value
+    )
+
+
+def _string_mapping(
+    value: object,
+) -> dict[str, MetricContainerInput] | None:
+    if not isinstance(value, Mapping):
+        return None
+    normalized: dict[str, MetricContainerInput] = {}
+    for name, item in value.items():
+        if not isinstance(name, str):
+            return None
+        if not _is_metric_container_input(item):
+            return None
+        normalized[name] = item
+    return normalized
+
+
+def _result_metrics(
+    result: object,
+) -> dict[str, MetricContainerInput] | None:
+    if not isinstance(result, Mapping):
+        return None
+    return _string_mapping(result.get("test_metrics"))
+
+
+def metric_summary(result: object) -> dict[str, JsonValue]:
+    return direct_metric_summary(_result_metrics(result), CLASSIFICATION_METRICS)
+
+
+def metric_text(result: object) -> str:
+    return format_direct_metrics(
+        _result_metrics(result), CLASSIFICATION_METRICS, precision=4
+    )
+
+
+def _successful_summary(result: object, elapsed: float) -> SummaryEntry:
+    entry: SummaryEntry = {
+        "status": "ok",
+        "elapsed": round(elapsed, 1),
+        "test_metrics": metric_summary(result),
+    }
+    if not isinstance(result, Mapping):
+        return entry
+    aggregate = result.get("cv_aggregate")
+    if _is_json_value_object(aggregate):
+        entry["cv_aggregate"] = aggregate
+    for field in ("n_train", "n_test", "n_cv_folds"):
+        value = result.get(field)
+        if isinstance(value, int) and not isinstance(value, bool):
+            if field == "n_train":
+                entry["n_train"] = value
+            elif field == "n_test":
+                entry["n_test"] = value
+            else:
+                entry["n_cv_folds"] = value
+    return entry
+
+
+def _model_kwarg_mapping(value: object) -> dict[str, ModelKwarg]:
+    if not isinstance(value, Mapping):
+        raise ClassificationMetricContractError("model kwargs must be a mapping")
+    normalized: dict[str, ModelKwarg] = {}
+    for name, item in value.items():
+        if not isinstance(name, str):
+            raise ClassificationMetricContractError(
+                "model kwarg names must be strings"
+            )
+        if not _is_model_kwarg(item):
+            raise ClassificationMetricContractError(
+                f"model kwarg {name!r} has an unsupported value"
+            )
+        normalized[name] = item
+    return normalized
+
+
+def _config_value(config: DictConfig, path: str) -> object:
+    return OmegaConf.select(config, path, default=None)
+
+
+def _required_config_int(config: DictConfig, path: str) -> int:
+    value = _config_value(config, path)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ClassificationMetricContractError(
+            f"{path} must be an integer"
+        )
+    return value
+
+
+def _configure_classification_run(
+    config: DictConfig,
+    *,
+    max_epochs: int,
+    batch_size: int,
+    device: str,
+) -> None:
+    OmegaConf.update(config, "training.max_epochs", max_epochs, merge=False)
+    OmegaConf.update(config, "training.batch_size", batch_size, merge=False)
+    OmegaConf.update(config, "device", device, merge=False)
+    OmegaConf.update(config, "training.scheduler", "cosine", merge=False)
+
+
+def _configured_scalar(config: DictConfig, path: str) -> ModelKwarg | None:
+    value = _config_value(config, path)
+    if value is None:
+        return None
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    raise ClassificationMetricContractError(
+        f"{path} must be a JSON scalar"
+    )
+
+
+def _configured_architecture(config: DictConfig) -> dict[str, ModelKwarg]:
+    architecture = _config_value(config, "model.architecture")
+    if architecture is None:
+        return {}
+    if not isinstance(architecture, DictConfig):
+        raise ClassificationMetricContractError(
+            "model.architecture must be a mapping"
+        )
+    return _model_kwarg_mapping(OmegaConf.to_container(architecture, resolve=True))
+
+
+def _configured_random_forest(
+    architecture: dict[str, ModelKwarg],
+) -> RandomForestKwargs:
+    payload = parse_metric_json_object(json.dumps(architecture, allow_nan=False))
+    return random_forest_kwargs(payload)
+
+
+def _apply_configured_model_kwargs(
+    model_kwargs: dict[str, ModelKwarg],
+    config: DictConfig,
+    *,
+    extra_fields: tuple[str, ...] = (),
+) -> None:
+    model_kwargs.update(_configured_architecture(config))
+    for field in extra_fields:
+        value = _configured_scalar(config, f"model.{field}")
+        if value is not None:
+            model_kwargs[field] = value
+    for field in ("lr", "weight_decay"):
+        value = _configured_scalar(config, f"model.training.{field}")
+        if value is not None:
+            model_kwargs[field] = value
+
+
+def _required_model_class(entry: ModelEntry, model_name: str) -> type[BaseModel]:
+    model_class = entry["class"]
+    if model_class is None:
+        raise ClassificationMetricContractError(
+            f"{model_name} does not declare a trainable model class"
+        )
+    return model_class
+
+
+def _required_dataset_config(entry: ModelEntry, model_name: str) -> str:
+    dataset_config = entry.get("dataset_config")
+    if dataset_config is None:
+        raise ClassificationMetricContractError(
+            f"{model_name} does not declare a dataset config"
+        )
+    return dataset_config
+
+
+def _required_window_size(entry: ModelEntry, model_name: str) -> int:
+    window_size = entry.get("window_size")
+    if window_size is None:
+        raise ClassificationMetricContractError(
+            f"{model_name} does not declare a window size"
+        )
+    return window_size
+
+
+def _compute_class_weights(
+    y_train: NDArray[np.int64], n_classes: int
+) -> torch.Tensor:
     counts = np.bincount(y_train.astype(np.int64), minlength=n_classes)
     counts = np.maximum(counts, 1)
     weights = len(y_train) / (n_classes * counts)
     return torch.tensor(weights, dtype=torch.float32)
 
 
-def _stack_raw_windows(dataset, indices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _stack_raw_windows(
+    dataset: ClassificationWindowDataset,
+    indices: NDArray[np.int64],
+) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
     X = np.empty((len(indices), dataset.window_size, dataset.n_vars), dtype=np.float32)
     y = np.empty(len(indices), dtype=np.int64)
     for out_idx, ds_idx in enumerate(indices):
@@ -302,14 +607,30 @@ def _stack_raw_windows(dataset, indices: np.ndarray) -> tuple[np.ndarray, np.nda
     return X, y
 
 
+def _three_w_identity_arrays(
+    dataset: ThreeWDataset | ThreeWFeatureDataset | ThreeWPhysicsDataset,
+) -> tuple[NDArray[np.int64], NDArray[np.object_]]:
+    labels = canonical_class_label_array(
+        [dataset.target_item(index) for index in range(len(dataset))],
+        "targets",
+    )
+    instance_ids = canonical_instance_id_array(
+        [
+            dataset.prediction_item(index)[1]["instance_id"]
+            for index in range(len(dataset))
+        ]
+    )
+    return labels, np.asarray(instance_ids, dtype=object)
+
+
 def _run_rf_model(
-    dataset: ThreeWFeatureDataset,
-    labels: np.ndarray,
-    groups: np.ndarray,
-    train_pool: np.ndarray,
-    test_indices: np.ndarray,
+    dataset: ClassificationWindowDataset,
+    labels: NDArray[np.int64],
+    groups: NDArray[np.object_],
+    train_pool: NDArray[np.int64],
+    test_indices: NDArray[np.int64],
     use_mlflow: bool = True,
-) -> dict:
+) -> dict[str, MetricContainerInput]:
     """Run Random Forest with nested CV: inner stratified-group CV → retrain → test.
 
     Flattens (14, 27) → 378-dim feature vector for sklearn RandomForestClassifier.
@@ -317,7 +638,11 @@ def _run_rf_model(
     set_global_seed(42)
 
     model_cfg = OmegaConf.load("configs/models/random_forest.yaml")
-    arch = OmegaConf.to_container(model_cfg.model.architecture, resolve=True)
+    if not isinstance(model_cfg, DictConfig):
+        raise ClassificationMetricContractError(
+            "random_forest config must be a mapping"
+        )
+    arch = _configured_architecture(model_cfg)
 
     n = len(dataset)
     sample_shape = dataset[0][0].numpy().reshape(-1).shape[0]
@@ -325,7 +650,7 @@ def _run_rf_model(
     Y_all = np.empty(n, dtype=np.int64)
     for i in range(n):
         x, y, _ = dataset[i]
-        X_all[i] = x.numpy().reshape(-1)
+        X_all[i] = np.asarray(x.detach().cpu(), dtype=np.float32).reshape(-1)
         Y_all[i] = int(y)
 
     X_train_pool, Y_train_pool = X_all[train_pool], Y_all[train_pool]
@@ -359,7 +684,7 @@ def _run_rf_model(
             if env_uri:
                 _mlflow.set_tracking_uri(env_uri)
             else:
-                local_mlruns = RESULTS_DIR / "mlruns"
+                local_mlruns = results_dir / "mlruns"
                 local_mlruns.mkdir(parents=True, exist_ok=True)
                 _mlflow.set_tracking_uri(local_mlruns.resolve().as_uri())
             _mlflow.set_experiment("3w-random-forest")
@@ -377,70 +702,73 @@ def _run_rf_model(
         X_tr, Y_tr = X_train_pool[local_train], Y_train_pool[local_train]
         X_va, Y_va = X_train_pool[local_val], Y_train_pool[local_val]
 
-        clf = RandomForestClassifier(**arch)
-        clf.fit(X_tr, Y_tr)
-        preds = clf.predict(X_va)
-        probs = clf.predict_proba(X_va)
-
-        metrics = MetricRegistry.compute(
-            "classification", preds, Y_va, prediction_scores=probs
+        fold_evaluation = fit_evaluate_random_forest_classification(
+            _configured_random_forest(arch),
+            X_tr,
+            Y_tr,
+            X_va,
+            ClassificationObservations(
+                targets=Y_va,
+                instance_ids=pool_groups[local_val],
+                class_labels=CLASS_LABELS,
+            ),
         )
+        metrics = fold_evaluation.metrics
         cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
         logger.info(
-            "    fold %d: accuracy=%.4f, f1_macro=%.4f",
+            "    fold %d: %s",
             fold_idx,
-            metrics["accuracy"],
-            metrics["f1_macro"],
+            format_direct_metrics(metrics, ("accuracy", "f1_macro"), precision=4),
         )
         if mlflow:
             try:
-                mlflow.log_metric(f"cv_fold_{fold_idx}_accuracy", metrics["accuracy"])
-                mlflow.log_metric(f"cv_fold_{fold_idx}_f1_macro", metrics["f1_macro"])
+                for name in ("accuracy", "f1_macro"):
+                    metric = read_direct_metric(metrics, name)
+                    if metric.available and metric.value is not None:
+                        mlflow.log_metric(f"cv_fold_{fold_idx}_{name}", metric.value)
             except Exception as _mlflow_log_err:  # noqa: BLE001
                 logger.warning("MLflow log_metric failed: %s", _mlflow_log_err)
                 mlflow = None
 
-    # Aggregate CV metrics
-    cv_agg = {}
-    if cv_fold_results:
-        metric_keys = [
-            k
-            for k in cv_fold_results[0]["metrics"]
-            if isinstance(cv_fold_results[0]["metrics"][k], (int, float))
-        ]
-        for k in metric_keys:
-            vals = [f["metrics"][k] for f in cv_fold_results]
-            cv_agg[f"{k}_mean"] = float(np.mean(vals))
-            cv_agg[f"{k}_std"] = float(np.std(vals))
+    cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
     # Retrain on full training pool, evaluate on held-out test
     logger.info(
         "  ── random_forest: retrain on full train pool (%d samples)", len(train_pool)
     )
-    final_clf = RandomForestClassifier(**arch)
-    final_clf.fit(X_train_pool, Y_train_pool)
-    test_preds = final_clf.predict(X_test)
-    test_probs = final_clf.predict_proba(X_test)
-    test_metrics = MetricRegistry.compute(
-        "classification", test_preds, Y_test, prediction_scores=test_probs
+    test_evaluation = fit_evaluate_random_forest_classification(
+        _configured_random_forest(arch),
+        X_train_pool,
+        Y_train_pool,
+        X_test,
+        ClassificationObservations(
+            targets=Y_test,
+            instance_ids=groups[test_indices],
+            class_labels=CLASS_LABELS,
+        ),
     )
+    test_metrics = test_evaluation.metrics
+    test_output = test_evaluation.inference
 
     if mlflow:
         try:
-            for k, v in test_metrics.items():
-                if isinstance(v, (int, float)):
-                    mlflow.log_metric(f"test_{k}", v)
+            for name in CLASSIFICATION_METRICS:
+                metric = read_direct_metric(test_metrics, name)
+                if metric.available and metric.value is not None:
+                    mlflow.log_metric(f"test_{name}", metric.value)
             mlflow.end_run()
         except Exception as _mlflow_log_err:  # noqa: BLE001
             logger.warning(
                 "MLflow final log/end_run failed: %s", _mlflow_log_err
             )
 
-    result = {
+    result: dict[str, MetricContainerInput] = {
         "test_metrics": test_metrics,
-        "test_predictions": test_preds.tolist(),
-        "test_probabilities": test_probs.tolist(),
+        "test_probability_columns": list(test_output.scores.column_labels),
+        "test_predictions": test_output.predictions.tolist(),
+        "test_probabilities": test_output.scores.values.tolist(),
         "test_targets": Y_test.tolist(),
+        "test_instance_ids": groups[test_indices].tolist(),
         "cv_aggregate": cv_agg,
         "cv_fold_results": cv_fold_results,
         "n_train": len(train_pool),
@@ -448,10 +776,8 @@ def _run_rf_model(
         "n_cv_folds": len(inner_splits),
     }
 
-    metric_str = ", ".join(
-        f"{k}={v:.4f}"
-        for k, v in sorted(test_metrics.items())
-        if isinstance(v, (int, float))
+    metric_str = format_direct_metrics(
+        test_metrics, CLASSIFICATION_METRICS, precision=4
     )
     print("\n  RANDOM FOREST on 3W features")
     print(f"  TEST: {metric_str}")
@@ -465,12 +791,12 @@ def _run_model(
     max_epochs: int,
     batch_size: int,
     device: str,
-    labels: np.ndarray,
-    groups: np.ndarray,
-    train_pool: np.ndarray,
-    test_indices: np.ndarray,
+    labels: NDArray[np.int64],
+    groups: NDArray[np.object_],
+    train_pool: NDArray[np.int64],
+    test_indices: NDArray[np.int64],
     use_mlflow: bool = True,
-) -> dict:
+) -> NestedRunResult:
     """Train one model with nested CV: inner CV on train pool → retrain → test."""
     set_global_seed(42)
 
@@ -483,12 +809,12 @@ def _run_model(
         entry["config"],
     )
 
-    cfg.training.max_epochs = max_epochs
-    cfg.training.batch_size = batch_size
-    cfg.device = device
-
-    # Use cosine scheduler — onecycle warmup is too slow for 14-step features
-    cfg.training.scheduler = "cosine"
+    _configure_classification_run(
+        cfg,
+        max_epochs=max_epochs,
+        batch_size=batch_size,
+        device=device,
+    )
 
     # ── Inner CV strategy (applied within train_pool only) ──
     # Labels/groups are remapped to train_pool indices inside run_nested.
@@ -503,33 +829,28 @@ def _run_model(
     )
 
     # window_size = N_FEATURES (14) — the feature sequence length
-    model_kwargs = {
+    model_kwargs: dict[str, ModelKwarg] = {
         "task": "classification",
         "n_vars": dataset.n_vars,
-        "n_classes": cfg.data.n_classes,
+        "n_classes": _required_config_int(cfg, "data.n_classes"),
         "window_size": dataset.window_size,
     }
 
-    train_class_weights = _compute_class_weights(pool_labels, cfg.data.n_classes)
+    train_class_weights = _compute_class_weights(
+        pool_labels, _required_config_int(cfg, "data.n_classes")
+    )
     model_kwargs["class_weights"] = train_class_weights
 
-    # Merge architecture params from model config
-    if hasattr(cfg, "model") and hasattr(cfg.model, "architecture"):
-        arch = OmegaConf.to_container(cfg.model.architecture, resolve=True)
-        model_kwargs.update(arch)
-
-    for key in ("loss_type", "focal_gamma"):
-        if hasattr(cfg, "model") and hasattr(cfg.model, key):
-            model_kwargs[key] = getattr(cfg.model, key)
-
-    # Merge training LR/weight_decay from model config first
-    if hasattr(cfg, "model") and hasattr(cfg.model, "training"):
-        model_kwargs["lr"] = cfg.model.training.lr
-        model_kwargs["weight_decay"] = cfg.model.training.weight_decay
+    _apply_configured_model_kwargs(
+        model_kwargs,
+        cfg,
+        extra_fields=("loss_type", "focal_gamma"),
+    )
 
     # Apply per-model overrides for feature-based training
-    overrides = entry.get("overrides", {})
-    model_kwargs.update(overrides)
+    model_kwargs.update(entry["overrides"])
+
+    model_class = _required_model_class(entry, model_name)
 
     runner = ExperimentRunner(
         model_class=model_class,
@@ -547,19 +868,14 @@ def _run_model(
 
 
 def _run_hydra_rocket_model(
-    dataset,
-    labels: np.ndarray,
-    groups: np.ndarray,
-    train_pool: np.ndarray,
-    test_indices: np.ndarray,
-) -> dict:
+    dataset: ClassificationWindowDataset,
+    labels: NDArray[np.int64],
+    groups: NDArray[np.object_],
+    train_pool: NDArray[np.int64],
+    test_indices: NDArray[np.int64],
+) -> dict[str, MetricContainerInput]:
     """Run Hydra+MultiROCKET with nested CV on raw 3W windows."""
-    if HydraRocketModel is None:
-        msg = "hydra_rocket is unavailable. Install aeon with `pip install aeon`."
-        raise ImportError(msg)
-
     set_global_seed(42)
-    n_classes = int(labels.max()) + 1
 
     pool_labels = labels[train_pool]
     pool_groups = groups[train_pool]
@@ -581,58 +897,56 @@ def _run_hydra_rocket_model(
         X_tr, y_tr = _stack_raw_windows(dataset, fold_train_idx)
         X_va, y_va = _stack_raw_windows(dataset, fold_val_idx)
 
-        clf = HydraRocketModel(
-            task="classification",
-            n_vars=dataset.n_vars,
-            n_classes=n_classes,
-            n_kernels=8192,
+        fold_evaluation = fit_evaluate_hydra_classification(
+            HydraRocketSpecification(n_kernels=8192, random_state=42),
+            X_tr,
+            y_tr,
+            X_va,
+            ClassificationObservations(
+                targets=y_va,
+                instance_ids=groups[fold_val_idx],
+                class_labels=CLASS_LABELS,
+            ),
         )
-        clf.fit(X_tr, y_tr)
-        probs = clf.predict_proba(X_va)
-        preds = np.argmax(probs, axis=1)
-        metrics = MetricRegistry.compute(
-            "classification",
-            preds,
-            y_va,
-            prediction_scores=probs,
+        fold_output = fold_evaluation.inference
+        metrics = fold_evaluation.metrics
+        cv_fold_results.append(
+            {
+                "fold_idx": fold_idx,
+                "metrics": metrics,
+                "predictions": fold_output.predictions.tolist(),
+                "probabilities": fold_output.scores.values.tolist(),
+                "probability_columns": list(fold_output.scores.column_labels),
+            }
         )
-        cv_fold_results.append({"fold_idx": fold_idx, "metrics": metrics})
 
-    cv_agg = {}
-    if cv_fold_results:
-        metric_keys = [
-            k
-            for k, v in cv_fold_results[0]["metrics"].items()
-            if isinstance(v, (int, float))
-        ]
-        for key in metric_keys:
-            vals = [fold["metrics"][key] for fold in cv_fold_results]
-            cv_agg[f"{key}_mean"] = float(np.mean(vals))
-            cv_agg[f"{key}_std"] = float(np.std(vals))
+    cv_agg = aggregate_scalar_fold_metrics(cv_fold_results)
 
     logger.info(
         "  ── hydra_rocket: retrain on full train pool (%d samples)", len(train_pool)
     )
     X_train_pool, y_train_pool = _stack_raw_windows(dataset, train_pool)
     X_test, y_test = _stack_raw_windows(dataset, test_indices)
-    final_clf = HydraRocketModel(
-        task="classification",
-        n_vars=dataset.n_vars,
-        n_classes=n_classes,
-        n_kernels=8192,
+    test_evaluation = fit_evaluate_hydra_classification(
+        HydraRocketSpecification(n_kernels=8192, random_state=42),
+        X_train_pool,
+        y_train_pool,
+        X_test,
+        ClassificationObservations(
+            targets=y_test,
+            instance_ids=groups[test_indices],
+            class_labels=CLASS_LABELS,
+        ),
     )
-    final_clf.fit(X_train_pool, y_train_pool)
-    test_probs = final_clf.predict_proba(X_test)
-    test_preds = np.argmax(test_probs, axis=1)
-    test_metrics = MetricRegistry.compute(
-        "classification",
-        test_preds,
-        y_test,
-        prediction_scores=test_probs,
-    )
+    test_output = test_evaluation.inference
+    test_metrics = test_evaluation.metrics
 
     return {
         "test_metrics": test_metrics,
+        "test_predictions": test_output.predictions.tolist(),
+        "test_probability_columns": list(test_output.scores.column_labels),
+        "test_probabilities": test_output.scores.values.tolist(),
+        "test_instance_ids": groups[test_indices].tolist(),
         "cv_aggregate": cv_agg,
         "cv_fold_results": cv_fold_results,
         "n_train": len(train_pool),
@@ -642,35 +956,35 @@ def _run_hydra_rocket_model(
 
 
 def main() -> None:
-    global RESULTS_DIR
+    global results_dir
     # Do NOT add set_global_seed() here: each model function resets it independently
     # so that model weight initialisation is unaffected by prior dataset loading.
     parser = argparse.ArgumentParser(
         description="Production training: 3 models on 3W feature-extracted data",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--device", type=str, default="cuda", help="Compute device")
-    parser.add_argument(
+    _ = parser.add_argument("--device", type=str, default="cuda", help="Compute device")
+    _ = parser.add_argument(
         "--max-epochs", type=int, default=100, help="Max training epochs"
     )
-    parser.add_argument("--batch-size", type=int, default=256, help="Batch size")
-    parser.add_argument(
+    _ = parser.add_argument("--batch-size", type=int, default=256, help="Batch size")
+    _ = parser.add_argument(
         "--no-mlflow", action="store_true", help="Disable MLflow tracking"
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--models",
         nargs="+",
         default=None,
         help="Models to run (default: all). Choices: " + ", ".join(ALL_MODELS),
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--results-dir",
-        default=str(RESULTS_DIR),
+        default=str(results_dir),
         help="Output root for repaired result JSONs (default: results/post_fix)",
     )
 
-    args = parser.parse_args()
-    RESULTS_DIR = resolve_results_dir(args.results_dir, for_write=True)
+    args = parser.parse_args(namespace=ProductionArgs())
+    results_dir = resolve_results_dir(args.results_dir, for_write=True)
 
     # Validate --models filter
     valid_all = set(ALL_MODELS)
@@ -704,10 +1018,14 @@ def main() -> None:
     logger.info("  Features: (720, 27) → (%d, 27) statistical descriptors", N_FEATURES)
     logger.info("═" * 70)
 
-    feature_dataset = None
-    physics_dataset = None
-    labels = None
-    groups = None
+    feature_dataset: ThreeWFeatureDataset | None = None
+    physics_dataset: ThreeWPhysicsDataset | None = None
+    dataset: ThreeWFeatureDataset | None = None
+    _raw_ds_shared: ThreeWDataset | None = None
+    raw_dataset: ThreeWDataset | None = None
+    raw_dataset_sl: ThreeWDataset | None = None
+    labels: NDArray[np.int64] | None = None
+    groups: NDArray[np.object_] | None = None
     if needs_feature_dataset:
         logger.info("Loading 3W dataset with feature extraction …")
         ds_start = time.time()
@@ -721,12 +1039,8 @@ def main() -> None:
         )
 
         # ── Compute labels and groups once for all feature models ──
-        labels = np.array([feature_dataset[i][1] for i in range(len(feature_dataset))])
-        groups = np.array(
-            [feature_dataset[i][2]["instance_id"] for i in range(len(feature_dataset))]
-        )
+        labels, groups = _three_w_identity_arrays(feature_dataset)
         dataset = feature_dataset
-        _raw_ds_shared = None  # no pre-loaded raw dataset
 
     if needs_physics_dataset:
         logger.info("Loading 3W dataset with physics features …")
@@ -738,15 +1052,7 @@ def main() -> None:
             time.time() - ds_start,
         )
         if labels is None or groups is None:
-            labels = np.array(
-                [physics_dataset[i][1] for i in range(len(physics_dataset))]
-            )
-            groups = np.array(
-                [
-                    physics_dataset[i][2]["instance_id"]
-                    for i in range(len(physics_dataset))
-                ]
-            )
+            labels, groups = _three_w_identity_arrays(physics_dataset)
         if feature_dataset is None:
             dataset = physics_dataset
 
@@ -765,8 +1071,7 @@ def main() -> None:
             time.time() - ds_start,
         )
 
-        labels = np.array([w["label"] for w in _raw_ds_shared._windows])
-        groups = np.array([w["instance_id"] for w in _raw_ds_shared._windows])
+        labels, groups = _three_w_identity_arrays(_raw_ds_shared)
         dataset = None  # no feature dataset
 
     # ── Outer holdout split: 80% train pool, 20% held-out test ──
@@ -777,9 +1082,7 @@ def main() -> None:
         groups=groups,
         seed=42,
     )
-    train_pool, test_indices = holdout.split(
-        len(labels)
-    )  # works for both feature and raw-only
+    train_pool, test_indices = holdout.split(len(labels))
     logger.info(
         "Holdout split: train_pool=%d, test=%d",
         len(train_pool),
@@ -787,7 +1090,7 @@ def main() -> None:
     )
 
     sweep_start = time.time()
-    summary: dict[str, dict] = {}
+    summary: dict[str, SummaryEntry] = {}
 
     for model_name in models_to_run:
         # WAVELET/PHYSICS/WINDOW/MULTISCALE/RAW/HYDRA variants have dedicated
@@ -805,6 +1108,10 @@ def main() -> None:
             continue
 
         dataset_for_model = dataset
+        if dataset_for_model is None:
+            raise ClassificationMetricContractError(
+                f"{model_name} requires the feature dataset"
+            )
 
         logger.info("─" * 60)
         logger.info("TRAINING: %s on 3W features", model_name.upper())
@@ -837,26 +1144,17 @@ def main() -> None:
                 )
             elapsed = time.time() - start
 
-            out_path = RESULTS_DIR / model_name / "3w.json"
+            out_path = results_dir / model_name / "3w.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(_make_serializable(results), indent=2))
+            _ = out_path.write_text(
+                json.dumps(_make_serializable(results), indent=2, allow_nan=False)
+            )
             logger.info("  Results saved: %s", out_path)
 
-            agg = results.get("test_metrics", results.get("aggregate", {}))
-            metric_str = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg.items())
-                if isinstance(v, (int, float))
-            )
-            summary[model_name] = {
-                "status": "ok",
-                "elapsed": round(elapsed, 1),
-                "test_metrics": results.get("test_metrics", {}),
-                "cv_aggregate": results.get("cv_aggregate", {}),
-                "n_train": results.get("n_train", 0),
-                "n_test": results.get("n_test", 0),
-                "n_cv_folds": results.get("n_cv_folds", 0),
-            }
+            metric_str = metric_text(results)
+            if "N/A (" in metric_str:
+                logger.warning("  %s has unavailable test metrics: %s", model_name, metric_str)
+            summary[model_name] = _successful_summary(results, elapsed)
             logger.info("✓ %s: %s (%.1fs)", model_name, metric_str, elapsed)
 
         except Exception as e:
@@ -878,22 +1176,31 @@ def main() -> None:
     print(f"  Train pool: {len(train_pool)}, Held-out test: {len(test_indices)}")
     for model_name, s in summary.items():
         if s["status"] == "ok":
-            tm = s.get("test_metrics", {})
-            metric_str = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(tm.items())
-                if isinstance(v, (int, float))
+            tm = s.get("test_metrics")
+            metric_str = format_direct_metrics(
+                tm,
+                CLASSIFICATION_METRICS,
+                precision=4,
             )
-            print(f"    {model_name:12s} ✓ {s['elapsed']:8.1f}s  TEST: {metric_str}")
-        else:
+            if "N/A (" in metric_str:
+                logger.warning("  %s summary has unavailable metrics: %s", model_name, metric_str)
+            elapsed_summary = s.get("elapsed", 0.0)
             print(
-                f"    {model_name:12s} ✗ {s['elapsed']:8.1f}s  ERROR: {s.get('error', 'unknown')}"
+                f"    {model_name:12s} ✓ {elapsed_summary:8.1f}s  TEST: {metric_str}"
+            )
+        else:
+            elapsed_summary = s.get("elapsed", 0.0)
+            print(
+                f"    {model_name:12s} ✗ {elapsed_summary:8.1f}s  ERROR: "
+                + s.get("error", "unknown")
             )
     print(f"{'═' * 70}\n")
 
-    summary_path = RESULTS_DIR / "summary_production_3w_features.json"
+    summary_path = results_dir / "summary_production_3w_features.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+    _ = summary_path.write_text(
+        json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+    )
     logger.info("Summary saved: %s", summary_path)
 
     run_multiscale = any(
@@ -905,14 +1212,12 @@ def main() -> None:
         logger.info("─" * 60)
         try:
             if dataset is not None:
-                del dataset
                 dataset = None
             if _raw_ds_shared is not None:
-                del _raw_ds_shared
                 _raw_ds_shared = None
             import gc
 
-            gc.collect()
+            _ = gc.collect()
             from offshore_dl.data.datasets import ThreeWMultiScaleDataset
 
             ms_start = time.time()
@@ -922,9 +1227,18 @@ def main() -> None:
                 len(ms_dataset),
                 time.time() - ms_start,
             )
-            ms_labels = np.array([ms_dataset[i][1] for i in range(len(ms_dataset))])
-            ms_groups = np.array(
-                [ms_dataset[i][2]["instance_id"] for i in range(len(ms_dataset))]
+            ms_labels = canonical_class_label_array(
+                [ms_dataset[i][1] for i in range(len(ms_dataset))],
+                "targets",
+            )
+            ms_groups = np.asarray(
+                canonical_instance_id_array(
+                    [
+                        ms_dataset[i][2]["instance_id"]
+                        for i in range(len(ms_dataset))
+                    ]
+                ),
+                dtype=object,
             )
             pool_labels_ms = ms_labels[train_pool]
             pool_groups_ms = ms_groups[train_pool]
@@ -959,33 +1273,30 @@ def main() -> None:
                         use_mlflow=False,
                     )
                 else:
+                    if ms_model_cls is None:
+                        raise ClassificationMetricContractError(
+                            f"{ms_name} does not declare a trainable model class"
+                        )
                     ms_cfg = load_merged_config(
                         "configs/base.yaml",
                         "configs/data/3w_multiscale.yaml",
                         ms_cfg_path,
                     )
-                    ms_cfg.training.max_epochs = args.max_epochs
-                    ms_cfg.training.batch_size = args.batch_size
-                    ms_cfg.device = args.device
-                    ms_cfg.training.scheduler = "cosine"
-                    ms_mkw = {
+                    _configure_classification_run(
+                        ms_cfg,
+                        max_epochs=args.max_epochs,
+                        batch_size=args.batch_size,
+                        device=args.device,
+                    )
+                    ms_mkw: dict[str, ModelKwarg] = {
                         "task": "classification",
                         "n_vars": 27,
-                        "n_classes": ms_cfg.data.n_classes,
+                        "n_classes": _required_config_int(
+                            ms_cfg, "data.n_classes"
+                        ),
                         "window_size": ms_dataset.n_features,
                     }
-                    if hasattr(ms_cfg, "model") and hasattr(
-                        ms_cfg.model, "architecture"
-                    ):
-                        ms_mkw.update(
-                            OmegaConf.to_container(
-                                ms_cfg.model.architecture, resolve=True
-                            )
-                        )
-                    if hasattr(ms_cfg, "model") and hasattr(ms_cfg.model, "training"):
-                        ms_mkw["lr"] = ms_cfg.model.training.lr
-                        if hasattr(ms_cfg.model.training, "weight_decay"):
-                            ms_mkw["weight_decay"] = ms_cfg.model.training.weight_decay
+                    _apply_configured_model_kwargs(ms_mkw, ms_cfg)
                     ms_runner = ExperimentRunner(
                         model_class=ms_model_cls,
                         dataset=ms_dataset,
@@ -999,28 +1310,29 @@ def main() -> None:
                         use_mlflow=False,
                     )
                 ms_elapsed = time.time() - ms_item_start
-                ms_out = RESULTS_DIR / ms_name / "3w.json"
+                ms_out = results_dir / ms_name / "3w.json"
                 ms_out.parent.mkdir(parents=True, exist_ok=True)
-                ms_out.write_text(json.dumps(_make_serializable(ms_results), indent=2))
-                ms_agg = ms_results.get("test_metrics", {})
-                ms_str = ", ".join(
-                    f"{k}={v:.4f}"
-                    for k, v in sorted(ms_agg.items())
-                    if isinstance(v, (int, float))
+                _ = ms_out.write_text(
+                    json.dumps(
+                        _make_serializable(ms_results), indent=2, allow_nan=False
+                    )
                 )
-                summary[ms_name] = {
-                    "status": "ok",
-                    "elapsed": round(ms_elapsed, 1),
-                    "test_metrics": ms_agg,
-                }
+                ms_str = metric_text(ms_results)
+                if "N/A (" in ms_str:
+                    logger.warning("  %s has unavailable test metrics: %s", ms_name, ms_str)
+                summary[ms_name] = _successful_summary(ms_results, ms_elapsed)
                 logger.info("✓ %s: %s (%.1fs)", ms_name, ms_str, ms_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ multi-scale failed: %s", e)
             traceback.print_exc()
             for ms_name in MULTISCALE_MODELS:
                 summary[ms_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_wavelet = any(
         (args.models is None) or (m in args.models) for m in WAVELET_MODELS
@@ -1031,14 +1343,12 @@ def main() -> None:
         logger.info("─" * 60)
         try:
             if dataset is not None:
-                del dataset
                 dataset = None
             if _raw_ds_shared is not None:
-                del _raw_ds_shared
                 _raw_ds_shared = None
             import gc
 
-            gc.collect()
+            _ = gc.collect()
 
             wavelet_start = time.time()
             wavelet_dataset = ThreeWWaveletDataset("configs/data/3w_wavelet.yaml")
@@ -1047,14 +1357,8 @@ def main() -> None:
                 len(wavelet_dataset),
                 time.time() - wavelet_start,
             )
-            wavelet_labels = np.array(
-                [wavelet_dataset[i][1] for i in range(len(wavelet_dataset))]
-            )
-            wavelet_groups = np.array(
-                [
-                    wavelet_dataset[i][2]["instance_id"]
-                    for i in range(len(wavelet_dataset))
-                ]
+            wavelet_labels, wavelet_groups = _three_w_identity_arrays(
+                wavelet_dataset
             )
             wavelet_models_to_run = [
                 m for m in WAVELET_MODELS if (args.models is None) or (m in args.models)
@@ -1075,39 +1379,32 @@ def main() -> None:
                     wavelet_entry = MODELS[wavelet_name]
                     wavelet_cfg = load_merged_config(
                         "configs/base.yaml",
-                        wavelet_entry["dataset_config"],
+                        _required_dataset_config(wavelet_entry, wavelet_name),
                         wavelet_entry["config"],
                     )
-                    wavelet_cfg.training.max_epochs = args.max_epochs
-                    wavelet_cfg.training.batch_size = args.batch_size
-                    wavelet_cfg.device = args.device
-                    wavelet_cfg.training.scheduler = "cosine"
-                    wavelet_kwargs = {
+                    _configure_classification_run(
+                        wavelet_cfg,
+                        max_epochs=args.max_epochs,
+                        batch_size=args.batch_size,
+                        device=args.device,
+                    )
+                    wavelet_kwargs: dict[str, ModelKwarg] = {
                         "task": "classification",
                         "n_vars": 27,
-                        "n_classes": wavelet_cfg.data.n_classes,
-                        "window_size": wavelet_entry["window_size"],
+                        "n_classes": _required_config_int(
+                            wavelet_cfg, "data.n_classes"
+                        ),
+                        "window_size": _required_window_size(
+                            wavelet_entry, wavelet_name
+                        ),
                     }
-                    if hasattr(wavelet_cfg, "model") and hasattr(
-                        wavelet_cfg.model, "architecture"
-                    ):
-                        wavelet_kwargs.update(
-                            OmegaConf.to_container(
-                                wavelet_cfg.model.architecture,
-                                resolve=True,
-                            )
-                        )
-                    if hasattr(wavelet_cfg, "model") and hasattr(
-                        wavelet_cfg.model, "training"
-                    ):
-                        wavelet_kwargs["lr"] = wavelet_cfg.model.training.lr
-                        if hasattr(wavelet_cfg.model.training, "weight_decay"):
-                            wavelet_kwargs["weight_decay"] = (
-                                wavelet_cfg.model.training.weight_decay
-                            )
+                    _apply_configured_model_kwargs(
+                        wavelet_kwargs,
+                        wavelet_cfg,
+                    )
                     wavelet_kwargs["class_weights"] = _compute_class_weights(
                         wavelet_labels[train_pool],
-                        wavelet_cfg.data.n_classes,
+                        _required_config_int(wavelet_cfg, "data.n_classes"),
                     )
                     wavelet_kwargs.update(wavelet_entry.get("overrides", {}))
                     wavelet_inner_cv = StratifiedGroupKFoldSKLearn(
@@ -1117,7 +1414,9 @@ def main() -> None:
                         seed=42,
                     )
                     wavelet_runner = ExperimentRunner(
-                        model_class=wavelet_entry["class"],
+                        model_class=_required_model_class(
+                            wavelet_entry, wavelet_name
+                        ),
                         dataset=wavelet_dataset,
                         cv_strategy=wavelet_inner_cv,
                         cfg=wavelet_cfg,
@@ -1131,25 +1430,39 @@ def main() -> None:
                 else:
                     continue
                 wavelet_elapsed = time.time() - wavelet_item_start
-                wavelet_out = RESULTS_DIR / wavelet_name / "3w.json"
+                wavelet_out = results_dir / wavelet_name / "3w.json"
                 wavelet_out.parent.mkdir(parents=True, exist_ok=True)
-                wavelet_out.write_text(
-                    json.dumps(_make_serializable(wavelet_results), indent=2)
+                _ = wavelet_out.write_text(
+                    json.dumps(
+                        _make_serializable(wavelet_results), indent=2, allow_nan=False
+                    )
                 )
-                wavelet_agg = wavelet_results.get("test_metrics", {})
-                summary[wavelet_name] = {
-                    "status": "ok",
-                    "elapsed": round(wavelet_elapsed, 1),
-                    "test_metrics": wavelet_agg,
-                }
-                logger.info("✓ %s completed (%.1fs)", wavelet_name, wavelet_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+                summary[wavelet_name] = _successful_summary(
+                    wavelet_results, wavelet_elapsed
+                )
+                if "N/A (" in metric_text(wavelet_results):
+                    logger.warning(
+                        "  %s has unavailable test metrics: %s",
+                        wavelet_name,
+                        metric_text(wavelet_results),
+                    )
+                logger.info(
+                    "✓ %s completed (%.1fs): %s",
+                    wavelet_name,
+                    wavelet_elapsed,
+                    metric_text(wavelet_results),
+                )
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ wavelet failed: %s", e)
             traceback.print_exc()
             for wavelet_name in WAVELET_MODELS:
                 summary[wavelet_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_physics = any(
         (args.models is None) or (m in args.models) for m in PHYSICS_MODELS
@@ -1164,14 +1477,8 @@ def main() -> None:
                 logger.info(
                     "  Physics loaded: %d samples", len(physics_dataset)
                 )
-            physics_labels = np.array(
-                [physics_dataset[i][1] for i in range(len(physics_dataset))]
-            )
-            physics_groups = np.array(
-                [
-                    physics_dataset[i][2]["instance_id"]
-                    for i in range(len(physics_dataset))
-                ]
+            physics_labels, physics_groups = _three_w_identity_arrays(
+                physics_dataset
             )
             physics_models_to_run = [
                 m for m in PHYSICS_MODELS if (args.models is None) or (m in args.models)
@@ -1192,39 +1499,32 @@ def main() -> None:
                     physics_entry = MODELS[physics_name]
                     physics_cfg = load_merged_config(
                         "configs/base.yaml",
-                        physics_entry["dataset_config"],
+                        _required_dataset_config(physics_entry, physics_name),
                         physics_entry["config"],
                     )
-                    physics_cfg.training.max_epochs = args.max_epochs
-                    physics_cfg.training.batch_size = args.batch_size
-                    physics_cfg.device = args.device
-                    physics_cfg.training.scheduler = "cosine"
-                    physics_kwargs = {
+                    _configure_classification_run(
+                        physics_cfg,
+                        max_epochs=args.max_epochs,
+                        batch_size=args.batch_size,
+                        device=args.device,
+                    )
+                    physics_kwargs: dict[str, ModelKwarg] = {
                         "task": "classification",
                         "n_vars": physics_dataset.n_vars,
-                        "n_classes": physics_cfg.data.n_classes,
-                        "window_size": physics_entry["window_size"],
+                        "n_classes": _required_config_int(
+                            physics_cfg, "data.n_classes"
+                        ),
+                        "window_size": _required_window_size(
+                            physics_entry, physics_name
+                        ),
                     }
-                    if hasattr(physics_cfg, "model") and hasattr(
-                        physics_cfg.model, "architecture"
-                    ):
-                        physics_kwargs.update(
-                            OmegaConf.to_container(
-                                physics_cfg.model.architecture,
-                                resolve=True,
-                            )
-                        )
-                    if hasattr(physics_cfg, "model") and hasattr(
-                        physics_cfg.model, "training"
-                    ):
-                        physics_kwargs["lr"] = physics_cfg.model.training.lr
-                        if hasattr(physics_cfg.model.training, "weight_decay"):
-                            physics_kwargs["weight_decay"] = (
-                                physics_cfg.model.training.weight_decay
-                            )
+                    _apply_configured_model_kwargs(
+                        physics_kwargs,
+                        physics_cfg,
+                    )
                     physics_kwargs["class_weights"] = _compute_class_weights(
                         physics_labels[train_pool],
-                        physics_cfg.data.n_classes,
+                        _required_config_int(physics_cfg, "data.n_classes"),
                     )
                     physics_kwargs.update(physics_entry.get("overrides", {}))
                     physics_inner_cv = StratifiedGroupKFoldSKLearn(
@@ -1234,7 +1534,9 @@ def main() -> None:
                         seed=42,
                     )
                     physics_runner = ExperimentRunner(
-                        model_class=physics_entry["class"],
+                        model_class=_required_model_class(
+                            physics_entry, physics_name
+                        ),
                         dataset=physics_dataset,
                         cv_strategy=physics_inner_cv,
                         cfg=physics_cfg,
@@ -1248,25 +1550,39 @@ def main() -> None:
                 else:
                     continue
                 physics_elapsed = time.time() - physics_item_start
-                physics_out = RESULTS_DIR / physics_name / "3w.json"
+                physics_out = results_dir / physics_name / "3w.json"
                 physics_out.parent.mkdir(parents=True, exist_ok=True)
-                physics_out.write_text(
-                    json.dumps(_make_serializable(physics_results), indent=2)
+                _ = physics_out.write_text(
+                    json.dumps(
+                        _make_serializable(physics_results), indent=2, allow_nan=False
+                    )
                 )
-                physics_agg = physics_results.get("test_metrics", {})
-                summary[physics_name] = {
-                    "status": "ok",
-                    "elapsed": round(physics_elapsed, 1),
-                    "test_metrics": physics_agg,
-                }
-                logger.info("✓ %s completed (%.1fs)", physics_name, physics_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+                summary[physics_name] = _successful_summary(
+                    physics_results, physics_elapsed
+                )
+                if "N/A (" in metric_text(physics_results):
+                    logger.warning(
+                        "  %s has unavailable test metrics: %s",
+                        physics_name,
+                        metric_text(physics_results),
+                    )
+                logger.info(
+                    "✓ %s completed (%.1fs): %s",
+                    physics_name,
+                    physics_elapsed,
+                    metric_text(physics_results),
+                )
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ physics failed: %s", e)
             traceback.print_exc()
             for physics_name in PHYSICS_MODELS:
                 summary[physics_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_window = any((args.models is None) or (m in args.models) for m in WINDOW_MODELS)
     if run_window:
@@ -1280,17 +1596,11 @@ def main() -> None:
                 window_entry = MODELS[window_name]
                 window_start = time.time()
                 window_dataset = ThreeWWindowDataset(
-                    window_entry["dataset_config"],
-                    window_size=window_entry["window_size"],
+                    _required_dataset_config(window_entry, window_name),
+                    window_size=_required_window_size(window_entry, window_name),
                 )
-                window_labels = np.array(
-                    [window_dataset[i][1] for i in range(len(window_dataset))]
-                )
-                window_groups = np.array(
-                    [
-                        window_dataset[i][2]["instance_id"]
-                        for i in range(len(window_dataset))
-                    ]
+                window_labels, window_groups = _three_w_identity_arrays(
+                    window_dataset
                 )
                 window_holdout = HoldoutSplitter(
                     test_ratio=0.2,
@@ -1311,25 +1621,39 @@ def main() -> None:
                     use_mlflow=False,
                 )
                 window_elapsed = time.time() - window_start
-                window_out = RESULTS_DIR / window_name / "3w.json"
+                window_out = results_dir / window_name / "3w.json"
                 window_out.parent.mkdir(parents=True, exist_ok=True)
-                window_out.write_text(
-                    json.dumps(_make_serializable(window_results), indent=2)
+                _ = window_out.write_text(
+                    json.dumps(
+                        _make_serializable(window_results), indent=2, allow_nan=False
+                    )
                 )
-                window_agg = window_results.get("test_metrics", {})
-                summary[window_name] = {
-                    "status": "ok",
-                    "elapsed": round(window_elapsed, 1),
-                    "test_metrics": window_agg,
-                }
-                logger.info("✓ %s completed (%.1fs)", window_name, window_elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+                summary[window_name] = _successful_summary(
+                    window_results, window_elapsed
+                )
+                if "N/A (" in metric_text(window_results):
+                    logger.warning(
+                        "  %s has unavailable test metrics: %s",
+                        window_name,
+                        metric_text(window_results),
+                    )
+                logger.info(
+                    "✓ %s completed (%.1fs): %s",
+                    window_name,
+                    window_elapsed,
+                    metric_text(window_results),
+                )
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ window-size sweep failed: %s", e)
             traceback.print_exc()
             for window_name in WINDOW_MODELS:
                 summary[window_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     run_hydra_rocket = (args.models is None) or ("hydra_rocket" in args.models)
     if run_hydra_rocket:
@@ -1362,21 +1686,24 @@ def main() -> None:
                 test_indices=test_indices,
             )
             hydra_elapsed = time.time() - hydra_start
-            hydra_path = RESULTS_DIR / "hydra_rocket" / "3w.json"
+            hydra_path = results_dir / "hydra_rocket" / "3w.json"
             hydra_path.parent.mkdir(parents=True, exist_ok=True)
-            hydra_path.write_text(
-                json.dumps(_make_serializable(hydra_results), indent=2)
+            _ = hydra_path.write_text(
+                json.dumps(_make_serializable(hydra_results), indent=2, allow_nan=False)
             )
-            summary["hydra_rocket"] = {
-                "status": "ok",
-                "elapsed": round(hydra_elapsed, 1),
-                "test_metrics": hydra_results.get("test_metrics", {}),
-                "cv_aggregate": hydra_results.get("cv_aggregate", {}),
-                "n_train": hydra_results.get("n_train", 0),
-                "n_test": hydra_results.get("n_test", 0),
-                "n_cv_folds": hydra_results.get("n_cv_folds", 0),
-            }
-            logger.info("✓ hydra_rocket completed (%.1fs)", hydra_elapsed)
+            summary["hydra_rocket"] = _successful_summary(
+                hydra_results, hydra_elapsed
+            )
+            if "N/A (" in metric_text(hydra_results):
+                logger.warning(
+                    "  hydra_rocket has unavailable test metrics: %s",
+                    metric_text(hydra_results),
+                )
+            logger.info(
+                "✓ hydra_rocket completed (%.1fs): %s",
+                hydra_elapsed,
+                metric_text(hydra_results),
+            )
         except Exception as e:
             hydra_elapsed = time.time() - hydra_start
             summary["hydra_rocket"] = {
@@ -1399,10 +1726,10 @@ def main() -> None:
         try:
             # ── Free feature dataset to reclaim memory before loading raw ──
             if dataset is not None:
-                del dataset
+                dataset = None
             import gc
 
-            gc.collect()
+            _ = gc.collect()
 
             from offshore_dl.data.datasets import ThreeWDataset
 
@@ -1424,9 +1751,7 @@ def main() -> None:
                     len(raw_dataset),
                 )
 
-            # Extract labels/groups from _windows metadata (zero-copy, no __getitem__)
-            raw_labels = np.array([w["label"] for w in raw_dataset._windows])
-            raw_groups = np.array([w["instance_id"] for w in raw_dataset._windows])
+            raw_labels, raw_groups = _three_w_identity_arrays(raw_dataset)
 
             # Inner CV within train_pool (reuse same holdout split)
             pool_labels_raw = raw_labels[train_pool]
@@ -1443,31 +1768,21 @@ def main() -> None:
                 "configs/data/3w.yaml",
                 "configs/models/fkmad.yaml",
             )
-            cfg_raw.training.max_epochs = args.max_epochs
-            cfg_raw.training.batch_size = (
-                32  # reduced for 720-length sequences — VRAM safety
+            _configure_classification_run(
+                cfg_raw,
+                max_epochs=args.max_epochs,
+                batch_size=32,
+                device=args.device,
             )
-            cfg_raw.device = args.device
-            cfg_raw.training.scheduler = "cosine"
 
-            model_kwargs_raw = {
+            model_kwargs_raw: dict[str, ModelKwarg] = {
                 "task": "classification",
                 "n_vars": 27,
-                "n_classes": cfg_raw.data.n_classes,
+                "n_classes": _required_config_int(cfg_raw, "data.n_classes"),
                 "window_size": 720,
             }
 
-            # Merge architecture params from model config
-            if hasattr(cfg_raw, "model") and hasattr(cfg_raw.model, "architecture"):
-                arch_raw = OmegaConf.to_container(
-                    cfg_raw.model.architecture, resolve=True
-                )
-                model_kwargs_raw.update(arch_raw)
-
-            # Merge training LR/weight_decay
-            if hasattr(cfg_raw, "model") and hasattr(cfg_raw.model, "training"):
-                model_kwargs_raw["lr"] = cfg_raw.model.training.lr
-                model_kwargs_raw["weight_decay"] = cfg_raw.model.training.weight_decay
+            _apply_configured_model_kwargs(model_kwargs_raw, cfg_raw)
 
             fkmad_raw_start = time.time()
             runner_raw = ExperimentRunner(
@@ -1485,45 +1800,44 @@ def main() -> None:
             )
             fkmad_raw_elapsed = time.time() - fkmad_raw_start
 
-            out_path_raw = RESULTS_DIR / "fkmad_raw" / "3w.json"
+            out_path_raw = results_dir / "fkmad_raw" / "3w.json"
             out_path_raw.parent.mkdir(parents=True, exist_ok=True)
-            out_path_raw.write_text(
-                json.dumps(_make_serializable(fkmad_raw_results), indent=2)
+            _ = out_path_raw.write_text(
+                json.dumps(
+                    _make_serializable(fkmad_raw_results), indent=2, allow_nan=False
+                )
             )
             logger.info("  Results saved: %s", out_path_raw)
 
-            agg_raw = fkmad_raw_results.get("test_metrics", {})
-            metric_str_raw = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg_raw.items())
-                if isinstance(v, (int, float))
+            metric_str_raw = metric_text(fkmad_raw_results)
+            if "N/A (" in metric_str_raw:
+                logger.warning("  fkmad_raw has unavailable test metrics: %s", metric_str_raw)
+            summary["fkmad_raw"] = _successful_summary(
+                fkmad_raw_results, fkmad_raw_elapsed
             )
-            summary["fkmad_raw"] = {
-                "status": "ok",
-                "elapsed": round(fkmad_raw_elapsed, 1),
-                "test_metrics": fkmad_raw_results.get("test_metrics", {}),
-                "cv_aggregate": fkmad_raw_results.get("cv_aggregate", {}),
-                "n_train": fkmad_raw_results.get("n_train", 0),
-                "n_test": fkmad_raw_results.get("n_test", 0),
-                "n_cv_folds": fkmad_raw_results.get("n_cv_folds", 0),
-            }
             logger.info("✓ fkmad_raw: %s (%.1fs)", metric_str_raw, fkmad_raw_elapsed)
 
             # Re-save summary with fkmad_raw
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
         except Exception as e:
             logger.error("✗ fkmad_raw failed: %s", e)
             traceback.print_exc()
             summary["fkmad_raw"] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
     elif run_fkmad_raw and FKMADModel is None:
         logger.warning("FKMADModel not available (CUDA required) — skipping fkmad_raw")
         summary["fkmad_raw"] = {
             "status": "skipped",
             "error": "FKMADModel import failed (CUDA required)",
         }
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        _ = summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
 
     # ── MambaSL Raw Classification (720×27 windows, single-layer Mamba) ──
     # Uses raw 3W windows instead of feature-extracted data.
@@ -1537,11 +1851,10 @@ def main() -> None:
         try:
             # ── Free feature dataset to reclaim memory before loading raw ──
             if dataset is not None:
-                del dataset
                 dataset = None
             import gc
 
-            gc.collect()
+            _ = gc.collect()
 
             from offshore_dl.data.datasets import ThreeWDataset
 
@@ -1554,28 +1867,22 @@ def main() -> None:
                     "  Reusing raw dataset from holdout phase: %d samples",
                     len(raw_dataset_sl),
                 )
+            elif raw_dataset is not None:
+                raw_dataset_sl = raw_dataset
+                logger.info(
+                    "  Reusing raw dataset from fkmad_raw: %d samples",
+                    len(raw_dataset_sl),
+                )
             else:
-                # Try to reuse the ThreeWDataset that fkmad_raw may have created
-                try:
-                    raw_dataset_sl = raw_dataset  # type: ignore[name-defined]
-                    logger.info(
-                        "  Reusing raw dataset from fkmad_raw: %d samples",
-                        len(raw_dataset_sl),
-                    )
-                except NameError:
-                    raw_dataset_sl = ThreeWDataset(
-                        "configs/data/3w.yaml", cache_in_memory=False
-                    )
-                    logger.info(
-                        "  Raw 3W loaded: %d samples (cache_in_memory=False)",
-                        len(raw_dataset_sl),
-                    )
+                raw_dataset_sl = ThreeWDataset(
+                    "configs/data/3w.yaml", cache_in_memory=False
+                )
+                logger.info(
+                    "  Raw 3W loaded: %d samples (cache_in_memory=False)",
+                    len(raw_dataset_sl),
+                )
 
-            # Extract labels/groups from _windows metadata (zero-copy)
-            sl_raw_labels = np.array([w["label"] for w in raw_dataset_sl._windows])
-            sl_raw_groups = np.array(
-                [w["instance_id"] for w in raw_dataset_sl._windows]
-            )
+            sl_raw_labels, sl_raw_groups = _three_w_identity_arrays(raw_dataset_sl)
 
             # Inner CV within train_pool (reuse same holdout split)
             pool_labels_sl = sl_raw_labels[train_pool]
@@ -1592,31 +1899,21 @@ def main() -> None:
                 "configs/data/3w.yaml",
                 "configs/models/mambasl.yaml",
             )
-            cfg_sl.training.max_epochs = args.max_epochs
-            cfg_sl.training.batch_size = (
-                32  # reduced for 720-length sequences — VRAM safety
+            _configure_classification_run(
+                cfg_sl,
+                max_epochs=args.max_epochs,
+                batch_size=32,
+                device=args.device,
             )
-            cfg_sl.device = args.device
-            cfg_sl.training.scheduler = "cosine"
 
-            model_kwargs_sl = {
+            model_kwargs_sl: dict[str, ModelKwarg] = {
                 "task": "classification",
                 "n_vars": 27,
-                "n_classes": cfg_sl.data.n_classes,
+                "n_classes": _required_config_int(cfg_sl, "data.n_classes"),
                 "window_size": 720,
             }
 
-            # Merge architecture params from model config
-            if hasattr(cfg_sl, "model") and hasattr(cfg_sl.model, "architecture"):
-                arch_sl = OmegaConf.to_container(
-                    cfg_sl.model.architecture, resolve=True
-                )
-                model_kwargs_sl.update(arch_sl)
-
-            # Merge training LR/weight_decay
-            if hasattr(cfg_sl, "model") and hasattr(cfg_sl.model, "training"):
-                model_kwargs_sl["lr"] = cfg_sl.model.training.lr
-                model_kwargs_sl["weight_decay"] = cfg_sl.model.training.weight_decay
+            _apply_configured_model_kwargs(model_kwargs_sl, cfg_sl)
 
             mambasl_raw_start = time.time()
             runner_sl_raw = ExperimentRunner(
@@ -1634,40 +1931,39 @@ def main() -> None:
             )
             mambasl_raw_elapsed = time.time() - mambasl_raw_start
 
-            out_path_sl_raw = RESULTS_DIR / "mambasl_raw" / "3w.json"
+            out_path_sl_raw = results_dir / "mambasl_raw" / "3w.json"
             out_path_sl_raw.parent.mkdir(parents=True, exist_ok=True)
-            out_path_sl_raw.write_text(
-                json.dumps(_make_serializable(mambasl_raw_results), indent=2)
+            _ = out_path_sl_raw.write_text(
+                json.dumps(
+                    _make_serializable(mambasl_raw_results), indent=2, allow_nan=False
+                )
             )
             logger.info("  Results saved: %s", out_path_sl_raw)
 
-            agg_sl_raw = mambasl_raw_results.get("test_metrics", {})
-            metric_str_sl_raw = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg_sl_raw.items())
-                if isinstance(v, (int, float))
+            metric_str_sl_raw = metric_text(mambasl_raw_results)
+            if "N/A (" in metric_str_sl_raw:
+                logger.warning(
+                    "  mambasl_raw has unavailable test metrics: %s", metric_str_sl_raw
+                )
+            summary["mambasl_raw"] = _successful_summary(
+                mambasl_raw_results, mambasl_raw_elapsed
             )
-            summary["mambasl_raw"] = {
-                "status": "ok",
-                "elapsed": round(mambasl_raw_elapsed, 1),
-                "test_metrics": mambasl_raw_results.get("test_metrics", {}),
-                "cv_aggregate": mambasl_raw_results.get("cv_aggregate", {}),
-                "n_train": mambasl_raw_results.get("n_train", 0),
-                "n_test": mambasl_raw_results.get("n_test", 0),
-                "n_cv_folds": mambasl_raw_results.get("n_cv_folds", 0),
-            }
             logger.info(
                 "✓ mambasl_raw: %s (%.1fs)", metric_str_sl_raw, mambasl_raw_elapsed
             )
 
             # Re-save summary with mambasl_raw
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
         except Exception as e:
             logger.error("✗ mambasl_raw failed: %s", e)
             traceback.print_exc()
             summary["mambasl_raw"] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
     elif run_mambasl_raw and MambaSLModel is None:
         logger.warning(
             "MambaSLModel not available (CUDA required) — skipping mambasl_raw"
@@ -1676,7 +1972,9 @@ def main() -> None:
             "status": "skipped",
             "error": "MambaSLModel import failed (CUDA required)",
         }
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        _ = summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
 
     # ── ConvTimeNet Raw Classification (720×27 windows, CPU-native) ──
     # Uses raw 3W windows instead of feature-extracted data.
@@ -1691,11 +1989,10 @@ def main() -> None:
         try:
             # ── Free feature dataset to reclaim memory before loading raw ──
             if dataset is not None:
-                del dataset
                 dataset = None
             import gc
 
-            gc.collect()
+            _ = gc.collect()
 
             from offshore_dl.data.datasets import ThreeWDataset
 
@@ -1707,34 +2004,28 @@ def main() -> None:
                     "  Reusing raw dataset from holdout phase: %d samples",
                     len(raw_dataset_ct),
                 )
+            elif raw_dataset_sl is not None:
+                raw_dataset_ct = raw_dataset_sl
+                logger.info(
+                    "  Reusing raw dataset from mambasl_raw: %d samples",
+                    len(raw_dataset_ct),
+                )
+            elif raw_dataset is not None:
+                raw_dataset_ct = raw_dataset
+                logger.info(
+                    "  Reusing raw dataset from fkmad_raw: %d samples",
+                    len(raw_dataset_ct),
+                )
             else:
-                try:
-                    raw_dataset_ct = raw_dataset_sl  # type: ignore[name-defined]
-                    logger.info(
-                        "  Reusing raw dataset from mambasl_raw: %d samples",
-                        len(raw_dataset_ct),
-                    )
-                except NameError:
-                    try:
-                        raw_dataset_ct = raw_dataset  # type: ignore[name-defined]
-                        logger.info(
-                            "  Reusing raw dataset from fkmad_raw: %d samples",
-                            len(raw_dataset_ct),
-                        )
-                    except NameError:
-                        raw_dataset_ct = ThreeWDataset(
-                            "configs/data/3w.yaml", cache_in_memory=False
-                        )
-                        logger.info(
-                            "  Raw 3W loaded: %d samples (cache_in_memory=False)",
-                            len(raw_dataset_ct),
-                        )
+                raw_dataset_ct = ThreeWDataset(
+                    "configs/data/3w.yaml", cache_in_memory=False
+                )
+                logger.info(
+                    "  Raw 3W loaded: %d samples (cache_in_memory=False)",
+                    len(raw_dataset_ct),
+                )
 
-            # Extract labels/groups from _windows metadata (zero-copy)
-            ct_raw_labels = np.array([w["label"] for w in raw_dataset_ct._windows])
-            ct_raw_groups = np.array(
-                [w["instance_id"] for w in raw_dataset_ct._windows]
-            )
+            ct_raw_labels, ct_raw_groups = _three_w_identity_arrays(raw_dataset_ct)
 
             # Inner CV within train_pool (reuse same holdout split)
             pool_labels_ct = ct_raw_labels[train_pool]
@@ -1751,31 +2042,21 @@ def main() -> None:
                 "configs/data/3w.yaml",
                 "configs/models/convtimenet.yaml",
             )
-            cfg_ct.training.max_epochs = args.max_epochs
-            cfg_ct.training.batch_size = (
-                32  # reduced for 720-length sequences — VRAM safety
+            _configure_classification_run(
+                cfg_ct,
+                max_epochs=args.max_epochs,
+                batch_size=32,
+                device=args.device,
             )
-            cfg_ct.device = args.device
-            cfg_ct.training.scheduler = "cosine"
 
-            model_kwargs_ct = {
+            model_kwargs_ct: dict[str, ModelKwarg] = {
                 "task": "classification",
                 "n_vars": 27,
-                "n_classes": cfg_ct.data.n_classes,
+                "n_classes": _required_config_int(cfg_ct, "data.n_classes"),
                 "window_size": 720,
             }
 
-            # Merge architecture params from model config
-            if hasattr(cfg_ct, "model") and hasattr(cfg_ct.model, "architecture"):
-                arch_ct = OmegaConf.to_container(
-                    cfg_ct.model.architecture, resolve=True
-                )
-                model_kwargs_ct.update(arch_ct)
-
-            # Merge training LR/weight_decay
-            if hasattr(cfg_ct, "model") and hasattr(cfg_ct.model, "training"):
-                model_kwargs_ct["lr"] = cfg_ct.model.training.lr
-                model_kwargs_ct["weight_decay"] = cfg_ct.model.training.weight_decay
+            _apply_configured_model_kwargs(model_kwargs_ct, cfg_ct)
 
             convtimenet_raw_start = time.time()
             runner_ct_raw = ExperimentRunner(
@@ -1793,28 +2074,26 @@ def main() -> None:
             )
             convtimenet_raw_elapsed = time.time() - convtimenet_raw_start
 
-            out_path_ct_raw = RESULTS_DIR / "convtimenet_raw" / "3w.json"
+            out_path_ct_raw = results_dir / "convtimenet_raw" / "3w.json"
             out_path_ct_raw.parent.mkdir(parents=True, exist_ok=True)
-            out_path_ct_raw.write_text(
-                json.dumps(_make_serializable(convtimenet_raw_results), indent=2)
+            _ = out_path_ct_raw.write_text(
+                json.dumps(
+                    _make_serializable(convtimenet_raw_results),
+                    indent=2,
+                    allow_nan=False,
+                )
             )
             logger.info("  Results saved: %s", out_path_ct_raw)
 
-            agg_ct_raw = convtimenet_raw_results.get("test_metrics", {})
-            metric_str_ct_raw = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(agg_ct_raw.items())
-                if isinstance(v, (int, float))
+            metric_str_ct_raw = metric_text(convtimenet_raw_results)
+            if "N/A (" in metric_str_ct_raw:
+                logger.warning(
+                    "  convtimenet_raw has unavailable test metrics: %s",
+                    metric_str_ct_raw,
+                )
+            summary["convtimenet_raw"] = _successful_summary(
+                convtimenet_raw_results, convtimenet_raw_elapsed
             )
-            summary["convtimenet_raw"] = {
-                "status": "ok",
-                "elapsed": round(convtimenet_raw_elapsed, 1),
-                "test_metrics": convtimenet_raw_results.get("test_metrics", {}),
-                "cv_aggregate": convtimenet_raw_results.get("cv_aggregate", {}),
-                "n_train": convtimenet_raw_results.get("n_train", 0),
-                "n_test": convtimenet_raw_results.get("n_test", 0),
-                "n_cv_folds": convtimenet_raw_results.get("n_cv_folds", 0),
-            }
             logger.info(
                 "✓ convtimenet_raw: %s (%.1fs)",
                 metric_str_ct_raw,
@@ -1822,20 +2101,26 @@ def main() -> None:
             )
 
             # Re-save summary with convtimenet_raw
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
         except Exception as e:
             logger.error("✗ convtimenet_raw failed: %s", e)
             traceback.print_exc()
             summary["convtimenet_raw"] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
     elif run_convtimenet_raw and ConvTimeNetModel is None:
         logger.warning("ConvTimeNetModel not available — skipping convtimenet_raw")
         summary["convtimenet_raw"] = {
             "status": "skipped",
             "error": "ConvTimeNetModel import failed",
         }
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        _ = summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
 
     # InceptionTime dropped entirely — both feature and raw variants collapse to
     # a single-class predictor under this training setup (val loss never
@@ -1852,24 +2137,21 @@ def main() -> None:
         logger.info("─" * 60)
         try:
             if dataset is not None:
-                del dataset
                 dataset = None
             import gc
 
-            gc.collect()
+            _ = gc.collect()
             from offshore_dl.data.datasets import ThreeWDataset
 
             if _raw_ds_shared is not None:
                 _raw_ds = _raw_ds_shared
+            elif raw_dataset is not None:
+                _raw_ds = raw_dataset
             else:
-                try:
-                    _raw_ds = raw_dataset  # type: ignore[name-defined]
-                except NameError:
-                    _raw_ds = ThreeWDataset(
-                        "configs/data/3w.yaml", cache_in_memory=False
-                    )
-            _raw_labels = np.array([w["label"] for w in _raw_ds._windows])
-            _raw_groups = np.array([w["instance_id"] for w in _raw_ds._windows])
+                _raw_ds = ThreeWDataset(
+                    "configs/data/3w.yaml", cache_in_memory=False
+                )
+            _raw_labels, _raw_groups = _three_w_identity_arrays(_raw_ds)
             _pool_labels = _raw_labels[train_pool]
             _pool_groups = _raw_groups[train_pool]
             _inner_cv = StratifiedGroupKFoldSKLearn(
@@ -1881,24 +2163,19 @@ def main() -> None:
             _cfg = load_merged_config(
                 "configs/base.yaml", "configs/data/3w.yaml", raw_cfg_path
             )
-            _cfg.training.max_epochs = args.max_epochs
-            _cfg.training.batch_size = 64
-            _cfg.device = args.device
-            _cfg.training.scheduler = "cosine"
-            _mkw = {
+            _configure_classification_run(
+                _cfg,
+                max_epochs=args.max_epochs,
+                batch_size=64,
+                device=args.device,
+            )
+            _mkw: dict[str, ModelKwarg] = {
                 "task": "classification",
                 "n_vars": 27,
-                "n_classes": _cfg.data.n_classes,
+                "n_classes": _required_config_int(_cfg, "data.n_classes"),
                 "window_size": 720,
             }
-            if hasattr(_cfg, "model") and hasattr(_cfg.model, "architecture"):
-                _mkw.update(
-                    OmegaConf.to_container(_cfg.model.architecture, resolve=True)
-                )
-            if hasattr(_cfg, "model") and hasattr(_cfg.model, "training"):
-                _mkw["lr"] = _cfg.model.training.lr
-                if hasattr(_cfg.model.training, "weight_decay"):
-                    _mkw["weight_decay"] = _cfg.model.training.weight_decay
+            _apply_configured_model_kwargs(_mkw, _cfg)
             _start = time.time()
             _runner = ExperimentRunner(
                 model_class=raw_cls,
@@ -1913,28 +2190,27 @@ def main() -> None:
                 use_mlflow=not args.no_mlflow,
             )
             _elapsed = time.time() - _start
-            _out = RESULTS_DIR / raw_name / "3w.json"
+            _out = results_dir / raw_name / "3w.json"
             _out.parent.mkdir(parents=True, exist_ok=True)
-            _out.write_text(json.dumps(_make_serializable(_results), indent=2))
-            logger.info("  Results saved: %s", _out)
-            _agg = _results.get("test_metrics", {})
-            _ms = ", ".join(
-                f"{k}={v:.4f}"
-                for k, v in sorted(_agg.items())
-                if isinstance(v, (int, float))
+            _ = _out.write_text(
+                json.dumps(_make_serializable(_results), indent=2, allow_nan=False)
             )
-            summary[raw_name] = {
-                "status": "ok",
-                "elapsed": round(_elapsed, 1),
-                "test_metrics": _results.get("test_metrics", {}),
-            }
+            logger.info("  Results saved: %s", _out)
+            _ms = metric_text(_results)
+            if "N/A (" in _ms:
+                logger.warning("  %s has unavailable test metrics: %s", raw_name, _ms)
+            summary[raw_name] = _successful_summary(_results, _elapsed)
             logger.info("✓ %s: %s (%.1fs)", raw_name, _ms, _elapsed)
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
         except Exception as e:
             logger.error("✗ %s failed: %s", raw_name, e)
             traceback.print_exc()
             summary[raw_name] = {"status": "error", "error": str(e)}
-            summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+            _ = summary_path.write_text(
+                json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+            )
 
     # ── TiRex Classification (embedding + RF) ──
     # TiRex uses raw windows, not feature-extracted — loads its own dataset.
@@ -1955,13 +2231,6 @@ def main() -> None:
 
             if is_available():
                 from offshore_dl.data.datasets import ThreeWDataset
-                from sklearn.ensemble import RandomForestClassifier
-                from sklearn.metrics import (
-                    accuracy_score,
-                    f1_score,
-                    average_precision_score,
-                    confusion_matrix as sk_confusion_matrix,
-                )
 
                 raw_dataset = ThreeWDataset(
                     "configs/data/3w.yaml", cache_in_memory=False
@@ -1979,24 +2248,23 @@ def main() -> None:
                     device=args.device,
                     batch_size=32,
                 )
-                all_indices = np.arange(n)
-                all_embeddings, all_labels = clf.extract_all_embeddings(
+                all_indices = np.arange(n, dtype=np.int64)
+                raw_embeddings, raw_labels = clf.extract_all_embeddings(
                     raw_dataset, all_indices
                 )
+                all_embeddings = np.asarray(raw_embeddings, dtype=np.float32)
+                all_labels = canonical_class_label_array(raw_labels, "targets")
                 logger.info("  Embeddings extracted: %s", all_embeddings.shape)
 
                 # Free GPU memory — TiRex model no longer needed
                 del clf
                 import gc
 
-                gc.collect()
+                _ = gc.collect()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
 
-                # Get groups from _windows metadata (zero-copy, no __getitem__)
-                tirex_groups = np.array(
-                    [w["instance_id"] for w in raw_dataset._windows]
-                )
+                _, tirex_groups = _three_w_identity_arrays(raw_dataset)
 
                 # ── Use same holdout split as trained models ──
                 # The holdout was computed on the feature dataset with the same
@@ -2016,11 +2284,26 @@ def main() -> None:
                     groups=pool_groups_tirex,
                     seed=42,
                 )
-                tirex_inner_splits = tirex_inner_cv.get_splits(len(tirex_train_pool))
+                tirex_inner_splits = tirex_inner_cv.get_splits(
+                    len(tirex_train_pool)
+                )
 
                 tirex_start = time.time()
-                tirex_cv_fold_results = []
-                classes = np.unique(all_labels)
+                tirex_cv_fold_results: list[
+                    dict[str, MetricContainerInput]
+                ] = []
+                class_labels = CLASS_LABELS
+
+                rf_kwargs: RandomForestKwargs = {
+                    "n_estimators": 500,
+                    "max_depth": None,
+                    "min_samples_split": 2,
+                    "min_samples_leaf": 1,
+                    "max_features": "sqrt",
+                    "class_weight": "balanced",
+                    "n_jobs": -1,
+                    "random_state": 42,
+                }
 
                 # ── Inner CV folds (for variance estimates) ──
                 for fold_idx, (local_train, local_val) in enumerate(tirex_inner_splits):
@@ -2034,53 +2317,32 @@ def main() -> None:
                         len(global_val),
                     )
 
-                    X_train = all_embeddings[global_train]
-                    y_train = all_labels[global_train]
-                    X_val = all_embeddings[global_val]
-                    y_val = all_labels[global_val]
-
-                    rf = RandomForestClassifier(
-                        n_estimators=500,
-                        n_jobs=-1,
-                        random_state=42,
-                        class_weight="balanced",
+                    fold_evaluation = fit_evaluate_random_forest_classification(
+                        rf_kwargs,
+                        all_embeddings[global_train],
+                        all_labels[global_train],
+                        all_embeddings[global_val],
+                        ClassificationObservations(
+                            targets=all_labels[global_val],
+                            instance_ids=tirex_groups[global_val],
+                            class_labels=CLASS_LABELS,
+                        ),
                     )
-                    rf.fit(X_train, y_train)
-                    y_pred = rf.predict(X_val)
-                    y_proba = rf.predict_proba(X_val)
-
-                    acc = float(accuracy_score(y_val, y_pred))
-                    f1_macro = float(
-                        f1_score(y_val, y_pred, average="macro", zero_division=0)
-                    )
-
-                    from sklearn.preprocessing import label_binarize
-
-                    y_val_bin = label_binarize(y_val, classes=classes)
-                    auc_pr_scores = []
-                    for c_idx in range(len(classes)):
-                        if y_val_bin[:, c_idx].sum() > 0:
-                            auc_pr_scores.append(
-                                float(
-                                    average_precision_score(
-                                        y_val_bin[:, c_idx], y_proba[:, c_idx]
-                                    )
-                                )
-                            )
-                    auc_pr = float(np.mean(auc_pr_scores)) if auc_pr_scores else 0.0
+                    fold_metrics = fold_evaluation.metrics
 
                     tirex_cv_fold_results.append(
                         {
                             "fold_idx": fold_idx,
-                            "metrics": {
-                                "accuracy": acc,
-                                "f1_macro": f1_macro,
-                                "auc_pr": auc_pr,
-                            },
+                            "metrics": fold_metrics,
                         }
                     )
                     logger.info(
-                        "    inner: acc=%.4f  f1m=%.4f  auc=%.4f", acc, f1_macro, auc_pr
+                        "    inner: %s",
+                        format_direct_metrics(
+                            fold_metrics,
+                            ("accuracy", "f1_macro", "auc_pr"),
+                            precision=4,
+                        ),
                     )
 
                 # ── Retrain RF on full train_pool ──
@@ -2091,79 +2353,31 @@ def main() -> None:
                 X_train_full = all_embeddings[tirex_train_pool]
                 y_train_full = all_labels[tirex_train_pool]
 
-                rf_final = RandomForestClassifier(
-                    n_estimators=500,
-                    n_jobs=-1,
-                    random_state=42,
-                    class_weight="balanced",
-                )
-                rf_final.fit(X_train_full, y_train_full)
-
                 # ── Evaluate on held-out test ──
                 X_test = all_embeddings[tirex_test_indices]
                 y_test = all_labels[tirex_test_indices]
-                y_pred_test = rf_final.predict(X_test)
-                y_proba_test = rf_final.predict_proba(X_test)
-
-                test_acc = float(accuracy_score(y_test, y_pred_test))
-                test_f1_macro = float(
-                    f1_score(y_test, y_pred_test, average="macro", zero_division=0)
+                test_evaluation = fit_evaluate_random_forest_classification(
+                    rf_kwargs,
+                    X_train_full,
+                    y_train_full,
+                    X_test,
+                    ClassificationObservations(
+                        targets=y_test,
+                        instance_ids=tirex_test_groups,
+                        class_labels=class_labels,
+                    ),
                 )
-                test_f1_weighted = float(
-                    f1_score(y_test, y_pred_test, average="weighted", zero_division=0)
+                test_metrics = test_evaluation.metrics
+
+                tirex_cv_agg = aggregate_scalar_fold_metrics(
+                    tirex_cv_fold_results
                 )
-
-                from sklearn.preprocessing import label_binarize
-
-                y_test_bin = label_binarize(y_test, classes=classes)
-                test_auc_pr_scores = []
-                for c_idx in range(len(classes)):
-                    if y_test_bin[:, c_idx].sum() > 0:
-                        test_auc_pr_scores.append(
-                            float(
-                                average_precision_score(
-                                    y_test_bin[:, c_idx], y_proba_test[:, c_idx]
-                                )
-                            )
-                        )
-                test_auc_pr = (
-                    float(np.mean(test_auc_pr_scores)) if test_auc_pr_scores else 0.0
-                )
-
-                metrics = MetricRegistry.compute(
-                    "classification",
-                    y_pred_test,
-                    y_test,
-                    instance_ids=tirex_test_groups
-                    if len(tirex_test_groups) > 0
-                    else None,
-                    prediction_scores=y_proba_test if len(y_proba_test) > 0 else None,
-                )
-                test_edr = metrics["edr"]
-
-                cm = sk_confusion_matrix(y_test, y_pred_test, labels=classes)
-
-                test_metrics = {
-                    "accuracy": test_acc,
-                    "f1_macro": test_f1_macro,
-                    "f1_weighted": test_f1_weighted,
-                    "auc_pr": test_auc_pr,
-                    "edr": test_edr,
-                    "confusion_matrix": cm.tolist(),
-                    "class_labels": [int(c) for c in classes],
-                }
-
-                # Aggregate inner CV
-                tirex_cv_agg = {}
-                for key in ["accuracy", "f1_macro", "auc_pr"]:
-                    vals = [fr["metrics"][key] for fr in tirex_cv_fold_results]
-                    tirex_cv_agg[f"{key}_mean"] = float(np.mean(vals))
-                    tirex_cv_agg[f"{key}_std"] = float(np.std(vals))
 
                 tirex_elapsed = time.time() - tirex_start
 
-                tirex_results = {
+                tirex_results: dict[str, MetricContainerInput] = {
                     "test_metrics": test_metrics,
+                    "test_instance_ids": tirex_test_groups.tolist(),
                     "cv_aggregate": tirex_cv_agg,
                     "cv_fold_results": tirex_cv_fold_results,
                     "n_train": len(tirex_train_pool),
@@ -2173,26 +2387,21 @@ def main() -> None:
                     "n_estimators": 500,
                 }
 
-                out_path = RESULTS_DIR / "tirex" / "3w.json"
+                out_path = results_dir / "tirex" / "3w.json"
                 out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_text(
-                    json.dumps(_make_serializable(tirex_results), indent=2)
+                _ = out_path.write_text(
+                    json.dumps(
+                        _make_serializable(tirex_results), indent=2, allow_nan=False
+                    )
                 )
 
-                metric_str = ", ".join(
-                    f"{k}={v:.4f}"
-                    for k, v in sorted(test_metrics.items())
-                    if isinstance(v, (int, float))
-                )
+                metric_str = metric_text(tirex_results)
+                if "N/A (" in metric_str:
+                    logger.warning("  tirex has unavailable test metrics: %s", metric_str)
                 logger.info("✓ tirex TEST: %s (%.1fs)", metric_str, tirex_elapsed)
-                summary["tirex"] = {
-                    "status": "ok",
-                    "elapsed": round(tirex_elapsed, 1),
-                    "test_metrics": test_metrics,
-                    "cv_aggregate": tirex_cv_agg,
-                    "n_train": len(tirex_train_pool),
-                    "n_test": len(tirex_test_indices),
-                }
+                summary["tirex"] = _successful_summary(
+                    tirex_results, tirex_elapsed
+                )
             else:
                 logger.warning("TiRex not available — skipping classification")
                 summary["tirex"] = {"status": "skipped", "error": "TiRex not installed"}
@@ -2202,7 +2411,9 @@ def main() -> None:
             summary["tirex"] = {"status": "error", "error": str(e)}
 
         # Re-save summary with TiRex
-        summary_path.write_text(json.dumps(_make_serializable(summary), indent=2))
+        _ = summary_path.write_text(
+            json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
+        )
         logger.info("Updated summary saved: %s", summary_path)
 
 

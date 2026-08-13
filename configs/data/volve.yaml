@@ -7,7 +7,139 @@ data:
   target_column: "BORE_OIL_VOL"
   cv_gap_policy: "causal_horizon"
   cv_gap: null
-  strict_target_column: true
+  production_state_policy:
+    schema_version: 1
+    state_domain: ["productive", "nonproductive", "unknown"]
+    unknown_action: "exclude"
+    granularity: "forecast_point"
+    source:
+      identity: "bore_oil_volume_sm3_daily"
+      column: "BORE_OIL_VOL"
+      unit: "Sm3/day"
+    target:
+      identity: "bore_oil_volume_sm3_daily"
+      column: "BORE_OIL_VOL"
+      unit: "Sm3/day"
+    comparison:
+      operator: "greater_than"
+      threshold: 0.0
+    temporal_rule: "pointwise"
+    equality_rule: "nonproductive"
+    below_threshold_rule: "nonproductive"
+    nonfinite_rule: "unknown"
+    overlapping_window_policy: "repeat_physical_point_with_distinct_forecast_origin"
+  preprocessing_contract:
+    preprocessing_schema_version: 1
+    preprocessing_profile:
+      name: "volve_daily_causal"
+      version: 1
+    target:
+      identity: "bore_oil_volume_sm3_daily"
+      column: "BORE_OIL_VOL"
+      kind: "physical_quantity"
+      unit: "Sm3/day"
+      semantics: "daily bore oil production volume"
+    cadence:
+      interval: 1
+      unit: "day"
+      resampling: "calendar_daily"
+    shutdown:
+      applicability: "applicable"
+      column: "BORE_OIL_VOL"
+      threshold: 0.0
+      minimum_consecutive_samples: 2
+      emitted_mask: "is_shutdown"
+      reason: null
+    raw_target_policy:
+      preserve: true
+      impute: false
+      observed_mask: "observed_target_mask"
+      unobserved_action: "exclude_from_loss_and_evaluation"
+    bounded_causal_fill:
+      method: "forward_fill"
+      max_gap: 7
+      gap_unit: "days"
+      causal: true
+      leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns: &volve_dynamic_columns
+          - "ON_STREAM_HRS"
+          - "AVG_DOWNHOLE_PRESSURE"
+          - "AVG_DOWNHOLE_TEMPERATURE"
+          - "AVG_DP_TUBING"
+          - "AVG_ANNULUS_PRESS"
+          - "AVG_CHOKE_SIZE_P"
+          - "AVG_WHP_P"
+          - "AVG_WHT_P"
+          - "DP_CHOKE_SIZE"
+          - "BORE_OIL_VOL"
+          - "BORE_GAS_VOL"
+          - "BORE_WAT_VOL"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns: *volve_dynamic_columns
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: []
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: true
+      source_column: "BORE_OIL_VOL"
+      output_column: "BORE_OIL_VOL__log1p"
+      epsilon: 1.0e-8
+    train_input_imputation:
+      strategy: "median_finite_observed"
+      fit_scope: "training_split_only"
+      all_missing_fallback: 0.0
+      fallback_requires_indicator: true
+      fallback_reason: "no_training_observation"
+      preserve_measured_zero: true
+    missingness_profile:
+      name: "forecasting_absent_missing"
+      version: 1
+      emit_missing_indicator: true
+      emit_absent_indicator: true
+      missing_indicator_suffix: "__was_missing"
+      absent_indicator_suffix: "__was_absent"
+    ordered_feature_policy:
+      name: "base_then_missing_then_absent"
+      version: 1
+      include_missing_indicators: true
+      include_absent_indicators: true
+      generated_indicators_in_schema: true
+    excluded_fields: ["DATEPRD"]
+    dropped_fields:
+      - "NPD_*"
+      - "FLOW_KIND"
+      - "WELL_TYPE"
+      - "WELL_BORE_CODE"
+      - "AVG_CHOKE_UOM"
+      - "BORE_WI_VOL"
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells: &volve_wells
+        - "NO_15_9-F-1_C"
+        - "NO_15_9-F-5_AH"
+        - "NO_15_9-F-11_H"
+        - "NO_15_9-F-12_H"
+        - "NO_15_9-F-14_H"
+        - "NO_15_9-F-15_D"
+      selected_wells: *volve_wells
+      excluded_wells: ["NO_15_9-F-4_AH"]
+    input_policy:
+      format: "xlsx"
+      logical_identity_template: "volve/daily_production_workbook"
+      path_template: "Volve production data.xlsx/Volve production data.xlsx"
+    minimum_rows_per_well: 1
+    manifest:
+      schema: "offshore_dl.preprocessing_manifest"
+      version: 1
+      deterministic_encoding: "canonical_json_sha256"
   forecasting:
     input_window: 90
     horizons: [7, 14, 30, 90]

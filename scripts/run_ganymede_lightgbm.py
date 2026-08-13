@@ -13,7 +13,7 @@ import logging
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -27,16 +27,39 @@ except ImportError:
 
 from sklearn.ensemble import HistGradientBoostingRegressor
 
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate,
+    FoldResult,
+    aggregate_scalar_fold_metrics,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    ForecastingWellSelection,
+    build_forecasting_dataset_split_identity,
+    resolve_forecasting_well_selection,
+    selected_well_paths,
+)
+from offshore_dl.data.forecasting_artifact_consumer import (
+    direct_evaluation_claim as _direct_evaluation_claim,
+)
+from offshore_dl.data.ganymede_lightgbm_artifact import (
+    LightgbmArtifactPublication,
+    ScalarFoldResult,
+    canonical_lightgbm_cv_folds,
+    complete_and_persist_lightgbm_result,
+)
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
     GroupedTemporalHoldoutSplitter,
     resolve_cv_gap,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from offshore_dl.utils.serialization import SerializableInput, make_serializable
 
 logging.basicConfig(
     level=logging.INFO,
@@ -80,13 +103,12 @@ class SupervisedData:
     feature_names: list[str]
     sample_meta: list[SampleMeta]
 
-def _safe_well(name: str) -> str:
-    return name.replace("/", "_")
-
-
-def _load_well_frames(processed_dir: Path) -> list[tuple[str, pd.DataFrame]]:
+def load_selected_well_frames(
+    processed_dir: Path,
+    selection: ForecastingWellSelection,
+) -> list[tuple[str, pd.DataFrame]]:
     wells: list[tuple[str, pd.DataFrame]] = []
-    for path in sorted(processed_dir.glob("*.parquet")):
+    for well_name, path in selected_well_paths(processed_dir, selection):
         df = pd.read_parquet(path)
         if not isinstance(df.index, pd.DatetimeIndex):
             if "DAYTIME" in df.columns:
@@ -95,7 +117,6 @@ def _load_well_frames(processed_dir: Path) -> list[tuple[str, pd.DataFrame]]:
             else:
                 df.index = pd.to_datetime(df.index)
         df = df.sort_index()
-        well_name = path.stem.replace("_", "/", 1)
         wells.append((well_name, df))
     if not wells:
         raise FileNotFoundError(f"No parquet files found in {processed_dir}")
@@ -228,19 +249,11 @@ def _predict_multioutput(models: list, X: np.ndarray) -> np.ndarray:
     return np.stack(preds, axis=1).astype(np.float32, copy=False)
 
 
-def _aggregate(fold_results: list[dict]) -> dict:
-    if not fold_results:
-        return {}
-    agg: dict[str, float] = {}
-    metric_keys = fold_results[0]["metrics"].keys()
-    for key in metric_keys:
-        values = [
-            fr["metrics"][key] for fr in fold_results if np.isfinite(fr["metrics"][key])
-        ]
-        if values:
-            agg[f"{key}_mean"] = float(np.mean(values))
-            agg[f"{key}_std"] = float(np.std(values))
-    return agg
+def _aggregate(fold_results: list[ScalarFoldResult]) -> CvAggregate:
+    scalar_folds: list[FoldResult] = [
+        {"metrics": fold["metrics"]} for fold in fold_results
+    ]
+    return aggregate_scalar_fold_metrics(scalar_folds)
 
 
 def _sample_order(data: SupervisedData, indices: np.ndarray) -> np.ndarray:
@@ -281,14 +294,26 @@ def run_horizon(
 ) -> dict:
     cfg = load_merged_config("configs/base.yaml", cfg_path)
     mase_seasonal_period = int(cfg.data.forecasting.get("mase_seasonal_period", 1))
+    input_window = int(cfg.data.forecasting.input_window)
+    dataset_gap = int(cfg.data.forecasting.get("gap", 0))
     processed_dir = Path(cfg.data.paths.processed)
-    wells = _load_well_frames(processed_dir)
+    selection = resolve_forecasting_well_selection(cfg, "multi_well", None)
+    wells = load_selected_well_frames(processed_dir, selection)
+    split_identity = build_forecasting_dataset_split_identity(
+        cfg,
+        processed_dir,
+        selection,
+        input_window=input_window,
+        horizon=horizon,
+        gap=dataset_gap,
+        filter_shutdowns=False,
+    )
     dataset = _build_supervised_data(
         wells,
         target_col=cfg.data.target_column,
-        input_window=int(cfg.data.forecasting.input_window),
+        input_window=input_window,
         horizon=horizon,
-        gap=int(cfg.data.forecasting.get("gap", 0)),
+        gap=dataset_gap,
         max_samples=max_samples,
     )
 
@@ -298,9 +323,9 @@ def run_horizon(
     cv_gap = resolve_cv_gap(
         cfg.data.get("cv_gap_policy", "causal_horizon"),
         task="forecasting",
-        input_window=int(cfg.data.forecasting.input_window),
+        input_window=input_window,
         horizon=int(horizon),
-        dataset_gap=int(cfg.data.forecasting.get("gap", 0)),
+        dataset_gap=dataset_gap,
         explicit_gap=cfg.data.get("cv_gap", None),
     )
     holdout = GroupedTemporalHoldoutSplitter(test_ratio=0.2, groups=dataset.groups, gap=cv_gap)
@@ -311,7 +336,7 @@ def run_horizon(
     )
     inner_splits = cv.get_splits(len(train_pool))
 
-    cv_fold_results = []
+    cv_fold_results: list[ScalarFoldResult] = []
     for fold_idx, (local_train, local_val) in enumerate(inner_splits):
         global_train = train_pool[local_train]
         global_val = train_pool[local_val]
@@ -338,30 +363,45 @@ def run_horizon(
         DEFAULT_PARAMS,
         mase_seasonal_period,
     )
+    test_predictions = _predict_multioutput(models, dataset.X[test_idx])
+    test_metric_payload = parse_metric_json_object(json.dumps(test_metrics))
     try:
         feature_importance = np.mean(
             np.stack([model.feature_importances_ for model in models], axis=0),
             axis=0,
         )
-        top_k = np.argsort(feature_importance)[-20:][::-1]
+        top_feature_indices = cast(
+            list[int], np.argsort(feature_importance)[-20:][::-1].tolist()
+        )
     except AttributeError:
         feature_importance = np.zeros(dataset.X.shape[1])
-        top_k = np.arange(min(20, dataset.X.shape[1]))
+        top_feature_indices = list(range(min(20, dataset.X.shape[1])))
 
-    result = {
-        "test_metrics": test_metrics,
+    stored_cv_folds = canonical_lightgbm_cv_folds(cv_fold_results)
+    claim = _direct_evaluation_claim(max_samples)
+    result: dict[str, SerializableInput] = {
+        "status": claim["status"],
+        "claim_grade": claim["claim_grade"],
+        "nonclaim_reason": claim["nonclaim_reason"],
+        "max_samples": claim["max_samples"],
+        "test_metrics": test_metric_payload,
+        "test_indices": make_serializable(test_idx),
+        "test_predictions": make_serializable(test_predictions),
+        "test_targets": make_serializable(dataset.y[test_idx]),
         "cv_aggregate": _aggregate(cv_fold_results),
-        "cv_fold_results": cv_fold_results,
+        "cv_fold_results": stored_cv_folds,
         "n_train": len(train_pool),
         "n_test": len(test_idx),
         "n_cv_folds": len(inner_splits),
         "model_name": "lightgbm",
         "dataset": "ganymede",
         "mode": "multi_well",
+        **selection.metadata(),
+        **split_identity.metadata(),
         "horizon": horizon,
-        "input_window": int(cfg.data.forecasting.input_window),
+        "input_window": input_window,
         "mase_seasonal_period": mase_seasonal_period,
-        "feature_count": int(dataset.X.shape[1]),
+        "feature_count": len(dataset.feature_names),
         "enhanced_feature_columns": [
             "target_lag_1",
             "target_lag_3",
@@ -382,19 +422,32 @@ def run_horizon(
         "params": DEFAULT_PARAMS,
         "top_feature_importance": [
             {
-                "feature": dataset.feature_names[int(idx)],
-                "importance": float(feature_importance[int(idx)]),
+                "feature": dataset.feature_names[feature_index],
+                "importance": float(feature_importance[feature_index]),
             }
-            for idx in top_k
+            for feature_index in top_feature_indices
         ],
     }
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    out_path = output_dir / f"ganymede_h{horizon}_multi_well.json"
-    out_path.write_text(json.dumps(_make_serializable(result), indent=2))
+    complete_result, out_path = complete_and_persist_lightgbm_result(
+        result,
+        LightgbmArtifactPublication(
+            selection=selection,
+            split_identity=split_identity,
+            horizon=horizon,
+            sample_well_names=tuple(item["well_name"] for item in dataset.sample_meta),
+            output_dir=output_dir,
+        ),
+    )
     logger.info("Saved %s", out_path)
-    logger.info("h=%d test metrics: %s", horizon, result["test_metrics"])
-    return result
+    logger.info(
+        "h=%d test metrics: mae=%s rmse=%s r2=%s",
+        horizon,
+        format_metric(read_direct_metric(test_metric_payload, "mae"), precision=4),
+        format_metric(read_direct_metric(test_metric_payload, "rmse"), precision=4),
+        format_metric(read_direct_metric(test_metric_payload, "r2"), precision=4),
+    )
+    return complete_result
 
 
 def parse_args() -> argparse.Namespace:

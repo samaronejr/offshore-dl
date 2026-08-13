@@ -3,12 +3,57 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+import torch
+import torch.nn as nn
+from omegaconf import OmegaConf
 
 from offshore_dl.data.forecasting_transforms import (
     RobustClipScaler,
     add_missingness_indicators,
     dct_window_features,
 )
+from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.models.base import BaseModel
+from offshore_dl.training.experiment import ExperimentRunner
+
+
+class _FinalForecastDataset(torch.utils.data.Dataset):
+    def __len__(self) -> int:
+        return 12
+
+    def __getitem__(self, index: int):
+        value = float(index + 1) if index < 10 else float((index - 9) * 1000)
+        return (
+            torch.full((2, 1), value),
+            torch.tensor([float(index + 1)]),
+            {"index": index, "target_start": index, "well_id": "well-a"},
+        )
+
+
+class _RecordingForecastModel(BaseModel):
+    instances: list[_RecordingForecastModel] = []
+
+    def __init__(self, task: str, n_vars: int, horizon: int) -> None:
+        super().__init__(task=task, n_vars=n_vars)
+        self.horizon = horizon
+        self.weight = nn.Parameter(torch.tensor(0.0))
+        self.seen_indices: list[int] = []
+        self.validation_calls = 0
+        type(self).instances.append(self)
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        return features[:, -1, : self.horizon] * self.weight
+
+    def training_step(self, batch: tuple) -> torch.Tensor:
+        self.seen_indices.extend(int(index) for index in batch[2]["index"].tolist())
+        return super().training_step(batch)
+
+    def validation_step(self, batch: tuple) -> dict:
+        self.validation_calls += 1
+        return super().validation_step(batch)
+
+    def configure_optimizers(self, _cfg=None) -> torch.optim.Optimizer:
+        return torch.optim.SGD(self.parameters(), lr=0.001)
 
 
 def test_missingness_indicators_distinguish_missing_absent_and_true_zero() -> None:
@@ -22,7 +67,7 @@ def test_missingness_indicators_distinguish_missing_absent_and_true_zero() -> No
     assert transformed["installed"].tolist()[0] == 0.0
     assert transformed["installed__was_missing"].tolist() == [0.0, 1.0, 0.0]
     assert transformed["installed__was_absent"].tolist() == [0.0, 0.0, 0.0]
-    assert transformed["absent_sensor__was_missing"].tolist() == [1.0, 1.0, 1.0]
+    assert transformed["absent_sensor__was_missing"].tolist() == [0.0, 0.0, 0.0]
     assert transformed["absent_sensor__was_absent"].tolist() == [1.0, 1.0, 1.0]
     assert transformed["absent_sensor"].isna().all()
 
@@ -72,3 +117,58 @@ def test_dct_window_features_shape_and_constant_signal_energy() -> None:
     assert coeffs[2] == pytest.approx(0.0, abs=1e-6)
     assert coeffs[4] == pytest.approx(0.0, abs=1e-6)
     assert coeffs[5] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_final_retrain_fits_forecasting_transform_on_full_pool_with_raw_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given
+    cfg = OmegaConf.create(
+        {
+            "training": {
+                "batch_size": 4,
+                "max_epochs": 1,
+                "gradient_clip_val": 0.0,
+                "scheduler": None,
+            }
+        }
+    )
+    runner = ExperimentRunner(
+        model_class=_RecordingForecastModel,
+        dataset=_FinalForecastDataset(),
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=cfg,
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 1},
+        forecasting_preprocessing_profile="A1_missing_robust",
+    )
+    monkeypatch.setattr(
+        runner,
+        "_run_fold",
+        lambda fold_idx, *args, **kwargs: {
+            "fold_idx": fold_idx,
+            "metrics": {"mae": 1.0},
+            "history": {"best_epoch": 0},
+        },
+    )
+    _RecordingForecastModel.instances.clear()
+
+    # When
+    result = runner.run_nested(np.arange(10), np.arange(10, 12), use_mlflow=False)
+
+    # Then
+    model = _RecordingForecastModel.instances[-1]
+    assert sorted(model.seen_indices) == list(range(10))
+    assert model.seen_indices.count(9) == 1
+    assert model.validation_calls == 0
+    assert result["retrain_history"]["epoch_budget"] == 1
+    assert result["target_normalization_metadata"] == {
+        "policy": "raw_physical_target",
+        "target_column": None,
+        "target_identity": None,
+        "target_unit": None,
+        "target_normalization_enabled": False,
+        "inverse_transform": False,
+    }
+    metadata = result["preprocessing_metadata"]
+    assert metadata["fit_indices_count"] == 10
+    assert metadata["scaler"]["columns"]["v0"]["median"] == pytest.approx(5.5)

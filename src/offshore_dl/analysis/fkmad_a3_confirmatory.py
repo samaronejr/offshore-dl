@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from statistics import mean, median
+from statistics import median
 
 from offshore_dl.analysis.fkmad_a1_common import JsonMapping
 from offshore_dl.analysis.fkmad_a3_metrics import (
@@ -39,7 +39,6 @@ class ConfirmatoryEvidence:
 def _evidence(report: JsonMapping) -> ConfirmatoryEvidence:
     f1_values = seed_f1_values(report)
     f1_mean = aggregate_metric(report, "f1_macro")
-    f1_mean = mean(f1_values) if f1_mean is None and f1_values else f1_mean
     return ConfirmatoryEvidence(
         f1_values=f1_values,
         f1_mean=f1_mean,

@@ -2,10 +2,15 @@
 
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pytest
+from offshore_dl.data.forecasting_artifact_contract import ForecastingSplitIdentity
+from offshore_dl.data.forecasting_well_selection import resolve_forecasting_well_selection
+from offshore_dl.utils.config import load_merged_config
 
+from offshore_dl.analysis.fkmad_a1_common import JsonObject, JsonValue
 from offshore_dl.analysis.compare import (
     build_comparison_table,
     format_comparison_table,
@@ -20,17 +25,83 @@ from offshore_dl.analysis.compare import (
     load_perwell_results,
     run_statistical_tests,
 )
+from tests.fkmad_canonical_fixtures import canonical_cv
 
 
-def _write_json(path: Path, data: dict) -> None:
+class StatisticResult(NamedTuple):
+    statistic: float
+    pvalue: float
+
+
+def _write_json(path: Path, data: JsonObject) -> None:
     """Write a compact result fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data))
+    _ = path.write_text(json.dumps(data, allow_nan=False))
 
 
-def _folds(metric: str, values: list[float]) -> list[dict]:
+def _folds(metric: str, values: list[float]) -> list[JsonValue]:
     """Build minimal fold metrics for statistical-test fixtures."""
-    return [{"metrics": {metric: value}} for value in values]
+    return [
+        {"fold_idx": fold_idx, "metrics": {metric: value}}
+        for fold_idx, value in enumerate(values)
+    ]
+
+
+def _aggregate(means: dict[str, float], *, count: int = 2) -> JsonObject:
+    return canonical_cv({name: [value] * count for name, value in means.items()})
+
+
+def _forecast_matrix(value: float, horizon: int) -> list[JsonValue]:
+    row: list[JsonValue] = [value for _ in range(horizon)]
+    return [row]
+
+
+def _ganymede_result(
+    horizon: int,
+    mode: str,
+    well: str | None,
+    aggregate: JsonObject,
+) -> JsonObject:
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    selection = resolve_forecasting_well_selection(cfg, mode, well)
+    split_identity = ForecastingSplitIdentity(
+        selection.dataset_name,
+        selection.selection_fingerprint,
+        selection.well_mode,
+        selection.selected_wells,
+        "a" * 64,
+        "b" * 64,
+        tuple((name, "c" * 64) for name in selection.selected_wells),
+        90,
+        horizon,
+        0,
+        False,
+    )
+    raw_mae = aggregate.get("mae_mean")
+    mae = float(raw_mae) if isinstance(raw_mae, (int, float)) else 1.0
+    return {
+        "status": "ok",
+        "dataset": "ganymede",
+        "horizon": horizon,
+        **selection.metadata(),
+        **split_identity.metadata(),
+        "test_metrics": {"mae": mae},
+        "n_train": 3,
+        "n_test": 1,
+        "test_indices": [0],
+        "test_predictions": _forecast_matrix(0.0, horizon),
+        "test_targets": _forecast_matrix(mae, horizon),
+        "n_cv_folds": 1,
+        "cv_fold_results": [
+            {
+                "fold_idx": 0,
+                "metrics": {"mae": mae},
+                "n_train": 2,
+                "n_val": 1,
+            }
+        ],
+        "aggregate": aggregate,
+    }
 
 
 @pytest.fixture()
@@ -47,11 +118,9 @@ def analysis_results_dir(tmp_path: Path) -> Path:
     _write_json(
         root / "lstm" / "3w.json",
         {
-            "aggregate": {
-                "f1_macro_mean": 0.91,
-                "accuracy_mean": 0.92,
-                "auc_pr_mean": 0.93,
-            },
+            "aggregate": _aggregate(
+                {"f1_macro": 0.91, "accuracy": 0.92, "auc_pr": 0.93}, count=3
+            ),
             "cv_fold_results": _folds("f1_macro", [0.90, 0.91, 0.92]),
             "n_folds": 3,
         },
@@ -59,11 +128,9 @@ def analysis_results_dir(tmp_path: Path) -> Path:
     _write_json(
         root / "tirex_3w_nested.json",
         {
-            "aggregate": {
-                "f1_macro_mean": 0.95,
-                "accuracy_mean": 0.96,
-                "auc_pr_mean": 0.97,
-            },
+            "aggregate": _aggregate(
+                {"f1_macro": 0.95, "accuracy": 0.96, "auc_pr": 0.97}, count=3
+            ),
             "cv_fold_results": _folds("f1_macro", [0.94, 0.95, 0.96]),
             "n_folds": 3,
         },
@@ -77,12 +144,15 @@ def analysis_results_dir(tmp_path: Path) -> Path:
         _write_json(
             root / model / "ganymede.json",
             {
-                "aggregate": {
-                    "mae_mean": mean_mae,
-                    "rmse_mean": mean_mae + 0.4,
-                    "r2_mean": 0.2,
-                    "mase_mean": 0.05,
-                },
+                "aggregate": _aggregate(
+                    {
+                        "mae": mean_mae,
+                        "rmse": mean_mae + 0.4,
+                        "r2": 0.2,
+                        "mase": 0.05,
+                    },
+                    count=3,
+                ),
                 "cv_fold_results": _folds("mae", mae_values),
                 "n_folds": 3,
             },
@@ -91,11 +161,10 @@ def analysis_results_dir(tmp_path: Path) -> Path:
     _write_json(
         root / "lstm" / "cdf.json",
         {
-            "aggregate": {
-                "error_mean_mean": 0.10,
-                "error_p50_mean": 0.08,
-                "error_p95_mean": 0.20,
-            },
+            "aggregate": _aggregate(
+                {"error_mean": 0.10, "error_p50": 0.08, "error_p95": 0.20},
+                count=1,
+            ),
             "cv_fold_results": _folds("error_mean", [0.10]),
             "n_folds": 1,
         },
@@ -104,24 +173,50 @@ def analysis_results_dir(tmp_path: Path) -> Path:
     for horizon, mae in {7: 0.70, 14: 0.80, 30: 0.90, 90: 1.00}.items():
         _write_json(
             root / "lstm" / f"ganymede_h{horizon}_multi_well.json",
-            {"aggregate": {"mae_mean": mae}},
+            _ganymede_result(
+                horizon,
+                "multi_well",
+                None,
+                _aggregate({"mae": mae}),
+            ),
         )
 
-    for idx in range(1, 8):
-        well = f"49_22-Z0{idx}Z"
+    cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
+    wells = resolve_forecasting_well_selection(
+        cfg, "multi_well", None
+    ).selected_wells
+    for idx, well in enumerate(wells, start=1):
+        per_well_selection = resolve_forecasting_well_selection(
+            cfg, "per_well", well
+        )
+        canonical_name = f"ganymede_h30_{per_well_selection.filename_token}.json"
         _write_json(
-            root / "lstm" / f"ganymede_h30_per_well_{well}.json",
-            {"aggregate": {"mae_mean": 0.5 + idx / 100}},
+            root / "lstm" / canonical_name,
+            _ganymede_result(
+                30,
+                "per_well",
+                well,
+                _aggregate({"mae": 0.5 + idx / 100}),
+            ),
         )
         _write_json(
-            root / "deeponet" / f"ganymede_h30_per_well_{well}.json",
-            {"aggregate": {"mae_mean": 0.7 + idx / 100}},
+            root / "deeponet" / canonical_name,
+            _ganymede_result(
+                30,
+                "per_well",
+                well,
+                _aggregate({"mae": 0.7 + idx / 100}),
+            ),
         )
 
     _write_json(root / "baselines" / "3w_majority_baseline.json", {"f1_macro": 0.50})
     _write_json(
         root / "baselines" / "ganymede_seasonal_naive_baseline.json",
-        {"mae": 1.75, "aggregate": {"mae_mean": 1.75}},
+        {
+            "folds": [{"mae": 1.75}, {"mae": 1.75}],
+            "aggregate": _aggregate({"mae": 1.75}),
+            "elapsed": 0.01,
+        },
     )
     _write_json(
         root / "baselines" / "cdf_mean_reconstruction_baseline.json",
@@ -143,10 +238,12 @@ class TestLoadResults:
         assert "timesfm" in results
         assert "tirex" in results
 
-    def test_lstm_has_all_tracks(self, analysis_results_dir: Path) -> None:
+    def test_generic_loader_excludes_raw_forecasting_track(
+        self, analysis_results_dir: Path
+    ) -> None:
         results = load_all_results(analysis_results_dir)
         assert "3w" in results["lstm"]
-        assert "ganymede" in results["lstm"]
+        assert "ganymede" not in results["lstm"]
         assert "cdf" in results["lstm"]
 
     def test_chronos_missing_3w(self, analysis_results_dir: Path) -> None:
@@ -166,27 +263,25 @@ class TestMetricExtraction:
     """Test metric value extraction."""
 
     def test_get_metric_from_aggregate(self) -> None:
-        result = {"aggregate": {"mae_mean": 2.5, "mae_std": 0.3}}
+        result = {"aggregate": _aggregate({"mae": 2.5})}
         assert get_metric_value(result, "mae") == 2.5
 
-    def test_get_metric_from_fold_results(self) -> None:
+    def test_get_metric_does_not_recompute_from_fold_results(self) -> None:
         result = {"fold_results": [
             {"metrics": {"mae": 1.0}},
             {"metrics": {"mae": 3.0}},
         ]}
-        assert get_metric_value(result, "mae") == 2.0
+        assert get_metric_value(result, "mae") is None
 
     def test_get_fold_values(self) -> None:
-        result = {"fold_results": [
-            {"metrics": {"mae": 1.0}},
-            {"metrics": {"mae": 2.0}},
-            {"metrics": {"mae": 3.0}},
-        ]}
+        result: JsonObject = {
+            "fold_results": _folds("mae", [1.0, 2.0, 3.0])
+        }
         values = get_fold_values(result, "mae")
         assert values == [1.0, 2.0, 3.0]
 
     def test_missing_metric_returns_none(self) -> None:
-        result = {"aggregate": {"f1": 0.5}}
+        result = {"aggregate": _aggregate({"f1": 0.5})}
         assert get_metric_value(result, "nonexistent") is None
 
 
@@ -263,7 +358,7 @@ class TestStatisticalTests:
 
     def test_wilcoxon_pairs_only_shared_fold_indices(self) -> None:
         # Given: two models with only one shared fold index.
-        results = {
+        results: dict[str, dict[str, JsonObject]] = {
             "lstm": {
                 "ganymede": {
                     "cv_fold_results": [
@@ -286,14 +381,14 @@ class TestStatisticalTests:
         test_results = run_statistical_tests(results)
 
         # Then: fold 3 from LSTM is not paired with fold 2 from DeepONet.
-        assert test_results["ganymede"]["wilcoxon_pairwise"] == []
+        assert test_results["ganymede"].get("wilcoxon_pairwise") == []
 
     def test_friedman_reports_models_in_matrix_order(self, monkeypatch: pytest.MonkeyPatch) -> None:
         captured_matrix: list[list[float]] = []
 
-        def capture_friedman(*groups: list[float]) -> tuple[float, float]:
+        def capture_friedman(*groups: list[float]) -> StatisticResult:
             captured_matrix.extend([list(group) for group in groups])
-            return 0.0, 1.0
+            return StatisticResult(0.0, 1.0)
 
         # Given: three models whose insertion order differs from alphabetical order.
         results = {
@@ -324,7 +419,10 @@ class TestStatisticalTests:
             [2.0, 2.1, 2.2],
             [3.0, 3.1, 3.2],
         ]
-        assert test_results["ganymede"]["friedman"]["models"] == [
+        ganymede = test_results["ganymede"]
+        friedman = ganymede.get("friedman")
+        assert isinstance(friedman, dict)
+        assert friedman.get("models") == [
             "lstm",
             "deeponet",
             "patchtst",
@@ -412,11 +510,11 @@ class TestPerWell:
         pw, mw = load_perwell_results(analysis_results_dir)
         assert "baselines" not in pw
 
-    def test_load_perwell_multiwell_fallback(self, analysis_results_dir: Path) -> None:
-        """Models without h30_multi_well.json fall back to ganymede.json."""
+    def test_load_perwell_rejects_flat_multiwell_fallback(
+        self, analysis_results_dir: Path
+    ) -> None:
         _, mw = load_perwell_results(analysis_results_dir)
-        # deeponet has ganymede.json but not h30_multi_well.json
-        assert "deeponet" in mw
+        assert "deeponet" not in mw
 
     def test_generate_perwell_table(self, analysis_results_dir: Path) -> None:
         pw, mw = load_perwell_results(analysis_results_dir)

@@ -19,6 +19,14 @@ documented and locally verified there, but no benchmark reruns were launched as
 part of that pass. Result families marked `needs_rerun` remain historical
 provenance until regenerated or recomputed under the corrected implementation.
 
+**Source-only release status:** `release_status=source_only`;
+`rerun_required=true`; `performance_status=unknown`;
+`benchmark_rerun_performed=false`; `promotion_allowed=false`. The repaired
+source range is
+`c7f96d41f72bffd239963c9238e0d410fb5b58b4..55b2a37b43763f3d1248b6ea3ccd41297a661c03`
+(23 commits). Affected historical claims cannot be promoted until regenerated
+artifacts pass their repaired validators. No performance improvement is claimed.
+
 | Paradigm | Model family | Training | Main tasks |
 |----------|--------------|----------|------------|
 | Recurrent | **LSTM** | From scratch | Forecasting · Anomaly detection · Classification |
@@ -63,9 +71,15 @@ only within their documented protocol boundaries.
 
 ### 3W classification
 
-#### Stage 1 validated HPO, standard 720-window leaderboard
+#### Stage 1 historical HPO, standard 720-window leaderboard
 
-Held-out test size: 41,515 windows. Primary metric: **macro-F1**. This is the apples-to-apples all-model Stage 1 leaderboard from the validated 30-trial HPO campaign documented in `results/README.md` and `reports/dissertation_final_tables_2026-05.md`. The detailed current HPO summary path is `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json`; it is documented as HPC-backed and is not present in this local checkout, so expanded all-model weighted-F1/AUC-PR/CV columns are intentionally not backfilled from historical `results/pre_fix/` artifacts.
+Machine status: `C-3W-S1-001=pending_rerun`;
+`C-3W-S1-002=pending_rerun`; `promotion_allowed=false`. The table below is a
+historical record, not a current winner table: objective availability, HPO
+completeness/state accounting, full-pool final fit, score AUC-PR, and explicit
+missingness semantics changed after these artifacts were generated.
+
+Held-out test size: 41,515 windows. Primary metric: **macro-F1**. This is the preserved apples-to-apples all-model Stage 1 table from the historical 30-trial HPO campaign documented in `results/README.md` and `reports/dissertation_final_tables_2026-05.md`. Its canonical historical summary path is `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json`; it is documented as HPC-backed and is not present in this local checkout, so expanded all-model weighted-F1/AUC-PR/CV columns are intentionally not backfilled from `results/pre_fix/` artifacts.
 
 | Rank | Model | Macro-F1 | Accuracy | Trials | Best CV objective |
 |---:|---|---:|---:|---:|---:|
@@ -77,9 +91,21 @@ Held-out test size: 41,515 windows. Primary metric: **macro-F1**. This is the ap
 | 6 | ConvTimeNet | 0.954953 | 0.959894 | 30 | 0.953499 |
 | 7 | PatchTST | 0.953556 | 0.958738 | 30 | 0.957745 |
 
-Random Forest is the strongest standard 720-window classifier by macro-F1. Deep models remain competitive, especially DeepONet and MambaSL, but do not beat the tuned Random Forest on this validated split.
+Historically, this artifact ranked Random Forest first and placed the listed
+deep models below it. The source-only repair pass does not establish the current
+Stage-1 winner; performance is unknown pending rerun.
 
 #### FK-MAD A0 confirmatory validation, 5 training seeds
+
+Machine status: `C-3W-FKMAD-A0-001=provenance_only`;
+`C-3W-FKMAD-A0-002=pending_rerun`;
+`C-3W-FKMAD-A0-003=pending_rerun`;
+`C-3W-FKMAD-A0-004=pending_rerun`;
+`C-3W-FKMAD-A0-005=pending_rerun`;
+`C-3W-FKMAD-A0-006=invalid`; `promotion_allowed=false`. Campaign/seed/artifact
+existence is retained, but the values below are historical because final-fit,
+missingness, event-key EDR, score-only AUC-PR, fold coverage, and dispersion
+semantics changed. The recorded `promote_candidate` decision is not active.
 
 This FK-MAD-specific fixed-parameter confirmation is a follow-up to Stage 1, not a full all-model rerank. Held-out `±` values are standard deviations across seeds `41, 42, 73, 104, 137`; CV fold variability is reported separately. Sources: `results/hpo/3w/fkmad-a0-confirm-20260611T050343Z/seed_*/fkmad.json`, `reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md`, and `reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md`.
 
@@ -102,7 +128,9 @@ This FK-MAD-specific fixed-parameter confirmation is a follow-up to Stage 1, not
 | AUC-PR | 0.964511 | 0.954331 | -0.010180 | Regression/tradeoff to disclose. |
 | Normal↔Hydrate errors | 407 | 415.2 mean / 397 median | +8.2 mean / -10.0 median | Mixed confusion tradeoff. |
 
-This evidence supports only the 3W FK-MAD classification A0 fixed-parameter confirmation; it does not support forecasting claims or protocol-change claims.
+This historical evidence was classification-only and never supported
+forecasting or protocol-change claims. It also cannot support a current FK-MAD
+A0 promotion until a repaired five-seed rerun passes regenerated validators.
 
 #### Stage 2 follow-up variants
 
@@ -126,6 +154,11 @@ Invalid/failed Stage 2 outputs are retained for audit only: `hydra_rocket` faile
 
 #### Ganymede multi-well example
 
+Machine status: `C-FC-GAN-001=pending_rerun`;
+`C-FC-GAN-002=pending_rerun`; `promotion_allowed=false`. Values below are
+historical because full-pool final fit, missingness, MASE provenance, and
+observed/productive-mask R2 semantics can change their interpretation.
+
 Multi-well aggregate across horizons (`h7`, `h14`, `h30`, `h90`) from `results/post_fix/<model>/ganymede_h*_multi_well.json`. Values are on the denormalized target scale. Lower is better for MAE/RMSE/MASE; higher is better for R² diagnostics. The MASE column is the stored grouped MASE used in the existing Ganymede table.
 
 | Model | MAE | RMSE | MASE | R² | R²_prod |
@@ -138,9 +171,17 @@ Multi-well aggregate across horizons (`h7`, `h14`, `h30`, `h90`) from `results/p
 | DeepONet | 0.6794 | 1.3748 | 0.0301 | 0.2219 | -0.4026 |
 | PatchTST | 1.0774 | 2.1175 | 0.0474 | -0.8660 | -1.2016 |
 
-Metric interpretation matters: zero-shot foundation models lead by absolute MAE/RMSE, while trained LSTM/TCN are strongest by grouped MASE. R²-style metrics remain unstable across wells and are diagnostics, not the headline score.
+The historical table ranked zero-shot foundation models first by absolute
+MAE/RMSE and trained LSTM/TCN first by grouped MASE. The repaired protocol has
+not been rerun, so no current Ganymede winner is asserted.
 
 #### MASE denominator repair and A1 preprocessing ablation
+
+Machine status: `historical`; `promotion_allowed=false`. This earlier ablation
+predates the repaired full-pool fit, missingness, exact observed/productive-mask
+R2, and complete forecasting claim contracts. Its percentages and “improves” or
+“regresses” labels below are retained as historical observations, not current
+performance claims; a repaired rerun is required.
 
 The forecasting MASE repair reran LSTM `h7` multi-well slices for Ganymede and Volve under the conservative `A0_current_baseline` profile and the `A1_missing_robust` preprocessing profile. Repaired MASE uses a train-only grouped naive denominator and exports denominator metadata, so the scaled-error claim is auditable separately from the preprocessing comparison.
 
@@ -153,9 +194,19 @@ The forecasting MASE repair reran LSTM `h7` multi-well slices for Ganymede and V
 | Volve | all-period | -41.5% | +18.6% | +0.290 | Mixed: absolute error improves, MASE worsens. |
 | Volve | productive-filtered | -62.5% | -57.6% | +2.403 | A1 improves this slice. |
 
-Use A0 as the conservative default for headline forecasting claims. Use A1 only as an ablation or track-specific candidate, and keep the MASE denominator repair claim separate from any A1 performance claim.
+The historical decision used A0 as the conservative default and A1 only as an
+ablation or track-specific candidate. Neither profile is promoted by this
+source-only release; performance remains unknown pending rerun.
 
 #### Full post-fix multi-dataset multi-well summary
+
+Machine status: `C-FC-FULL-001=provenance_only`;
+`C-FC-FULL-002=pending_rerun`; `C-FC-BORDA-001=pending_rerun`;
+`C-FC-BORDA-002=pending_rerun`; `C-FC-BORDA-003=pending_rerun`;
+`C-FC-SPARSE-001=pending_rerun`; `promotion_allowed=false`. Artifact and row
+existence is retained, but performance, Borda, completeness, and sparse-well
+interpretations await regenerated raw-target, exact-well, missingness,
+final-fit, MASE-provenance, and R2 validation.
 
 The post-fix forecasting campaign includes Ganymede, SPE Berg, Volve, and Inner Mongolia under `results/post_fix/`. The synced aggregate summary has 2,737 valid rows across seven models, four horizons (`h7`, `h14`, `h30`, `h90`), and both multi-well and per-well modes. The `±` values below are standard deviations across 16 multi-well dataset × horizon scenarios per model from `reports/forecasting_performance_audit/forecasting_result_rows_with_effective_mase.csv`; `effective MASE` uses the audited/recomputed MASE where available.
 
@@ -201,6 +252,14 @@ Audited/effective MASE scenario summary from `reports/forecasting_performance_au
 Remaining missing expected rows are sparse h90 per-well exclusions, not active HPC failures: Inner Mongolia (`57-14X`, `57-15X`), SPE Berg (`well_11`, `well_2`), and Volve (`NO_15_9-F-5_AH`). Report these as data-coverage exclusions whenever using per-well h90 tables.
 
 ### CDF anomaly detection
+
+Machine status: `C-CDF-001=preserved`; `C-CDF-002=pending_rerun`;
+`C-CDF-003=preserved`. The trained reconstruction winner is historical pending
+full-pool/CV regeneration. The semantic separation of reconstruction from
+foundation forecast error remains unaffected. Foundation held-out
+`forecast_error_*` evidence is preserved because it has no trainable final fit,
+uses neither productive R2 nor CV-dispersion as the claim basis, and does not
+depend on the governed 3W/four-forecasting-dataset missingness path.
 
 Post-fix CDF rerun completed on HPC job `28934` with status `cdf_gate_passed` in `reports/cdf_post_fix_summary_2026-05.json`. The strict raw-row gap policy (`cv_gap=47`, `inner_gap=47`, `outer_gap=47`) is documented in `reports/dissertation_claim_ledger_2026-05.md`. Lower is better. Trained models report reconstruction `error_*`; foundation models report one-step `forecast_error_*`; compare rows only within each semantic group.
 

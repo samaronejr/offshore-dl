@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol, TypeAlias, TypedDict
 
@@ -8,8 +7,14 @@ import numpy as np
 import torch
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate,
+    FoldResult,
+    aggregate_scalar_fold_metrics,
+)
 from offshore_dl.evaluation.cv import GroupedExpandingWindowCV, GroupedTemporalHoldoutSplitter
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import JsonValue
 
 FM_WRAPPER_MAP = {
     "chronos": "offshore_dl.models.chronos_wrapper.ChronosWrapper",
@@ -34,9 +39,14 @@ ConfigSource: TypeAlias = Mapping[str, ConfigValue] | DictConfig | ListConfig | 
 
 
 class ForecastDataset(Protocol):
-    cfg: ConfigSource
-    horizon: int
-    _samples: Sequence[tuple[int, int]]
+    @property
+    def cfg(self) -> ConfigSource: ...
+
+    @property
+    def horizon(self) -> int: ...
+
+    @property
+    def _samples(self) -> Sequence[tuple[int, int]]: ...
 
     def __len__(self) -> int: ...
 
@@ -132,10 +142,6 @@ def split_metadata(
     }
 
 
-def safe_well(well: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", well).strip("_")
-
-
 def sample_groups(dataset: ForecastDataset, indices: Sequence[int]) -> np.ndarray:
     return np.asarray([dataset._samples[int(i)][0] for i in indices], dtype=np.int32)
 
@@ -157,25 +163,20 @@ def make_inner_cv(dataset: ForecastDataset, train_pool: Sequence[int]) -> Groupe
     )
 
 
-def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> dict[str, float]:
-    if not fold_results:
-        return {}
-    aggregate_metrics: dict[str, float] = {}
-    for key in fold_results[0]["metrics"]:
-        values = [
-            fold["metrics"][key]
-            for fold in fold_results
-            if isinstance(fold["metrics"].get(key), (int, float))
-            and np.isfinite(fold["metrics"][key])
-        ]
-        if values:
-            aggregate_metrics[f"{key}_mean"] = float(np.mean(values))
-            aggregate_metrics[f"{key}_std"] = float(np.std(values))
-    return aggregate_metrics
+def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> CvAggregate:
+    scalar_folds: list[FoldResult] = [
+        {"metrics": fold["metrics"]} for fold in fold_results
+    ]
+    return aggregate_scalar_fold_metrics(scalar_folds)
 
 
-def _scalar_metrics(metrics: Mapping[str, MetricValue]) -> dict[str, MetricValue]:
-    return {str(key): value for key, value in metrics.items()}
+def _scalar_metrics(metrics: Mapping[str, JsonValue]) -> dict[str, MetricValue]:
+    scalar_metrics: dict[str, MetricValue] = {}
+    for key, value in metrics.items():
+        if not isinstance(value, (str, int, float, bool)):
+            raise ValueError(f"forecasting metric {key!r} must be scalar")
+        scalar_metrics[key] = value
+    return scalar_metrics
 
 
 def _unwrap_eval_result(eval_result: EvalResult, fold_idx: int) -> StoredFoldResult:
@@ -284,21 +285,13 @@ def load_fm_class(model_name: str) -> type[ForecastModel]:
     return getattr(module, class_name)
 
 
-def _parse_requested(values: str | None, default: Iterable[str]) -> list[str]:
-    if values is None or values == "all":
-        return list(default)
-    return [value.strip() for value in values.split(",") if value.strip()]
-
-
-def parse_horizons(values: str | None, default: Iterable[int]) -> list[int]:
+def parse_horizons(
+    values: str | Sequence[int] | None, default: Iterable[int]
+) -> list[int]:
     if values is None or values == "all":
         return [int(value) for value in default]
-    return [int(value.strip()) for value in values.split(",") if value.strip()]
-
-
-def parse_modes(values: str | None, default: Iterable[str]) -> list[str]:
-    return _parse_requested(values, default)
-
-
-def parse_wells(values: str | None, default: Iterable[str]) -> list[str]:
-    return _parse_requested(values, default)
+    if isinstance(values, str):
+        requested: Sequence[str | int] = values.split(",")
+    else:
+        requested = values
+    return [int(value) for value in requested]

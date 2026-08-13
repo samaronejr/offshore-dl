@@ -2,6 +2,14 @@
 
 Generated experiment outputs are organized by validity epoch and campaign. The repository may not contain every large result artifact after a fresh clone; production and HPO commands regenerate them.
 
+Source-only release fields: `release_status=source_only`;
+`rerun_required=true`; `performance_status=unknown`;
+`benchmark_rerun_performed=false`; `promotion_allowed=false`. Source contracts
+were repaired across
+`c7f96d41f72bffd239963c9238e0d410fb5b58b4..55b2a37b43763f3d1248b6ea3ccd41297a661c03`
+(23 commits), but generated result bytes were not regenerated. Affected rows
+remain historical/provenance-only until repaired validators accept reruns.
+
 ## Structure
 
 ```text
@@ -18,14 +26,19 @@ results/
 
 | Location | Status | Use |
 |---|---|---|
-| `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json` | Current validated 3W Stage 1 HPO | Headline apples-to-apples 720-window classification leaderboard. |
-| `results/stage2_3w/3w-stage2-20260513T192623Z/` | Current 3W follow-up campaign | Report separately as feature/window variants; do not pool with Stage 1. |
-| `results/post_fix/<model>/{ganymede,spe_berg,volve,inner_mongolia}*.json` | Current post-fix forecasting reruns | Current forecasting evidence. The full JSON tree is large; use aggregate CSVs plus report manifests in Git. |
+| `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json` | Historical; pending rerun | Stage-1 values and 30-trial summaries are non-claim-grade under repaired objective, fold, trial-state, final-fit, AUC-PR, and missingness contracts. |
+| `results/stage2_3w/3w-stage2-20260513T192623Z/` | Historical follow-up evidence | Preserve Stage-1/Stage-2 separation; affected feature paths still require missingness-aware rerun. |
+| `results/post_fix/<model>/{ganymede,spe_berg,volve,inner_mongolia}*.json` | Historical/provenance-only; pending rerun | Artifact existence is retained, while target, missingness, well-selection, R2, MASE, and final-fit dependent claims are quarantined. |
 | `results/pre_fix/` | Historical | Audit/history only unless explicitly revalidated. |
 
 ## 3W Stage 1 HPO summary
 
-Primary ranking metric: macro-F1 on the held-out test set. All models below completed 30 Optuna trials and final evaluation.
+Claim status: `C-3W-S1-001=pending_rerun`;
+`C-3W-S1-002=pending_rerun`; `C-HPO-001=historical`;
+`promotion_allowed=false`. Macro-F1 was the historical primary metric, and the
+artifact reported 30 trials per model. Those counts and rankings cannot be
+promoted until v2 HPO completeness, invocation-aware states, repaired objective
+selection, full-pool final fit, AUC-PR, and missingness validators pass.
 
 | Rank | Model | Macro-F1 | Accuracy | Trials | Best CV objective |
 |---:|---|---:|---:|---:|---:|
@@ -60,7 +73,11 @@ Failed or invalid Stage 2 outputs:
 
 ## Ganymede post-fix summary
 
-Current Ganymede values are fixed-code multi-well aggregates across horizons from `results/post_fix/<model>/ganymede_h*_multi_well.json`.
+Claim status: `C-FC-GAN-001=pending_rerun`;
+`C-FC-GAN-002=pending_rerun`; `promotion_allowed=false`. The following values
+are historical multi-well aggregates from
+`results/post_fix/<model>/ganymede_h*_multi_well.json`, not current repaired-
+protocol winners.
 
 | Model | MAE | RMSE | MASE | R² | R²_prod |
 |---|---:|---:|---:|---:|---:|
@@ -76,7 +93,14 @@ Use MAE/RMSE for absolute production-scale error, MASE for scaled within-well er
 
 ## Full post-fix forecasting campaign
 
-The full synced forecasting root contains current fixed-code evidence for Ganymede, SPE Berg, Volve, and Inner Mongolia. The aggregate CSVs are small enough to track, while the full per-model JSON tree is about 9.1 GiB locally and should be archived outside Git.
+Claim status: `C-FC-FULL-001=provenance_only`;
+`C-FC-FULL-002=pending_rerun`; `C-FC-BORDA-001=pending_rerun`;
+`C-FC-BORDA-002=pending_rerun`; `C-FC-BORDA-003=pending_rerun`;
+`C-FC-SPARSE-001=pending_rerun`; `promotion_allowed=false`. The full synced
+root and tracked aggregate files exist, but their scientific completeness and
+rankings are historical pending repaired target, missingness, well, R2, MASE,
+and final-fit validation. The full per-model JSON tree is about 9.1 GiB locally
+and remains outside ordinary Git.
 
 | Artifact | Use |
 |---|---|
@@ -101,7 +125,13 @@ Remaining expected-but-missing rows are sparse h90 per-well exclusions: Inner Mo
 
 ## CDF post-fix summary
 
-Current CDF outputs are available on the HPC result root and summarized in `reports/cdf_post_fix_summary_2026-05.json`. Per-model JSONs were generated under `results/post_fix/<model>/cdf.json` on `LPS_loginServer:/home/samarone.lima/offshore-dl` and validated for strict raw-row gap metadata and non-empty fold results.
+Claim status: `C-CDF-001=preserved`; `C-CDF-002=pending_rerun`;
+`C-CDF-003=preserved`. CDF output artifacts exist on the HPC root and are
+summarized in `reports/cdf_post_fix_summary_2026-05.json`. Trained-model winner
+and CV-dispersion claims await repaired full-pool/CV regeneration. The explicit
+trained-reconstruction/foundation-forecast separation is unaffected; the
+foundation held-out point-error comparison is preserved because it does not use
+trainable final fit, productive R2, or old CV dispersion.
 
 ### Trained reconstruction metrics
 

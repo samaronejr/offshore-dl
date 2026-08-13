@@ -15,7 +15,161 @@ data:
   target_column: "ALLOC_GAS_VOL_MMSCF"
   cv_gap_policy: "causal_horizon"  # auto cv_gap = forecasting.default_horizon
   cv_gap: null
-  strict_target_column: true
+
+  production_state_policy:
+    schema_version: 1
+    state_domain: ["productive", "nonproductive", "unknown"]
+    unknown_action: "exclude"
+    granularity: "forecast_point"
+    source:
+      identity: "allocated_gas_volume_mmscf_daily"
+      column: "ALLOC_GAS_VOL_MMSCF"
+      unit: "MMSCF/day"
+    target:
+      identity: "allocated_gas_volume_mmscf_daily"
+      column: "ALLOC_GAS_VOL_MMSCF"
+      unit: "MMSCF/day"
+    comparison:
+      operator: "greater_than"
+      threshold: 0.0
+    temporal_rule: "pointwise"
+    equality_rule: "nonproductive"
+    below_threshold_rule: "nonproductive"
+    nonfinite_rule: "unknown"
+    overlapping_window_policy: "repeat_physical_point_with_distinct_forecast_origin"
+
+  preprocessing_contract:
+    preprocessing_schema_version: 1
+    preprocessing_profile:
+      name: "ganymede_daily_causal"
+      version: 1
+    target:
+      identity: "allocated_gas_volume_mmscf_daily"
+      column: "ALLOC_GAS_VOL_MMSCF"
+      kind: "physical_quantity"
+      unit: "MMSCF/day"
+      semantics: "daily allocated gas production rate"
+    cadence:
+      interval: 1
+      unit: "day"
+      resampling: "as_recorded_daily"
+    shutdown:
+      applicability: "applicable"
+      column: "ALLOC_GAS_VOL_MMSCF"
+      threshold: 0.0
+      minimum_consecutive_samples: 2
+      emitted_mask: "is_shutdown"
+      reason: null
+    raw_target_policy:
+      preserve: true
+      impute: false
+      observed_mask: "observed_target_mask"
+      unobserved_action: "exclude_from_loss_and_evaluation"
+    bounded_causal_fill:
+      method: "forward_fill"
+      max_gap: 7
+      gap_unit: "days"
+      causal: true
+      leading_gap_policy: "preserve_missing"
+    causal_features:
+      ema:
+        columns:
+          - "ALLOC_GAS_VOL_SM3"
+          - "ALLOC_GAS_VOL_MMSCF"
+          - "BHP_BARG"
+          - "BHT_DEGC"
+          - "CHOKE"
+          - "HRS_ON"
+          - "WHP_BARG"
+          - "WHT_DEGC"
+          - "GAS_INJ_SM3"
+        windows: [7, 14, 30, 90]
+        adjust: false
+        minimum_periods: 1
+      rate_of_change:
+        columns:
+          - "ALLOC_GAS_VOL_SM3"
+          - "ALLOC_GAS_VOL_MMSCF"
+          - "BHP_BARG"
+          - "BHT_DEGC"
+          - "CHOKE"
+          - "HRS_ON"
+          - "WHP_BARG"
+          - "WHT_DEGC"
+          - "GAS_INJ_SM3"
+        periods: 1
+        causal: true
+    legacy_in_place_log:
+      columns: ["ALLOC_GAS_VOL_SM3"]
+      epsilon: 1.0e-8
+    separate_log1p_feature:
+      enabled: false
+      source_column: null
+      output_column: null
+      epsilon: 1.0e-8
+    train_input_imputation:
+      strategy: "median_finite_observed"
+      fit_scope: "training_split_only"
+      all_missing_fallback: 0.0
+      fallback_requires_indicator: true
+      fallback_reason: "no_training_observation"
+      preserve_measured_zero: true
+    missingness_profile:
+      name: "forecasting_absent_missing"
+      version: 1
+      emit_missing_indicator: true
+      emit_absent_indicator: true
+      missing_indicator_suffix: "__was_missing"
+      absent_indicator_suffix: "__was_absent"
+    ordered_feature_policy:
+      name: "base_then_missing_then_absent"
+      version: 1
+      include_missing_indicators: true
+      include_absent_indicators: true
+      generated_indicators_in_schema: true
+    excluded_fields: ["DAYTIME", "WELLNAME", "WELL_UWI", "FIELD"]
+    dropped_fields:
+      - "ALLOC_H2O_VOL_M3"
+      - "ALLOC_OIL_VOL_SM3"
+      - "ALLOC_H2O_VOL_BBLS"
+      - "ALLOC_OIL_VOL_BBLS"
+      - "WATER_CUT"
+      - "BHP_PSIG"
+      - "BHT_DEGF"
+      - "WHP_PSIG"
+      - "WHT_DEGF"
+      - "GAS_INJ_MMSCF"
+      - "H2O_INJ_M3"
+      - "H2O_INJ_BBLS"
+    well_policy:
+      allowed_modes: ["multi_well", "per_well"]
+      mode: "multi_well"
+      eligible_wells:
+        - "49/22-Z01Z"
+        - "49/22-Z02Z"
+        - "49/22-Z04"
+        - "49/22-Z05Z"
+        - "49/22-Z06"
+        - "49/22-Z07"
+        - "49/22-Z08"
+      selected_wells:
+        - "49/22-Z01Z"
+        - "49/22-Z02Z"
+        - "49/22-Z04"
+        - "49/22-Z05Z"
+        - "49/22-Z06"
+        - "49/22-Z07"
+        - "49/22-Z08"
+      excluded_wells: []
+    input_policy:
+      format: "csv"
+      logical_identity_template: "ganymede/raw_csv"
+      path_template: "."
+    minimum_rows_per_well: 1
+    manifest:
+      schema: "offshore_dl.preprocessing_manifest"
+      version: 1
+      deterministic_encoding: "canonical_json_sha256"
 
   # Feature columns to retain (after dropping 100%-missing ones)
   feature_columns:

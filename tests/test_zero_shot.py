@@ -1,23 +1,31 @@
 """Tests for zero-shot foundation model wrappers."""
 
-from types import SimpleNamespace
+from __future__ import annotations
+
+from collections.abc import Sequence
 
 import numpy as np
 import pytest
 import torch
 from omegaconf import OmegaConf
+from numpy.typing import NDArray
 from torch.utils.data import Dataset
+from typing_extensions import override
 
 from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.evaluation.classification_evaluation import ClassificationSample
+from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import MetricPayload
 from offshore_dl.models.base import BaseModel
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
+from offshore_dl.models import mantis_wrapper, tirex_classifier
 from offshore_dl.models.mantis_wrapper import MantisClassifier
 from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
 from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
 from offshore_dl.models.tirex_classifier import TiRexClassifier
 from offshore_dl.models.tirex_wrapper import TiRexWrapper
 from offshore_dl.models.tirex_wrapper import is_available as tirex_available
-from offshore_dl.training.experiment import ExperimentRunner, NormalizedSubset
+from offshore_dl.training.experiment import ExperimentRunner
 
 
 class _DummyChronosPipeline:
@@ -159,35 +167,96 @@ def _install_dummy_timesfm(model: "TimesFMWrapper") -> None:
 
 
 class _StandaloneClassificationDataset(Dataset):
-    def __init__(self, labels: np.ndarray, metadata: list[dict[str, str]]) -> None:
+    def __init__(
+        self,
+        labels: tuple[int, ...],
+        metadata: list[dict[str, str]],
+    ) -> None:
         self.labels = labels
         self.metadata = metadata
 
     def __len__(self) -> int:
         return len(self.labels)
 
-    def __getitem__(self, i: int):
-        return torch.zeros(2, 1), int(self.labels[i]), self.metadata[i]
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, int, dict[str, str]]:
+        return torch.zeros(2, 1), self.labels[i], self.metadata[i]
 
 
-def _standalone_classifier_with_predictions(classifier_class, preds: np.ndarray, probs: np.ndarray):
-    classifier = object.__new__(classifier_class)
-    classifier._emb_dim = 2
-    classifier.n_estimators = 3
-    classifier._rf = SimpleNamespace(classes_=np.array([0, 1, 2]))
-    classifier.fit = lambda _x, _y: None
-    classifier.predict = lambda _x: preds
-    classifier.predict_proba = lambda _x: probs
-    classifier.extract_all_embeddings = lambda dataset, indices: (
-        np.zeros((len(indices), 2), dtype=np.float32),
-        np.asarray([dataset[int(i)][1] for i in indices]),
+StandaloneClassifierType = type[TiRexClassifier] | type[MantisClassifier]
+
+
+def _synthetic_embeddings(
+    dataset: _StandaloneClassificationDataset,
+    indices: list[int] | NDArray[np.generic],
+) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
+    index_values = np.asarray(indices, dtype=np.int64).reshape(-1)
+    labels = np.asarray(
+        [
+            dataset[int(index_values[offset])][1]
+            for offset in range(index_values.size)
+        ],
+        dtype=np.int64,
     )
-    return classifier
+    return np.eye(3, dtype=np.float32)[labels], labels
+
+
+class _SyntheticTiRexClassifier(TiRexClassifier):
+    detect_one_repeated_event: bool = False
+
+    @override
+    def extract_all_embeddings(
+        self,
+        dataset: Dataset[ClassificationSample],
+        indices: list[int] | NDArray[np.generic],
+    ) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
+        if not isinstance(dataset, _StandaloneClassificationDataset):
+            raise TypeError("synthetic classifier requires the test dataset")
+        embeddings, labels = _synthetic_embeddings(dataset, indices)
+        if not self.detect_one_repeated_event:
+            return embeddings, labels
+        if len(indices) < len(dataset):
+            return np.repeat(embeddings, 5, axis=0), np.repeat(labels, 5)
+        embeddings[labels == 2] = np.eye(3, dtype=np.float32)[0]
+        return embeddings, labels
+
+
+class _SyntheticMantisClassifier(MantisClassifier):
+    detect_one_repeated_event: bool = False
+
+    @override
+    def extract_all_embeddings(
+        self,
+        dataset: Dataset[ClassificationSample],
+        indices: list[int] | NDArray[np.generic],
+    ) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
+        if not isinstance(dataset, _StandaloneClassificationDataset):
+            raise TypeError("synthetic classifier requires the test dataset")
+        embeddings, labels = _synthetic_embeddings(dataset, indices)
+        if not self.detect_one_repeated_event:
+            return embeddings, labels
+        if len(indices) < len(dataset):
+            return np.repeat(embeddings, 5, axis=0), np.repeat(labels, 5)
+        embeddings[labels == 2] = np.eye(3, dtype=np.float32)[0]
+        return embeddings, labels
+
+
+def _standalone_classifier_with_predictions(
+    classifier_class: StandaloneClassifierType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> _SyntheticTiRexClassifier | _SyntheticMantisClassifier:
+    if classifier_class is TiRexClassifier:
+        monkeypatch.setattr(tirex_classifier, "_TIREX_AVAILABLE", True)
+        return _SyntheticTiRexClassifier(n_classes=3, n_estimators=20, device="cpu")
+    monkeypatch.setattr(mantis_wrapper, "_MANTIS_AVAILABLE", True)
+    return _SyntheticMantisClassifier(n_classes=3, n_estimators=20, device="cpu")
 
 
 @pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
-def test_standalone_classification_edr_counts_repeated_event_windows_once(classifier_class) -> None:
-    labels = np.array([0, 1, 1, 1, 2, 2])
+def test_standalone_classification_edr_counts_repeated_event_windows_once(
+    classifier_class: StandaloneClassifierType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    labels = (0, 1, 1, 1, 2, 2)
     metadata = [
         {"instance_id": "normal-0"},
         {"instance_id": "event-a"},
@@ -197,33 +266,102 @@ def test_standalone_classification_edr_counts_repeated_event_windows_once(classi
         {"instance_id": "event-b"},
     ]
     dataset = _StandaloneClassificationDataset(labels, metadata)
-    preds = np.array([0, 0, 0, 1, 0, 0])
-    probs = np.full((len(labels), 3), 1 / 3)
-    classifier = _standalone_classifier_with_predictions(classifier_class, preds, probs)
+    classifier = _standalone_classifier_with_predictions(
+        classifier_class,
+        monkeypatch,
+    )
+    classifier.detect_one_repeated_event = True
 
     results = classifier.run(dataset, np.array([0, 1, 4]), np.arange(len(labels)))
     aggregate = results["aggregate"]
 
-    assert aggregate["edr_mean"] == pytest.approx(0.5)
-    assert "class_detection_rate_mean" not in aggregate
+    edr_mean = aggregate["edr_mean"]
+    assert isinstance(edr_mean, float)
+    assert edr_mean == 0.5
+    assert aggregate["edr_expected_count"] == 1
+    class_detection_rate = aggregate["class_detection_rate_mean"]
+    assert isinstance(class_detection_rate, float)
+    assert np.isclose(class_detection_rate, 2 / 3)
+    metrics = results["metrics"]
+    assert metrics["edr_event_count"] == 2
+    assert metrics["edr_detected_event_count"] == 1
+    assert metrics["edr_valid"] is True
 
 
 @pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
-def test_standalone_classification_renames_class_detection_without_instance_ids(classifier_class) -> None:
-    labels = np.array([0, 1, 1, 2, 2])
+def test_standalone_classification_renames_class_detection_without_instance_ids(
+    classifier_class: StandaloneClassifierType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    labels = (0, 1, 1, 2, 2)
     metadata = [{} for _ in labels]
     dataset = _StandaloneClassificationDataset(labels, metadata)
-    preds = np.array([0, 1, 0, 0, 0])
-    probs = np.full((len(labels), 3), 1 / 3)
-    classifier = _standalone_classifier_with_predictions(classifier_class, preds, probs)
+    classifier = _standalone_classifier_with_predictions(
+        classifier_class,
+        monkeypatch,
+    )
 
     results = classifier.run(dataset, np.array([0, 1, 3]), np.arange(len(labels)))
     aggregate = results["aggregate"]
 
-    assert aggregate["class_detection_rate_mean"] == pytest.approx(2 / 3)
-    assert aggregate["class_detection_rate_std"] == pytest.approx(0.0)
+    assert aggregate["class_detection_rate_mean"] == pytest.approx(1 / 3)
+    assert aggregate["class_detection_rate_std"] is None
+    assert aggregate["class_detection_rate_valid_count"] == 1
+    assert aggregate["class_detection_rate_expected_count"] == 1
+    assert aggregate["class_detection_rate_std_valid"] is False
+    metrics = results["metrics"]
+    assert metrics["edr"] is None
+    assert metrics["edr_valid"] is False
+    assert metrics["edr_unavailable_reason"] == "missing_instance_ids"
     assert "edr_mean" not in aggregate
-    assert "edr_std" not in aggregate
+
+
+@pytest.mark.parametrize("classifier_class", [TiRexClassifier, MantisClassifier])
+def test_standalone_classification_metric_json_normalizes_nonfinite_values(
+    classifier_class: StandaloneClassifierType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    labels = (0, 1, 2)
+    dataset = _StandaloneClassificationDataset(
+        labels,
+        [{"instance_id": f"event-{index}"} for index in range(len(labels))],
+    )
+    classifier = _standalone_classifier_with_predictions(
+        classifier_class,
+        monkeypatch,
+    )
+
+    def nonfinite_metrics(
+        _predictions: NDArray[np.generic]
+        | Sequence[int | np.integer]
+        | str
+        | bytes,
+        _targets: NDArray[np.generic]
+        | Sequence[int | np.integer]
+        | str
+        | bytes,
+        *,
+        class_labels: Sequence[int] | None = None,
+        instance_ids: NDArray[np.generic]
+        | Sequence[str | int | float | bool | None]
+        | None = None,
+    ) -> MetricPayload:
+        del class_labels, instance_ids
+        return {"f1_macro": float("nan")}
+
+    monkeypatch.setattr(
+        MetricRegistry,
+        "compute_classification",
+        nonfinite_metrics,
+    )
+
+    result = classifier.run(
+        dataset,
+        np.asarray([0, 1], dtype=np.int64),
+        np.asarray([0, 1, 2], dtype=np.int64),
+    )
+
+    assert result["metrics"]["f1_macro"] is None
 
 
 
@@ -562,8 +700,6 @@ def test_generic_zero_shot_forecasting_uses_raw_scale_predictions() -> None:
 
 def test_generic_zero_shot_forecasting_threads_raw_scale_mase_period() -> None:
     ds = _RawScaleMaseForecastDataset()
-    train_indices = list(range(int(len(ds) * 0.7)))
-    target_mean, target_std = NormalizedSubset.compute_target_stats(ds, train_indices)
     runner = ExperimentRunner(
         model_class=_RawScaleZeroShotModel,
         dataset=ds,
@@ -593,20 +729,10 @@ def test_generic_zero_shot_forecasting_threads_raw_scale_mase_period() -> None:
 
     expected_predictions = np.array([3.0, 3.0, 3.0, 3.0, 3.0])
     expected_targets = np.array([121.0, 144.0, 169.0, 196.0, 225.0])
-    denormalized_predictions = NormalizedSubset.denormalize_targets(
-        expected_predictions,
-        target_mean,
-        target_std,
-    )
-    denormalized_mae = np.mean(np.abs(denormalized_predictions - expected_targets))
 
-    assert target_mean != pytest.approx(0.0)
-    assert target_std != pytest.approx(1.0)
     np.testing.assert_allclose(predictions.reshape(-1), expected_predictions)
     np.testing.assert_allclose(targets.reshape(-1), expected_targets)
-    assert not np.allclose(denormalized_predictions, predictions.reshape(-1))
     assert metrics["mae"] == pytest.approx(168.0)
-    assert metrics["mae"] != pytest.approx(float(denormalized_mae))
     assert metrics["mase_seasonal_period"] == 2
     assert fold["mase_seasonal_period"] == 2
     assert results["mase_seasonal_period"] == 2
@@ -631,7 +757,7 @@ def test_generic_zero_shot_anomaly_fails_closed_with_exact_message() -> None:
         RuntimeError,
         match="^Zero-shot anomaly evaluation via ExperimentRunner is unsupported; use a raw-scale zero-shot sweep path$",
     ):
-        runner.run(use_mlflow=False)
+        _ = runner.run(use_mlflow=False)
 
 
 def test_zero_shot_anomaly_fails_closed_before_constructor_import_failure() -> None:
@@ -647,7 +773,7 @@ def test_zero_shot_anomaly_fails_closed_before_constructor_import_failure() -> N
         RuntimeError,
         match="^Zero-shot anomaly evaluation via ExperimentRunner is unsupported; use a raw-scale zero-shot sweep path$",
     ):
-        runner.run(use_mlflow=False)
+        _ = runner.run(use_mlflow=False)
 
 
 def test_non_zero_shot_forecasting_constructor_runs_once_per_fold() -> None:
@@ -660,6 +786,6 @@ def test_non_zero_shot_forecasting_constructor_runs_once_per_fold() -> None:
         model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 2},
     )
 
-    runner.run(use_mlflow=False)
+    _ = runner.run(use_mlflow=False)
 
     assert _ConstructorCountingForecastModel.constructor_calls == 1

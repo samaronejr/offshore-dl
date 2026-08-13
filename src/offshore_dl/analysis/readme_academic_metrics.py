@@ -9,13 +9,45 @@ while preserving source-path and metric-semantics notes beside every table.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
-import math
-import statistics as stats
-from collections import defaultdict
+from importlib import import_module
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from offshore_dl.evaluation.aggregation import (
+    MetricContainerInput,
+    aggregate_scalar_fold_metrics,
+    format_metric,
+    read_cv_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_metric_json_object,
+)
+
+
+class _RecordsFrame(Protocol):
+    def to_dict(
+        self, orient: Literal["records"]
+    ) -> list[dict[str, MetricContainerInput]]: ...
+
+
+@runtime_checkable
+class _PandasModule(Protocol):
+    def read_csv(self, path: Path) -> _RecordsFrame: ...
+
+
+def _load_pandas() -> _PandasModule:
+    module = import_module("pandas")
+    if not isinstance(module, _PandasModule):
+        raise TypeError("pandas module does not provide the required read_csv API")
+    return module
+
+
+pd = _load_pandas()
 
 MODEL_DISPLAY = {
     "chronos": "Chronos-2",
@@ -90,46 +122,22 @@ STAGE1_ROWS = [
 ]
 
 
-def finite_float(value: Any) -> float | None:
-    """Return ``value`` as a finite float, or ``None`` for missing/NaN."""
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = value.strip()
-        if not value or value.lower() in {"nan", "none", "null"}:
-            return None
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(parsed):
-        return None
-    return parsed
-
-
-def mean(values: Iterable[float]) -> float:
-    vals = list(values)
-    if not vals:
-        raise ValueError("cannot compute mean of empty values")
-    return stats.mean(vals)
-
-
-def stdev(values: Iterable[float]) -> float:
-    vals = list(values)
-    if len(vals) < 2:
-        return 0.0
-    return stats.stdev(vals)
+def finite_float(value: MetricContainerInput) -> float | None:
+    return read_direct_metric({"metric": value}, "metric").value
 
 
 def fmt(value: float | int | None, digits: int = 6) -> str:
-    if value is None:
-        return "n/a"
-    if isinstance(value, int):
-        return f"{value:,}"
-    return f"{value:.{digits}f}"
+    return format_metric(
+        read_direct_metric({"metric": value}, "metric"),
+        precision=digits,
+    )
 
 
-def fmt_pm(mean_value: float, std_value: float, digits: int = 6) -> str:
+def fmt_pm(
+    mean_value: float | None,
+    std_value: float | None,
+    digits: int = 6,
+) -> str:
     return f"{fmt(mean_value, digits)} ± {fmt(std_value, digits)}"
 
 
@@ -141,6 +149,27 @@ def load_json(path: Path) -> Any:
 def relpath(path: Path, repo: Path) -> str:
     """Return a repo-relative path for portable JSON/Markdown provenance."""
     return str(path.relative_to(repo))
+
+
+def _require_json_object(value: MetricContainerInput, *, context: str) -> JsonObject:
+    if not is_json_object(value):
+        raise TypeError(f"{context} must be a JSON object")
+    return value
+
+
+def _require_json_object_list(
+    value: MetricContainerInput,
+    *,
+    context: str,
+) -> list[JsonObject]:
+    if not isinstance(value, list):
+        raise TypeError(f"{context} must be a list of JSON objects")
+    rows: list[JsonObject] = []
+    for row in value:
+        if not is_json_object(row):
+            raise TypeError(f"{context} must be a list of JSON objects")
+        rows.append(row)
+    return rows
 
 
 def build_stage1_status(repo: Path) -> dict[str, Any]:
@@ -165,6 +194,8 @@ def build_fkmad(repo: Path) -> dict[str, Any]:
         data = load_json(path)
         test = data["test_metrics"]
         cv = data["cv_aggregate"]
+        test_input = parse_metric_json_object(json.dumps(test))
+        cv_input = parse_metric_json_object(json.dumps(cv))
         split = data["split_metadata"]
         row = {
             "seed": seed,
@@ -174,30 +205,40 @@ def build_fkmad(repo: Path) -> dict[str, Any]:
             "n_cv_folds": split["n_cv_folds"],
         }
         for key in CLASSIFICATION_METRICS:
-            row[key] = test[key]
-            row[f"cv_{key}_mean"] = cv[f"{key}_mean"]
-            row[f"cv_{key}_std"] = cv[f"{key}_std"]
+            direct = read_direct_metric(test_input, key)
+            cv_mean = read_cv_metric(cv_input, key)
+            cv_std = read_cv_metric(cv_input, key, statistic="std")
+            row[key] = direct.value
+            row[f"{key}_unavailable_reason"] = direct.unavailable_reason
+            row[f"cv_{key}_mean"] = cv_mean.value
+            row[f"cv_{key}_mean_unavailable_reason"] = cv_mean.unavailable_reason
+            row[f"cv_{key}_std"] = cv_std.value
+            row[f"cv_{key}_std_unavailable_reason"] = cv_std.unavailable_reason
         rows.append(row)
 
-    aggregate: dict[str, dict[str, float]] = {}
-    for key in CLASSIFICATION_METRICS:
-        values = [row[key] for row in rows]
-        aggregate[key] = {
-            "mean": mean(values),
-            "std": stdev(values),
-            "min": min(values),
-            "median": stats.median(values),
-            "max": max(values),
-        }
-    cv_aggregate: dict[str, dict[str, float]] = {}
-    for key in CLASSIFICATION_METRICS:
-        cv_means = [row[f"cv_{key}_mean"] for row in rows]
-        cv_stds = [row[f"cv_{key}_std"] for row in rows]
-        cv_aggregate[key] = {
-            "mean_of_cv_means": mean(cv_means),
-            "mean_fold_std": mean(cv_stds),
-            "seed_std_of_cv_means": stdev(cv_means),
-        }
+    aggregate = aggregate_scalar_fold_metrics(
+        [
+            {"metrics": {key: row[key] for key in CLASSIFICATION_METRICS}}
+            for row in rows
+        ]
+    )
+    cv_aggregate = aggregate_scalar_fold_metrics(
+        [
+            {
+                "metrics": {
+                    **{
+                        f"{key}_cv_mean": row[f"cv_{key}_mean"]
+                        for key in CLASSIFICATION_METRICS
+                    },
+                    **{
+                        f"{key}_cv_std": row[f"cv_{key}_std"]
+                        for key in CLASSIFICATION_METRICS
+                    },
+                }
+            }
+            for row in rows
+        ]
+    )
 
     final_status = load_json(repo / "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.json")
     multiseed = load_json(repo / "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.json")
@@ -205,12 +246,12 @@ def build_fkmad(repo: Path) -> dict[str, Any]:
         "campaign_id": "fkmad-a0-confirm-20260611T050343Z",
         "source_result": "results/hpo/3w/fkmad-improvement-20260608T145000Z/fkmad.json",
         "source_sha256": multiseed.get("source_sha256"),
-        "decision": multiseed.get("gate", {}).get("decision") or multiseed.get("decision"),
-        "gate_reason": multiseed.get("gate", {}).get("reason") or multiseed.get("gate_reason"),
+        "decision": multiseed.get("gate", {}).get("decision"),
+        "gate_reason": multiseed.get("gate", {}).get("reason"),
         "seeds": rows,
         "aggregate": aggregate,
         "cv_aggregate": cv_aggregate,
-        "tradeoffs": final_status.get("aggregate_metrics") or final_status.get("metrics") or final_status,
+        "tradeoffs": final_status.get("aggregate_metrics"),
         "reports": [
             "reports/fkmad_improvement/fkmad_a0_confirmatory_multiseed.md",
             "reports/fkmad_improvement/fkmad_a0_confirmatory_final_status.md",
@@ -218,60 +259,91 @@ def build_fkmad(repo: Path) -> dict[str, Any]:
     }
 
 
-def build_forecasting(repo: Path) -> dict[str, Any]:
+def build_forecasting(repo: Path) -> JsonObject:
     csv_path = repo / "reports/forecasting_performance_audit/forecasting_result_rows_with_effective_mase.csv"
-    by_model: dict[str, list[dict[str, str]]] = defaultdict(list)
-    with csv_path.open(newline="") as handle:
-        for row in csv.DictReader(handle):
-            if row["status"] == "ok" and row["mode"] == "multi_well":
-                by_model[row["model"]].append(row)
+    source_rows = pd.read_csv(csv_path).to_dict("records")
+    by_model: dict[str, list[dict[str, MetricContainerInput]]] = {}
+    for row in source_rows:
+        if row["status"] == "ok" and row["mode"] == "multi_well":
+            by_model.setdefault(str(row["model"]), []).append(row)
 
-    summary_rows = []
+    ranked_summary: list[tuple[float, JsonObject]] = []
     for model, rows in sorted(by_model.items()):
-        entry: dict[str, Any] = {
+        entry: JsonObject = {
             "model": model,
             "display_model": MODEL_DISPLAY.get(model, model),
             "scenario_count": len(rows),
         }
-        for metric in FORECAST_METRICS:
-            values = [finite_float(row.get(metric)) for row in rows]
-            clean = [value for value in values if value is not None]
-            entry[f"{metric}_mean"] = mean(clean)
-            entry[f"{metric}_std"] = stdev(clean)
-        summary_rows.append(entry)
-    summary_rows.sort(key=lambda row: row["mae_mean"])
+        metric_aggregate = aggregate_scalar_fold_metrics(
+            [
+                {
+                    "metrics": {
+                        metric: read_direct_metric(row, metric).value
+                        for metric in FORECAST_METRICS
+                    }
+                }
+                for row in rows
+            ]
+        )
+        entry.update(metric_aggregate)
+        metric = read_cv_metric(metric_aggregate, "mae")
+        if metric.value is not None:
+            ranked_summary.append((metric.value, entry))
+    summary_rows = [
+        row for _, row in sorted(ranked_summary, key=lambda item: item[0])
+    ]
 
     mase_effective_path = repo / "reports/forecasting_performance_audit/forecasting_mase_weighted_summary_effective.csv"
-    mase_effective = []
-    with mase_effective_path.open(newline="") as handle:
-        for row in csv.DictReader(handle):
+    mase_effective: list[JsonObject] = []
+    mase_rows = pd.read_csv(mase_effective_path).to_dict("records")
+    for row in mase_rows:
+        mean_mase = read_direct_metric(row, "mean_mase")
+        median_mase = read_direct_metric(row, "median_mase")
+        mean_rank = read_direct_metric(row, "mean_rank")
+        if mean_mase.value is not None and median_mase.value is not None and mean_rank.value is not None:
+            model = row.get("model")
+            scenario_count = read_direct_metric(row, "scenario_count")
+            if not isinstance(model, str) or scenario_count.value is None:
+                continue
             mase_effective.append(
                 {
-                    "model": row["model"],
-                    "display_model": MODEL_DISPLAY.get(row["model"], row["model"]),
-                    "scenario_count": int(row["scenario_count"]),
-                    "mean_mase": float(row["mean_mase"]),
-                    "median_mase": float(row["median_mase"]),
-                    "mean_rank": float(row["mean_rank"]),
+                    "model": model,
+                    "display_model": MODEL_DISPLAY.get(model, model),
+                    "scenario_count": int(scenario_count.value),
+                    "mean_mase": mean_mase.value,
+                    "median_mase": median_mase.value,
+                    "mean_rank": mean_rank.value,
                 }
             )
 
-    borda = load_json(repo / "reports/forecasting_borda.json")
+    borda = parse_metric_json_object(
+        json.dumps(load_json(repo / "reports/forecasting_borda.json"))
+    )
+    summary_values: list[JsonValue] = list(summary_rows)
+    mase_values: list[JsonValue] = list(mase_effective)
+    scenario_counts: list[JsonValue] = []
+    for count in sorted({len(rows) for rows in by_model.values()}):
+        scenario_counts.append(count)
+    inner_mongolia_exclusions: list[JsonValue] = ["57-14X", "57-15X"]
+    spe_berg_exclusions: list[JsonValue] = ["well_11", "well_2"]
+    volve_exclusions: list[JsonValue] = ["NO_15_9-F-5_AH"]
+    sparse_exclusions: JsonObject = {
+        "inner_mongolia": inner_mongolia_exclusions,
+        "spe_berg": spe_berg_exclusions,
+        "volve": volve_exclusions,
+    }
+    coverage: JsonObject = {
+        "multi_well_rows": sum(len(rows) for rows in by_model.values()),
+        "multi_well_scenarios_per_model": scenario_counts,
+        "sparse_h90_exclusions": sparse_exclusions,
+    }
     return {
         "source_csv": relpath(csv_path, repo),
         "sync_summary": "reports/forecasting_performance_audit/forecasting_hpc_sync_summary.md",
-        "multi_well_summary": summary_rows,
-        "effective_mase_summary": mase_effective,
-        "borda_cross_dataset": borda["cross_dataset"],
-        "coverage": {
-            "multi_well_rows": sum(len(rows) for rows in by_model.values()),
-            "multi_well_scenarios_per_model": sorted({len(rows) for rows in by_model.values()}),
-            "sparse_h90_exclusions": {
-                "inner_mongolia": ["57-14X", "57-15X"],
-                "spe_berg": ["well_11", "well_2"],
-                "volve": ["NO_15_9-F-5_AH"],
-            },
-        },
+        "multi_well_summary": summary_values,
+        "effective_mase_summary": mase_values,
+        "borda_cross_dataset": borda.get("cross_dataset"),
+        "coverage": coverage,
     }
 
 
@@ -333,6 +405,15 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
     fkmad = snapshot["classification"]["fkmad_a0"]
     forecasting = snapshot["forecasting"]
     cdf = snapshot["cdf"]
+    fkmad_aggregate = _require_json_object(
+        fkmad["aggregate"], context="FK-MAD aggregate"
+    )
+    fkmad_cv_aggregate = _require_json_object(
+        fkmad["cv_aggregate"], context="FK-MAD CV aggregate"
+    )
+    forecasting_rows = _require_json_object_list(
+        forecasting["multi_well_summary"], context="forecasting multi-well summary"
+    )
 
     parts = [
         "# README academic metrics snapshot — 2026-06-15",
@@ -378,11 +459,36 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
                     "FK-MAD A0 fixed-parameter confirmation",
                     str(len(fkmad["seeds"])),
                     f"{fmt(fkmad['seeds'][0]['n_train'], 0)} / {fmt(fkmad['seeds'][0]['n_test'], 0)}",
-                    fmt_pm(fkmad["aggregate"]["f1_macro"]["mean"], fkmad["aggregate"]["f1_macro"]["std"]),
-                    fmt_pm(fkmad["aggregate"]["f1_weighted"]["mean"], fkmad["aggregate"]["f1_weighted"]["std"]),
-                    fmt_pm(fkmad["aggregate"]["accuracy"]["mean"], fkmad["aggregate"]["accuracy"]["std"]),
-                    fmt_pm(fkmad["aggregate"]["auc_pr"]["mean"], fkmad["aggregate"]["auc_pr"]["std"]),
-                    fmt_pm(fkmad["aggregate"]["edr"]["mean"], fkmad["aggregate"]["edr"]["std"]),
+                    fmt_pm(
+                        read_cv_metric(fkmad_aggregate, "f1_macro").value,
+                        read_cv_metric(
+                            fkmad_aggregate, "f1_macro", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(fkmad_aggregate, "f1_weighted").value,
+                        read_cv_metric(
+                            fkmad_aggregate, "f1_weighted", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(fkmad_aggregate, "accuracy").value,
+                        read_cv_metric(
+                            fkmad_aggregate, "accuracy", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(fkmad_aggregate, "auc_pr").value,
+                        read_cv_metric(
+                            fkmad_aggregate, "auc_pr", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(fkmad_aggregate, "edr").value,
+                        read_cv_metric(
+                            fkmad_aggregate, "edr", statistic="std"
+                        ).value,
+                    ),
                     f"`{fkmad['decision']}`",
                 ]
             ],
@@ -393,9 +499,23 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
             [
                 [
                     label,
-                    fmt(fkmad["cv_aggregate"][key]["mean_of_cv_means"]),
-                    fmt(fkmad["cv_aggregate"][key]["mean_fold_std"]),
-                    fmt(fkmad["cv_aggregate"][key]["seed_std_of_cv_means"]),
+                    fmt(
+                        read_cv_metric(
+                            fkmad_cv_aggregate, f"{key}_cv_mean"
+                        ).value
+                    ),
+                    fmt(
+                        read_cv_metric(
+                            fkmad_cv_aggregate, f"{key}_cv_std"
+                        ).value
+                    ),
+                    fmt(
+                        read_cv_metric(
+                            fkmad_cv_aggregate,
+                            f"{key}_cv_mean",
+                            statistic="std",
+                        ).value
+                    ),
                 ]
                 for key, label in [
                     ("f1_macro", "Macro-F1"),
@@ -416,15 +536,44 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
             ["Model", "n", "MAE", "RMSE", "effective MASE", "R²", "R²_prod"],
             [
                 [
-                    row["display_model"],
+                    str(row["display_model"]),
                     str(row["scenario_count"]),
-                    fmt_pm(row["mae_mean"], row["mae_std"]),
-                    fmt_pm(row["rmse_mean"], row["rmse_std"]),
-                    fmt_pm(row["effective_mase_mean"], row["effective_mase_std"]),
-                    fmt_pm(row["r2_mean"], row["r2_std"]),
-                    fmt_pm(row["r2_prod_mean"], row["r2_prod_std"]),
+                    fmt_pm(
+                        read_cv_metric(row, "mae").value,
+                        read_cv_metric(
+                            row, "mae", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(row, "rmse").value,
+                        read_cv_metric(
+                            row, "rmse", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(
+                            row, "effective_mase"
+                        ).value,
+                        read_cv_metric(
+                            row,
+                            "effective_mase",
+                            statistic="std",
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(row, "r2").value,
+                        read_cv_metric(
+                            row, "r2", statistic="std"
+                        ).value,
+                    ),
+                    fmt_pm(
+                        read_cv_metric(row, "r2_prod").value,
+                        read_cv_metric(
+                            row, "r2_prod", statistic="std"
+                        ).value,
+                    ),
                 ]
-                for row in forecasting["multi_well_summary"]
+                for row in forecasting_rows
             ],
         ),
         "",
@@ -521,9 +670,18 @@ def main() -> int:
     output_md = Path(args.output_md)
     output_json.parent.mkdir(parents=True, exist_ok=True)
     output_md.parent.mkdir(parents=True, exist_ok=True)
-    output_json.write_text(json.dumps(snapshot, indent=2, sort_keys=True), encoding="utf-8")
+    output_json.write_text(
+        json.dumps(snapshot, indent=2, sort_keys=True, allow_nan=False),
+        encoding="utf-8",
+    )
     output_md.write_text(render_markdown(snapshot), encoding="utf-8")
-    print(json.dumps({"output_json": str(output_json), "output_md": str(output_md)}, indent=2))
+    print(
+        json.dumps(
+            {"output_json": str(output_json), "output_md": str(output_md)},
+            indent=2,
+            allow_nan=False,
+        )
+    )
     return 0
 
 

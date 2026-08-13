@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import torch
 from omegaconf import OmegaConf
 
 from scripts.sweep_utils import (
     _unwrap_eval_result,
+    aggregate,
     resolve_dataset_cv_gap,
     split_metadata,
     zero_shot_evaluate,
@@ -54,6 +56,29 @@ def test_unwrap_eval_result_keeps_metrics_scalar_schema() -> None:
     assert "predictions" not in stored["metrics"]
     assert "targets" not in stored["metrics"]
     assert stored["sample_indices"].tolist() == [1, 2]
+
+
+def test_aggregate_keeps_metric_that_first_appears_after_fold_zero() -> None:
+    fold_results = [
+        {"fold_idx": 0, "metrics": {"mae": 1.0}, "sample_indices": np.array([0])},
+        {
+            "fold_idx": 1,
+            "metrics": {"mae": 3.0, "r2": 0.5, "mase_valid": True},
+            "sample_indices": np.array([1]),
+        },
+    ]
+
+    metrics = aggregate(fold_results)
+
+    assert metrics["mae_mean"] == pytest.approx(2.0)
+    assert metrics["mae_std"] == pytest.approx(1.0)
+    assert metrics["r2_mean"] == pytest.approx(0.5)
+    assert metrics["r2_std"] is None
+    assert metrics["r2_valid_count"] == 1
+    assert metrics["r2_missing_count"] == 1
+    assert metrics["r2_expected_count"] == 2
+    assert metrics["r2_std_valid"] is False
+    assert "mase_valid_mean" not in metrics
 
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+from typing import ClassVar
 
 import torch
 import torch.nn as nn
@@ -372,6 +373,8 @@ class MambaSLModel(BaseModel):
         focal_gamma: Focusing exponent for focal loss.
     """
 
+    runtime_available: ClassVar[bool] = _MAMBASL_AVAILABLE
+
     def __init__(
         self,
         task: str,
@@ -418,6 +421,7 @@ class MambaSLModel(BaseModel):
             focal_gamma=focal_gamma,
             label_smoothing=label_smoothing,
             class_weights=class_weights,
+            class_labels=tuple(range(n_classes)),
         )
 
         # Store hyperparams for checkpoint / HPO

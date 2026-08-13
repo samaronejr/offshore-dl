@@ -12,18 +12,203 @@
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from pathlib import Path
+from typing import TypedDict
+
 import numpy as np
 import pandas as pd
 import torch
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.data.base import BaseDataset
+from offshore_dl.data.forecasting_target_scale import (
+    ForecastingTargetContractError,
+    ForecastWindowSpec,
+    complete_target_samples,
+    non_shutdown_target_samples,
+    snapshot_dataset_raw_targets,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    ContractValue,
+    ForecastingSplitIdentity,
+    ForecastingWellSelection,
+    RequestedWells,
+    build_forecasting_dataset_split_identity,
+    resolve_forecasting_well_selection,
+    selected_well_paths,
+)
+from offshore_dl.data.feature_schema import (
+    IMPUTATION_POLICY,
+    FeatureSchema,
+    FeatureSchemaSpec,
+    build_feature_schema,
+)
+from offshore_dl.data.missingness import (
+    MissingnessLayout,
+    align_missingness_frame,
+    align_well_missingness,
+    fit_profiled_input_imputer,
+    profiled_imputation_batch,
+    transform_profiled_values,
+)
 from offshore_dl.data.preprocess_3w import SENSOR_COLUMNS
+from offshore_dl.data.preprocessing_schema import (
+    PreprocessingContractError,
+    validate_preprocessing_config,
+)
 from offshore_dl.data.transforms import sliding_window_segmentation
+from offshore_dl.evaluation.three_w_identity import (
+    ThreeWPrivateLocator,
+    normalize_source_relative_path,
+)
+from offshore_dl.evaluation.three_w_prediction_contract import (
+    PredictionContractError,
+    SourceTreeKind,
+    ThreeWPredictionMetadata,
+)
 from offshore_dl.utils.config import load_merged_config
 
 logger = logging.getLogger(__name__)
+
+
+class _ThreeWWindow(TypedDict):
+    start: int
+    end: int
+    file: str
+    class_id: int
+    label: int
+    well_id: str
+    source_type: str
+    instance_id: str
+    source_relative_path: str
+    source_tree_kind: SourceTreeKind
+
+
+class _ProfiledForecastingDataset:
+    cfg: DictConfig
+    selection: ForecastingWellSelection
+    split_identity: ForecastingSplitIdentity
+    _samples: list[tuple[int, int]] = []
+    input_window: int = 0
+    _profiled_arrays: list[np.ndarray] = []
+    _arrays: list[np.ndarray] = []
+    missingness_layout: MissingnessLayout = MissingnessLayout(("pending",))
+    feature_columns: list[str] = []
+    imputation_metadata: list[dict[str, ContractValue]] = []
+
+    def production_state_metadata(
+        self,
+        *,
+        well_name: str,
+        start: int,
+        target_start: int,
+        target_data: np.ndarray,
+    ) -> dict[str, object]:
+        if not hasattr(self, "cfg"):
+            return {}
+        raw_policy = OmegaConf.to_container(
+            self.cfg.data.production_state_policy,
+            resolve=True,
+        )
+        if not isinstance(raw_policy, dict):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy",
+                "expected object",
+            )
+        comparison = raw_policy.get("comparison")
+        if not isinstance(comparison, dict):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy.comparison",
+                "expected object",
+            )
+        operator = comparison.get("operator")
+        threshold = comparison.get("threshold")
+        if (
+            operator != "greater_than"
+            or isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or raw_policy.get("temporal_rule") != "pointwise"
+            or raw_policy.get("equality_rule") != "nonproductive"
+            or raw_policy.get("below_threshold_rule") != "nonproductive"
+            or raw_policy.get("nonfinite_rule") != "unknown"
+        ):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy",
+                "unsupported production-state rule",
+            )
+        states = np.full(target_data.shape, "unknown", dtype=object)
+        finite = np.isfinite(target_data)
+        states[finite & (target_data > float(threshold))] = "productive"
+        states[finite & (target_data <= float(threshold))] = "nonproductive"
+        origin_id = f"{self.selection.dataset_name}:{well_name}:origin:{target_start}"
+        logical_sample_id = f"{self.selection.dataset_name}:{well_name}:sample:{start}"
+        point_identity = [
+            {
+                "logical_sample_id": logical_sample_id,
+                "forecast_origin_id": origin_id,
+                "horizon_offset": offset,
+            }
+            for offset in range(target_data.size)
+        ]
+        target_policy = raw_policy.get("target")
+        if not isinstance(target_policy, dict):
+            raise PreprocessingContractError(
+                "invalid_policy",
+                "data.production_state_policy.target",
+                "expected object",
+            )
+        return {
+            "production_state": list(states),
+            "forecast_point_identity": point_identity,
+            "production_state_policy": raw_policy,
+            "production_state_source": (
+                f"configs/data/{self.selection.dataset_name}.yaml:"
+                "data.production_state_policy"
+            ),
+            "raw_target_identity": target_policy.get("identity"),
+            "raw_target_unit": target_policy.get("unit"),
+        }
+
+    def fit_input_imputer(self, training_rows: list[tuple[int, int]]) -> None:
+        if not training_rows:
+            raise PreprocessingContractError(
+                "empty_training_rows",
+                "train_input_imputation.fit_scope",
+                "expected training rows only",
+            )
+        values = np.stack(
+            [self._profiled_arrays[well_idx][row_idx] for well_idx, row_idx in training_rows]
+        )
+        imputer = fit_profiled_input_imputer(values, self.missingness_layout)
+        self._arrays = [
+            transform_profiled_values(values, self.missingness_layout, imputer).astype(
+                np.float32, copy=False
+            )
+            for values in self._profiled_arrays
+        ]
+        self.imputation_metadata = [
+            {
+                "feature_name": channel.feature_name,
+                "fill_value": channel.fill_value,
+                "training_observation_count": channel.training_observation_count,
+                "reason": channel.reason,
+            }
+            for channel in imputer.channels
+        ]
+
+    def fit_input_imputer_for_samples(self, sample_indices: list[int]) -> None:
+        rows: set[tuple[int, int]] = set()
+        for sample_index in sample_indices:
+            well_idx, start = self._samples[sample_index]
+            rows.update(
+                (well_idx, row_idx)
+                for row_idx in range(start, start + self.input_window)
+            )
+        self.fit_input_imputer(sorted(rows))
 
 
 def _cfg_get(node, key: str, default=None):
@@ -39,30 +224,166 @@ def _cfg_get(node, key: str, default=None):
     return getattr(node, key, default)
 
 
-def _strict_target_column_enabled(cfg) -> bool:
-    data_cfg = _cfg_get(cfg, "data")
-    return bool(_cfg_get(data_cfg, "strict_target_column", True))
-
-
 def _resolve_target_col_idx(
     *,
     dataset_name: str,
     target_col: str,
     common_columns: list[str],
-    strict: bool,
 ) -> int:
     """Resolve a forecasting target column without silently changing target."""
     if target_col in common_columns:
         return common_columns.index(target_col)
 
-    msg = (
-        f"{dataset_name}: target column {target_col!r} not found in aligned "
-        f"columns; available columns={common_columns!r}"
+    raise ForecastingTargetContractError(
+        dataset_name,
+        "<aligned schema>",
+        target_col,
+        tuple(common_columns),
     )
-    if strict:
-        raise ValueError(msg)
-    logger.warning("%s; using col 0 because strict_target_column=false", msg)
-    return 0
+
+
+def _validated_shutdown_threshold(cfg: DictConfig) -> float:
+    policy = validate_preprocessing_config(cfg).forecasting_policy
+    if policy is None:
+        raise PreprocessingContractError(
+            "missing_policy",
+            "data.preprocessing_contract",
+            "forecasting dataset requires a forecasting preprocessing policy",
+        )
+    return policy.shutdown_threshold
+
+
+def _declared_forecasting_columns(
+    cfg: DictConfig,
+    well_data: list[tuple[str, pd.DataFrame]],
+) -> tuple[str, ...]:
+    configured = cfg.data.get("feature_columns")
+    configured_columns = (
+        tuple(str(column) for column in configured) if configured is not None else ()
+    )
+    observed_order: list[str] = []
+    for _well_name, frame in well_data:
+        for raw_column in frame.columns:
+            column = str(raw_column)
+            if column.endswith(("__was_missing", "__was_absent")):
+                continue
+            if column not in observed_order:
+                observed_order.append(column)
+    if configured_columns:
+        declared = configured_columns + tuple(
+            column for column in observed_order if column not in configured_columns
+        )
+    else:
+        declared = tuple(observed_order)
+    if not declared:
+        raise PreprocessingContractError(
+            "empty_features",
+            "data.preprocessing_contract.ordered_feature_policy",
+            "profile must declare at least one forecasting feature",
+        )
+    return declared
+
+
+def _prepare_forecasting_missingness(
+    cfg: DictConfig,
+    well_data: list[tuple[str, pd.DataFrame]],
+    input_window: int,
+) -> tuple[
+    MissingnessLayout,
+    list[np.ndarray],
+    list[np.ndarray],
+    FeatureSchema,
+]:
+    contract = validate_preprocessing_config(cfg)
+    base_columns = _declared_forecasting_columns(cfg, well_data)
+    aligned = align_well_missingness(well_data, base_columns)
+    arrays: list[np.ndarray] = []
+    for values in aligned.profiled_arrays:
+        batch = profiled_imputation_batch(values, aligned.layout)
+        arrays.append(
+            np.concatenate(
+                (
+                    np.nan_to_num(batch.values, nan=0.0, posinf=0.0, neginf=0.0),
+                    batch.missing_mask.astype(np.float64),
+                    batch.absent_mask.astype(np.float64),
+                ),
+                axis=1,
+            ).astype(np.float32, copy=False)
+        )
+    schema = build_feature_schema(
+        FeatureSchemaSpec(
+            base_feature_names=aligned.layout.base_columns,
+            missing_indicator_features=aligned.layout.base_columns,
+            absent_indicator_features=aligned.layout.base_columns,
+            target_identity=contract.target.identity,
+            target_unit=contract.target.unit,
+            preprocessing_schema_version=contract.preprocessing_schema_version,
+            preprocessing_profile=contract.preprocessing_profile,
+            preprocessing_profile_version=contract.preprocessing_profile_version,
+            missingness_profile=contract.missingness_profile.name,
+            missingness_profile_version=contract.missingness_profile.version,
+            imputation_policy=contract.imputation_policy,
+            model_input_shape=(input_window, len(aligned.layout.ordered_columns)),
+        )
+    )
+    return aligned.layout, list(aligned.profiled_arrays), arrays, schema
+
+
+def _target_observation_counts(
+    samples: list[tuple[int, int]],
+    raw_targets: list[np.ndarray],
+    window: ForecastWindowSpec,
+) -> tuple[int, int, int]:
+    observed = sum(int(np.isfinite(values).sum()) for values in raw_targets)
+    total = sum(int(values.size) for values in raw_targets)
+    excluded_windows = sum(
+        int(
+            not np.isfinite(raw_targets[well_idx][window.target_slice(start)]).all()
+        )
+        for well_idx, start in samples
+    )
+    return observed, total - observed, excluded_windows
+
+
+def _exclude_profiled_nonfinite_target_samples(
+    samples: list[tuple[int, int]],
+    well_data: list[tuple[str, pd.DataFrame]],
+    raw_targets: list[np.ndarray],
+    target_column: str,
+    window: ForecastWindowSpec,
+) -> list[tuple[int, int]]:
+    missing_indicator = f"{target_column}__was_missing"
+    absent_indicator = f"{target_column}__was_absent"
+    if all(
+        missing_indicator in frame.columns and absent_indicator in frame.columns
+        for _well_name, frame in well_data
+    ):
+        return complete_target_samples(samples, raw_targets, window)
+    return samples
+
+
+def _reject_shutdown_only_population(
+    selection: ForecastingWellSelection,
+    raw_targets: list[np.ndarray],
+    window: ForecastWindowSpec,
+    shutdown_threshold: float,
+) -> None:
+    saw_shutdown_window = False
+    for targets in raw_targets:
+        total_needed = window.input_window + window.gap + window.horizon
+        for start in range(0, max(0, len(targets) - total_needed + 1)):
+            target = targets[window.target_slice(start)]
+            if not np.isfinite(target).all():
+                continue
+            if not np.equal(target, shutdown_threshold).all():
+                return
+            saw_shutdown_window = True
+    if saw_shutdown_window:
+        raise PreprocessingContractError(
+            "shutdown_only_population",
+            f"{selection.dataset_name}.selected_wells",
+            f"selected={list(selection.selected_wells)!r}; reason=shutdown-only target windows",
+        )
 
 
 class ThreeWDataset(BaseDataset):
@@ -71,8 +392,8 @@ class ThreeWDataset(BaseDataset):
     Loads preprocessed parquet instances, applies sliding window segmentation,
     and returns ``(tensor[w, n_vars], label: int, metadata: dict)`` tuples.
 
-    Handles variable sensor availability across wells by using a fixed column
-    set and filling missing columns with zeros.
+    Handles variable sensor availability with explicit missing/absent indicators
+    and runner-triggered, training-split input imputation.
 
     Args:
         config: Path to 3W YAML config or pre-loaded DictConfig.
@@ -92,7 +413,15 @@ class ThreeWDataset(BaseDataset):
         class_ids: list[int] | None = None,
         max_instances_per_class: int | None = None,
     ) -> None:
+        self._canonical_data_root: Path | None = None
         if isinstance(config, (str, Path)):
+            config_path = Path(config)
+            repository_root = Path(__file__).resolve().parents[3]
+            canonical_config = (
+                repository_root / "configs/data/3w.yaml"
+            ).resolve()
+            if config_path.is_absolute() and config_path.resolve() == canonical_config:
+                self._canonical_data_root = repository_root
             self.cfg = load_merged_config(base_config, config)
         else:
             self.cfg = config
@@ -101,7 +430,65 @@ class ThreeWDataset(BaseDataset):
         self.window_stride = window_stride or self.cfg.data.preprocessing.window_stride
 
         # Use sensor columns from config or default
-        self.sensor_columns = list(self.cfg.data.get("sensor_columns", SENSOR_COLUMNS))
+        base_sensor_columns = tuple(
+            self.cfg.data.get("sensor_columns", SENSOR_COLUMNS)
+        )
+        self.base_sensor_columns = list(base_sensor_columns)
+        self.missingness_layout = MissingnessLayout(base_sensor_columns)
+        self.sensor_columns = list(self.missingness_layout.ordered_columns)
+        self.feature_columns = list(self.sensor_columns)
+        contract = (
+            validate_preprocessing_config(self.cfg)
+            if self.cfg.data.get("preprocessing_contract") is not None
+            else None
+        )
+        self.feature_schema = build_feature_schema(
+            FeatureSchemaSpec(
+                base_feature_names=base_sensor_columns,
+                missing_indicator_features=base_sensor_columns,
+                absent_indicator_features=base_sensor_columns,
+                target_identity=(
+                    contract.target.identity
+                    if contract is not None
+                    else "nonclaim_3w_folder_class"
+                ),
+                target_unit=None,
+                preprocessing_schema_version=(
+                    contract.preprocessing_schema_version
+                    if contract is not None
+                    else 1
+                ),
+                preprocessing_profile=(
+                    contract.preprocessing_profile
+                    if contract is not None
+                    else "nonclaim_runtime_profile"
+                ),
+                preprocessing_profile_version=(
+                    contract.preprocessing_profile_version
+                    if contract is not None
+                    else 1
+                ),
+                missingness_profile=(
+                    contract.missingness_profile.name
+                    if contract is not None
+                    else "runtime_missingness_indicators"
+                ),
+                missingness_profile_version=(
+                    contract.missingness_profile.version
+                    if contract is not None
+                    else 1
+                ),
+                imputation_policy=(
+                    contract.imputation_policy
+                    if contract is not None
+                    else IMPUTATION_POLICY
+                ),
+                model_input_shape=(
+                    self.window_size,
+                    len(self.missingness_layout.ordered_columns),
+                ),
+            )
+        )
         self.n_vars = len(self.sensor_columns)
 
         should_cache = cache_in_memory
@@ -113,20 +500,31 @@ class ThreeWDataset(BaseDataset):
 
         # Build instance index
         self._instances: list[dict] = []
-        self._windows: list[dict] = []
+        self._windows: list[_ThreeWWindow] = []
         self._data_cache: dict[str, pd.DataFrame] = {}
         self._feature_cache: dict[str, np.ndarray] = {}
+        self._profiled_feature_cache: dict[str, np.ndarray] = {}
+        self.imputation_metadata: list[dict[str, ContractValue]] = []
+        self.source_tree_kind: SourceTreeKind = "processed"
+        self._source_root = Path()
 
         self._build_index()
 
     def _build_index(self) -> None:
         """Scan processed parquet directory and build window index."""
         processed_dir = Path(self.cfg.data.paths.processed)
+        if self._canonical_data_root is not None and not processed_dir.is_absolute():
+            processed_dir = self._canonical_data_root / processed_dir
+        processed_dir = processed_dir.resolve()
 
         if not processed_dir.exists():
-            # Fall back to raw directory if processed doesn't exist
-            processed_dir = Path(self.cfg.data.paths.raw)
+            raw_dir = Path(self.cfg.data.paths.raw)
+            if self._canonical_data_root is not None and not raw_dir.is_absolute():
+                raw_dir = self._canonical_data_root / raw_dir
+            processed_dir = raw_dir.resolve()
+            self.source_tree_kind = "raw_fallback"
             logger.info("Processed dir not found, using raw: %s", processed_dir)
+        self._source_root = processed_dir
 
         class_range = (
             self._class_ids if self._class_ids else range(self.cfg.data.n_classes)
@@ -142,6 +540,15 @@ class ThreeWDataset(BaseDataset):
                 parquet_files_all = parquet_files_all[: self._max_instances_per_class]
 
             for pf in parquet_files_all:
+                resolved_source = pf.resolve()
+                try:
+                    source_relative_path = normalize_source_relative_path(
+                        resolved_source.relative_to(self._source_root).as_posix()
+                    )
+                except (ValueError, PredictionContractError) as error:
+                    raise ValueError(
+                        f"3W source escapes selected root: {resolved_source}"
+                    ) from error
                 instance_id = pf.stem
                 well_id = (
                     instance_id.split("_")[0] if "_" in instance_id else instance_id
@@ -160,6 +567,7 @@ class ThreeWDataset(BaseDataset):
                     continue
 
                 values = self._extract_features(df)
+                self._profiled_feature_cache[str(pf)] = self._extract_profiled_features(df)
 
                 # Use folder-level class_id as the window label, including
                 # pre-fault prefixes. Do not switch to per-timestep class
@@ -168,15 +576,30 @@ class ThreeWDataset(BaseDataset):
                     values, self.window_size, self.window_stride, labels=None
                 )
 
-                for w in windows:
-                    w["file"] = str(pf)
-                    w["class_id"] = class_id
-                    w["label"] = class_id  # ground truth from folder
-                    w["well_id"] = well_id
-                    w["source_type"] = source_type
-                    w["instance_id"] = instance_id
-
-                self._windows.extend(windows)
+                for raw_window in windows:
+                    start = raw_window.get("start")
+                    end = raw_window.get("end")
+                    if (
+                        isinstance(start, bool)
+                        or not isinstance(start, int)
+                        or isinstance(end, bool)
+                        or not isinstance(end, int)
+                    ):
+                        raise ValueError("3W window boundaries must be integers")
+                    self._windows.append(
+                        {
+                            "start": start,
+                            "end": end,
+                            "file": str(pf),
+                            "class_id": class_id,
+                            "label": class_id,
+                            "well_id": well_id,
+                            "source_type": source_type,
+                            "instance_id": instance_id,
+                            "source_relative_path": source_relative_path,
+                            "source_tree_kind": self.source_tree_kind,
+                        }
+                    )
 
                 # Cache strategy: feature arrays are always needed for
                 # __getitem__ window slicing.
@@ -186,8 +609,7 @@ class ThreeWDataset(BaseDataset):
                 #   (~8 GB vs ~17 GB DataFrames), skip DataFrame cache.
                 if self._cache_in_memory:
                     self._data_cache[str(pf)] = df
-                else:
-                    self._feature_cache[str(pf)] = values
+                self._feature_cache[str(pf)] = values
 
         logger.info(
             "ThreeWDataset: %d windows from %d class directories, w=%d, s=%d",
@@ -209,47 +631,78 @@ class ThreeWDataset(BaseDataset):
             return None
 
     def _extract_features(self, df: pd.DataFrame) -> np.ndarray:
-        """Extract sensor columns into a numpy array.
+        """Extract profiled sensor inputs without inventing measurements.
 
-        Missing columns are filled with zeros. Remaining NaNs/Infs filled with 0.
-        Nullable integer columns (e.g. pd.Int16) are handled via pd.to_numeric.
+        Nonfinite base values remain nonfinite until the runner fits the input
+        imputer on its training split. Missing and absent indicators remain
+        finite and preserve the recorded state throughout that fit boundary.
         """
-        features = np.zeros((len(df), self.n_vars), dtype=np.float32)
-        for i, col in enumerate(self.sensor_columns):
-            if col in df.columns:
-                vals = df[col]
-                # Handle nullable integer types (Int8/16/32/64) which have pd.NA
-                if hasattr(vals.dtype, "numpy_dtype"):
-                    vals = vals.to_numpy(dtype="float64", na_value=np.nan)
-                else:
-                    vals = vals.to_numpy(dtype="float64")
-                # Convert to float64 first to avoid float32 overflow during
-                # feature extraction (e.g. energy = sum(x²) on Pa-scale
-                # pressures ~1e7 would overflow float32).
-                # Clamp to valid float32 range before cast to prevent silent overflow
-                _f32_max = float(np.finfo(np.float32).max)
-                _overflows = np.abs(vals) > _f32_max
-                if np.any(_overflows):
-                    logger.warning(
-                        "Float32 overflow in column %r: %d value(s) clamped "
-                        "(max |val| = %.3e, float32 max = %.3e)",
-                        col,
-                        int(np.sum(_overflows)),
-                        float(np.max(np.abs(vals[_overflows]))),
-                        _f32_max,
-                    )
-                features[:, i] = np.clip(vals, -_f32_max, _f32_max).astype(np.float32)
+        profiled = self._extract_profiled_features(df)
+        _ = profiled_imputation_batch(profiled, self.missingness_layout)
+        return profiled.astype(np.float32, copy=False)
 
-        # Replace NaN/Inf with 0
-        np.nan_to_num(features, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
-        return features
+    def _extract_profiled_features(self, df: pd.DataFrame) -> np.ndarray:
+        expected = frozenset(self.missingness_layout.ordered_columns)
+        feature_columns = [column for column in df.columns if column in expected]
+        aligned = align_missingness_frame(
+            df.loc[:, feature_columns],
+            self.base_sensor_columns,
+        )
+        return np.asarray(
+            aligned.loc[:, self.missingness_layout.ordered_columns],
+            dtype=np.float64,
+        )
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict]:
+    def fit_input_imputer_for_samples(self, sample_indices: list[int]) -> None:
+        rows: list[np.ndarray] = []
+        for sample_index in sample_indices:
+            window = self._windows[sample_index]
+            profiled = self._profiled_feature_cache[window["file"]]
+            rows.append(profiled[window["start"] : window["end"]])
+        if not rows:
+            raise PreprocessingContractError(
+                "empty_training_rows",
+                "train_input_imputation.fit_scope",
+                "expected training windows only",
+            )
+        imputer = fit_profiled_input_imputer(
+            np.concatenate(rows, axis=0),
+            self.missingness_layout,
+        )
+        self._feature_cache = {
+            path: transform_profiled_values(
+                values,
+                self.missingness_layout,
+                imputer,
+            ).astype(np.float32, copy=False)
+            for path, values in self._profiled_feature_cache.items()
+        }
+        self.imputation_metadata = [
+            {
+                "feature_name": channel.feature_name,
+                "fill_value": channel.fill_value,
+                "training_observation_count": channel.training_observation_count,
+                "reason": channel.reason,
+            }
+            for channel in imputer.channels
+        ]
+
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, int, dict[str, object]]:
         """Return a single windowed sample.
 
         Returns:
             Tuple of (features[w, n_vars], label, metadata).
         """
+        tensor, metadata = self.prediction_item(index)
+        return tensor, self.target_item(index), dict(metadata)
+
+    def prediction_item(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
         w = self._windows[index]
 
         # Load data — use feature cache to avoid re-extracting every call
@@ -269,18 +722,33 @@ class ThreeWDataset(BaseDataset):
         window_data = features[w["start"] : w["end"]]
 
         tensor = torch.from_numpy(window_data)  # [w, n_vars]
-        label = int(w.get("label", w["class_id"]))
-
-        metadata = {
+        metadata: ThreeWPredictionMetadata = {
             "well_id": w["well_id"],
             "class_id": w["class_id"],
             "source_type": w["source_type"],
             "instance_id": w["instance_id"],
             "window_start": w["start"],
             "window_end": w["end"],
+            "source_tree_kind": self.source_tree_kind,
+            "source_relative_path": w["source_relative_path"],
         }
 
-        return tensor, label, metadata
+        return tensor, metadata
+
+    def target_item(self, index: int) -> int:
+        window = self._windows[index]
+        return int(window.get("label", window["class_id"]))
+
+    def sample_locator(self, index: int) -> ThreeWPrivateLocator:
+        window = self._windows[index]
+        return ThreeWPrivateLocator(
+            source_tree_kind=window["source_tree_kind"],
+            source_relative_path=window["source_relative_path"],
+            source_type=window["source_type"],
+            instance_id=window["instance_id"],
+            window_start=int(window["start"]),
+            window_end=int(window["end"]),
+        )
 
     def __len__(self) -> int:
         return len(self._windows)
@@ -300,6 +768,8 @@ class ThreeWDataset(BaseDataset):
             "window_stride": self.window_stride,
             "class_counts": class_counts,
             "sensor_columns": self.sensor_columns,
+            "feature_columns": list(self.feature_columns),
+            "feature_schema_hash": self.feature_schema.feature_schema_hash,
         }
 
 
@@ -326,6 +796,7 @@ class ThreeWFeatureDataset(BaseDataset):
         self,
         config: str | Path | DictConfig,
         base_config: str | Path = "configs/base.yaml",
+        prediction_only: bool = False,
         **kwargs,
     ) -> None:
         from offshore_dl.data.feature_extractor import (
@@ -353,18 +824,19 @@ class ThreeWFeatureDataset(BaseDataset):
             self.n_vars,
         )
         self._feature_cache: list[np.ndarray] = [None] * n
-        self._labels: list[int] = [0] * n
-        self._metadata: list[dict] = [{}] * n
+        self._labels: list[int | None] = [None] * n
+        self._metadata: list[ThreeWPredictionMetadata] = []
 
         import warnings
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             for i in range(n):
-                raw_tensor, label, meta = self._inner[i]
+                raw_tensor, meta = self._inner.prediction_item(i)
                 self._feature_cache[i] = extract_window_features(raw_tensor.numpy())
-                self._labels[i] = label
-                self._metadata[i] = meta
+                if not prediction_only:
+                    self._labels[i] = self._inner.target_item(i)
+                self._metadata.append(meta)
                 if (i + 1) % 50000 == 0:
                     logger.info(
                         "  … extracted %d / %d (%.0f%%)", i + 1, n, 100 * (i + 1) / n
@@ -395,9 +867,33 @@ class ThreeWFeatureDataset(BaseDataset):
         if feature_cache is not None:
             feature_cache.clear()
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int, dict]:
-        features = self._feature_cache[index]  # (14, n_vars) pre-computed
-        return torch.from_numpy(features), self._labels[index], self._metadata[index]
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, int, dict[str, object]]:
+        features, metadata = self.prediction_item(index)
+        return features, self.target_item(index), dict(metadata)
+
+    def prediction_item(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
+        features = self._feature_cache[index]
+        return torch.from_numpy(features), self._metadata[index]
+
+    def target_item(self, index: int) -> int:
+        target = self._labels[index]
+        if target is None:
+            target = self._inner.target_item(index)
+            self._labels[index] = target
+        return target
+
+    def sample_locator(self, index: int) -> ThreeWPrivateLocator:
+        return self._inner.sample_locator(index)
+
+    @property
+    def source_tree_kind(self) -> SourceTreeKind:
+        return self._inner.source_tree_kind
 
     def __len__(self) -> int:
         return len(self._inner)
@@ -713,7 +1209,7 @@ class CDFDataset(BaseDataset):
         }
 
 
-class GanymedeDataset(BaseDataset):
+class GanymedeDataset(_ProfiledForecastingDataset, BaseDataset):
     """NSTA Ganymede gas production forecasting dataset.
 
     Supports per-well and multi-well modes with configurable forecast horizons.
@@ -735,7 +1231,7 @@ class GanymedeDataset(BaseDataset):
         config: str | Path | DictConfig,
         base_config: str | Path = "configs/base.yaml",
         mode: str = "multi_well",
-        well_name: str | None = None,
+        well_name: RequestedWells = None,
         horizon: int | None = None,
         input_window: int | None = None,
         filter_shutdowns: bool = False,
@@ -743,15 +1239,30 @@ class GanymedeDataset(BaseDataset):
         if isinstance(config, (str, Path)):
             self.cfg = load_merged_config(base_config, config)
         else:
-            self.cfg = config
+            self.cfg = deepcopy(config)
 
-        self.mode = mode
-        self.well_name = well_name
+        self.selection: ForecastingWellSelection = resolve_forecasting_well_selection(
+            self.cfg, mode, well_name
+        )
+        self.mode = self.selection.well_mode
+        self.well_name = (
+            self.selection.selected_wells[0] if self.mode == "per_well" else None
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.mode",
+            self.mode,
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.selected_wells",
+            list(self.selection.selected_wells),
+        )
         self.horizon = horizon or self.cfg.data.forecasting.default_horizon
         self.input_window = input_window or self.cfg.data.forecasting.input_window
-        self.gap = self.cfg.data.forecasting.get("gap", 0)
+        self.gap: int = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -768,18 +1279,32 @@ class GanymedeDataset(BaseDataset):
         # Load wells
         self._well_data: list[tuple[str, pd.DataFrame]] = []
 
-        if self.mode == "per_well" and self.well_name:
-            safe_name = self.well_name.replace("/", "_")
-            path = processed_dir / f"{safe_name}.parquet"
-            if path.exists():
-                df = pd.read_parquet(path)
-                self._well_data.append((self.well_name, df))
-        else:
-            # Load all wells
-            for path in sorted(processed_dir.glob("*.parquet")):
-                df = pd.read_parquet(path)
-                name = path.stem.replace("_", "/", 1)  # restore well name
-                self._well_data.append((name, df))
+        well_paths = selected_well_paths(processed_dir, self.selection)
+        self.split_identity: ForecastingSplitIdentity = build_forecasting_dataset_split_identity(
+            self.cfg,
+            processed_dir,
+            self.selection,
+            input_window=self.input_window,
+            horizon=self.horizon,
+            gap=self.gap,
+            filter_shutdowns=self.filter_shutdowns,
+        )
+        for name, path in well_paths:
+            self._well_data.append((name, pd.read_parquet(path)))
+
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+        target_window = ForecastWindowSpec(self.input_window, self.gap, self.horizon)
+        if self.filter_shutdowns:
+            _reject_shutdown_only_population(
+                self.selection,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
 
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
@@ -791,51 +1316,51 @@ class GanymedeDataset(BaseDataset):
             for start in range(0, max(0, n - total_needed + 1)):
                 self._samples.append((well_idx, start))
 
-        # Align all wells to common column set (union, fill missing with 0)
-        if self._well_data:
-            all_cols: list[set[str]] = [set(df.columns) for _, df in self._well_data]
-            self._common_columns = sorted(set.union(*all_cols))
-        else:
-            self._common_columns = []
+        layout, self._profiled_arrays, self._arrays, self.feature_schema = _prepare_forecasting_missingness(
+            self.cfg,
+            self._well_data,
+            self.input_window,
+        )
+        self.feature_columns = list(layout.ordered_columns)
+        self.missingness_layout = layout
+        self.imputation_metadata = []
+        self._common_columns = list(layout.base_columns)
+        (
+            self.target_observation_count,
+            self.target_unobserved_count,
+            self.excluded_unobserved_target_windows,
+        ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED column order.
         self._target_col_idx = _resolve_target_col_idx(
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
         )
 
-        # Precompute numpy arrays with aligned columns
-        self._arrays: list[np.ndarray] = []
-        for _, df in self._well_data:
-            aligned = df.reindex(columns=self._common_columns, fill_value=0.0)
-            arr = aligned.values.astype(np.float32)
-            np.nan_to_num(arr, copy=False, nan=0.0)
-            self._arrays.append(arr)
-
-        self.n_vars = len(self._common_columns)
+        self.n_vars = len(self.feature_columns)
 
         # ── Filter shutdown windows ──
-        # If requested, drop windows where the target is all-zero
-        # (well offline). These add no forecasting signal and poison R².
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "  Filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -862,8 +1387,9 @@ class GanymedeDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only the gas production column over the horizon
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
+        observed_target_mask = torch.isfinite(target_tensor)
 
         metadata = {
             "well_name": well_name,
@@ -875,6 +1401,16 @@ class GanymedeDataset(BaseDataset):
             "gap": self.gap,
             "horizon": self.horizon,
             "mode": self.mode,
+            "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
         }
 
         return input_tensor, target_tensor, metadata
@@ -882,24 +1418,32 @@ class GanymedeDataset(BaseDataset):
     def __len__(self) -> int:
         return len(self._samples)
 
-    def get_metadata(self) -> dict:
-        well_counts = {}
+    def get_metadata(self) -> dict[str, ContractValue]:
+        well_counts: dict[str, int] = {}
         for well_idx, _ in self._samples:
             name = self._well_data[well_idx][0]
             well_counts[name] = well_counts.get(name, 0) + 1
 
+        well_count_metadata: dict[str, ContractValue] = dict(well_counts)
         return {
             "class": "GanymedeDataset",
             "length": len(self),
             "n_vars": self.n_vars,
+            "feature_columns": list(self.feature_columns),
+            "feature_schema_hash": self.feature_schema.feature_schema_hash,
+            "target_observation_count": self.target_observation_count,
+            "target_unobserved_count": self.target_unobserved_count,
+            "excluded_unobserved_target_windows": self.excluded_unobserved_target_windows,
             "input_window": self.input_window,
             "horizon": self.horizon,
             "mode": self.mode,
-            "well_counts": well_counts,
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
+            "well_counts": well_count_metadata,
         }
 
 
-class SPEBergDataset(BaseDataset):
+class SPEBergDataset(_ProfiledForecastingDataset, BaseDataset):
     """SPE Bergen Eagle Ford shale gas production forecasting dataset.
 
     Supports per-well and multi-well modes with configurable forecast horizons.
@@ -919,8 +1463,8 @@ class SPEBergDataset(BaseDataset):
             e.g. ``"well_1"``).
         horizon: Override forecast horizon from config.
         input_window: Override input window size from config.
-        filter_shutdowns: If True, drop samples whose target window is all-zero
-            (well offline / shutdown).
+        filter_shutdowns: If True, drop samples whose target window entirely
+            equals the configured shutdown threshold.
     """
 
     def __init__(
@@ -928,7 +1472,7 @@ class SPEBergDataset(BaseDataset):
         config: str | Path | DictConfig,
         base_config: str | Path = "configs/base.yaml",
         mode: str = "multi_well",
-        well_name: str | None = None,
+        well_name: RequestedWells = None,
         horizon: int | None = None,
         input_window: int | None = None,
         filter_shutdowns: bool = False,
@@ -936,15 +1480,30 @@ class SPEBergDataset(BaseDataset):
         if isinstance(config, (str, Path)):
             self.cfg = load_merged_config(base_config, config)
         else:
-            self.cfg = config
+            self.cfg = deepcopy(config)
 
-        self.mode = mode
-        self.well_name = well_name
+        self.selection: ForecastingWellSelection = resolve_forecasting_well_selection(
+            self.cfg, mode, well_name
+        )
+        self.mode = self.selection.well_mode
+        self.well_name = (
+            self.selection.selected_wells[0] if self.mode == "per_well" else None
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.mode",
+            self.mode,
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.selected_wells",
+            list(self.selection.selected_wells),
+        )
         self.horizon = horizon or self.cfg.data.forecasting.default_horizon
         self.input_window = input_window or self.cfg.data.forecasting.input_window
-        self.gap = self.cfg.data.forecasting.get("gap", 0)
+        self.gap: int = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -961,23 +1520,30 @@ class SPEBergDataset(BaseDataset):
         # Load wells
         self._well_data: list[tuple[str, pd.DataFrame]] = []
 
-        if self.mode == "per_well" and self.well_name:
-            path = processed_dir / f"{self.well_name}.parquet"
-            if path.exists():
-                df = pd.read_parquet(path)
-                self._well_data.append((self.well_name, df))
-            else:
-                logger.warning(
-                    "Well parquet not found: %s — loading all wells instead", path
-                )
-                for p in sorted(processed_dir.glob("*.parquet")):
-                    df = pd.read_parquet(p)
-                    self._well_data.append((p.stem, df))
-        else:
-            # Multi-well: load all wells sorted by filename stem
-            for path in sorted(processed_dir.glob("*.parquet")):
-                df = pd.read_parquet(path)
-                self._well_data.append((path.stem, df))
+        well_paths = selected_well_paths(processed_dir, self.selection)
+        self.split_identity: ForecastingSplitIdentity = build_forecasting_dataset_split_identity(
+            self.cfg,
+            processed_dir,
+            self.selection,
+            input_window=self.input_window,
+            horizon=self.horizon,
+            gap=self.gap,
+            filter_shutdowns=self.filter_shutdowns,
+        )
+        for name, path in well_paths:
+            self._well_data.append((name, pd.read_parquet(path)))
+
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+        target_window = ForecastWindowSpec(self.input_window, self.gap, self.horizon)
+        if self.filter_shutdowns:
+            _reject_shutdown_only_population(
+                self.selection, self._raw_targets,
+                target_window, self.shutdown_threshold,
+            )
 
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
@@ -988,50 +1554,51 @@ class SPEBergDataset(BaseDataset):
             for start in range(0, max(0, n - total_needed + 1)):
                 self._samples.append((well_idx, start))
 
-        # Align all wells to a common sorted column set (union, fill missing with 0)
-        if self._well_data:
-            all_cols: list[set[str]] = [set(df.columns) for _, df in self._well_data]
-            self._common_columns: list[str] = sorted(set.union(*all_cols))
-        else:
-            self._common_columns = []
+        layout, self._profiled_arrays, self._arrays, self.feature_schema = _prepare_forecasting_missingness(
+            self.cfg,
+            self._well_data,
+            self.input_window,
+        )
+        self.feature_columns = list(layout.ordered_columns)
+        self.missingness_layout = layout
+        self.imputation_metadata = []
+        self._common_columns = list(layout.base_columns)
+        (
+            self.target_observation_count,
+            self.target_unobserved_count,
+            self.excluded_unobserved_target_windows,
+        ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED column order.
         self._target_col_idx = _resolve_target_col_idx(
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
         )
 
-        # Precompute numpy arrays with aligned columns (avoids per-getitem reindex)
-        self._arrays: list[np.ndarray] = []
-        for _, df in self._well_data:
-            aligned = df.reindex(columns=self._common_columns, fill_value=0.0)
-            arr = aligned.values.astype(np.float32)
-            np.nan_to_num(arr, copy=False, nan=0.0)
-            self._arrays.append(arr)
-
-        self.n_vars = len(self._common_columns)
+        self.n_vars = len(self.feature_columns)
 
         # ── Filter shutdown windows ──
-        # Drop samples where the entire target horizon is zero (well offline).
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "  Filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -1062,8 +1629,9 @@ class SPEBergDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only Gas_Volume_MMscf over the forecast horizon
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
+        observed_target_mask = torch.isfinite(target_tensor)
 
         metadata = {
             "well_name": well_name,
@@ -1075,6 +1643,16 @@ class SPEBergDataset(BaseDataset):
             "gap": self.gap,
             "horizon": self.horizon,
             "mode": self.mode,
+            "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
         }
 
         return input_tensor, target_tensor, metadata
@@ -1082,27 +1660,35 @@ class SPEBergDataset(BaseDataset):
     def __len__(self) -> int:
         return len(self._samples)
 
-    def get_metadata(self) -> dict:
+    def get_metadata(self) -> dict[str, ContractValue]:
         """Return dataset-level metadata."""
         well_counts: dict[str, int] = {}
         for well_idx, _ in self._samples:
             name = self._well_data[well_idx][0]
             well_counts[name] = well_counts.get(name, 0) + 1
 
+        well_count_metadata: dict[str, ContractValue] = dict(well_counts)
         return {
             "class": "SPEBergDataset",
             "length": len(self),
             "n_vars": self.n_vars,
+            "feature_columns": list(self.feature_columns),
+            "feature_schema_hash": self.feature_schema.feature_schema_hash,
+            "target_observation_count": self.target_observation_count,
+            "target_unobserved_count": self.target_unobserved_count,
+            "excluded_unobserved_target_windows": self.excluded_unobserved_target_windows,
             "input_window": self.input_window,
             "horizon": self.horizon,
             "mode": self.mode,
-            "well_counts": well_counts,
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
+            "well_counts": well_count_metadata,
             "target_col": self.target_col,
             "target_col_idx": self._target_col_idx,
         }
 
 
-class VolveDataset(BaseDataset):
+class VolveDataset(_ProfiledForecastingDataset, BaseDataset):
     """Volve Norwegian North Sea oil production forecasting dataset.
 
     Supports per-well and multi-well modes with configurable forecast horizons.
@@ -1125,8 +1711,8 @@ class VolveDataset(BaseDataset):
             e.g. ``"NO_15_9-F-1_C"``).
         horizon: Override forecast horizon from config.
         input_window: Override input window size from config.
-        filter_shutdowns: If True, drop samples whose target window is all-zero
-            (well offline / shutdown).
+        filter_shutdowns: If True, drop samples whose target window entirely
+            equals the configured shutdown threshold.
     """
 
     def __init__(
@@ -1134,7 +1720,7 @@ class VolveDataset(BaseDataset):
         config: str | Path | DictConfig,
         base_config: str | Path = "configs/base.yaml",
         mode: str = "multi_well",
-        well_name: str | None = None,
+        well_name: RequestedWells = None,
         horizon: int | None = None,
         input_window: int | None = None,
         filter_shutdowns: bool = False,
@@ -1142,15 +1728,30 @@ class VolveDataset(BaseDataset):
         if isinstance(config, (str, Path)):
             self.cfg = load_merged_config(base_config, config)
         else:
-            self.cfg = config
+            self.cfg = deepcopy(config)
 
-        self.mode = mode
-        self.well_name = well_name
+        self.selection: ForecastingWellSelection = resolve_forecasting_well_selection(
+            self.cfg, mode, well_name
+        )
+        self.mode = self.selection.well_mode
+        self.well_name = (
+            self.selection.selected_wells[0] if self.mode == "per_well" else None
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.mode",
+            self.mode,
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.selected_wells",
+            list(self.selection.selected_wells),
+        )
         self.horizon = horizon or self.cfg.data.forecasting.default_horizon
         self.input_window = input_window or self.cfg.data.forecasting.input_window
-        self.gap = self.cfg.data.forecasting.get("gap", 0)
+        self.gap: int = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -1167,24 +1768,30 @@ class VolveDataset(BaseDataset):
         # Load wells
         self._well_data: list[tuple[str, pd.DataFrame]] = []
 
-        if self.mode == "per_well" and self.well_name:
-            path = processed_dir / f"{self.well_name}.parquet"
-            if path.exists():
-                df = pd.read_parquet(path)
-                self._well_data.append((self.well_name, df))
-            else:
-                logger.warning(
-                    "VolveDataset: well parquet not found: %s — loading all wells instead",
-                    path,
-                )
-                for p in sorted(processed_dir.glob("*.parquet")):
-                    df = pd.read_parquet(p)
-                    self._well_data.append((p.stem, df))
-        else:
-            # Multi-well: load all wells sorted by filename stem
-            for path in sorted(processed_dir.glob("*.parquet")):
-                df = pd.read_parquet(path)
-                self._well_data.append((path.stem, df))
+        well_paths = selected_well_paths(processed_dir, self.selection)
+        self.split_identity: ForecastingSplitIdentity = build_forecasting_dataset_split_identity(
+            self.cfg,
+            processed_dir,
+            self.selection,
+            input_window=self.input_window,
+            horizon=self.horizon,
+            gap=self.gap,
+            filter_shutdowns=self.filter_shutdowns,
+        )
+        for name, path in well_paths:
+            self._well_data.append((name, pd.read_parquet(path)))
+
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+        target_window = ForecastWindowSpec(self.input_window, self.gap, self.horizon)
+        if self.filter_shutdowns:
+            _reject_shutdown_only_population(
+                self.selection, self._raw_targets,
+                target_window, self.shutdown_threshold,
+            )
 
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
@@ -1195,50 +1802,51 @@ class VolveDataset(BaseDataset):
             for start in range(0, max(0, n - total_needed + 1)):
                 self._samples.append((well_idx, start))
 
-        # Align all wells to a common sorted column set (union, fill missing with 0)
-        if self._well_data:
-            all_cols: list[set[str]] = [set(df.columns) for _, df in self._well_data]
-            self._common_columns: list[str] = sorted(set.union(*all_cols))
-        else:
-            self._common_columns = []
+        layout, self._profiled_arrays, self._arrays, self.feature_schema = _prepare_forecasting_missingness(
+            self.cfg,
+            self._well_data,
+            self.input_window,
+        )
+        self.feature_columns = list(layout.ordered_columns)
+        self.missingness_layout = layout
+        self.imputation_metadata = []
+        self._common_columns = list(layout.base_columns)
+        (
+            self.target_observation_count,
+            self.target_unobserved_count,
+            self.excluded_unobserved_target_windows,
+        ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED (sorted) column order.
         self._target_col_idx = _resolve_target_col_idx(
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
         )
 
-        # Precompute numpy arrays with aligned columns (avoids per-getitem reindex)
-        self._arrays: list[np.ndarray] = []
-        for _, df in self._well_data:
-            aligned = df.reindex(columns=self._common_columns, fill_value=0.0)
-            arr = aligned.values.astype(np.float32)
-            np.nan_to_num(arr, copy=False, nan=0.0)
-            self._arrays.append(arr)
-
-        self.n_vars = len(self._common_columns)
+        self.n_vars = len(self.feature_columns)
 
         # ── Filter shutdown windows ──
-        # Drop samples where the entire target horizon is zero (well offline).
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "VolveDataset: filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -1269,8 +1877,9 @@ class VolveDataset(BaseDataset):
         input_tensor = torch.from_numpy(input_data.copy())
 
         # Target: only BORE_OIL_VOL over the forecast horizon
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
+        observed_target_mask = torch.isfinite(target_tensor)
 
         metadata = {
             "well_name": well_name,
@@ -1282,6 +1891,16 @@ class VolveDataset(BaseDataset):
             "gap": self.gap,
             "horizon": self.horizon,
             "mode": self.mode,
+            "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
         }
 
         return input_tensor, target_tensor, metadata
@@ -1289,27 +1908,35 @@ class VolveDataset(BaseDataset):
     def __len__(self) -> int:
         return len(self._samples)
 
-    def get_metadata(self) -> dict:
+    def get_metadata(self) -> dict[str, ContractValue]:
         """Return dataset-level metadata."""
         well_counts: dict[str, int] = {}
         for well_idx, _ in self._samples:
             name = self._well_data[well_idx][0]
             well_counts[name] = well_counts.get(name, 0) + 1
 
+        well_count_metadata: dict[str, ContractValue] = dict(well_counts)
         return {
             "class": "VolveDataset",
             "length": len(self),
             "n_vars": self.n_vars,
+            "feature_columns": list(self.feature_columns),
+            "feature_schema_hash": self.feature_schema.feature_schema_hash,
+            "target_observation_count": self.target_observation_count,
+            "target_unobserved_count": self.target_unobserved_count,
+            "excluded_unobserved_target_windows": self.excluded_unobserved_target_windows,
             "input_window": self.input_window,
             "horizon": self.horizon,
             "mode": self.mode,
-            "well_counts": well_counts,
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
+            "well_counts": well_count_metadata,
             "target_col": self.target_col,
             "target_col_idx": self._target_col_idx,
         }
 
 
-class InnerMongoliaDataset(BaseDataset):
+class InnerMongoliaDataset(_ProfiledForecastingDataset, BaseDataset):
     """Inner Mongolia Shanxi Formation gas production forecasting dataset.
 
     Supports per-well and multi-well modes with configurable forecast horizons.
@@ -1332,8 +1959,8 @@ class InnerMongoliaDataset(BaseDataset):
             e.g. ``"54-16X"``).
         horizon: Override forecast horizon from config.
         input_window: Override input window size from config.
-        filter_shutdowns: If True, drop samples whose target window is all-zero
-            (well offline / shutdown).
+        filter_shutdowns: If True, drop samples whose target window entirely
+            equals the configured shutdown threshold.
     """
 
     def __init__(
@@ -1341,7 +1968,7 @@ class InnerMongoliaDataset(BaseDataset):
         config: str | Path | DictConfig,
         base_config: str | Path = "configs/base.yaml",
         mode: str = "multi_well",
-        well_name: str | None = None,
+        well_name: RequestedWells = None,
         horizon: int | None = None,
         input_window: int | None = None,
         filter_shutdowns: bool = False,
@@ -1349,15 +1976,30 @@ class InnerMongoliaDataset(BaseDataset):
         if isinstance(config, (str, Path)):
             self.cfg = load_merged_config(base_config, config)
         else:
-            self.cfg = config
+            self.cfg = deepcopy(config)
 
-        self.mode = mode
-        self.well_name = well_name
+        self.selection: ForecastingWellSelection = resolve_forecasting_well_selection(
+            self.cfg, mode, well_name
+        )
+        self.mode = self.selection.well_mode
+        self.well_name = (
+            self.selection.selected_wells[0] if self.mode == "per_well" else None
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.mode",
+            self.mode,
+        )
+        OmegaConf.update(
+            self.cfg,
+            "data.preprocessing_contract.well_policy.selected_wells",
+            list(self.selection.selected_wells),
+        )
         self.horizon = horizon or self.cfg.data.forecasting.default_horizon
         self.input_window = input_window or self.cfg.data.forecasting.input_window
-        self.gap = self.cfg.data.forecasting.get("gap", 0)
+        self.gap: int = self.cfg.data.forecasting.get("gap", 0)
         self.target_col = self.cfg.data.target_column
-        self.strict_target_column = _strict_target_column_enabled(self.cfg)
+        self.shutdown_threshold = _validated_shutdown_threshold(self.cfg)
         self.filter_shutdowns = filter_shutdowns
 
         self._load_data()
@@ -1376,23 +2018,30 @@ class InnerMongoliaDataset(BaseDataset):
         # Load wells
         self._well_data: list[tuple[str, pd.DataFrame]] = []
 
-        if self.mode == "per_well" and self.well_name:
-            path = processed_dir / f"{self.well_name}.parquet"
-            if path.exists():
-                df = pd.read_parquet(path)
-                self._well_data.append((self.well_name, df))
-            else:
-                logger.warning(
-                    "InnerMongoliaDataset: well parquet not found: %s — loading all wells",
-                    path,
-                )
-                for p in sorted(processed_dir.glob("*.parquet")):
-                    df = pd.read_parquet(p)
-                    self._well_data.append((p.stem, df))
-        else:
-            for path in sorted(processed_dir.glob("*.parquet")):
-                df = pd.read_parquet(path)
-                self._well_data.append((path.stem, df))
+        well_paths = selected_well_paths(processed_dir, self.selection)
+        self.split_identity: ForecastingSplitIdentity = build_forecasting_dataset_split_identity(
+            self.cfg,
+            processed_dir,
+            self.selection,
+            input_window=self.input_window,
+            horizon=self.horizon,
+            gap=self.gap,
+            filter_shutdowns=self.filter_shutdowns,
+        )
+        for name, path in well_paths:
+            self._well_data.append((name, pd.read_parquet(path)))
+
+        self._raw_targets = snapshot_dataset_raw_targets(
+            self.__class__.__name__,
+            self._well_data,
+            self.target_col,
+        )
+        target_window = ForecastWindowSpec(self.input_window, self.gap, self.horizon)
+        if self.filter_shutdowns:
+            _reject_shutdown_only_population(
+                self.selection, self._raw_targets,
+                target_window, self.shutdown_threshold,
+            )
 
         # Build sample index: (well_idx, start_idx)
         self._samples: list[tuple[int, int]] = []
@@ -1403,49 +2052,51 @@ class InnerMongoliaDataset(BaseDataset):
             for start in range(0, max(0, n - total_needed + 1)):
                 self._samples.append((well_idx, start))
 
-        # Align all wells to a common sorted column set (union, fill missing with 0)
-        if self._well_data:
-            all_cols: list[set[str]] = [set(df.columns) for _, df in self._well_data]
-            self._common_columns: list[str] = sorted(set.union(*all_cols))
-        else:
-            self._common_columns = []
+        layout, self._profiled_arrays, self._arrays, self.feature_schema = _prepare_forecasting_missingness(
+            self.cfg,
+            self._well_data,
+            self.input_window,
+        )
+        self.feature_columns = list(layout.ordered_columns)
+        self.missingness_layout = layout
+        self.imputation_metadata = []
+        self._common_columns = list(layout.base_columns)
+        (
+            self.target_observation_count,
+            self.target_unobserved_count,
+            self.excluded_unobserved_target_windows,
+        ) = _target_observation_counts(self._samples, self._raw_targets, target_window)
+        self._samples = _exclude_profiled_nonfinite_target_samples(
+            self._samples,
+            self._well_data,
+            self._raw_targets,
+            self.target_col,
+            target_window,
+        )
 
         # Compute target column index in the ALIGNED (sorted) column order.
         self._target_col_idx = _resolve_target_col_idx(
             dataset_name=self.__class__.__name__,
             target_col=self.target_col,
             common_columns=self._common_columns,
-            strict=self.strict_target_column,
         )
 
-        # Precompute numpy arrays with aligned columns
-        self._arrays: list[np.ndarray] = []
-        for _, df in self._well_data:
-            aligned = df.reindex(columns=self._common_columns, fill_value=0.0)
-            arr = aligned.values.astype(np.float32)
-            np.nan_to_num(arr, copy=False, nan=0.0)
-            self._arrays.append(arr)
-
-        self.n_vars = len(self._common_columns)
+        self.n_vars = len(self.feature_columns)
 
         # Filter shutdown windows
         if self.filter_shutdowns and self._arrays:
             original_n = len(self._samples)
-            filtered = []
-            for well_idx, start in self._samples:
-                arr = self._arrays[well_idx]
-                input_end = start + self.input_window
-                target_start = input_end + self.gap
-                target_end = target_start + self.horizon
-                target_vals = arr[target_start:target_end, self._target_col_idx]
-                if np.any(target_vals > 0.01):
-                    filtered.append((well_idx, start))
-            self._samples = filtered
+            self._samples = non_shutdown_target_samples(
+                self._samples,
+                self._raw_targets,
+                target_window,
+                self.shutdown_threshold,
+            )
             logger.info(
                 "InnerMongoliaDataset: filtered shutdowns: %d → %d samples (%.0f%% removed)",
                 original_n,
-                len(filtered),
-                100 * (1 - len(filtered) / original_n) if original_n > 0 else 0,
+                len(self._samples),
+                100 * (1 - len(self._samples) / original_n) if original_n > 0 else 0,
             )
 
         logger.info(
@@ -1470,8 +2121,9 @@ class InnerMongoliaDataset(BaseDataset):
         input_data = arr[start:input_end]
         input_tensor = torch.from_numpy(input_data.copy())
 
-        target_data = arr[target_start:target_end, self._target_col_idx]
+        target_data = self._raw_targets[well_idx][target_start:target_end]
         target_tensor = torch.from_numpy(target_data.copy())
+        observed_target_mask = torch.isfinite(target_tensor)
 
         metadata = {
             "well_name": well_name,
@@ -1483,6 +2135,16 @@ class InnerMongoliaDataset(BaseDataset):
             "gap": self.gap,
             "horizon": self.horizon,
             "mode": self.mode,
+            "observed_target_mask": observed_target_mask,
+            **_ProfiledForecastingDataset.production_state_metadata(
+                self,
+                well_name=well_name,
+                start=start,
+                target_start=target_start,
+                target_data=target_data,
+            ),
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
         }
 
         return input_tensor, target_tensor, metadata
@@ -1490,21 +2152,29 @@ class InnerMongoliaDataset(BaseDataset):
     def __len__(self) -> int:
         return len(self._samples)
 
-    def get_metadata(self) -> dict:
+    def get_metadata(self) -> dict[str, ContractValue]:
         """Return dataset-level metadata."""
         well_counts: dict[str, int] = {}
         for well_idx, _ in self._samples:
             name = self._well_data[well_idx][0]
             well_counts[name] = well_counts.get(name, 0) + 1
 
+        well_count_metadata: dict[str, ContractValue] = dict(well_counts)
         return {
             "class": "InnerMongoliaDataset",
             "length": len(self),
             "n_vars": self.n_vars,
+            "feature_columns": list(self.feature_columns),
+            "feature_schema_hash": self.feature_schema.feature_schema_hash,
+            "target_observation_count": self.target_observation_count,
+            "target_unobserved_count": self.target_unobserved_count,
+            "excluded_unobserved_target_windows": self.excluded_unobserved_target_windows,
             "input_window": self.input_window,
             "horizon": self.horizon,
             "mode": self.mode,
-            "well_counts": well_counts,
+            **self.selection.metadata(),
+            **self.split_identity.metadata(),
+            "well_counts": well_count_metadata,
             "target_col": self.target_col,
             "target_col_idx": self._target_col_idx,
         }
