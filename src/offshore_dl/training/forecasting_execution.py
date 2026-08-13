@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sized
-from typing import Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard
 
 import numpy as np
 from numpy.typing import NDArray
@@ -113,7 +113,7 @@ def run_governed_forecasting(
     runner: _NestedForecastingRunner,
     *,
     use_mlflow: bool,
-) -> dict[str, SerializableInput]:
+) -> NestedRunResult:
     """Run nested forecasting with the configured groups and embargo gap."""
     cv_strategy = runner.cv_strategy
     if not _is_grouped_forecasting_cv(cv_strategy):
@@ -159,7 +159,7 @@ def run_governed_forecasting(
         use_mlflow=use_mlflow,
     )
     _canonical_cv_metrics(result)
-    payload = cast(dict[str, SerializableInput], dict(result))
+    payload = result.copy()
     payload["status"] = "ok"
     return payload
 

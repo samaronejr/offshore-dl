@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from offshore_dl.evaluation.aggregation import (
-    CvAggregateInput,
     MetricContainerInput,
     aggregate_scalar_fold_metrics,
     format_metric,
@@ -26,6 +24,7 @@ from offshore_dl.evaluation.aggregation import (
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     JsonValue,
+    is_json_object,
     parse_metric_json_object,
 )
 
@@ -36,11 +35,19 @@ class _RecordsFrame(Protocol):
     ) -> list[dict[str, MetricContainerInput]]: ...
 
 
+@runtime_checkable
 class _PandasModule(Protocol):
     def read_csv(self, path: Path) -> _RecordsFrame: ...
 
 
-pd = cast(_PandasModule, cast(object, import_module("pandas")))
+def _load_pandas() -> _PandasModule:
+    module = import_module("pandas")
+    if not isinstance(module, _PandasModule):
+        raise TypeError("pandas module does not provide the required read_csv API")
+    return module
+
+
+pd = _load_pandas()
 
 MODEL_DISPLAY = {
     "chronos": "Chronos-2",
@@ -142,6 +149,27 @@ def load_json(path: Path) -> Any:
 def relpath(path: Path, repo: Path) -> str:
     """Return a repo-relative path for portable JSON/Markdown provenance."""
     return str(path.relative_to(repo))
+
+
+def _require_json_object(value: MetricContainerInput, *, context: str) -> JsonObject:
+    if not is_json_object(value):
+        raise TypeError(f"{context} must be a JSON object")
+    return value
+
+
+def _require_json_object_list(
+    value: MetricContainerInput,
+    *,
+    context: str,
+) -> list[JsonObject]:
+    if not isinstance(value, list):
+        raise TypeError(f"{context} must be a list of JSON objects")
+    rows: list[JsonObject] = []
+    for row in value:
+        if not is_json_object(row):
+            raise TypeError(f"{context} must be a list of JSON objects")
+        rows.append(row)
+    return rows
 
 
 def build_stage1_status(repo: Path) -> dict[str, Any]:
@@ -377,10 +405,14 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
     fkmad = snapshot["classification"]["fkmad_a0"]
     forecasting = snapshot["forecasting"]
     cdf = snapshot["cdf"]
-    fkmad_aggregate = cast(CvAggregateInput, fkmad["aggregate"])
-    fkmad_cv_aggregate = cast(CvAggregateInput, fkmad["cv_aggregate"])
-    forecasting_rows = cast(
-        list[Mapping[str, object]], forecasting["multi_well_summary"]
+    fkmad_aggregate = _require_json_object(
+        fkmad["aggregate"], context="FK-MAD aggregate"
+    )
+    fkmad_cv_aggregate = _require_json_object(
+        fkmad["cv_aggregate"], context="FK-MAD CV aggregate"
+    )
+    forecasting_rows = _require_json_object_list(
+        forecasting["multi_well_summary"], context="forecasting multi-well summary"
     )
 
     parts = [
@@ -507,37 +539,37 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
                     str(row["display_model"]),
                     str(row["scenario_count"]),
                     fmt_pm(
-                        read_cv_metric(cast(CvAggregateInput, row), "mae").value,
+                        read_cv_metric(row, "mae").value,
                         read_cv_metric(
-                            cast(CvAggregateInput, row), "mae", statistic="std"
+                            row, "mae", statistic="std"
                         ).value,
                     ),
                     fmt_pm(
-                        read_cv_metric(cast(CvAggregateInput, row), "rmse").value,
+                        read_cv_metric(row, "rmse").value,
                         read_cv_metric(
-                            cast(CvAggregateInput, row), "rmse", statistic="std"
+                            row, "rmse", statistic="std"
                         ).value,
                     ),
                     fmt_pm(
                         read_cv_metric(
-                            cast(CvAggregateInput, row), "effective_mase"
+                            row, "effective_mase"
                         ).value,
                         read_cv_metric(
-                            cast(CvAggregateInput, row),
+                            row,
                             "effective_mase",
                             statistic="std",
                         ).value,
                     ),
                     fmt_pm(
-                        read_cv_metric(cast(CvAggregateInput, row), "r2").value,
+                        read_cv_metric(row, "r2").value,
                         read_cv_metric(
-                            cast(CvAggregateInput, row), "r2", statistic="std"
+                            row, "r2", statistic="std"
                         ).value,
                     ),
                     fmt_pm(
-                        read_cv_metric(cast(CvAggregateInput, row), "r2_prod").value,
+                        read_cv_metric(row, "r2_prod").value,
                         read_cv_metric(
-                            cast(CvAggregateInput, row), "r2_prod", statistic="std"
+                            row, "r2_prod", statistic="std"
                         ).value,
                     ),
                 ]

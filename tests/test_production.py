@@ -7,7 +7,7 @@ per-well dataset variability, and CV performance fast-paths.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable
+from array import array
 from dataclasses import dataclass
 import json
 import os
@@ -20,7 +20,6 @@ from typing import (
     Final,
     Protocol,
     TypedDict,
-    cast,
     final,
     override,
     runtime_checkable,
@@ -537,14 +536,8 @@ class TestForecastingCampaignCLISmoke:
                 use_mlflow: bool,
             ) -> dict[str, ContractValue]:
                 assert not use_mlflow
-                train_values = cast(
-                    Iterable[int], cast(object, train_pool)
-                )
-                test_values = cast(
-                    Iterable[int], cast(object, test_indices)
-                )
-                train_set = {int(value) for value in train_values}
-                test_set = {int(value) for value in test_values}
+                train_set = set(array("q", train_pool.tobytes()))
+                test_set = set(array("q", test_indices.tobytes()))
                 assert train_set.isdisjoint(test_set)
                 self.nested_calls.append((train_set, test_set))
                 result = _complete_forecasting_result()

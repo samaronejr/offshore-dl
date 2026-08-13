@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol, Sequence, TypeAlias, TypeVar, cast
+from typing import Protocol, Sequence, TypeAlias, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -22,7 +22,7 @@ from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     parse_metric_json_object,
 )
-from offshore_dl.utils.serialization import SerializableInput, make_serializable
+from offshore_dl.utils.serialization import make_serializable
 
 logger = logging.getLogger(__name__)
 
@@ -40,15 +40,6 @@ class _ForecastSampleDataset(Protocol[_FeatureT, _TargetT]):
         self,
         index: int,
     ) -> tuple[_FeatureT, _TargetT, _SampleMetadata]: ...
-
-
-class _DataFrameColumn(Protocol):
-    @property
-    def values(self) -> NDArray[np.generic]: ...
-
-
-class _FoldFrame(Protocol):
-    def __getitem__(self, name: str) -> _DataFrameColumn: ...
 
 
 def run_3w_baseline(results_dir: Path) -> JsonObject:
@@ -74,14 +65,13 @@ def run_3w_baseline(results_dir: Path) -> JsonObject:
     folds_df["class_id"] = folds_df["instancia"].str.split("/").str[0].astype(int)
 
     # Filter out holdout (fold=-1)
-    fold_frame = cast(_FoldFrame, cast(object, folds_df))
-    fold_values = np.asarray(fold_frame["fold"].values, dtype=np.int64)
+    fold_values = folds_df["fold"].to_numpy(dtype=np.int64)
     class_values = np.asarray(
-        fold_frame["class_id"].values,
+        folds_df["class_id"].to_numpy(),
         dtype=np.int64,
     )
     identity_values = np.asarray(
-        fold_frame["instancia"].values,
+        folds_df["instancia"].to_numpy(),
         dtype=object,
     )
     cv_mask = fold_values >= 0
@@ -92,8 +82,8 @@ def run_3w_baseline(results_dir: Path) -> JsonObject:
 
     fold_results: list[FoldMetrics] = []
     for fold_id in range(n_folds):
-        val_mask = cast(NDArray[np.bool_], fold_values == fold_id)
-        train_mask = cast(NDArray[np.bool_], fold_values != fold_id)
+        val_mask: NDArray[np.bool_] = fold_values == fold_id
+        train_mask: NDArray[np.bool_] = fold_values != fold_id
 
         y_train = class_values[train_mask]
         y_val = class_values[val_mask]
@@ -321,7 +311,7 @@ def _save_json(data: MetricContainerInput, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(
-            make_serializable(cast(SerializableInput, data)),
+            make_serializable(data),
             f,
             indent=2,
             allow_nan=False,

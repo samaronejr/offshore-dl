@@ -20,9 +20,9 @@ import numbers
 import re
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -68,8 +68,16 @@ METRIC_METADATA = [
 ]
 
 
+class BordaRankings(TypedDict):
+    per_dataset: dict[str, dict[str, dict[str, float]]]
+    cross_dataset: dict[str, dict[str, float]]
+
+
 def _series(frame: pd.DataFrame, column: str) -> pd.Series:
-    return cast(pd.Series, cast(object, frame[column]))
+    series = frame[column]
+    if not isinstance(series, pd.Series):
+        raise TypeError(f"expected one Series for column {column!r}")
+    return series
 
 
 def _available_metric(value: MetricContainerInput) -> bool:
@@ -83,15 +91,17 @@ def _metric_value(value: MetricContainerInput) -> float | None:
 def _map_series(
     series: pd.Series, function: Callable[[MetricContainerInput], MetricContainerInput]
 ) -> pd.Series:
-    mapper = cast(
-        Callable[[Callable[[MetricContainerInput], MetricContainerInput]], pd.Series],
-        cast(object, getattr(series, "map")),
-    )
-    return mapper(function)
+    mapped = series.map(function)
+    if not isinstance(mapped, pd.Series):
+        raise TypeError("Series.map() must return a Series")
+    return mapped
 
 
 def _select_rows(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
-    return cast(pd.DataFrame, cast(object, frame.loc[mask]))
+    selected = frame.loc[mask]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("row selection must return a DataFrame")
+    return selected
 
 
 FILENAME_RE = re.compile(
@@ -163,29 +173,26 @@ def write_wide(df: pd.DataFrame, metric: str, out: Path) -> None:
         df,
         _map_series(_series(df, "status"), lambda value: value == "ok"),
     )
-    pivot_table = cast(
-        Callable[..., pd.DataFrame],
-        cast(object, getattr(claim_grade, "pivot_table")),
-    )
-    pivot = pivot_table(
+    pivot = claim_grade.pivot_table(
         index=["dataset", "horizon", "mode", "well"],
         columns="model",
         values=metric,
         aggfunc="first",
     )
-    write_csv = cast(
-        Callable[[Path], None], cast(object, getattr(pivot, "to_csv"))
-    )
-    write_csv(out)
+    if not isinstance(pivot, pd.DataFrame):
+        raise TypeError("forecasting pivot must return a DataFrame")
+    pivot.to_csv(out)
     logger.info("Wrote %s (%d rows)", out, len(pivot))
 
 
-def borda_rankings(df: pd.DataFrame) -> dict:
+def borda_rankings(
+    df: pd.DataFrame,
+) -> BordaRankings:
     """Borda count: for each scenario, rank models by metric (lower=better for
     error metrics, higher=better for r2/r2_prod). Sum ranks across scenarios.
     """
     higher_better = {"r2", "r2_prod"}
-    out: dict = {"per_dataset": {}, "cross_dataset": {}}
+    out: BordaRankings = {"per_dataset": {}, "cross_dataset": {}}
 
     for metric in METRICS:
         per_dataset: dict[str, dict[str, float]] = {}
@@ -196,12 +203,11 @@ def borda_rankings(df: pd.DataFrame) -> dict:
             scenario_keys = ["horizon", "mode", "well"]
             ranks_per_model: dict[str, list[float]] = defaultdict(list)
             for _, group in sub.groupby(scenario_keys):
-                group_frame = cast(pd.DataFrame, cast(object, group))
+                if not isinstance(group, pd.DataFrame):
+                    raise TypeError("forecasting scenario group must be a DataFrame")
+                group_frame = group
                 usable = _map_series(_series(group_frame, metric), _available_metric)
-                selected = cast(
-                    pd.DataFrame,
-                    cast(object, group_frame.loc[usable]),
-                )
+                selected = _select_rows(group_frame, usable)
                 vals = selected.copy()
                 if len(vals) < 2:
                     continue
@@ -210,9 +216,9 @@ def borda_rankings(df: pd.DataFrame) -> dict:
                 ranked = _series(vals, metric).rank(
                     ascending=ascending, method="average"
                 )
-                models = cast(Iterable[object], cast(object, _series(vals, "model")))
-                ranks = cast(Iterable[object], cast(object, ranked))
-                for model, raw_rank in zip(models, ranks, strict=False):
+                for model, raw_rank in zip(
+                    _series(vals, "model"), ranked, strict=False
+                ):
                     rank = (
                         _metric_value(raw_rank)
                         if isinstance(raw_rank, numbers.Real)

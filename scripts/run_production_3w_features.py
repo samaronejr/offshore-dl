@@ -16,12 +16,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import numbers
 import sys
 import time
 import traceback
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypeGuard, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -49,7 +50,7 @@ from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLea
 from offshore_dl.evaluation.classification_evaluation import (
     ClassificationObservations,
 )
-from offshore_dl.evaluation.scalar_metric import is_json_value, parse_metric_json_object
+from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.evaluation.event_detection import (
     canonical_class_label_array,
     canonical_instance_id_array,
@@ -153,13 +154,13 @@ ModelEntry = TypedDict(
 )
 
 
-class ProductionArgs(Protocol):
-    device: str
-    max_epochs: int
-    batch_size: int
-    no_mlflow: bool
-    models: list[str] | None
-    results_dir: str
+class ProductionArgs(argparse.Namespace):
+    device: str = "cuda"
+    max_epochs: int = 100
+    batch_size: int = 256
+    no_mlflow: bool = False
+    models: list[str] | None = None
+    results_dir: str = str(resolve_results_dir(for_write=True))
 
 
 class ClassificationWindowDataset(Protocol):
@@ -169,26 +170,6 @@ class ClassificationWindowDataset(Protocol):
     def __len__(self) -> int: ...
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int, object]: ...
-
-
-class HoldoutPartitioner(Protocol):
-    def split(
-        self, n_samples: int
-    ) -> tuple[NDArray[np.int64], NDArray[np.int64]]: ...
-
-
-class FoldPartitioner(Protocol):
-    def get_splits(
-        self, n_samples: int
-    ) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]: ...
-
-
-class TiRexEmbeddingExtractor(Protocol):
-    def extract_all_embeddings(
-        self,
-        dataset: ClassificationWindowDataset,
-        indices: NDArray[np.int64],
-    ) -> tuple[NDArray[np.float32], NDArray[np.int64]]: ...
 
 
 class SummaryEntry(TypedDict):
@@ -380,7 +361,7 @@ ALL_MODELS = list(
     )
 )
 
-RESULTS_DIR = resolve_results_dir(for_write=True)
+results_dir = resolve_results_dir(for_write=True)
 CLASSIFICATION_METRICS = (
     "accuracy",
     "f1_macro",
@@ -392,17 +373,58 @@ class ClassificationMetricContractError(TypeError):
     __slots__: tuple[str, ...] = ()
 
 
+def _is_json_value_object(value: object) -> TypeGuard[JsonValue]:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, list):
+        return all(_is_json_value_object(item) for item in value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(name, str) and _is_json_value_object(item)
+            for name, item in value.items()
+        )
+    return False
+
+
+def _is_metric_container_input(value: object) -> TypeGuard[MetricContainerInput]:
+    if _is_json_value_object(value):
+        return True
+    if isinstance(value, (numbers.Real, np.integer, np.floating, np.bool_)):
+        return True
+    if isinstance(value, Mapping):
+        entries = tuple(value.items())
+        return all(
+            isinstance(name, str) and _is_metric_container_input(item)
+            for name, item in entries
+        ) or all(
+            isinstance(name, Hashable) and _is_json_value_object(item)
+            for name, item in entries
+        )
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return all(_is_metric_container_input(item) for item in value)
+    return False
+
+
+def _is_model_kwarg(value: object) -> TypeGuard[ModelKwarg]:
+    if _is_json_value_object(value) or isinstance(value, torch.Tensor):
+        return True
+    return isinstance(value, tuple) and all(
+        item is None or isinstance(item, (str, int, float, bool)) for item in value
+    )
+
+
 def _string_mapping(
     value: object,
 ) -> dict[str, MetricContainerInput] | None:
     if not isinstance(value, Mapping):
         return None
-    raw_mapping = cast(Mapping[object, object], value)
     normalized: dict[str, MetricContainerInput] = {}
-    for name, item in raw_mapping.items():
+    for name, item in value.items():
         if not isinstance(name, str):
             return None
-        normalized[name] = cast(MetricContainerInput, item)
+        if not _is_metric_container_input(item):
+            return None
+        normalized[name] = item
     return normalized
 
 
@@ -411,7 +433,7 @@ def _result_metrics(
 ) -> dict[str, MetricContainerInput] | None:
     if not isinstance(result, Mapping):
         return None
-    return _string_mapping(cast(Mapping[object, object], result).get("test_metrics"))
+    return _string_mapping(result.get("test_metrics"))
 
 
 def metric_summary(result: object) -> dict[str, JsonValue]:
@@ -432,12 +454,11 @@ def _successful_summary(result: object, elapsed: float) -> SummaryEntry:
     }
     if not isinstance(result, Mapping):
         return entry
-    raw_result = cast(Mapping[object, object], result)
-    aggregate = cast(MetricContainerInput, raw_result.get("cv_aggregate"))
-    if is_json_value(aggregate):
+    aggregate = result.get("cv_aggregate")
+    if _is_json_value_object(aggregate):
         entry["cv_aggregate"] = aggregate
     for field in ("n_train", "n_test", "n_cv_folds"):
-        value = raw_result.get(field)
+        value = result.get(field)
         if isinstance(value, int) and not isinstance(value, bool):
             if field == "n_train":
                 entry["n_train"] = value
@@ -451,19 +472,22 @@ def _successful_summary(result: object, elapsed: float) -> SummaryEntry:
 def _model_kwarg_mapping(value: object) -> dict[str, ModelKwarg]:
     if not isinstance(value, Mapping):
         raise ClassificationMetricContractError("model kwargs must be a mapping")
-    raw_mapping = cast(Mapping[object, object], value)
     normalized: dict[str, ModelKwarg] = {}
-    for name, item in raw_mapping.items():
+    for name, item in value.items():
         if not isinstance(name, str):
             raise ClassificationMetricContractError(
                 "model kwarg names must be strings"
             )
-        normalized[name] = cast(ModelKwarg, item)
+        if not _is_model_kwarg(item):
+            raise ClassificationMetricContractError(
+                f"model kwarg {name!r} has an unsupported value"
+            )
+        normalized[name] = item
     return normalized
 
 
 def _config_value(config: DictConfig, path: str) -> object:
-    return cast(object, OmegaConf.select(config, path, default=None))
+    return OmegaConf.select(config, path, default=None)
 
 
 def _required_config_int(config: DictConfig, path: str) -> int:
@@ -507,9 +531,7 @@ def _configured_architecture(config: DictConfig) -> dict[str, ModelKwarg]:
         raise ClassificationMetricContractError(
             "model.architecture must be a mapping"
         )
-    return _model_kwarg_mapping(
-        cast(object, OmegaConf.to_container(architecture, resolve=True))
-    )
+    return _model_kwarg_mapping(OmegaConf.to_container(architecture, resolve=True))
 
 
 def _configured_random_forest(
@@ -662,7 +684,7 @@ def _run_rf_model(
             if env_uri:
                 _mlflow.set_tracking_uri(env_uri)
             else:
-                local_mlruns = RESULTS_DIR / "mlruns"
+                local_mlruns = results_dir / "mlruns"
                 local_mlruns.mkdir(parents=True, exist_ok=True)
                 _mlflow.set_tracking_uri(local_mlruns.resolve().as_uri())
             _mlflow.set_experiment("3w-random-forest")
@@ -934,7 +956,7 @@ def _run_hydra_rocket_model(
 
 
 def main() -> None:
-    global RESULTS_DIR
+    global results_dir
     # Do NOT add set_global_seed() here: each model function resets it independently
     # so that model weight initialisation is unaffected by prior dataset loading.
     parser = argparse.ArgumentParser(
@@ -957,12 +979,12 @@ def main() -> None:
     )
     _ = parser.add_argument(
         "--results-dir",
-        default=str(RESULTS_DIR),
+        default=str(results_dir),
         help="Output root for repaired result JSONs (default: results/post_fix)",
     )
 
-    args = cast(ProductionArgs, cast(object, parser.parse_args()))
-    RESULTS_DIR = resolve_results_dir(args.results_dir, for_write=True)
+    args = parser.parse_args(namespace=ProductionArgs())
+    results_dir = resolve_results_dir(args.results_dir, for_write=True)
 
     # Validate --models filter
     valid_all = set(ALL_MODELS)
@@ -1060,8 +1082,7 @@ def main() -> None:
         groups=groups,
         seed=42,
     )
-    partitioner = cast(HoldoutPartitioner, cast(object, holdout))
-    train_pool, test_indices = partitioner.split(len(labels))
+    train_pool, test_indices = holdout.split(len(labels))
     logger.info(
         "Holdout split: train_pool=%d, test=%d",
         len(train_pool),
@@ -1123,7 +1144,7 @@ def main() -> None:
                 )
             elapsed = time.time() - start
 
-            out_path = RESULTS_DIR / model_name / "3w.json"
+            out_path = results_dir / model_name / "3w.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
             _ = out_path.write_text(
                 json.dumps(_make_serializable(results), indent=2, allow_nan=False)
@@ -1175,7 +1196,7 @@ def main() -> None:
             )
     print(f"{'═' * 70}\n")
 
-    summary_path = RESULTS_DIR / "summary_production_3w_features.json"
+    summary_path = results_dir / "summary_production_3w_features.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     _ = summary_path.write_text(
         json.dumps(_make_serializable(summary), indent=2, allow_nan=False)
@@ -1213,7 +1234,7 @@ def main() -> None:
             ms_groups = np.asarray(
                 canonical_instance_id_array(
                     [
-                        cast(object, ms_dataset[i][2]["instance_id"])
+                        ms_dataset[i][2]["instance_id"]
                         for i in range(len(ms_dataset))
                     ]
                 ),
@@ -1289,7 +1310,7 @@ def main() -> None:
                         use_mlflow=False,
                     )
                 ms_elapsed = time.time() - ms_item_start
-                ms_out = RESULTS_DIR / ms_name / "3w.json"
+                ms_out = results_dir / ms_name / "3w.json"
                 ms_out.parent.mkdir(parents=True, exist_ok=True)
                 _ = ms_out.write_text(
                     json.dumps(
@@ -1409,7 +1430,7 @@ def main() -> None:
                 else:
                     continue
                 wavelet_elapsed = time.time() - wavelet_item_start
-                wavelet_out = RESULTS_DIR / wavelet_name / "3w.json"
+                wavelet_out = results_dir / wavelet_name / "3w.json"
                 wavelet_out.parent.mkdir(parents=True, exist_ok=True)
                 _ = wavelet_out.write_text(
                     json.dumps(
@@ -1529,7 +1550,7 @@ def main() -> None:
                 else:
                     continue
                 physics_elapsed = time.time() - physics_item_start
-                physics_out = RESULTS_DIR / physics_name / "3w.json"
+                physics_out = results_dir / physics_name / "3w.json"
                 physics_out.parent.mkdir(parents=True, exist_ok=True)
                 _ = physics_out.write_text(
                     json.dumps(
@@ -1588,10 +1609,7 @@ def main() -> None:
                     groups=window_groups,
                     seed=42,
                 )
-                window_partitioner = cast(
-                    HoldoutPartitioner, cast(object, window_holdout)
-                )
-                window_train_pool, window_test_indices = window_partitioner.split(
+                window_train_pool, window_test_indices = window_holdout.split(
                     len(window_labels)
                 )
                 window_results = _run_rf_model(
@@ -1603,7 +1621,7 @@ def main() -> None:
                     use_mlflow=False,
                 )
                 window_elapsed = time.time() - window_start
-                window_out = RESULTS_DIR / window_name / "3w.json"
+                window_out = results_dir / window_name / "3w.json"
                 window_out.parent.mkdir(parents=True, exist_ok=True)
                 _ = window_out.write_text(
                     json.dumps(
@@ -1668,7 +1686,7 @@ def main() -> None:
                 test_indices=test_indices,
             )
             hydra_elapsed = time.time() - hydra_start
-            hydra_path = RESULTS_DIR / "hydra_rocket" / "3w.json"
+            hydra_path = results_dir / "hydra_rocket" / "3w.json"
             hydra_path.parent.mkdir(parents=True, exist_ok=True)
             _ = hydra_path.write_text(
                 json.dumps(_make_serializable(hydra_results), indent=2, allow_nan=False)
@@ -1782,7 +1800,7 @@ def main() -> None:
             )
             fkmad_raw_elapsed = time.time() - fkmad_raw_start
 
-            out_path_raw = RESULTS_DIR / "fkmad_raw" / "3w.json"
+            out_path_raw = results_dir / "fkmad_raw" / "3w.json"
             out_path_raw.parent.mkdir(parents=True, exist_ok=True)
             _ = out_path_raw.write_text(
                 json.dumps(
@@ -1913,7 +1931,7 @@ def main() -> None:
             )
             mambasl_raw_elapsed = time.time() - mambasl_raw_start
 
-            out_path_sl_raw = RESULTS_DIR / "mambasl_raw" / "3w.json"
+            out_path_sl_raw = results_dir / "mambasl_raw" / "3w.json"
             out_path_sl_raw.parent.mkdir(parents=True, exist_ok=True)
             _ = out_path_sl_raw.write_text(
                 json.dumps(
@@ -2056,7 +2074,7 @@ def main() -> None:
             )
             convtimenet_raw_elapsed = time.time() - convtimenet_raw_start
 
-            out_path_ct_raw = RESULTS_DIR / "convtimenet_raw" / "3w.json"
+            out_path_ct_raw = results_dir / "convtimenet_raw" / "3w.json"
             out_path_ct_raw.parent.mkdir(parents=True, exist_ok=True)
             _ = out_path_ct_raw.write_text(
                 json.dumps(
@@ -2172,7 +2190,7 @@ def main() -> None:
                 use_mlflow=not args.no_mlflow,
             )
             _elapsed = time.time() - _start
-            _out = RESULTS_DIR / raw_name / "3w.json"
+            _out = results_dir / raw_name / "3w.json"
             _out.parent.mkdir(parents=True, exist_ok=True)
             _ = _out.write_text(
                 json.dumps(_make_serializable(_results), indent=2, allow_nan=False)
@@ -2231,10 +2249,7 @@ def main() -> None:
                     batch_size=32,
                 )
                 all_indices = np.arange(n, dtype=np.int64)
-                embedding_extractor = cast(
-                    TiRexEmbeddingExtractor, cast(object, clf)
-                )
-                raw_embeddings, raw_labels = embedding_extractor.extract_all_embeddings(
+                raw_embeddings, raw_labels = clf.extract_all_embeddings(
                     raw_dataset, all_indices
                 )
                 all_embeddings = np.asarray(raw_embeddings, dtype=np.float32)
@@ -2269,10 +2284,7 @@ def main() -> None:
                     groups=pool_groups_tirex,
                     seed=42,
                 )
-                tirex_fold_partitioner = cast(
-                    FoldPartitioner, cast(object, tirex_inner_cv)
-                )
-                tirex_inner_splits = tirex_fold_partitioner.get_splits(
+                tirex_inner_splits = tirex_inner_cv.get_splits(
                     len(tirex_train_pool)
                 )
 
@@ -2375,7 +2387,7 @@ def main() -> None:
                     "n_estimators": 500,
                 }
 
-                out_path = RESULTS_DIR / "tirex" / "3w.json"
+                out_path = results_dir / "tirex" / "3w.json"
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 _ = out_path.write_text(
                     json.dumps(

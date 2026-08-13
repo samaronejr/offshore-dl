@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Sequence
-from typing import Protocol, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -20,19 +19,21 @@ from offshore_dl.evaluation.scalar_metric import (
 )
 
 
-class _MetricCompute(Protocol):
-    def __call__(
-        self,
-        task: str,
-        predictions: NDArray[np.generic],
-        targets: NDArray[np.generic],
-        *,
-        class_labels: Sequence[int] | None = None,
-        instance_ids: NDArray[np.generic] | None = None,
-    ) -> JsonObject: ...
-
-
-_compute_metrics = cast(_MetricCompute, MetricRegistry.compute)
+def _compute_metrics(
+    task: str,
+    predictions: NDArray[np.generic],
+    targets: NDArray[np.generic],
+    *,
+    class_labels: Sequence[int] | None = None,
+    instance_ids: NDArray[np.generic] | None = None,
+) -> JsonObject:
+    return MetricRegistry.compute(
+        task,
+        predictions,
+        targets,
+        class_labels=class_labels,
+        instance_ids=instance_ids,
+    )
 
 
 def _classification_metrics(

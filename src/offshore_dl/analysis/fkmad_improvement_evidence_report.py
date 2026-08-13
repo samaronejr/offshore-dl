@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from offshore_dl.evaluation.aggregation import (
     MetricAvailability,
@@ -56,23 +57,50 @@ def _load_inputs(report_dir: Path) -> dict[str, dict[str, Any]]:
     return inputs
 
 
+def _require_mapping_list(
+    value: object,
+    *,
+    context: str,
+) -> list[Mapping[str, object]]:
+    if not isinstance(value, list):
+        raise TypeError(f"{context} must be a list of objects")
+    rows: list[Mapping[str, object]] = []
+    for row in value:
+        if not isinstance(row, Mapping) or any(not isinstance(key, str) for key in row):
+            raise TypeError(f"{context} must be a list of string-keyed objects")
+        rows.append(row)
+    return rows
+
+
+def _require_metric_rows(
+    value: object,
+    *,
+    context: str,
+) -> list[dict[str, MetricContainerInput]]:
+    if not isinstance(value, list):
+        raise TypeError(f"{context} must be a list of metric objects")
+    rows: list[dict[str, MetricContainerInput]] = []
+    for row in value:
+        normalized = parse_metric_json_object(json.dumps(row, allow_nan=False))
+        rows.append({key: item for key, item in normalized.items()})
+    return rows
+
+
 def _trusted_baseline(inventory: dict[str, Any]) -> dict[str, Any]:
-    artifacts = cast(
-        list[dict[str, object]],
-        cast(object, inventory["artifacts"]),
+    artifacts = _require_mapping_list(
+        inventory["artifacts"], context="baseline inventory artifacts"
     )
     for artifact in artifacts:
         if artifact.get("valid_direct_heldout_baseline") and artifact.get("name") == "fkmad_feature_pre_fix":
-            return artifact
+            return dict(artifact)
     raise ValueError("No trusted FK-MAD held-out baseline found in baseline inventory")
 
 
 def _worst_classes(
     diagnostics: dict[str, Any], *, count: int = 4
 ) -> list[dict[str, MetricContainerInput]]:
-    rows = cast(
-        list[dict[str, MetricContainerInput]],
-        cast(object, diagnostics["per_class"]),
+    rows = _require_metric_rows(
+        diagnostics["per_class"], context="per-class diagnostics"
     )
     ranked = [
         (score.value, row)
@@ -84,9 +112,8 @@ def _worst_classes(
 
 def _best_fk_mad_ensemble(ensemble: dict[str, Any]) -> dict[str, Any]:
     candidates: list[tuple[float, dict[str, MetricContainerInput]]] = []
-    rows = cast(
-        list[dict[str, MetricContainerInput]],
-        cast(object, ensemble["ensembles"]),
+    rows = _require_metric_rows(
+        ensemble["ensembles"], context="FK-MAD ensembles"
     )
     for row in rows:
         metrics_value = row.get("metrics")

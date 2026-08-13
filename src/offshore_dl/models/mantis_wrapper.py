@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import time
 from importlib import import_module
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
@@ -51,16 +51,17 @@ class _MantisEncoder(Protocol):
     ) -> Tensor | NDArray[np.generic]: ...
 
 
+@runtime_checkable
 class _MantisApi(Protocol):
     def load_pretrained(self, /) -> _MantisEncoder: ...
 
 
 _mantis_api: _MantisApi | None = None
 try:
-    _mantis_api = cast(
-        _MantisApi,
-        cast(object, import_module("mantis")),
-    )
+    candidate = import_module("mantis")
+    if not isinstance(candidate, _MantisApi):
+        raise TypeError("mantis module does not expose load_pretrained()")
+    _mantis_api = candidate
 except ImportError:
     pass
 

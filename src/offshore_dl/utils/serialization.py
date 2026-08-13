@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Callable, TypeAlias, TypeGuard, TypedDict, cast
+from typing import TYPE_CHECKING, Callable, TypeAlias, TypeGuard, TypedDict
 
 import numpy as np
 import torch
@@ -73,11 +73,12 @@ def _serialize_ndarray(
 
 
 def _serialize_tensor(value: torch.Tensor) -> JsonValue:
-    to_builtin = cast(
-        Callable[[torch.Tensor], SerializableInput],
-        torch.Tensor.tolist,
-    )
-    return _serialize_object(to_builtin(value))
+    to_builtin = value.tolist()
+    if not isinstance(to_builtin, (bool, int, float, list)):
+        raise TypeError(
+            f"tensor converted to unsupported value: {type(to_builtin).__name__}"
+        )
+    return _serialize_object(to_builtin)
 
 
 def _serialize_mapping(value: Mapping[object, object]) -> dict[str, JsonValue]:

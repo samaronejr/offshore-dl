@@ -10,7 +10,6 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -96,17 +95,6 @@ def _assert_dataset_feature_schema(
     return layout
 
 
-class _ReadExcel(Protocol):
-    def __call__(
-        self,
-        path: Path,
-        *,
-        sheet_name: str,
-        header: int | None,
-        skiprows: int,
-    ) -> pd.DataFrame: ...
-
-
 @pytest.fixture(scope="module")
 def inner_mongolia_config(
     tmp_path_factory: pytest.TempPathFactory,
@@ -146,8 +134,7 @@ class TestInnerMongoliaPreprocessing:
         inner_mongolia_config: DictConfig,
     ) -> None:
         raw_path = config_path(inner_mongolia_config, "data.paths.raw") / "56-14X.xlsx"
-        read_excel = cast(_ReadExcel, cast(object, getattr(pd, "read_excel")))
-        raw = read_excel(
+        raw = pd.read_excel(
             raw_path,
             sheet_name="production",
             header=None,
