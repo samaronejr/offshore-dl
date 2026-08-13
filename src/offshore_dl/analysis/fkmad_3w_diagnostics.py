@@ -16,6 +16,7 @@ from offshore_dl.evaluation.aggregation import (
     read_direct_metric,
 )
 from offshore_dl.evaluation.scalar_metric import (
+    MetricPayload,
     is_json_object,
     parse_metric_json_object,
 )
@@ -188,7 +189,7 @@ def build_diagnostics(
     metrics = parse_metric_json_object(
         json.dumps(payload.get("test_metrics", {}))
     )
-    metric_summary: dict[str, Any] = {}
+    metric_summary: MetricPayload = {}
     for name in ("f1_macro", "f1_weighted", "accuracy", "auc_pr", "edr"):
         parsed = read_direct_metric(metrics, name)
         metric_summary[name] = parsed.value

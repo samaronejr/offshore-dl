@@ -54,7 +54,9 @@ from offshore_dl.evaluation.aggregation import (
 from offshore_dl.models.base import (
     BaseModel,
     FixedFitBatch,
+    FixedFitMetadata,
     OptimizerConfiguration,
+    ValidationStepResult,
     model_summary,
 )
 
@@ -74,7 +76,7 @@ class ObservedTargetValues:
 def observed_target_values(
     predictions: torch.Tensor,
     targets: torch.Tensor,
-    metadata: Any,
+    metadata: FixedFitMetadata,
 ) -> ObservedTargetValues:
     if not isinstance(metadata, Mapping):
         raise FeatureSchemaContractError(
@@ -424,7 +426,7 @@ class Trainer:
     def _validation_result(
         model: nn.Module,
         batch: FixedFitBatch,
-    ) -> dict[str, Any]:
+    ) -> ValidationStepResult[FixedFitMetadata]:
         features, targets, metadata = batch
         target_contract = observed_target_values(targets, targets, metadata)
         if not target_contract.explicit_mask:

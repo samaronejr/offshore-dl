@@ -1,22 +1,20 @@
 """Tests for DeepONetModel — all 3 task types."""
 
-import sys
-from pathlib import Path
-
 import pytest
 import torch
 import torch.nn as nn
+from omegaconf import OmegaConf
+from torch.utils.data import Dataset
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-
-from offshore_dl.models.deeponet import (  # noqa: E402
+from offshore_dl.evaluation.cv import TemporalSplitCV
+from offshore_dl.models.base import FocalLoss, model_summary
+from offshore_dl.models.deeponet import (
     CNNBranch,
     DeepONetModel,
     SensorAttentionBranch,
     SensorConv1dBranch,
 )
-from offshore_dl.models.base import model_summary  # noqa: E402
+from offshore_dl.training.experiment import ExperimentRunner
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -182,13 +180,6 @@ class TestDeepONetMisc:
 # ═══════════════════════════════════════════════════════════════════
 # Integration: DeepONet through ExperimentRunner
 # ═══════════════════════════════════════════════════════════════════
-
-from omegaconf import OmegaConf
-from torch.utils.data import Dataset
-
-from offshore_dl.evaluation.cv import TemporalSplitCV
-from offshore_dl.training.experiment import ExperimentRunner
-
 
 class _TinyDataset(Dataset):
     def __init__(self, task="classification", n=40, n_vars=10, window=20, n_classes=3, horizon=5):
@@ -483,9 +474,6 @@ class TestDeepONetAttentionConvergence:
 # ═══════════════════════════════════════════════════════════════════
 # FocalLoss Unit Tests
 # ═══════════════════════════════════════════════════════════════════
-
-from offshore_dl.models.base import FocalLoss
-
 
 class TestFocalLoss:
     """Unit tests for the FocalLoss module."""

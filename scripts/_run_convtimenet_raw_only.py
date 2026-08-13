@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
-import time
 from pathlib import Path
 
 import numpy as np
@@ -24,15 +22,12 @@ from offshore_dl.models.convtimenet import ConvTimeNetModel
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
+from offshore_dl.utils.serialization import make_serializable as _make_serializable
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 RESULTS_DIR = Path("results")
-
-
-from offshore_dl.utils.serialization import make_serializable as _make_serializable
-
 
 def main():
     set_global_seed(42)
