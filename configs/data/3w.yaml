@@ -48,7 +48,7 @@ data:
     preprocessing_schema_version: 1
     preprocessing_profile:
       name: "3w_causal_sensor"
-      version: 1
+      version: 2
     target:
       identity: "3w_event_class"
       column: "class"
