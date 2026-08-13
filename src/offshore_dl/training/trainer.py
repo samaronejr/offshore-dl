@@ -867,7 +867,9 @@ class Trainer:
                 )
                 batch: FixedFitBatch = (features, targets, metadata)
                 optimizer.zero_grad()
-                loss = model.training_step(batch)
+                loss = self._training_loss(model, batch)
+                if loss is None:
+                    continue
                 if torch.isnan(loss) or torch.isinf(loss):
                     optimizer.zero_grad()
                     continue

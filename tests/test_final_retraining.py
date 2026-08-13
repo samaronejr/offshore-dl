@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, Dataset
-from typing import TypeVar
+from typing import ClassVar, TypeVar
 from typing_extensions import override
 
 from offshore_dl.evaluation.cv import TemporalSplitCV
@@ -100,6 +100,74 @@ class _ForecastModel(BaseModel):
 
     def configure_optimizers(self, _cfg=None) -> torch.optim.Optimizer:
         return torch.optim.SGD(self.parameters(), lr=0.01)
+
+
+class _ObservedForecastDataset(
+    Dataset[tuple[torch.Tensor, torch.Tensor, dict[str, torch.Tensor | int | str]]]
+):
+    def __len__(self) -> int:
+        return 12
+
+    @override
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, torch.Tensor, dict[str, torch.Tensor | int | str]]:
+        first = float(index * 2 + 1)
+        second = float(index * 2 + 2)
+        if index == 2:
+            second = float("nan")
+        elif index == 5:
+            first = float("nan")
+            second = float("nan")
+        targets = torch.tensor([first, second])
+        return (
+            torch.full((2, 1), float(index + 1)),
+            targets,
+            {
+                "observed_target_mask": torch.isfinite(targets),
+                "target_start": index,
+                "well_id": "well-a",
+            },
+        )
+
+
+class _TargetRecordingForecastModel(BaseModel):
+    instances: ClassVar[list[_TargetRecordingForecastModel]] = []
+
+    def __init__(
+        self,
+        task: str = "forecasting",
+        n_vars: int = 1,
+        horizon: int = 2,
+    ) -> None:
+        super().__init__(task=task, n_vars=n_vars)
+        self.horizon: int = horizon
+        self.weight: nn.Parameter = nn.Parameter(torch.tensor(0.0))
+        self.loss_targets: list[torch.Tensor] = []
+        type(self).instances.append(self)
+
+    @override
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        values = x[:, -1, :1] * self.weight
+        return values.repeat(1, self.horizon)
+
+    @override
+    def configure_optimizers(
+        self,
+        cfg: OptimizerConfiguration | None = None,
+    ) -> torch.optim.Optimizer:
+        del cfg
+        return torch.optim.SGD(self.parameters(), lr=0.01)
+
+    @override
+    def _compute_loss(
+        self,
+        outputs: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> torch.Tensor:
+        self.loss_targets.append(targets.detach().cpu().clone())
+        return super()._compute_loss(outputs, targets)
 
 
 class _ZeroShotForecastModel(_ForecastModel):
@@ -232,6 +300,46 @@ def test_final_retrain_replaces_split_metadata_with_fixed_budget_contract() -> N
         "final_train_loss": result["retrain_history"]["final_train_loss"],
     }
     assert result["retrain_history"]["final_train_loss"] is not None
+
+
+def test_final_retrain_uses_every_observed_full_pool_target_and_skips_unobserved() -> None:
+    # Given
+    torch.manual_seed(0)
+    _TargetRecordingForecastModel.instances = []
+    cfg = _training_config()
+    cfg.training.batch_size = 1
+    runner = ExperimentRunner(
+        model_class=_TargetRecordingForecastModel,
+        dataset=_ObservedForecastDataset(),
+        cv_strategy=TemporalSplitCV(train_ratio=0.7),
+        cfg=cfg,
+        model_kwargs={"task": "forecasting", "n_vars": 1, "horizon": 2},
+    )
+
+    # When
+    result = runner.run_nested(
+        train_pool=np.arange(10),
+        test_indices=np.arange(10, 12),
+        use_mlflow=False,
+    )
+
+    # Then
+    final_model = _TargetRecordingForecastModel.instances[-1]
+    loss_targets = torch.cat(
+        [targets.reshape(-1) for targets in final_model.loss_targets]
+    )
+    expected_observed = torch.tensor(
+        [1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20],
+        dtype=torch.float32,
+    )
+    torch.testing.assert_close(loss_targets.sort().values, expected_observed)
+    assert torch.isfinite(loss_targets).all()
+    assert loss_targets.numel() == 17
+    assert len(final_model.loss_targets) == 9
+    assert result["retrain_history"]["fit_mode"] == "full_pool_fixed_budget"
+    assert result["retrain_history"]["train_pool_size"] == 10
+    assert result["retrain_history"]["epoch_budget"] == 1
+    assert result["retrain_history"]["final_fit_metadata_version"] == 1
 
 
 def test_final_retrain_rejects_validation_scheduler_before_final_fit_mutation(
