@@ -9,15 +9,16 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, TypeAlias, final
+from urllib.parse import quote
 
 from offshore_dl.training.hpo_result_schema import ValidationStatus
 from offshore_dl.utils.atomic_output import atomic_write_text
-from offshore_dl.utils.results import resolve_results_dir
+from offshore_dl.utils.results import authoritative_rrv1_results_root
 from offshore_dl.utils.serialization import JsonValue, make_serializable
 
 JsonObject: TypeAlias = dict[str, JsonValue]
 
-MANIFEST_SCHEMA_VERSION: Final = 1
+MANIFEST_SCHEMA_VERSION: Final = 2
 FAMILIES: Final = frozenset(
     {
         "3w_stage1",
@@ -34,6 +35,48 @@ TASKS: Final = frozenset(
     {"classification", "forecasting", "anomaly", "hpo", "final_fit", "ensemble"}
 )
 WELL_MODES: Final = frozenset({"multi_well", "per_well", "na"})
+EXECUTION_STATES: Final = frozenset(
+    {
+        "planned",
+        "submitted",
+        "running",
+        "completed_unvalidated",
+        "failed_environment",
+        "failed_execution",
+        "excluded_by_contract",
+        "cancelled",
+    }
+)
+VALIDATION_STATES: Final = frozenset(status.value for status in ValidationStatus)
+LEGAL_EXECUTION_TRANSITIONS: Final = {
+    "planned": frozenset({"submitted", "excluded_by_contract", "cancelled"}),
+    "submitted": frozenset({"running", "cancelled", "failed_environment"}),
+    "running": frozenset(
+        {
+            "completed_unvalidated",
+            "failed_environment",
+            "failed_execution",
+            "cancelled",
+        }
+    ),
+}
+LEGAL_VALIDATION_TRANSITIONS: Final = {
+    ValidationStatus.WAITING.value: frozenset({ValidationStatus.INCOMPLETE.value}),
+    ValidationStatus.INCOMPLETE.value: frozenset(
+        {ValidationStatus.COMPLETE.value, ValidationStatus.INVALID.value}
+    ),
+}
+_EXECUTION_TERMINAL_FAILURES: Final = frozenset(
+    {
+        "failed_environment",
+        "failed_execution",
+        "excluded_by_contract",
+        "cancelled",
+    }
+)
+_RETRYABLE_EXECUTION_STATES: Final = frozenset(
+    {"failed_environment", "failed_execution"}
+)
 _CAMPAIGN_ID = re.compile(
     r"^rrv1-(?:3w_stage1|fkmad_confirm|3w_ensemble|forecasting|cdf|"
     r"canary_3w|canary_fc|canary_cdf)-\d{8}T\d{6}Z$"
@@ -47,18 +90,24 @@ _HEADER_FIELDS: Final = frozenset(
         "family",
         "source_commit",
         "repository_tree_hash",
-        "container_digest",
-        "sif_sha256",
         "created_utc",
         "created_by",
         "results_root",
         "dataset_fingerprints",
         "notes",
+        "controller_id",
+        "campaign_revision",
+        "supersedes_campaign_id",
+        "revision_reason",
+        "environment_contract",
+        "environment_contract_sha256",
     }
 )
-_JOB_INPUT_FIELDS: Final = frozenset(
+_ENVIRONMENT_FIELDS: Final = frozenset(
+    {"container_digest", "sif_sha256", "pip_freeze_sha256"}
+)
+_CELL_INPUT_FIELDS: Final = frozenset(
     {
-        "attempt",
         "source_commit",
         "repository_tree_hash",
         "dataset",
@@ -68,56 +117,27 @@ _JOB_INPUT_FIELDS: Final = frozenset(
         "horizon",
         "well_mode",
         "selected_well",
+        "selected_well_token",
         "seed",
         "param_identity",
         "preprocessing_profile",
         "config_hash",
-        "container_digest",
-        "expected_artifact_path",
+        "artifact_relpath",
         "validator",
     }
 )
-_REQUIRED_JOB_INPUT_FIELDS: Final = _JOB_INPUT_FIELDS - {
-    "attempt",
+_REQUIRED_CELL_INPUT_FIELDS: Final = _CELL_INPUT_FIELDS - {
     "source_commit",
     "repository_tree_hash",
-    "container_digest",
 }
-LEGAL_TRANSITIONS: Final = {
-    "planned": frozenset({"submitted", "excluded_by_contract", "cancelled"}),
-    "submitted": frozenset({"running", "cancelled", "failed_environment"}),
-    "running": frozenset(
-        {
-            "completed_unvalidated",
-            "failed_environment",
-            "failed_execution",
-            "cancelled",
-        }
-    ),
-    "completed_unvalidated": frozenset({"validated", "invalid"}),
-}
-_VERDICT_STATES: Final = frozenset({"validated", "invalid"})
-_FAILURE_STATES: Final = frozenset(
+_PLAN_CELL_FIELDS: Final = frozenset({"cell_id", *_CELL_INPUT_FIELDS})
+_SHARED_AUTHORITY_NAMES: Final = frozenset(
     {
-        "invalid",
-        "failed_environment",
-        "failed_execution",
-        "excluded_by_contract",
-        "cancelled",
-    }
-)
-_FINISHED_STATES: Final = _FAILURE_STATES | {"completed_unvalidated"}
-_RETRYABLE_STATES: Final = frozenset(
-    {"failed_environment", "failed_execution", "invalid"}
-)
-TERMINAL_STATES: Final = frozenset(
-    {
-        "validated",
-        "invalid",
-        "failed_environment",
-        "failed_execution",
-        "excluded_by_contract",
-        "cancelled",
+        "manifest.json",
+        "events.jsonl",
+        "state.json",
+        "controller.json",
+        ".controller.lock",
     }
 )
 
@@ -162,6 +182,21 @@ class ValidationReceiptError(CampaignManifestError):
 
 
 @final
+class ControllerLeaseError(CampaignManifestError):
+    pass
+
+
+@final
+class CampaignRevisionRequired(CampaignManifestError):
+    pass
+
+
+@final
+class WorkerPathError(CampaignManifestError):
+    pass
+
+
+@final
 class FreezeError(CampaignManifestError):
     __slots__ = ("offending_cells",)
 
@@ -176,16 +211,16 @@ class FreezeError(CampaignManifestError):
 
 @final
 class CommittedTransitionError(CampaignManifestError):
-    __slots__ = ("job_id", "target")
+    __slots__ = ("attempt_id", "target")
 
-    job_id: str
+    attempt_id: str
     target: str
 
-    def __init__(self, job_id: str, target: str) -> None:
-        self.job_id = job_id
+    def __init__(self, attempt_id: str, target: str) -> None:
+        self.attempt_id = attempt_id
         self.target = target
         super().__init__(
-            f"event committed for {job_id} -> {target}; derived state refresh failed"
+            f"event committed for {attempt_id} -> {target}; derived state refresh failed"
         )
 
 
@@ -234,6 +269,14 @@ def _sha256_text(text: str) -> str:
     return f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return f"sha256:{digest.hexdigest()}"
+
+
 def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
@@ -254,7 +297,7 @@ def _require_string(value: JsonValue, field: str) -> str:
 def _path_component(value: JsonValue, field: str) -> str:
     text = _require_string(value, field)
     if text in {".", ".."} or "/" in text or "\\" in text or "\x00" in text:
-        raise SchemaValidationError(f"{field} is not a safe job-id component")
+        raise SchemaValidationError(f"{field} is not a safe path component")
     return text
 
 
@@ -262,12 +305,112 @@ def _optional_component(value: JsonValue, field: str) -> str:
     return "na" if value is None else _path_component(str(value), field)
 
 
-def _validate_artifact_path(value: JsonValue) -> str:
-    text = _require_string(value, "expected_artifact_path")
+def _validate_relative_path(value: JsonValue, field: str) -> str:
+    text = _require_string(value, field)
     path = PurePosixPath(text)
-    if path.is_absolute() or ".." in path.parts or text.startswith("~"):
-        raise SchemaValidationError("expected_artifact_path must be campaign-relative")
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or "." in path.parts
+        or text.startswith("~")
+        or "\\" in text
+        or "\x00" in text
+    ):
+        raise SchemaValidationError(f"{field} must be a traversal-free relative path")
     return text
+
+
+def _validate_results_root(value: JsonValue) -> str:
+    text = _require_string(value, "results_root")
+    try:
+        return str(authoritative_rrv1_results_root(text))
+    except ValueError as error:
+        raise SchemaValidationError(f"results_root: {error}") from error
+
+
+def _validate_environment_contract(value: object) -> JsonObject:
+    contract = _as_object(value, "environment_contract")
+    if contract.keys() != _ENVIRONMENT_FIELDS:
+        missing = _ENVIRONMENT_FIELDS - contract.keys()
+        additional = contract.keys() - _ENVIRONMENT_FIELDS
+        if missing:
+            raise SchemaValidationError(
+                f"environment_contract missing fields: {','.join(sorted(missing))}"
+            )
+        raise SchemaValidationError(
+            "environment_contract has additional fields: "
+            + ",".join(sorted(additional))
+        )
+    for field, item in contract.items():
+        if item is not None and (not isinstance(item, str) or not item):
+            raise SchemaValidationError(
+                f"environment_contract.{field} must be null or a non-empty string"
+            )
+    pip_freeze = contract["pip_freeze_sha256"]
+    if pip_freeze is not None and not _is_sha256(pip_freeze):
+        raise SchemaValidationError(
+            "environment_contract.pip_freeze_sha256 must be null or sha256:<64-hex>"
+        )
+    return contract
+
+
+def _environment_contract_hash(contract: Mapping[str, object]) -> str:
+    return _sha256_text(_canonical_json(contract))
+
+
+def _normalize_reason(reason: Mapping[str, object]) -> JsonObject:
+    payload = _as_object(reason, "reason")
+    additional = payload.keys() - {
+        "code",
+        "text",
+        "slurm_job_id",
+        "prior_attempt_id",
+    }
+    if additional:
+        raise SchemaValidationError(
+            f"reason has additional fields: {','.join(sorted(additional))}"
+        )
+    _require_string(payload.get("code"), "reason.code")
+    if not isinstance(payload.get("text"), str):
+        raise SchemaValidationError("reason.text must be a string")
+    for field in ("slurm_job_id", "prior_attempt_id"):
+        item = payload.get(field)
+        if item is not None and (not isinstance(item, str) or not item):
+            raise SchemaValidationError(f"reason.{field} must be null or a string")
+    return payload
+
+
+def _validate_reason_for_execution(target: str, reason: JsonObject) -> None:
+    code = _require_string(reason.get("code"), "reason.code")
+    valid = True
+    if target == "failed_environment":
+        valid = code.startswith("environment(") and code.endswith(")")
+    elif target == "failed_execution":
+        valid = code in {"oom", "timeout", "orphaned"} or (
+            code.startswith("execution_error(") and code.endswith(")")
+        )
+    elif target == "excluded_by_contract":
+        valid = code in {
+            "model_unavailable",
+            "insufficient_series",
+            "preprocessing_contract",
+        }
+    elif target == "cancelled":
+        valid = code == "cancelled"
+    if not valid:
+        raise SchemaValidationError(f"reason.code {code!r} is invalid for {target}")
+
+
+def _validate_reason_for_validation(target: str, reason: JsonObject) -> None:
+    code = _require_string(reason.get("code"), "reason.code")
+    if target == ValidationStatus.COMPLETE.value:
+        valid = code == "validator_accept"
+    elif target == ValidationStatus.INVALID.value:
+        valid = code.startswith("validator_reject(") and code.endswith(")")
+    else:
+        valid = code in {"execution_finished", "execution_terminated"}
+    if not valid:
+        raise SchemaValidationError(f"reason.code {code!r} is invalid for {target}")
 
 
 def _write_immutable_text(path: Path, text: str) -> None:
@@ -308,103 +451,6 @@ def _create_events_file(path: Path) -> None:
         os.close(descriptor)
 
 
-def _attempt_from_job_id(job_id: str) -> int:
-    try:
-        attempt = int(job_id.rsplit("/", 1)[1])
-    except (IndexError, ValueError) as error:
-        raise LedgerIntegrityError(f"job_id has invalid attempt suffix: {job_id}") from error
-    if attempt < 1:
-        raise LedgerIntegrityError(f"job_id has invalid attempt suffix: {job_id}")
-    return attempt
-
-
-def _normalize_reason(reason: Mapping[str, object]) -> JsonObject:
-    payload = _as_object(reason, "reason")
-    additional = payload.keys() - {"code", "text", "slurm_job_id", "prior_job_id"}
-    if additional:
-        raise SchemaValidationError(
-            f"reason has additional fields: {','.join(sorted(additional))}"
-        )
-    _require_string(payload.get("code"), "reason.code")
-    if not isinstance(payload.get("text"), str):
-        raise SchemaValidationError("reason.text must be a string")
-    slurm_job_id = payload.get("slurm_job_id")
-    if slurm_job_id is not None and (
-        not isinstance(slurm_job_id, str) or not slurm_job_id
-    ):
-        raise SchemaValidationError("reason.slurm_job_id must be null or a string")
-    return payload
-
-
-def _validation_status(execution_status: str) -> str:
-    if execution_status == "validated":
-        return ValidationStatus.COMPLETE.value
-    if execution_status == "invalid":
-        return ValidationStatus.INVALID.value
-    if execution_status == "completed_unvalidated":
-        return ValidationStatus.INCOMPLETE.value
-    if execution_status in _FAILURE_STATES:
-        return ValidationStatus.INCOMPLETE.value
-    return ValidationStatus.WAITING.value
-
-
-def _validate_reason_for_target(target: str, reason: JsonObject) -> None:
-    code = _require_string(reason.get("code"), "reason.code")
-    valid = True
-    if target == "failed_environment":
-        valid = code.startswith("environment(") and code.endswith(")")
-    elif target == "failed_execution":
-        valid = code in {"oom", "timeout", "orphaned"} or (
-            code.startswith("execution_error(") and code.endswith(")")
-        )
-    elif target == "invalid":
-        valid = code.startswith("validator_reject(") and code.endswith(")")
-    elif target == "excluded_by_contract":
-        valid = code in {
-            "model_unavailable",
-            "insufficient_series",
-            "preprocessing_contract",
-        }
-    elif target == "cancelled":
-        valid = code == "cancelled"
-    elif target == "validated":
-        valid = code == "validator_accept"
-    if not valid:
-        raise SchemaValidationError(f"reason.code {code!r} is invalid for {target}")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return f"sha256:{digest.hexdigest()}"
-
-
-def load_validator_receipt(path: str | Path) -> dict[str, str]:
-    receipt_path = Path(path)
-    try:
-        text = receipt_path.read_text(encoding="utf-8")
-        payload = _strict_json_loads(text, f"validator receipt {receipt_path}")
-    except (OSError, ValueError) as error:
-        raise ValidationReceiptError(str(error)) from error
-    if not isinstance(payload, dict) or payload.keys() != {"job_id", "verdict"}:
-        raise ValidationReceiptError(
-            f"validator receipt has invalid shape: {receipt_path}"
-        )
-    if not _is_canonical_document(text, payload):
-        raise ValidationReceiptError(
-            f"validator receipt is not canonical JSON: {receipt_path}"
-        )
-    job_id = payload.get("job_id")
-    verdict = payload.get("verdict")
-    if not isinstance(job_id, str) or not job_id or verdict not in _VERDICT_STATES:
-        raise ValidationReceiptError(
-            f"validator receipt has invalid job/verdict: {receipt_path}"
-        )
-    return {"job_id": job_id, "verdict": verdict}
-
-
 def _validate_header(header: Mapping[str, object]) -> JsonObject:
     payload = _as_object(header, "header")
     missing = _HEADER_FIELDS - payload.keys()
@@ -416,7 +462,7 @@ def _validate_header(header: Mapping[str, object]) -> JsonObject:
             f"header has additional fields: {','.join(sorted(additional))}"
         )
     if payload["manifest_schema_version"] != MANIFEST_SCHEMA_VERSION:
-        raise SchemaValidationError("manifest_schema_version must be 1")
+        raise SchemaValidationError("manifest_schema_version must be 2")
     campaign_id = _require_string(payload["campaign_id"], "campaign_id")
     if not _CAMPAIGN_ID.fullmatch(campaign_id):
         raise SchemaValidationError("campaign_id must match rrv1-<family>-<UTCstamp>")
@@ -428,143 +474,368 @@ def _validate_header(header: Mapping[str, object]) -> JsonObject:
         "repository_tree_hash",
         "created_utc",
         "created_by",
-        "results_root",
+        "controller_id",
     ):
         _require_string(payload[field], field)
+    created_utc = str(payload["created_utc"])
+    if _UTC_TIMESTAMP.fullmatch(created_utc) is None:
+        raise SchemaValidationError("created_utc must be a second-precision UTC timestamp")
+    payload["results_root"] = _validate_results_root(payload["results_root"])
     fingerprints = payload["dataset_fingerprints"]
     if not isinstance(fingerprints, dict):
         raise SchemaValidationError("dataset_fingerprints must be a JSON object")
     for dataset, fingerprint in fingerprints.items():
         _path_component(dataset, "dataset_fingerprints key")
         _require_string(fingerprint, f"dataset_fingerprints.{dataset}")
-    for field in ("container_digest", "sif_sha256"):
-        value = payload[field]
-        if value is not None and (not isinstance(value, str) or not value):
-            raise SchemaValidationError(f"{field} must be null or a non-empty string")
     if not isinstance(payload["notes"], str):
         raise SchemaValidationError("notes must be a string")
+    revision = payload["campaign_revision"]
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise SchemaValidationError("campaign_revision must be a positive integer")
+    supersedes = payload["supersedes_campaign_id"]
+    revision_reason = payload["revision_reason"]
+    if revision == 1:
+        if supersedes is not None or revision_reason is not None:
+            raise SchemaValidationError(
+                "campaign revision 1 cannot supersede another campaign"
+            )
+    else:
+        if not isinstance(supersedes, str) or not _CAMPAIGN_ID.fullmatch(supersedes):
+            raise SchemaValidationError(
+                "campaign revisions after 1 require supersedes_campaign_id"
+            )
+        _require_string(revision_reason, "revision_reason")
+    contract = _validate_environment_contract(payload["environment_contract"])
+    contract_hash = payload["environment_contract_sha256"]
+    if contract_hash != _environment_contract_hash(contract):
+        raise SchemaValidationError("environment_contract_sha256 does not match contract")
+    payload["environment_contract"] = contract
     return payload
 
 
-def _build_job(header: JsonObject, raw_job: Mapping[str, object]) -> JsonObject:
-    job = _as_object(raw_job, "job")
-    missing = _REQUIRED_JOB_INPUT_FIELDS - job.keys()
-    additional = job.keys() - _JOB_INPUT_FIELDS
+def _build_cell(header: JsonObject, raw_cell: Mapping[str, object]) -> JsonObject:
+    cell = _as_object(raw_cell, "cell")
+    missing = _REQUIRED_CELL_INPUT_FIELDS - cell.keys()
+    additional = cell.keys() - _CELL_INPUT_FIELDS
     if missing:
-        raise SchemaValidationError(f"job missing fields: {','.join(sorted(missing))}")
+        raise SchemaValidationError(f"cell missing fields: {','.join(sorted(missing))}")
     if additional:
         raise SchemaValidationError(
-            f"job has additional fields: {','.join(sorted(additional))}"
+            f"cell has additional fields: {','.join(sorted(additional))}"
         )
-    dataset = _path_component(job["dataset"], "dataset")
-    model = _path_component(job["model"], "model")
-    task = _path_component(job["task"], "task")
+    dataset = _path_component(cell["dataset"], "dataset")
+    model = _path_component(cell["model"], "model")
+    task = _path_component(cell["task"], "task")
     if task not in TASKS:
         raise SchemaValidationError(f"unknown task: {task}")
-    well_mode = _path_component(job["well_mode"], "well_mode")
+    well_mode = _path_component(cell["well_mode"], "well_mode")
     if well_mode not in WELL_MODES:
         raise SchemaValidationError(f"unknown well_mode: {well_mode}")
-    selected_well = job["selected_well"]
-    if well_mode == "per_well" and selected_well is None:
-        raise SchemaValidationError("per_well jobs require selected_well")
-    if well_mode != "per_well" and selected_well is not None:
-        raise SchemaValidationError("selected_well is only valid for per_well jobs")
-    attempt_value = job.get("attempt", 1)
-    if isinstance(attempt_value, bool) or not isinstance(attempt_value, int) or attempt_value < 1:
-        raise SchemaValidationError("attempt must be a positive integer")
+    selected_well = cell["selected_well"]
+    selected_well_token = cell["selected_well_token"]
+    if well_mode == "per_well":
+        raw_well = _require_string(selected_well, "selected_well")
+        token = _path_component(selected_well_token, "selected_well_token")
+        if token != quote(raw_well, safe=""):
+            raise SchemaValidationError(
+                "selected_well_token must be the canonical percent encoding of selected_well"
+            )
+    elif selected_well is not None or selected_well_token is not None:
+        raise SchemaValidationError(
+            "selected_well and selected_well_token are only valid for per_well cells"
+        )
     dataset_fingerprint = _require_string(
-        job["dataset_fingerprint"], "dataset_fingerprint"
+        cell["dataset_fingerprint"], "dataset_fingerprint"
     )
     fingerprints = header["dataset_fingerprints"]
     if not isinstance(fingerprints, dict) or fingerprints.get(dataset) != dataset_fingerprint:
-        raise SchemaValidationError("job dataset_fingerprint must match campaign header")
-    source_commit = job.get("source_commit", header["source_commit"])
-    tree_hash = job.get("repository_tree_hash", header["repository_tree_hash"])
-    container_digest = job.get("container_digest", header["container_digest"])
+        raise SchemaValidationError("cell dataset_fingerprint must match campaign header")
+    source_commit = cell.get("source_commit", header["source_commit"])
+    tree_hash = cell.get("repository_tree_hash", header["repository_tree_hash"])
     if source_commit != header["source_commit"]:
-        raise SchemaValidationError("job source_commit must match campaign header")
+        raise SchemaValidationError("cell source_commit must match campaign header")
     if tree_hash != header["repository_tree_hash"]:
-        raise SchemaValidationError("job repository_tree_hash must match campaign header")
-    if container_digest != header["container_digest"]:
-        raise SchemaValidationError("job container_digest must match campaign header")
+        raise SchemaValidationError("cell repository_tree_hash must match campaign header")
     campaign_id = _require_string(header["campaign_id"], "campaign_id")
-    job_id = "/".join(
+    cell_id = "/".join(
         (
             campaign_id,
             dataset,
             model,
             task,
-            _optional_component(job["horizon"], "horizon"),
+            _optional_component(cell["horizon"], "horizon"),
             well_mode,
-            _optional_component(selected_well, "selected_well"),
-            _optional_component(job["seed"], "seed"),
-            str(attempt_value),
+            _optional_component(selected_well_token, "selected_well_token"),
+            _optional_component(cell["seed"], "seed"),
         )
     )
-    created_utc = _require_string(header["created_utc"], "created_utc")
     return {
-        "job_id": job_id,
+        "cell_id": cell_id,
         "source_commit": _require_string(source_commit, "source_commit"),
-        "repository_tree_hash": _require_string(tree_hash, "repository_tree_hash"),
+        "repository_tree_hash": _require_string(
+            tree_hash, "repository_tree_hash"
+        ),
         "dataset": dataset,
         "dataset_fingerprint": dataset_fingerprint,
         "model": model,
         "task": task,
-        "horizon": job["horizon"],
+        "horizon": cell["horizon"],
         "well_mode": well_mode,
         "selected_well": selected_well,
-        "seed": job["seed"],
-        "param_identity": _require_string(job["param_identity"], "param_identity"),
+        "selected_well_token": selected_well_token,
+        "seed": cell["seed"],
+        "param_identity": _require_string(cell["param_identity"], "param_identity"),
         "preprocessing_profile": _require_string(
-            job["preprocessing_profile"], "preprocessing_profile"
+            cell["preprocessing_profile"], "preprocessing_profile"
         ),
-        "config_hash": _require_string(job["config_hash"], "config_hash"),
-        "container_digest": container_digest,
-        "expected_artifact_path": _validate_artifact_path(
-            job["expected_artifact_path"]
+        "config_hash": _require_string(cell["config_hash"], "config_hash"),
+        "artifact_relpath": _validate_relative_path(
+            cell["artifact_relpath"], "artifact_relpath"
         ),
-        "validator": _require_string(job["validator"], "validator"),
-        "slurm_job_id": None,
-        "execution_status": "planned",
-        "validation_status": ValidationStatus.WAITING.value,
-        "failure_reason": None,
-        "timestamps": {
-            "planned": created_utc,
-            "submitted": None,
-            "started": None,
-            "finished": None,
-            "validated": None,
-        },
+        "validator": _require_string(cell["validator"], "validator"),
     }
 
 
-def _validate_manifest_jobs(header: JsonObject, jobs: object) -> list[JsonObject]:
-    if not isinstance(jobs, list) or not jobs:
-        raise SchemaValidationError("manifest jobs must be a non-empty list")
+def _validate_manifest_cells(header: JsonObject, cells: object) -> list[JsonObject]:
+    if not isinstance(cells, list) or not cells:
+        raise SchemaValidationError("manifest cells must be a non-empty list")
     validated: list[JsonObject] = []
-    for index, row in enumerate(jobs):
-        if not isinstance(row, dict):
-            raise SchemaValidationError(f"manifest job {index} must be an object")
-        job_id = row.get("job_id")
-        if not isinstance(job_id, str):
-            raise SchemaValidationError(f"manifest job {index} has invalid job_id")
-        attempt = _attempt_from_job_id(job_id)
-        plan_input: dict[str, object] = {
-            field: row.get(field)
-            for field in _JOB_INPUT_FIELDS
-            if field != "attempt"
-        }
-        plan_input["attempt"] = attempt
-        rebuilt = _build_job(header, plan_input)
+    for index, row in enumerate(cells):
+        if not isinstance(row, dict) or row.keys() != _PLAN_CELL_FIELDS:
+            raise SchemaValidationError(f"manifest cell {index} has an invalid shape")
+        rebuilt = _build_cell(
+            header,
+            {field: row.get(field) for field in _CELL_INPUT_FIELDS},
+        )
         if row != rebuilt:
             raise SchemaValidationError(
-                f"manifest job {index} does not match its deterministic plan row"
+                f"manifest cell {index} does not match its deterministic plan row"
             )
         validated.append(row)
-    job_ids = [str(row["job_id"]) for row in validated]
-    if job_ids != sorted(job_ids) or len(job_ids) != len(set(job_ids)):
-        raise SchemaValidationError("manifest jobs must be uniquely sorted by job_id")
+    cell_ids = [str(row["cell_id"]) for row in validated]
+    if cell_ids != sorted(cell_ids) or len(cell_ids) != len(set(cell_ids)):
+        raise SchemaValidationError("manifest cells must be uniquely sorted by cell_id")
     return validated
+
+
+def _attempt_layout(cell: Mapping[str, object], attempt_number: int) -> JsonObject:
+    cell_id = _require_string(make_serializable(cell.get("cell_id")), "cell_id")
+    parts = PurePosixPath(cell_id).parts
+    if len(parts) != 8:
+        raise SchemaValidationError("cell_id has an invalid shape")
+    attempt_id = f"{cell_id}/attempt-{attempt_number}"
+    attempt_root = PurePosixPath("attempts", *parts[1:], f"attempt-{attempt_number}")
+    artifact_relpath = _validate_relative_path(
+        make_serializable(cell.get("artifact_relpath")), "artifact_relpath"
+    )
+    artifact_path = attempt_root / "artifacts" / artifact_relpath
+    return {
+        "cell_id": cell_id,
+        "attempt_id": attempt_id,
+        "attempt_number": attempt_number,
+        "attempt_root": str(attempt_root),
+        "artifact_path": str(artifact_path),
+        "execution_receipt_path": str(attempt_root / "receipts" / "execution.json"),
+        "validator_receipt_path": str(attempt_root / "receipts" / "validator.json"),
+    }
+
+
+@final
+class ControllerLease:
+    __slots__ = ("_authority", "_descriptor", "controller_id", "epoch", "active")
+
+    def __init__(
+        self,
+        authority: CampaignManifest,
+        descriptor: int,
+        controller_id: str,
+        epoch: int,
+    ) -> None:
+        self._authority = authority
+        self._descriptor = descriptor
+        self.controller_id = controller_id
+        self.epoch = epoch
+        self.active = True
+
+    def __enter__(self) -> ControllerLease:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+    def release(self) -> None:
+        if not self.active:
+            return
+        self.active = False
+        fcntl.flock(self._descriptor, fcntl.LOCK_UN)
+        os.close(self._descriptor)
+
+
+@final
+class AttemptWriter:
+    __slots__ = (
+        "_authority",
+        "_attempt",
+        "_manifest_hash",
+        "results_root",
+        "attempt_root",
+        "artifact_path",
+        "execution_receipt_path",
+        "validator_receipt_path",
+    )
+
+    def __init__(
+        self,
+        authority: CampaignManifest,
+        attempt: JsonObject,
+        results_root: str | Path,
+    ) -> None:
+        configured_root = Path(results_root)
+        manifest_text = str(authority.results_root)
+        try:
+            configured_root = authoritative_rrv1_results_root(
+                results_root,
+                manifest_root=manifest_text,
+            )
+        except ValueError as error:
+            raise WorkerPathError(str(error)) from error
+        self._authority = authority
+        self._attempt = attempt
+        self._manifest_hash = authority.content_hash
+        self.results_root = configured_root
+        self.attempt_root = configured_root / str(attempt["attempt_root"])
+        self.artifact_path = configured_root / str(attempt["artifact_path"])
+        self.execution_receipt_path = configured_root / str(
+            attempt["execution_receipt_path"]
+        )
+        self.validator_receipt_path = configured_root / str(
+            attempt["validator_receipt_path"]
+        )
+        for path in (
+            self.artifact_path,
+            self.execution_receipt_path,
+            self.validator_receipt_path,
+        ):
+            self._require_contained(path)
+
+    def _assert_manifest(self) -> None:
+        if self._authority.content_hash != self._manifest_hash:
+            raise ManifestIntegrityError("manifest changed after worker capability creation")
+
+    def _require_contained(self, path: Path) -> Path:
+        resolved = path.resolve(strict=False)
+        attempt_root = self.attempt_root.resolve(strict=False)
+        if not resolved.is_relative_to(attempt_root):
+            raise WorkerPathError("worker target is outside its attempt root")
+        if any(part in _SHARED_AUTHORITY_NAMES for part in resolved.parts):
+            raise WorkerPathError("worker target uses a shared authority name")
+        return resolved
+
+    def _resolve_target(self, target: str | Path) -> Path:
+        text = str(target)
+        path = Path(target)
+        if ".." in path.parts or "\x00" in text:
+            raise WorkerPathError("worker target contains path traversal")
+        candidate = path if path.is_absolute() else self.attempt_root / path
+        return self._require_contained(candidate)
+
+    def _verify_execution_receipt_environment(self) -> None:
+        try:
+            text = self.execution_receipt_path.read_text(encoding="utf-8")
+            payload = _strict_json_loads(text, "execution receipt")
+        except (OSError, ValueError) as error:
+            raise ValidationReceiptError(
+                f"cannot verify execution receipt before artifact publication: {error}"
+            ) from error
+        if not isinstance(payload, dict) or not _is_canonical_document(text, payload):
+            raise ValidationReceiptError("execution receipt is not canonical JSON")
+        expected_identity = {
+            "manifest_hash": self._manifest_hash,
+            "cell_id": self._attempt["cell_id"],
+            "attempt_id": self._attempt["attempt_id"],
+            "attempt_number": self._attempt["attempt_number"],
+            "results_root": str(self.results_root),
+        }
+        if any(payload.get(field) != value for field, value in expected_identity.items()):
+            raise ValidationReceiptError(
+                "execution receipt identity does not match artifact authority"
+            )
+        contract = {
+            field: payload.get(field)
+            for field in ("container_digest", "sif_sha256", "pip_freeze_sha256")
+        }
+        supplied_hash = payload.get("environment_contract_sha256")
+        actual_hash = _environment_contract_hash(contract)
+        if (
+            supplied_hash != actual_hash
+            or actual_hash != self._attempt["environment_contract_sha256"]
+        ):
+            raise CampaignRevisionRequired(
+                "execution receipt environment changed; create a new campaign revision"
+            )
+
+    def write_attempt_text(self, target: str | Path, text: str) -> Path:
+        self._assert_manifest()
+        path = self._resolve_target(target)
+        atomic_write_text(path, text)
+        return path
+
+    def write_artifact_text(self, text: str) -> Path:
+        self._assert_manifest()
+        self._verify_execution_receipt_environment()
+        path = self._require_contained(self.artifact_path)
+        atomic_write_text(path, text)
+        return path
+
+    def write_artifact_payload(self, payload: Mapping[str, object]) -> Path:
+        self._assert_manifest()
+        expected = {
+            "results_root": str(self.results_root),
+            "cell_id": self._attempt["cell_id"],
+            "attempt_id": self._attempt["attempt_id"],
+            "selected_well": self._attempt["selected_well"],
+            "selected_well_token": self._attempt["selected_well_token"],
+        }
+        for field, value in expected.items():
+            if payload.get(field) != value:
+                raise WorkerPathError(
+                    f"producer payload {field} does not match attempt authority"
+                )
+        return self.write_artifact_text(f"{_canonical_json(payload)}\n")
+
+    def write_execution_receipt(self, payload: Mapping[str, object]) -> Path:
+        self._assert_manifest()
+        expected = {
+            "manifest_hash": self._manifest_hash,
+            "cell_id": self._attempt["cell_id"],
+            "attempt_id": self._attempt["attempt_id"],
+            "attempt_number": self._attempt["attempt_number"],
+            "results_root": str(self.results_root),
+        }
+        for field, value in expected.items():
+            if payload.get(field) != value:
+                raise WorkerPathError(
+                    f"execution receipt {field} does not match attempt authority"
+                )
+        path = self._require_contained(self.execution_receipt_path)
+        atomic_write_text(path, f"{_canonical_json(payload)}\n")
+        return path
+
+    def write_validator_receipt(self, payload: Mapping[str, object]) -> Path:
+        self._assert_manifest()
+        expected = {
+            "cell_id": self._attempt["cell_id"],
+            "attempt_id": self._attempt["attempt_id"],
+            "results_root": str(self.results_root),
+        }
+        for field, value in expected.items():
+            if payload.get(field) != value:
+                raise WorkerPathError(
+                    f"validator receipt {field} does not match attempt authority"
+                )
+        path = self._require_contained(self.validator_receipt_path)
+        atomic_write_text(path, f"{_canonical_json(payload)}\n")
+        return path
 
 
 class CampaignManifest:
@@ -573,6 +844,8 @@ class CampaignManifest:
         self.manifest_path = self.campaign_dir / "manifest.json"
         self.events_path = self.campaign_dir / "events.jsonl"
         self.state_path = self.campaign_dir / "state.json"
+        self.controller_state_path = self.campaign_dir / "controller.json"
+        self.controller_lock_path = self.campaign_dir / ".controller.lock"
 
     @classmethod
     def create(
@@ -586,19 +859,17 @@ class CampaignManifest:
             raise ManifestImmutableError(
                 f"manifest already exists: {authority.manifest_path}"
             )
-        normalized_header = dict(header)
-        normalized_header.setdefault("results_root", str(resolve_results_dir()))
-        header_payload = _validate_header(normalized_header)
-        job_table = sorted(
-            (_build_job(header_payload, job) for job in jobs),
-            key=lambda row: str(row["job_id"]),
+        header_payload = _validate_header(header)
+        cell_table = sorted(
+            (_build_cell(header_payload, cell) for cell in jobs),
+            key=lambda row: str(row["cell_id"]),
         )
-        job_ids = [row["job_id"] for row in job_table]
-        if not job_ids:
-            raise SchemaValidationError("job table must contain at least one row")
-        if len(set(job_ids)) != len(job_ids):
-            raise SchemaValidationError("job table contains duplicate job_id values")
-        plan: JsonObject = {"header": header_payload, "jobs": job_table}
+        cell_ids = [str(row["cell_id"]) for row in cell_table]
+        if not cell_ids:
+            raise SchemaValidationError("cell table must contain at least one row")
+        if len(set(cell_ids)) != len(cell_ids):
+            raise SchemaValidationError("cell table contains duplicate cell_id values")
+        plan: JsonObject = {"header": header_payload, "cells": cell_table}
         manifest_payload: JsonObject = {
             **plan,
             "content_hash": _sha256_text(_canonical_json(plan)),
@@ -609,11 +880,31 @@ class CampaignManifest:
         )
         try:
             _create_events_file(authority.events_path)
+            atomic_write_text(
+                authority.controller_state_path,
+                f"{_canonical_json({'controller_id': None, 'controller_epoch': 0})}\n",
+            )
+            with authority.acquire_controller(
+                _require_string(header_payload["controller_id"], "controller_id")
+            ) as lease:
+                for cell in cell_table:
+                    authority._plan_attempt(
+                        cell,
+                        attempt_number=1,
+                        lease=lease,
+                        reason={"code": "initial_attempt", "text": "initial plan"},
+                        ts=_require_string(header_payload["created_utc"], "created_utc"),
+                    )
             authority.rebuild_state()
         except BaseException:
-            authority.events_path.unlink(missing_ok=True)
-            authority.state_path.unlink(missing_ok=True)
-            authority.manifest_path.unlink(missing_ok=True)
+            for path in (
+                authority.events_path,
+                authority.state_path,
+                authority.controller_state_path,
+                authority.controller_lock_path,
+                authority.manifest_path,
+            ):
+                path.unlink(missing_ok=True)
             raise
         return authority
 
@@ -631,7 +922,7 @@ class CampaignManifest:
             raise ManifestIntegrityError(f"cannot read manifest: {error}") from error
         if not isinstance(payload, dict) or payload.keys() != {
             "header",
-            "jobs",
+            "cells",
             "content_hash",
         }:
             raise ManifestIntegrityError("manifest root must be an object")
@@ -647,8 +938,8 @@ class CampaignManifest:
             if not isinstance(header, dict):
                 raise SchemaValidationError("manifest header must be an object")
             validated_header = _validate_header(header)
-            _validate_manifest_jobs(validated_header, payload.get("jobs"))
-        except (SchemaValidationError, LedgerIntegrityError) as error:
+            _validate_manifest_cells(validated_header, payload.get("cells"))
+        except SchemaValidationError as error:
             raise ManifestIntegrityError(f"manifest schema invalid: {error}") from error
         return payload
 
@@ -659,6 +950,85 @@ class CampaignManifest:
             raise ManifestIntegrityError("manifest content_hash must be a string")
         return value
 
+    @property
+    def results_root(self) -> Path:
+        header = self.manifest().get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        value = header.get("results_root")
+        if not isinstance(value, str):
+            raise ManifestIntegrityError("manifest results_root must be a string")
+        return Path(value)
+
+    def _read_controller_state(self) -> tuple[str | None, int]:
+        try:
+            text = self.controller_state_path.read_text(encoding="utf-8")
+            payload = _strict_json_loads(text, "controller state")
+        except (OSError, ValueError) as error:
+            raise ControllerLeaseError(f"cannot read controller state: {error}") from error
+        if (
+            not isinstance(payload, dict)
+            or payload.keys() != {"controller_id", "controller_epoch"}
+            or not _is_canonical_document(text, payload)
+        ):
+            raise ControllerLeaseError("controller state has an invalid shape")
+        controller_id = payload.get("controller_id")
+        epoch = payload.get("controller_epoch")
+        if controller_id is not None and (not isinstance(controller_id, str) or not controller_id):
+            raise ControllerLeaseError("controller state has an invalid controller_id")
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise ControllerLeaseError("controller state has an invalid epoch")
+        return controller_id, epoch
+
+    def acquire_controller(self, controller_id: str) -> ControllerLease:
+        _require_string(controller_id, "controller_id")
+        descriptor = os.open(
+            self.controller_lock_path,
+            os.O_RDWR | os.O_CREAT,
+            0o600,
+        )
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ControllerLeaseError("campaign controller lease is already held") from error
+            _, previous_epoch = self._read_controller_state()
+            epoch = previous_epoch + 1
+            atomic_write_text(
+                self.controller_state_path,
+                f"{_canonical_json({'controller_id': controller_id, 'controller_epoch': epoch})}\n",
+            )
+            return ControllerLease(self, descriptor, controller_id, epoch)
+        except BaseException:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+            raise
+
+    def _validate_lease(self, lease: ControllerLease) -> None:
+        if not isinstance(lease, ControllerLease) or lease._authority is not self:
+            raise ControllerLeaseError("controller lease belongs to another campaign")
+        if not lease.active:
+            raise ControllerLeaseError("controller lease is no longer active")
+        controller_id, epoch = self._read_controller_state()
+        if controller_id != lease.controller_id or epoch != lease.epoch:
+            raise ControllerLeaseError("stale controller fencing epoch")
+
+    def _cells_by_id(self) -> dict[str, JsonObject]:
+        cells = self.manifest().get("cells")
+        if not isinstance(cells, list):
+            raise ManifestIntegrityError("manifest cells must be a list")
+        result: dict[str, JsonObject] = {}
+        for cell in cells:
+            if not isinstance(cell, dict):
+                raise ManifestIntegrityError("manifest cell must be an object")
+            cell_id = cell.get("cell_id")
+            if not isinstance(cell_id, str) or cell_id in result:
+                raise ManifestIntegrityError("manifest cell ids are invalid")
+            result[cell_id] = cell
+        return result
+
     def _read_events(self) -> tuple[list[JsonObject], list[str], str]:
         try:
             events_text = self.events_path.read_text(encoding="utf-8")
@@ -668,16 +1038,6 @@ class CampaignManifest:
             raise LedgerIntegrityError("event ledger has an incomplete final line")
         events: list[JsonObject] = []
         event_hashes: list[str] = []
-        required_keys = {
-            "ts",
-            "job_id",
-            "attempt",
-            "from",
-            "to",
-            "reason",
-            "actor",
-            "evidence_hash",
-        }
         for line_number, line in enumerate(events_text.splitlines(), start=1):
             try:
                 event = _strict_json_loads(line, f"event ledger line {line_number}")
@@ -685,11 +1045,7 @@ class CampaignManifest:
                 raise LedgerIntegrityError(
                     f"event ledger line {line_number} is invalid JSON"
                 ) from error
-            if not isinstance(event, dict) or event.keys() != required_keys:
-                raise LedgerIntegrityError(
-                    f"event ledger line {line_number} has an invalid shape"
-                )
-            if not _is_canonical_document(line, event):
+            if not isinstance(event, dict) or not _is_canonical_document(line, event):
                 raise LedgerIntegrityError(
                     f"event ledger line {line_number} is not canonical JSON"
                 )
@@ -705,9 +1061,9 @@ class CampaignManifest:
             previous = _strict_json_loads(previous_text, "previous derived state")
         except (OSError, ValueError) as error:
             raise LedgerIntegrityError(f"cannot read previous derived state: {error}") from error
-        if not isinstance(previous, dict):
-            raise LedgerIntegrityError("previous derived state root must be an object")
-        if not _is_canonical_document(previous_text, previous):
+        if not isinstance(previous, dict) or not _is_canonical_document(
+            previous_text, previous
+        ):
             raise LedgerIntegrityError("previous derived state is not canonical JSON")
         previous_hashes = previous.get("event_hashes", [])
         if not isinstance(previous_hashes, list) or not all(
@@ -719,209 +1075,379 @@ class CampaignManifest:
         if event_hashes[: len(previous_hashes)] != previous_hashes:
             raise LedgerIntegrityError("event ledger mutation detected")
 
-    def _apply_event(
-        self,
-        jobs_by_id: dict[str, JsonObject],
-        event: JsonObject,
-        line_number: int,
-    ) -> None:
-        job_id = event.get("job_id")
-        if not isinstance(job_id, str):
-            raise LedgerIntegrityError(
-                f"event ledger line {line_number} references an unknown job"
-            )
-        if job_id not in jobs_by_id:
-            self._apply_retry_event(jobs_by_id, event, line_number)
-            return
-        job = jobs_by_id[job_id]
-        source = event.get("from")
-        target = event.get("to")
-        current = job.get("execution_status")
-        if source != current:
-            raise LedgerIntegrityError(
-                f"event ledger line {line_number} has stale from state"
-            )
-        if not isinstance(target, str) or target not in LEGAL_TRANSITIONS.get(
-            str(source), frozenset()
-        ):
-            raise LedgerIntegrityError(
-                f"event ledger line {line_number} contains an illegal transition"
-            )
-        attempt = event.get("attempt")
-        if isinstance(attempt, bool) or attempt != _attempt_from_job_id(job_id):
-            raise LedgerIntegrityError(
-                f"event ledger line {line_number} has the wrong attempt"
-            )
+    def _validate_event_provenance(
+        self, event: JsonObject, line_number: int
+    ) -> tuple[str, str, int]:
         ts = event.get("ts")
-        actor = event.get("actor")
-        reason = event.get("reason")
-        evidence_hash = event.get("evidence_hash")
+        controller_id = event.get("controller_id")
+        epoch = event.get("controller_epoch")
         if (
             not isinstance(ts, str)
             or _UTC_TIMESTAMP.fullmatch(ts) is None
-            or not isinstance(actor, str)
-            or not actor
+            or not isinstance(controller_id, str)
+            or not controller_id
+            or isinstance(epoch, bool)
+            or not isinstance(epoch, int)
+            or epoch < 1
         ):
             raise LedgerIntegrityError(
-                f"event ledger line {line_number} has invalid provenance"
+                f"event ledger line {line_number} has invalid controller provenance"
             )
+        return ts, controller_id, epoch
+
+    def _apply_attempt_planned(
+        self,
+        attempts_by_id: dict[str, JsonObject],
+        event: JsonObject,
+        cells_by_id: dict[str, JsonObject],
+        line_number: int,
+        results_root: str,
+        environment_contract_sha256: str,
+    ) -> None:
+        required = {
+            "event_type",
+            "ts",
+            "cell_id",
+            "attempt_id",
+            "attempt_number",
+            "controller_id",
+            "controller_epoch",
+            "reason",
+            "evidence_hash",
+            "attempt_root",
+            "artifact_path",
+            "execution_receipt_path",
+            "validator_receipt_path",
+        }
+        if event.keys() != required:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has an invalid attempt_planned shape"
+            )
+        self._validate_event_provenance(event, line_number)
+        cell_id = event.get("cell_id")
+        attempt_id = event.get("attempt_id")
+        attempt_number = event.get("attempt_number")
+        if (
+            not isinstance(cell_id, str)
+            or cell_id not in cells_by_id
+            or not isinstance(attempt_id, str)
+            or attempt_id in attempts_by_id
+            or isinstance(attempt_number, bool)
+            or not isinstance(attempt_number, int)
+            or attempt_number < 1
+        ):
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has invalid attempt identity"
+            )
+        expected_layout = _attempt_layout(cells_by_id[cell_id], attempt_number)
+        for field, expected in expected_layout.items():
+            if event.get(field) != expected:
+                raise LedgerIntegrityError(
+                    f"event ledger line {line_number} has invalid {field}"
+                )
+        reason = event.get("reason")
+        if not isinstance(reason, dict) or event.get("evidence_hash") is not None:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has invalid attempt reason"
+            )
+        try:
+            normalized_reason = _normalize_reason(reason)
+        except SchemaValidationError as error:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has invalid attempt reason"
+            ) from error
+        prior_attempt_id = normalized_reason.get("prior_attempt_id")
+        prior_attempts = [
+            attempt
+            for attempt in attempts_by_id.values()
+            if attempt.get("cell_id") == cell_id
+        ]
+        if attempt_number == 1:
+            if normalized_reason.get("code") != "initial_attempt" or prior_attempt_id is not None:
+                raise LedgerIntegrityError(
+                    f"event ledger line {line_number} has invalid initial attempt ancestry"
+                )
+        else:
+            expected_prior_id = f"{cell_id}/attempt-{attempt_number - 1}"
+            if prior_attempt_id != expected_prior_id or expected_prior_id not in attempts_by_id:
+                raise LedgerIntegrityError(
+                    f"event ledger line {line_number} has invalid retry ancestry"
+                )
+            prior = attempts_by_id[expected_prior_id]
+            if not self._is_retryable(prior):
+                raise LedgerIntegrityError(
+                    f"event ledger line {line_number} retries a non-retryable attempt"
+                )
+        if len(prior_attempts) != attempt_number - 1:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has a non-sequential attempt"
+            )
+        ts = str(event["ts"])
+        cell = json.loads(_canonical_json(cells_by_id[cell_id]))
+        if not isinstance(cell, dict):
+            raise LedgerIntegrityError("manifest cell copy is invalid")
+        attempts_by_id[attempt_id] = {
+            **cell,
+            **expected_layout,
+            "results_root": results_root,
+            "environment_contract_sha256": environment_contract_sha256,
+            "execution_state": "planned",
+            "validation_state": ValidationStatus.WAITING.value,
+            "slurm_job_id": None,
+            "failure_reason": None,
+            "timestamps": {
+                "planned": ts,
+                "submitted": None,
+                "started": None,
+                "finished": None,
+                "validated": None,
+            },
+        }
+
+    def _apply_execution_transition(
+        self,
+        attempts_by_id: dict[str, JsonObject],
+        event: JsonObject,
+        line_number: int,
+    ) -> None:
+        required = {
+            "event_type",
+            "ts",
+            "cell_id",
+            "attempt_id",
+            "attempt_number",
+            "controller_id",
+            "controller_epoch",
+            "from_state",
+            "to_state",
+            "reason",
+            "evidence_hash",
+        }
+        if event.keys() != required:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has an invalid execution event shape"
+            )
+        ts, _, _ = self._validate_event_provenance(event, line_number)
+        attempt_id = event.get("attempt_id")
+        if not isinstance(attempt_id, str) or attempt_id not in attempts_by_id:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} references an unknown attempt"
+            )
+        attempt = attempts_by_id[attempt_id]
+        if (
+            event.get("cell_id") != attempt.get("cell_id")
+            or event.get("attempt_number") != attempt.get("attempt_number")
+        ):
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has mismatched attempt identity"
+            )
+        source = event.get("from_state")
+        target = event.get("to_state")
+        current = attempt.get("execution_state")
+        if source != current or target not in LEGAL_EXECUTION_TRANSITIONS.get(
+            str(source), frozenset()
+        ):
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} contains an illegal execution transition"
+            )
+        reason = event.get("reason")
         if not isinstance(reason, dict):
             raise LedgerIntegrityError(
                 f"event ledger line {line_number} has an invalid reason"
             )
         try:
             normalized_reason = _normalize_reason(reason)
-            if "prior_job_id" in normalized_reason:
-                raise SchemaValidationError(
-                    "reason.prior_job_id is only valid for retry events"
-                )
-            if "slurm_job_id" in normalized_reason and target != "submitted":
-                raise SchemaValidationError(
-                    "reason.slurm_job_id is only valid for submitted events"
-                )
-            _validate_reason_for_target(target, normalized_reason)
+            _validate_reason_for_execution(str(target), normalized_reason)
         except SchemaValidationError as error:
             raise LedgerIntegrityError(
                 f"event ledger line {line_number} has an invalid reason: {error}"
             ) from error
+        evidence_hash = event.get("evidence_hash")
         if evidence_hash is not None and not _is_sha256(evidence_hash):
             raise LedgerIntegrityError(
                 f"event ledger line {line_number} has an invalid evidence hash"
             )
-        if target in _VERDICT_STATES and not _is_sha256(evidence_hash):
-            raise LedgerIntegrityError(
-                f"event ledger line {line_number} lacks a validator receipt hash"
-            )
-        job["execution_status"] = target
-        job["validation_status"] = _validation_status(target)
-        job["failure_reason"] = (
-            normalized_reason if target in _FAILURE_STATES else None
+        attempt["execution_state"] = target
+        attempt["failure_reason"] = (
+            normalized_reason if target in _EXECUTION_TERMINAL_FAILURES else None
         )
         if "slurm_job_id" in normalized_reason:
-            job["slurm_job_id"] = normalized_reason["slurm_job_id"]
-        timestamps = job.get("timestamps")
+            if target != "submitted":
+                raise LedgerIntegrityError(
+                    f"event ledger line {line_number} has misplaced slurm_job_id"
+                )
+            attempt["slurm_job_id"] = normalized_reason["slurm_job_id"]
+        timestamps = attempt.get("timestamps")
         if not isinstance(timestamps, dict):
-            raise LedgerIntegrityError("job timestamps are invalid")
+            raise LedgerIntegrityError("attempt timestamps are invalid")
         if target == "submitted":
             timestamps["submitted"] = ts
         elif target == "running":
             timestamps["started"] = ts
-        elif target in _FINISHED_STATES and timestamps.get("finished") is None:
+        elif target in _EXECUTION_TERMINAL_FAILURES | {"completed_unvalidated"}:
             timestamps["finished"] = ts
-        elif target == "validated":
-            timestamps["validated"] = ts
 
-    def _apply_retry_event(
+    def _apply_validation_transition(
         self,
-        jobs_by_id: dict[str, JsonObject],
+        attempts_by_id: dict[str, JsonObject],
         event: JsonObject,
         line_number: int,
     ) -> None:
-        job_id = event.get("job_id")
-        source = event.get("from")
-        target = event.get("to")
-        reason = event.get("reason")
-        ts = event.get("ts")
-        actor = event.get("actor")
-        attempt = event.get("attempt")
-        evidence_hash = event.get("evidence_hash")
+        required = {
+            "event_type",
+            "ts",
+            "cell_id",
+            "attempt_id",
+            "attempt_number",
+            "controller_id",
+            "controller_epoch",
+            "from_state",
+            "to_state",
+            "reason",
+            "evidence_hash",
+        }
+        if event.keys() != required:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has an invalid validation event shape"
+            )
+        ts, _, _ = self._validate_event_provenance(event, line_number)
+        attempt_id = event.get("attempt_id")
+        if not isinstance(attempt_id, str) or attempt_id not in attempts_by_id:
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} references an unknown attempt"
+            )
+        attempt = attempts_by_id[attempt_id]
         if (
-            not isinstance(job_id, str)
-            or source not in _RETRYABLE_STATES
-            or target != "planned"
-            or not isinstance(reason, dict)
-            or not isinstance(ts, str)
-            or _UTC_TIMESTAMP.fullmatch(ts) is None
-            or not isinstance(actor, str)
-            or not actor
-            or isinstance(attempt, bool)
-            or evidence_hash is not None
+            event.get("cell_id") != attempt.get("cell_id")
+            or event.get("attempt_number") != attempt.get("attempt_number")
         ):
             raise LedgerIntegrityError(
-                f"event ledger line {line_number} references an unknown job"
+                f"event ledger line {line_number} has mismatched attempt identity"
+            )
+        source = event.get("from_state")
+        target = event.get("to_state")
+        current = attempt.get("validation_state")
+        if source != current or target not in LEGAL_VALIDATION_TRANSITIONS.get(
+            str(source), frozenset()
+        ):
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} contains an illegal validation transition"
+            )
+        reason = event.get("reason")
+        if not isinstance(reason, dict):
+            raise LedgerIntegrityError(
+                f"event ledger line {line_number} has an invalid validation reason"
             )
         try:
             normalized_reason = _normalize_reason(reason)
+            _validate_reason_for_validation(str(target), normalized_reason)
         except SchemaValidationError as error:
             raise LedgerIntegrityError(
-                f"event ledger line {line_number} has an invalid retry reason"
+                f"event ledger line {line_number} has an invalid validation reason: {error}"
             ) from error
-        if "slurm_job_id" in normalized_reason:
+        evidence_hash = event.get("evidence_hash")
+        if target in {
+            ValidationStatus.COMPLETE.value,
+            ValidationStatus.INVALID.value,
+        } and not _is_sha256(evidence_hash):
             raise LedgerIntegrityError(
-                f"event ledger line {line_number} has an invalid retry reason"
+                f"event ledger line {line_number} lacks validator receipt evidence"
             )
-        prior_job_id = normalized_reason.get("prior_job_id")
-        if not isinstance(prior_job_id, str) or prior_job_id not in jobs_by_id:
+        if evidence_hash is not None and not _is_sha256(evidence_hash):
             raise LedgerIntegrityError(
-                f"event ledger line {line_number} has invalid retry ancestry"
+                f"event ledger line {line_number} has an invalid evidence hash"
             )
-        prior = jobs_by_id[prior_job_id]
-        prior_attempt = _attempt_from_job_id(prior_job_id)
-        expected_job_id = f"{prior_job_id.rsplit('/', 1)[0]}/{prior_attempt + 1}"
-        if (
-            prior.get("execution_status") != source
-            or job_id != expected_job_id
-            or attempt != prior_attempt + 1
-        ):
-            raise LedgerIntegrityError(
-                f"event ledger line {line_number} has invalid retry ancestry"
-            )
-        retried = json.loads(_canonical_json(prior))
-        if not isinstance(retried, dict):
-            raise LedgerIntegrityError("retry source row is invalid")
-        retried["job_id"] = job_id
-        retried["slurm_job_id"] = None
-        retried["execution_status"] = "planned"
-        retried["validation_status"] = ValidationStatus.WAITING.value
-        retried["failure_reason"] = None
-        retried["timestamps"] = {
-            "planned": ts,
-            "submitted": None,
-            "started": None,
-            "finished": None,
-            "validated": None,
-        }
-        jobs_by_id[job_id] = retried
+        attempt["validation_state"] = target
+        if target == ValidationStatus.INVALID.value:
+            attempt["failure_reason"] = normalized_reason
+        if target == ValidationStatus.COMPLETE.value:
+            timestamps = attempt.get("timestamps")
+            if not isinstance(timestamps, dict):
+                raise LedgerIntegrityError("attempt timestamps are invalid")
+            timestamps["validated"] = ts
 
     def _derive_state(self, *, check_history: bool) -> JsonObject:
         manifest = self.manifest()
         header = manifest.get("header")
-        jobs = manifest.get("jobs")
-        if not isinstance(header, dict) or not isinstance(jobs, list):
-            raise ManifestIntegrityError("manifest header/jobs shape is invalid")
-        job_rows = json.loads(_canonical_json(jobs))
-        if not isinstance(job_rows, list) or not all(
-            isinstance(row, dict) for row in job_rows
-        ):
-            raise ManifestIntegrityError("manifest jobs are invalid")
-        jobs_by_id: dict[str, JsonObject] = {}
-        for row in job_rows:
-            job_id = row.get("job_id")
-            if not isinstance(job_id, str) or job_id in jobs_by_id:
-                raise ManifestIntegrityError("manifest job ids are invalid")
-            jobs_by_id[job_id] = row
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        cells_by_id = self._cells_by_id()
+        results_root = header.get("results_root")
+        contract_hash = header.get("environment_contract_sha256")
+        if not isinstance(results_root, str) or not isinstance(contract_hash, str):
+            raise ManifestIntegrityError("manifest authority fields are invalid")
         events, event_hashes, events_text = self._read_events()
         if check_history:
             self._check_ledger_history(event_hashes)
+        attempts_by_id: dict[str, JsonObject] = {}
         for line_number, event in enumerate(events, start=1):
-            self._apply_event(jobs_by_id, event, line_number)
+            event_type = event.get("event_type")
+            if event_type == "attempt_planned":
+                self._apply_attempt_planned(
+                    attempts_by_id,
+                    event,
+                    cells_by_id,
+                    line_number,
+                    results_root,
+                    contract_hash,
+                )
+            elif event_type == "execution_transition":
+                self._apply_execution_transition(attempts_by_id, event, line_number)
+            elif event_type == "validation_transition":
+                self._apply_validation_transition(attempts_by_id, event, line_number)
+            else:
+                raise LedgerIntegrityError(
+                    f"event ledger line {line_number} has unknown event_type"
+                )
+        attempts = sorted(
+            attempts_by_id.values(), key=lambda item: str(item["attempt_id"])
+        )
+        latest_by_cell: dict[str, JsonObject] = {}
+        for attempt in attempts:
+            cell_id = str(attempt["cell_id"])
+            if (
+                cell_id not in latest_by_cell
+                or int(attempt["attempt_number"])
+                > int(latest_by_cell[cell_id]["attempt_number"])
+            ):
+                latest_by_cell[cell_id] = attempt
         offending_cells = sorted(
-            job_id
-            for job_id, row in jobs_by_id.items()
-            if row.get("execution_status") not in TERMINAL_STATES
+            cell_id
+            for cell_id in cells_by_id
+            if cell_id not in latest_by_cell or not self._is_terminal(latest_by_cell[cell_id])
         )
         state: JsonObject = {
             "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
             "campaign_id": header["campaign_id"],
+            "campaign_revision": header["campaign_revision"],
             "manifest_hash": manifest["content_hash"],
+            "results_root": results_root,
+            "environment_contract_sha256": contract_hash,
             "event_count": len(events),
             "event_hashes": event_hashes,
             "ledger_hash": _sha256_text(events_text),
-            "jobs": list(jobs_by_id.values()),
+            "attempts": attempts,
             "frozen": not offending_cells,
             "campaign_status": "complete" if not offending_cells else "active",
         }
         return state
+
+    @staticmethod
+    def _is_retryable(attempt: Mapping[str, object]) -> bool:
+        return attempt.get("execution_state") in _RETRYABLE_EXECUTION_STATES or (
+            attempt.get("execution_state") == "completed_unvalidated"
+            and attempt.get("validation_state") == ValidationStatus.INVALID.value
+        )
+
+    @staticmethod
+    def _is_terminal(attempt: Mapping[str, object]) -> bool:
+        execution = attempt.get("execution_state")
+        validation = attempt.get("validation_state")
+        return execution in _EXECUTION_TERMINAL_FAILURES or (
+            execution == "completed_unvalidated"
+            and validation
+            in {ValidationStatus.COMPLETE.value, ValidationStatus.INVALID.value}
+        )
 
     def rebuild_state(self) -> JsonObject:
         state = self._derive_state(check_history=True)
@@ -931,90 +1457,38 @@ class CampaignManifest:
     def state(self) -> JsonObject:
         return self.rebuild_state()
 
-    def job(self, job_id: str) -> JsonObject:
-        jobs = self.state().get("jobs")
-        if isinstance(jobs, list):
-            for row in jobs:
-                if isinstance(row, dict) and row.get("job_id") == job_id:
+    def attempt(self, attempt_id: str) -> JsonObject:
+        attempts = self.state().get("attempts")
+        if isinstance(attempts, list):
+            for row in attempts:
+                if isinstance(row, dict) and row.get("attempt_id") == attempt_id:
                     return row
-        raise UnknownJobError(job_id)
+        raise UnknownJobError(attempt_id)
 
-    def _append_transition(
+    def job(self, attempt_id: str) -> JsonObject:
+        return self.attempt(attempt_id)
+
+    def worker(
         self,
-        job_id: str,
-        target: str,
+        attempt_id: str,
         *,
-        actor: str,
-        reason: Mapping[str, object],
-        evidence_hash: str | None,
-        ts: str,
-        validator_verdict: bool,
+        results_root: str | Path,
+    ) -> AttemptWriter:
+        return AttemptWriter(self, self.attempt(attempt_id), results_root)
+
+    def _append_event(
+        self,
+        event: JsonObject,
+        *,
+        lease: ControllerLease,
+        target: str,
     ) -> JsonObject:
-        if (
-            not isinstance(actor, str)
-            or not actor
-            or not isinstance(ts, str)
-            or _UTC_TIMESTAMP.fullmatch(ts) is None
-        ):
-            raise SchemaValidationError("actor must be non-empty and ts must be UTC")
-        if target in _VERDICT_STATES and not validator_verdict:
-            raise IllegalTransitionError(
-                "validated/invalid transitions require validator_verdict"
-            )
-        if validator_verdict and target not in _VERDICT_STATES:
-            raise IllegalTransitionError("validator verdict target must be validated or invalid")
-        reason_payload = _normalize_reason(reason)
-        descriptor = os.open(
-            self.events_path,
-            os.O_WRONLY | os.O_APPEND | os.O_CREAT,
-            0o600,
-        )
+        self._validate_lease(lease)
+        descriptor = os.open(self.events_path, os.O_WRONLY | os.O_APPEND)
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            state = self._derive_state(check_history=True)
-            jobs = state.get("jobs")
-            row = None
-            if isinstance(jobs, list):
-                row = next(
-                    (
-                        item
-                        for item in jobs
-                        if isinstance(item, dict) and item.get("job_id") == job_id
-                    ),
-                    None,
-                )
-            if row is None:
-                raise UnknownJobError(job_id)
-            source = row.get("execution_status")
-            if not isinstance(source, str) or target not in LEGAL_TRANSITIONS.get(
-                source, frozenset()
-            ):
-                raise IllegalTransitionError(f"illegal transition: {source} -> {target}")
-            if "prior_job_id" in reason_payload:
-                raise SchemaValidationError(
-                    "reason.prior_job_id is only valid for retry events"
-                )
-            if "slurm_job_id" in reason_payload and target != "submitted":
-                raise SchemaValidationError(
-                    "reason.slurm_job_id is only valid for submitted events"
-                )
-            _validate_reason_for_target(target, reason_payload)
-            if target in _VERDICT_STATES and not _is_sha256(evidence_hash):
-                raise ValidationReceiptError(
-                    "validator verdict requires a SHA-256 receipt evidence hash"
-                )
-            if evidence_hash is not None and not _is_sha256(evidence_hash):
-                raise SchemaValidationError("evidence_hash must be a SHA-256 value")
-            event: JsonObject = {
-                "ts": ts,
-                "job_id": job_id,
-                "attempt": _attempt_from_job_id(job_id),
-                "from": source,
-                "to": target,
-                "reason": reason_payload,
-                "actor": actor,
-                "evidence_hash": evidence_hash,
-            }
+            self._validate_lease(lease)
+            _ = self._derive_state(check_history=True)
             encoded = f"{_canonical_json(event)}\n".encode("utf-8")
             written = os.write(descriptor, encoded)
             if written != len(encoded):
@@ -1023,207 +1497,315 @@ class CampaignManifest:
             try:
                 return self.rebuild_state()
             except Exception as error:
-                raise CommittedTransitionError(job_id, target) from error
+                attempt_id = event.get("attempt_id")
+                raise CommittedTransitionError(str(attempt_id), target) from error
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
             os.close(descriptor)
+
+    def _event_identity(
+        self, attempt: Mapping[str, object], lease: ControllerLease, ts: str
+    ) -> JsonObject:
+        if _UTC_TIMESTAMP.fullmatch(ts) is None:
+            raise SchemaValidationError("ts must be a second-precision UTC timestamp")
+        return {
+            "ts": ts,
+            "cell_id": make_serializable(attempt.get("cell_id")),
+            "attempt_id": make_serializable(attempt.get("attempt_id")),
+            "attempt_number": make_serializable(attempt.get("attempt_number")),
+            "controller_id": lease.controller_id,
+            "controller_epoch": lease.epoch,
+        }
+
+    def _plan_attempt(
+        self,
+        cell: Mapping[str, object],
+        *,
+        attempt_number: int,
+        lease: ControllerLease,
+        reason: Mapping[str, object],
+        ts: str,
+    ) -> JsonObject:
+        self._validate_lease(lease)
+        layout = _attempt_layout(cell, attempt_number)
+        reason_payload = _normalize_reason(reason)
+        event: JsonObject = {
+            "event_type": "attempt_planned",
+            "ts": ts,
+            **layout,
+            "controller_id": lease.controller_id,
+            "controller_epoch": lease.epoch,
+            "reason": reason_payload,
+            "evidence_hash": None,
+        }
+        return self._append_event(event, lease=lease, target="planned")
 
     def transition(
         self,
-        job_id: str,
+        attempt_id: str,
         target: str,
         *,
-        actor: str,
+        lease: ControllerLease,
         reason: Mapping[str, object],
+        environment_contract: Mapping[str, object] | None = None,
         evidence_hash: str | None = None,
         ts: str,
     ) -> JsonObject:
-        return self._append_transition(
-            job_id,
-            target,
-            actor=actor,
-            reason=reason,
-            evidence_hash=evidence_hash,
-            ts=ts,
-            validator_verdict=False,
-        )
+        self._validate_lease(lease)
+        if target not in EXECUTION_STATES:
+            raise IllegalTransitionError(f"unknown execution state: {target}")
+        if target in {"submitted", "running"}:
+            if environment_contract is None:
+                raise CampaignRevisionRequired(
+                    "submitted/running transitions require the frozen environment contract"
+                )
+            self._assert_environment_contract(environment_contract)
+        attempt = self.attempt(attempt_id)
+        source = attempt.get("execution_state")
+        if not isinstance(source, str) or target not in LEGAL_EXECUTION_TRANSITIONS.get(
+            source, frozenset()
+        ):
+            raise IllegalTransitionError(f"illegal execution transition: {source} -> {target}")
+        if target in {"submitted", "running"}:
+            self.worker(
+                attempt_id, results_root=self.results_root
+            )._verify_execution_receipt_environment()
+        reason_payload = _normalize_reason(reason)
+        _validate_reason_for_execution(target, reason_payload)
+        if "prior_attempt_id" in reason_payload:
+            raise SchemaValidationError(
+                "reason.prior_attempt_id is only valid for retry events"
+            )
+        if "slurm_job_id" in reason_payload and target != "submitted":
+            raise SchemaValidationError(
+                "reason.slurm_job_id is only valid for submitted events"
+            )
+        if evidence_hash is not None and not _is_sha256(evidence_hash):
+            raise SchemaValidationError("evidence_hash must be a SHA-256 value")
+        event: JsonObject = {
+            "event_type": "execution_transition",
+            **self._event_identity(attempt, lease, ts),
+            "from_state": source,
+            "to_state": target,
+            "reason": reason_payload,
+            "evidence_hash": evidence_hash,
+        }
+        state = self._append_event(event, lease=lease, target=target)
+        if target in _EXECUTION_TERMINAL_FAILURES | {"completed_unvalidated"}:
+            current = self.attempt(attempt_id)
+            if current.get("validation_state") == ValidationStatus.WAITING.value:
+                validation_reason = {
+                    "code": (
+                        "execution_finished"
+                        if target == "completed_unvalidated"
+                        else "execution_terminated"
+                    ),
+                    "text": "execution reached a terminal state",
+                }
+                state = self._append_validation_transition(
+                    current,
+                    ValidationStatus.INCOMPLETE.value,
+                    lease=lease,
+                    reason=validation_reason,
+                    evidence_hash=None,
+                    ts=ts,
+                )
+        return state
+
+    def _append_validation_transition(
+        self,
+        attempt: Mapping[str, object],
+        target: str,
+        *,
+        lease: ControllerLease,
+        reason: Mapping[str, object],
+        evidence_hash: str | None,
+        ts: str,
+    ) -> JsonObject:
+        source = attempt.get("validation_state")
+        if not isinstance(source, str) or target not in LEGAL_VALIDATION_TRANSITIONS.get(
+            source, frozenset()
+        ):
+            raise IllegalTransitionError(
+                f"illegal validation transition: {source} -> {target}"
+            )
+        reason_payload = _normalize_reason(reason)
+        _validate_reason_for_validation(target, reason_payload)
+        if evidence_hash is not None and not _is_sha256(evidence_hash):
+            raise ValidationReceiptError("validator receipt hash must be SHA-256")
+        event: JsonObject = {
+            "event_type": "validation_transition",
+            **self._event_identity(attempt, lease, ts),
+            "from_state": source,
+            "to_state": target,
+            "reason": reason_payload,
+            "evidence_hash": evidence_hash,
+        }
+        return self._append_event(event, lease=lease, target=target)
 
     def validator_verdict(
         self,
-        job_id: str,
+        attempt_id: str,
         *,
         verdict: str,
         receipt_hash: str,
-        actor: str,
+        lease: ControllerLease,
         reason: Mapping[str, object],
         ts: str,
     ) -> JsonObject:
-        return self._append_transition(
-            job_id,
+        if verdict not in {
+            ValidationStatus.COMPLETE.value,
+            ValidationStatus.INVALID.value,
+        }:
+            raise IllegalTransitionError(f"unknown validation verdict: {verdict}")
+        if not _is_sha256(receipt_hash):
+            raise ValidationReceiptError(
+                "validator verdict requires a SHA-256 receipt evidence hash"
+            )
+        attempt = self.attempt(attempt_id)
+        if attempt.get("execution_state") != "completed_unvalidated":
+            raise IllegalTransitionError(
+                "validation verdict requires completed_unvalidated execution"
+            )
+        return self._append_validation_transition(
+            attempt,
             verdict,
-            actor=actor,
+            lease=lease,
             reason=reason,
             evidence_hash=receipt_hash,
             ts=ts,
-            validator_verdict=True,
         )
+
+    def _assert_environment_contract(
+        self, environment_contract: Mapping[str, object]
+    ) -> None:
+        supplied = _validate_environment_contract(environment_contract)
+        header = self.manifest().get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        expected = header.get("environment_contract")
+        expected_hash = header.get("environment_contract_sha256")
+        if supplied != expected or _environment_contract_hash(supplied) != expected_hash:
+            raise CampaignRevisionRequired(
+                "environment contract changed; create a new campaign revision"
+            )
 
     def retry(
         self,
-        job_id: str,
+        attempt_id: str,
         *,
-        actor: str,
+        lease: ControllerLease,
         reason: Mapping[str, object],
+        environment_contract: Mapping[str, object],
         ts: str,
     ) -> JsonObject:
-        if (
-            not isinstance(actor, str)
-            or not actor
-            or not isinstance(ts, str)
-            or _UTC_TIMESTAMP.fullmatch(ts) is None
-        ):
-            raise SchemaValidationError("actor must be non-empty and ts must be UTC")
-        reason_payload = _normalize_reason(reason)
-        if "prior_job_id" in reason_payload or "slurm_job_id" in reason_payload:
-            raise SchemaValidationError("retry reason may contain only code and text")
-        descriptor = os.open(
-            self.events_path,
-            os.O_WRONLY | os.O_APPEND | os.O_CREAT,
-            0o600,
+        self._validate_lease(lease)
+        self._assert_environment_contract(environment_contract)
+        prior = self.attempt(attempt_id)
+        if not self._is_retryable(prior):
+            raise IllegalTransitionError("attempt state is not retryable")
+        cell_id = str(prior["cell_id"])
+        state_attempts = self.state().get("attempts")
+        if not isinstance(state_attempts, list):
+            raise ManifestIntegrityError("state attempts must be a list")
+        latest_number = max(
+            int(item["attempt_number"])
+            for item in state_attempts
+            if isinstance(item, dict) and item.get("cell_id") == cell_id
         )
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX)
-            state = self._derive_state(check_history=True)
-            jobs = state.get("jobs")
-            row = None
-            if isinstance(jobs, list):
-                row = next(
-                    (
-                        item
-                        for item in jobs
-                        if isinstance(item, dict) and item.get("job_id") == job_id
-                    ),
-                    None,
-                )
-            if row is None:
-                raise UnknownJobError(job_id)
-            source = row.get("execution_status")
-            if source not in _RETRYABLE_STATES:
-                raise IllegalTransitionError(f"job state is not retryable: {source}")
-            attempt = _attempt_from_job_id(job_id) + 1
-            retried_job_id = f"{job_id.rsplit('/', 1)[0]}/{attempt}"
-            if isinstance(jobs, list) and any(
-                isinstance(item, dict) and item.get("job_id") == retried_job_id
-                for item in jobs
-            ):
-                raise IllegalTransitionError(f"retry attempt already exists: {retried_job_id}")
-            retry_reason = {**reason_payload, "prior_job_id": job_id}
-            event: JsonObject = {
-                "ts": ts,
-                "job_id": retried_job_id,
-                "attempt": attempt,
-                "from": source,
-                "to": "planned",
-                "reason": retry_reason,
-                "actor": actor,
-                "evidence_hash": None,
-            }
-            encoded = f"{_canonical_json(event)}\n".encode("utf-8")
-            written = os.write(descriptor, encoded)
-            if written != len(encoded):
-                raise LedgerIntegrityError("event ledger append was partial")
-            os.fsync(descriptor)
-            try:
-                new_state = self.rebuild_state()
-            except Exception as error:
-                raise CommittedTransitionError(retried_job_id, "planned") from error
-        finally:
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-            os.close(descriptor)
-        new_jobs = new_state.get("jobs")
-        if isinstance(new_jobs, list):
-            for item in new_jobs:
-                if isinstance(item, dict) and item.get("job_id") == retried_job_id:
-                    return item
-        raise LedgerIntegrityError("new retry attempt was not derivable")
+        if int(prior["attempt_number"]) != latest_number:
+            raise IllegalTransitionError("only the latest attempt may be retried")
+        reason_payload = _normalize_reason(reason)
+        if "prior_attempt_id" in reason_payload or "slurm_job_id" in reason_payload:
+            raise SchemaValidationError("retry reason may contain only code and text")
+        cells = self._cells_by_id()
+        attempt_number = latest_number + 1
+        self._plan_attempt(
+            cells[cell_id],
+            attempt_number=attempt_number,
+            lease=lease,
+            reason={**reason_payload, "prior_attempt_id": attempt_id},
+            ts=ts,
+        )
+        return self.attempt(f"{cell_id}/attempt-{attempt_number}")
 
     def reconcile(
         self,
         *,
-        live_job_ids: set[str],
-        receipts_dir: str | Path | None,
-        actor: str,
+        live_attempt_ids: set[str],
+        lease: ControllerLease,
         ts: str,
     ) -> JsonObject:
+        self._validate_lease(lease)
         state = self.state()
-        jobs = state.get("jobs")
-        if not isinstance(jobs, list):
-            raise ManifestIntegrityError("state jobs must be a list")
-        manifest = self.manifest()
-        header = manifest.get("header")
-        if not isinstance(header, dict):
-            raise ManifestIntegrityError("manifest header must be an object")
-        results_root_value = header.get("results_root")
-        if not isinstance(results_root_value, str):
-            raise ManifestIntegrityError("results_root must be a string")
-        results_root = Path(results_root_value)
+        attempts = state.get("attempts")
+        if not isinstance(attempts, list):
+            raise ManifestIntegrityError("state attempts must be a list")
         transitions: list[JsonValue] = []
-        for row in jobs:
-            if not isinstance(row, dict) or row.get("execution_status") != "running":
+        for row in attempts:
+            if not isinstance(row, dict) or row.get("execution_state") != "running":
                 continue
-            job_id = row.get("job_id")
+            attempt_id = row.get("attempt_id")
             slurm_job_id = row.get("slurm_job_id")
-            if not isinstance(job_id, str):
-                raise ManifestIntegrityError("state job_id must be a string")
-            if job_id in live_job_ids or (
-                isinstance(slurm_job_id, str) and slurm_job_id in live_job_ids
+            if not isinstance(attempt_id, str):
+                raise ManifestIntegrityError("state attempt_id must be a string")
+            if attempt_id in live_attempt_ids or (
+                isinstance(slurm_job_id, str) and slurm_job_id in live_attempt_ids
             ):
                 continue
-            artifact_value = row.get("expected_artifact_path")
-            if not isinstance(artifact_value, str):
-                raise ManifestIntegrityError("expected_artifact_path must be a string")
-            artifact_path = results_root / artifact_value
-            if artifact_path.is_file():
+            writer = self.worker(attempt_id, results_root=self.results_root)
+            if writer.artifact_path.is_file():
                 target = "completed_unvalidated"
                 reason = {
                     "code": "artifact_written",
                     "text": "orphaned scheduler record reconciled from artifact",
                 }
-                evidence_hash = _sha256_file(artifact_path)
+                evidence_hash = _sha256_file(writer.artifact_path)
             else:
                 target = "failed_execution"
                 reason = {
                     "code": "orphaned",
-                    "text": "running job has no live scheduler record or artifact",
+                    "text": "running attempt has no live scheduler record or artifact",
                 }
                 evidence_hash = None
             self.transition(
-                job_id,
+                attempt_id,
                 target,
-                actor=actor,
+                lease=lease,
                 reason=reason,
                 evidence_hash=evidence_hash,
                 ts=ts,
             )
-            transitions.append({"job_id": job_id, "to": target})
+            transitions.append({"attempt_id": attempt_id, "to_state": target})
         pending_receipts: list[JsonValue] = []
-        if receipts_dir is not None:
-            receipt_root = Path(receipts_dir)
-            for receipt_path in sorted(receipt_root.glob("*.json")):
-                receipt_payload = load_validator_receipt(receipt_path)
-                receipt_job_id = receipt_payload.get("job_id")
-                verdict = receipt_payload.get("verdict")
-                if not isinstance(receipt_job_id, str) or verdict not in _VERDICT_STATES:
-                    raise ValidationReceiptError(f"invalid receipt: {receipt_path}")
-                try:
-                    receipt_job = self.job(receipt_job_id)
-                except UnknownJobError as error:
-                    raise ValidationReceiptError(
-                        f"validator receipt references unknown job: {receipt_path}"
-                    ) from error
-                if receipt_job.get("execution_status") == "completed_unvalidated":
-                    pending_receipts.append(str(receipt_path))
+        refreshed = self.state().get("attempts")
+        if not isinstance(refreshed, list):
+            raise ManifestIntegrityError("state attempts must be a list")
+        for row in refreshed:
+            if (
+                not isinstance(row, dict)
+                or row.get("execution_state") != "completed_unvalidated"
+                or row.get("validation_state") != ValidationStatus.INCOMPLETE.value
+            ):
+                continue
+            attempt_id = row.get("attempt_id")
+            if not isinstance(attempt_id, str):
+                raise ManifestIntegrityError("state attempt_id must be a string")
+            writer = self.worker(attempt_id, results_root=self.results_root)
+            if not writer.validator_receipt_path.is_file():
+                continue
+            receipt = load_validator_receipt(writer.validator_receipt_path)
+            if (
+                receipt["attempt_id"] != attempt_id
+                or receipt["cell_id"] != row["cell_id"]
+                or receipt["results_root"] != str(self.results_root)
+            ):
+                raise ValidationReceiptError(
+                    f"validator receipt does not match attempt: {writer.validator_receipt_path}"
+                )
+            pending_receipts.append(str(writer.validator_receipt_path))
         return {
+            "results_root": str(self.results_root),
             "transitions": transitions,
             "pending_validator_receipts": pending_receipts,
             "state": self.state(),
@@ -1231,27 +1813,95 @@ class CampaignManifest:
 
     def freeze(self) -> JsonObject:
         state = self.state()
-        jobs = state.get("jobs")
-        if not isinstance(jobs, list):
-            raise ManifestIntegrityError("state jobs must be a list")
+        attempts = state.get("attempts")
+        if not isinstance(attempts, list):
+            raise ManifestIntegrityError("state attempts must be a list")
+        cells = self._cells_by_id()
+        latest_by_cell: dict[str, JsonObject] = {}
+        for row in attempts:
+            if not isinstance(row, dict):
+                raise ManifestIntegrityError("state attempt must be an object")
+            cell_id = str(row.get("cell_id"))
+            if (
+                cell_id not in latest_by_cell
+                or int(row["attempt_number"])
+                > int(latest_by_cell[cell_id]["attempt_number"])
+            ):
+                latest_by_cell[cell_id] = row
         offending = sorted(
-            str(row.get("job_id"))
-            for row in jobs
-            if isinstance(row, dict)
-            and row.get("execution_status") not in TERMINAL_STATES
+            cell_id
+            for cell_id in cells
+            if cell_id not in latest_by_cell or not self._is_terminal(latest_by_cell[cell_id])
         )
         if offending:
             raise FreezeError(offending)
         return state
 
     def validated_jobs(self) -> list[JsonObject]:
-        jobs = self.state()["jobs"]
-        if not isinstance(jobs, list):
-            raise ManifestIntegrityError("state jobs must be a list")
+        attempts = self.state().get("attempts")
+        if not isinstance(attempts, list):
+            raise ManifestIntegrityError("state attempts must be a list")
         return [
             row
-            for row in jobs
+            for row in attempts
             if isinstance(row, dict)
-            and row.get("execution_status") == "validated"
-            and row.get("validation_status") == ValidationStatus.COMPLETE.value
+            and row.get("execution_state") == "completed_unvalidated"
+            and row.get("validation_state") == ValidationStatus.COMPLETE.value
         ]
+
+    def summary(self) -> JsonObject:
+        state = self.state()
+        attempts = state.get("attempts")
+        if not isinstance(attempts, list):
+            raise ManifestIntegrityError("state attempts must be a list")
+        return {
+            "campaign_id": state["campaign_id"],
+            "campaign_revision": state["campaign_revision"],
+            "manifest_hash": state["manifest_hash"],
+            "results_root": state["results_root"],
+            "campaign_status": state["campaign_status"],
+            "frozen": state["frozen"],
+            "attempt_count": len(attempts),
+            "validated_attempt_count": len(self.validated_jobs()),
+        }
+
+
+def load_validator_receipt(path: str | Path) -> dict[str, str]:
+    receipt_path = Path(path)
+    try:
+        text = receipt_path.read_text(encoding="utf-8")
+        payload = _strict_json_loads(text, f"validator receipt {receipt_path}")
+    except (OSError, ValueError) as error:
+        raise ValidationReceiptError(str(error)) from error
+    required = {"attempt_id", "cell_id", "verdict", "results_root"}
+    if not isinstance(payload, dict) or payload.keys() != required:
+        raise ValidationReceiptError(
+            f"validator receipt has invalid shape: {receipt_path}"
+        )
+    if not _is_canonical_document(text, payload):
+        raise ValidationReceiptError(
+            f"validator receipt is not canonical JSON: {receipt_path}"
+        )
+    attempt_id = payload.get("attempt_id")
+    cell_id = payload.get("cell_id")
+    verdict = payload.get("verdict")
+    results_root = payload.get("results_root")
+    if (
+        not isinstance(attempt_id, str)
+        or not attempt_id
+        or not isinstance(cell_id, str)
+        or not cell_id
+        or verdict
+        not in {ValidationStatus.COMPLETE.value, ValidationStatus.INVALID.value}
+        or not isinstance(results_root, str)
+        or not results_root
+    ):
+        raise ValidationReceiptError(
+            f"validator receipt has invalid identity/verdict: {receipt_path}"
+        )
+    return {
+        "attempt_id": attempt_id,
+        "cell_id": cell_id,
+        "verdict": verdict,
+        "results_root": results_root,
+    }

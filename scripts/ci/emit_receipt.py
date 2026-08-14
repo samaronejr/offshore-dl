@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Final
+from urllib.parse import quote
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,12 +24,17 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from offshore_dl.campaigns.manifest import _canonical_json, _strict_json_loads
+from offshore_dl.campaigns.manifest import (
+    CampaignManifest,
+    CampaignManifestError,
+    _canonical_json,
+    _strict_json_loads,
+)
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import JsonValue
 
 
-RECEIPT_SCHEMA_VERSION: Final = 1
+RECEIPT_SCHEMA_VERSION: Final = 2
 ENV_VAR_NAMES: Final = (
     "PYTHONPATH",
     "CUBLAS_WORKSPACE_CONFIG",
@@ -46,8 +52,15 @@ REQUIRED_KEYS: Final = frozenset(
     {
         "receipt_schema_version",
         "campaign_id",
-        "job_id",
-        "attempt",
+        "manifest_hash",
+        "cell_id",
+        "attempt_id",
+        "attempt_number",
+        "results_root",
+        "artifact_path",
+        "artifact_sha256",
+        "selected_well",
+        "selected_well_token",
         "source_commit",
         "repository_tree_hash",
         "worktree_status_clean",
@@ -55,6 +68,7 @@ REQUIRED_KEYS: Final = frozenset(
         "sif_sha256",
         "python_version",
         "pip_freeze_sha256",
+        "environment_contract_sha256",
         "torch_version",
         "torch_cuda_version",
         "cuda_runtime",
@@ -257,16 +271,35 @@ def validate_receipt_payload(payload: object) -> dict[str, JsonValue]:
     if additional:
         raise ReceiptError(f"receipt has additional fields: {','.join(sorted(additional))}")
     if payload["receipt_schema_version"] != RECEIPT_SCHEMA_VERSION:
-        raise ReceiptError("receipt_schema_version must be 1")
-    for field in ("campaign_id", "job_id", "python_version", "hostname"):
+        raise ReceiptError("receipt_schema_version must be 2")
+    for field in (
+        "campaign_id",
+        "manifest_hash",
+        "cell_id",
+        "attempt_id",
+        "results_root",
+        "artifact_path",
+        "environment_contract_sha256",
+        "python_version",
+        "hostname",
+    ):
         _require_nonempty_string(payload[field], field)
+    for field in ("manifest_hash", "environment_contract_sha256"):
+        if not _SHA256.fullmatch(str(payload[field])):
+            raise ReceiptError(f"{field} must be sha256:<64-hex>")
     for field in ("source_commit", "repository_tree_hash"):
         value = _require_nonempty_string(payload[field], field)
         if _GIT_HASH.fullmatch(value) is None:
             raise ReceiptError(f"{field} must be a 40-hex git object id")
-    attempt = payload["attempt"]
-    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
-        raise ReceiptError("attempt must be a positive integer")
+    attempt_number = payload["attempt_number"]
+    if (
+        isinstance(attempt_number, bool)
+        or not isinstance(attempt_number, int)
+        or attempt_number < 1
+    ):
+        raise ReceiptError("attempt_number must be a positive integer")
+    if payload["attempt_id"] != f"{payload['cell_id']}/attempt-{attempt_number}":
+        raise ReceiptError("attempt_id must match cell_id and attempt_number")
     seed = payload["seed"]
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ReceiptError("seed must be an integer")
@@ -286,14 +319,54 @@ def validate_receipt_payload(payload: object) -> dict[str, JsonValue]:
         "slurm_job_id",
         "slurm_partition",
         "slurm_array_task_id",
+        "artifact_sha256",
+        "selected_well",
+        "selected_well_token",
     ):
         _require_nullable_string(payload[field], field)
+    selected_well = payload["selected_well"]
+    selected_well_token = payload["selected_well_token"]
+    if selected_well is None:
+        if selected_well_token is not None:
+            raise ReceiptError("selected_well_token requires selected_well")
+    elif selected_well_token != quote(str(selected_well), safe=""):
+        raise ReceiptError(
+            "selected_well_token must canonically encode selected_well"
+        )
     pip_freeze_sha256 = payload["pip_freeze_sha256"]
     if pip_freeze_sha256 is not None and (
         not isinstance(pip_freeze_sha256, str)
         or _SHA256.fullmatch(pip_freeze_sha256) is None
     ):
         raise ReceiptError("pip_freeze_sha256 must be null or sha256:<64-hex>")
+    artifact_sha256 = payload["artifact_sha256"]
+    if artifact_sha256 is not None and (
+        not isinstance(artifact_sha256, str)
+        or _SHA256.fullmatch(artifact_sha256) is None
+    ):
+        raise ReceiptError("artifact_sha256 must be null or sha256:<64-hex>")
+    results_root = Path(str(payload["results_root"]))
+    artifact_path = Path(str(payload["artifact_path"]))
+    if (
+        not results_root.is_absolute()
+        or str(results_root.resolve(strict=False)) != str(results_root)
+    ):
+        raise ReceiptError("results_root must be a normalized absolute path")
+    if (
+        not artifact_path.is_absolute()
+        or not artifact_path.resolve(strict=False).is_relative_to(results_root)
+    ):
+        raise ReceiptError("artifact_path must be contained by results_root")
+    environment_contract = {
+        "container_digest": payload["container_digest"],
+        "sif_sha256": payload["sif_sha256"],
+        "pip_freeze_sha256": payload["pip_freeze_sha256"],
+    }
+    expected_contract_hash = "sha256:" + hashlib.sha256(
+        _canonical_json(environment_contract).encode("utf-8")
+    ).hexdigest()
+    if payload["environment_contract_sha256"] != expected_contract_hash:
+        raise ReceiptError("environment_contract_sha256 does not match receipt environment")
     venue = payload["venue"]
     if venue not in {"local", "hpc"}:
         raise ReceiptError("venue must be 'local' or 'hpc'")
@@ -348,11 +421,10 @@ def _write_receipt(path: Path, payload: object) -> None:
 
 
 def start_receipt(
-    path: Path,
     *,
-    campaign_id: str,
-    job_id: str,
-    attempt: int,
+    campaign_dir: Path,
+    attempt_id: str,
+    results_root: str | Path,
     container_digest: str | None,
     sif_sha256: str | None,
     dataset_fingerprints: dict[str, JsonValue],
@@ -360,24 +432,53 @@ def start_receipt(
     seed: int,
     strict_determinism: bool,
 ) -> dict[str, JsonValue]:
+    authority = CampaignManifest.load(campaign_dir)
+    attempt = authority.attempt(attempt_id)
+    writer = authority.worker(attempt_id, results_root=results_root)
+    path = writer.execution_receipt_path
     if path.exists():
         raise ReceiptError(f"receipt already exists: {path}")
     source_commit, repository_tree_hash, worktree_status_clean = _git_provenance()
+    if (
+        source_commit != attempt["source_commit"]
+        or repository_tree_hash != attempt["repository_tree_hash"]
+    ):
+        raise ReceiptError("git provenance does not match the immutable campaign plan")
     torch_version, torch_cuda_version = _probe_torch()
     gpu_model, driver_version = _probe_nvidia_smi()
     venue = "hpc" if any(name in os.environ for name in SLURM_ENV_NAMES) else "local"
+    pip_freeze_sha256 = _probe_pip_freeze()
+    manifest = authority.manifest()
+    header = manifest.get("header")
+    if not isinstance(header, dict):
+        raise ReceiptError("manifest header is invalid")
+    measured_contract = {
+        "container_digest": container_digest,
+        "sif_sha256": sif_sha256,
+        "pip_freeze_sha256": pip_freeze_sha256,
+    }
+    if measured_contract != header.get("environment_contract"):
+        raise ReceiptError("environment contract changed; create a new campaign revision")
     payload: dict[str, JsonValue] = {
         "receipt_schema_version": RECEIPT_SCHEMA_VERSION,
-        "campaign_id": campaign_id,
-        "job_id": job_id,
-        "attempt": attempt,
+        "campaign_id": header["campaign_id"],
+        "manifest_hash": authority.content_hash,
+        "cell_id": attempt["cell_id"],
+        "attempt_id": attempt["attempt_id"],
+        "attempt_number": attempt["attempt_number"],
+        "results_root": str(writer.results_root),
+        "artifact_path": str(writer.artifact_path),
+        "artifact_sha256": None,
+        "selected_well": attempt["selected_well"],
+        "selected_well_token": attempt["selected_well_token"],
         "source_commit": source_commit,
         "repository_tree_hash": repository_tree_hash,
         "worktree_status_clean": worktree_status_clean,
         "container_digest": container_digest,
         "sif_sha256": sif_sha256,
         "python_version": platform.python_version(),
-        "pip_freeze_sha256": _probe_pip_freeze(),
+        "pip_freeze_sha256": pip_freeze_sha256,
+        "environment_contract_sha256": header["environment_contract_sha256"],
         "torch_version": torch_version,
         "torch_cuda_version": torch_cuda_version,
         "cuda_runtime": _probe_cuda_runtime(),
@@ -397,17 +498,32 @@ def start_receipt(
         "finished_utc": None,
         "exit_code": None,
     }
-    _write_receipt(path, payload)
+    validated = validate_receipt_payload(payload)
+    writer.write_execution_receipt(validated)
     return payload
 
 
-def finish_receipt(path: Path, *, exit_code: int) -> dict[str, JsonValue]:
+def finish_receipt(
+    *,
+    campaign_dir: Path,
+    attempt_id: str,
+    results_root: str | Path,
+    exit_code: int,
+) -> dict[str, JsonValue]:
+    authority = CampaignManifest.load(campaign_dir)
+    writer = authority.worker(attempt_id, results_root=results_root)
+    path = writer.execution_receipt_path
     payload = load_receipt(path)
     if payload["finished_utc"] is not None or payload["exit_code"] is not None:
         raise ReceiptError("receipt is already finished")
     payload["finished_utc"] = _utc_now()
     payload["exit_code"] = exit_code
-    _write_receipt(path, payload)
+    if writer.artifact_path.is_file():
+        payload["artifact_sha256"] = "sha256:" + hashlib.sha256(
+            writer.artifact_path.read_bytes()
+        ).hexdigest()
+    validated = validate_receipt_payload(payload)
+    writer.write_execution_receipt(validated)
     return payload
 
 
@@ -417,18 +533,9 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--start", action="store_true", help="write the start-phase receipt")
     mode.add_argument("--finish", action="store_true", help="complete an existing receipt")
     mode.add_argument("--validate", type=Path, metavar="PATH", help="validate a receipt")
-    parser.add_argument(
-        "--receipt",
-        "--output",
-        "--path",
-        dest="receipt",
-        type=Path,
-        metavar="PATH",
-        help="receipt path for --start or --finish",
-    )
-    parser.add_argument("--campaign-id", help="campaign identifier for --start")
-    parser.add_argument("--job-id", help="manifest job identifier for --start")
-    parser.add_argument("--attempt", type=int, default=1)
+    parser.add_argument("--campaign-dir", type=Path, help="campaign authority directory")
+    parser.add_argument("--attempt-id", help="attempt identity from the campaign ledger")
+    parser.add_argument("--results-root", type=Path, help="explicit manifest results root")
     parser.add_argument("--container-digest")
     parser.add_argument("--sif-sha256")
     parser.add_argument("--dataset-fingerprints", default="{}", metavar="JSON_OBJECT")
@@ -448,23 +555,21 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.validate is not None:
-            if args.receipt is not None:
-                parser.error("--receipt is not used with --validate PATH")
             load_receipt(args.validate)
             print(f"valid receipt: {args.validate}")
             return 0
-        if args.receipt is None:
-            parser.error("--receipt PATH is required with --start or --finish")
+        if args.campaign_dir is None or not args.attempt_id or args.results_root is None:
+            parser.error(
+                "--campaign-dir, --attempt-id, and --results-root are required "
+                "with --start or --finish"
+            )
         if args.start:
-            if not args.campaign_id or not args.job_id:
-                parser.error("--campaign-id and --job-id are required with --start")
             if args.exit_code is not None:
                 parser.error("--exit-code is only valid with --finish")
             start_receipt(
-                args.receipt,
-                campaign_id=args.campaign_id,
-                job_id=args.job_id,
-                attempt=args.attempt,
+                campaign_dir=args.campaign_dir,
+                attempt_id=args.attempt_id,
+                results_root=args.results_root,
                 container_digest=args.container_digest,
                 sif_sha256=args.sif_sha256,
                 dataset_fingerprints=_parse_json_object(
@@ -477,9 +582,14 @@ def main() -> int:
             return 0
         if args.exit_code is None:
             parser.error("--exit-code N is required with --finish")
-        finish_receipt(args.receipt, exit_code=args.exit_code)
+        finish_receipt(
+            campaign_dir=args.campaign_dir,
+            attempt_id=args.attempt_id,
+            results_root=args.results_root,
+            exit_code=args.exit_code,
+        )
         return 0
-    except (ReceiptError, OSError) as error:
+    except (CampaignManifestError, ReceiptError, OSError) as error:
         print(f"receipt error: {_short_reason(error)}", file=sys.stderr)
         return 1
 

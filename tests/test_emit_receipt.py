@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import os
 import subprocess
@@ -10,14 +11,24 @@ from types import ModuleType
 
 import pytest
 
+import offshore_dl.campaigns.manifest as campaign_manifest_module
+from offshore_dl.campaigns.manifest import CampaignManifest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "emit_receipt.py"
 REQUIRED_KEYS = {
     "receipt_schema_version",
     "campaign_id",
-    "job_id",
-    "attempt",
+    "manifest_hash",
+    "cell_id",
+    "attempt_id",
+    "attempt_number",
+    "results_root",
+    "artifact_path",
+    "artifact_sha256",
+    "selected_well",
+    "selected_well_token",
     "source_commit",
     "repository_tree_hash",
     "worktree_status_clean",
@@ -25,6 +36,7 @@ REQUIRED_KEYS = {
     "sif_sha256",
     "python_version",
     "pip_freeze_sha256",
+    "environment_contract_sha256",
     "torch_version",
     "torch_cuda_version",
     "cuda_runtime",
@@ -96,19 +108,42 @@ def load_emit_module() -> ModuleType:
     return module
 
 
-def valid_local_payload() -> dict[str, object]:
+def valid_local_payload(
+    *,
+    campaign_id: str = "rrv1-canary_3w-20260814T120000Z",
+    manifest_hash: str = f"sha256:{'f' * 64}",
+    cell_id: str = "rrv1-canary_3w-20260814T120000Z/3w/random_forest/final_fit/na/na/na/42",
+    results_root: str = "/tmp/rrv1/campaigns/test/artifacts",
+    artifact_path: str = "/tmp/rrv1/campaigns/test/artifacts/attempts/cell/attempt-1/artifacts/result.json",
+    source_commit: str = "a" * 40,
+    repository_tree_hash: str = "b" * 40,
+) -> dict[str, object]:
+    environment_contract = {
+        "container_digest": None,
+        "sif_sha256": None,
+        "pip_freeze_sha256": None,
+    }
     return {
-        "receipt_schema_version": 1,
-        "campaign_id": "rrv1-canary-3w-20260814T120000Z",
-        "job_id": "rrv1-canary-3w-20260814T120000Z/job/1",
-        "attempt": 1,
-        "source_commit": "a" * 40,
-        "repository_tree_hash": "b" * 40,
+        "receipt_schema_version": 2,
+        "campaign_id": campaign_id,
+        "manifest_hash": manifest_hash,
+        "cell_id": cell_id,
+        "attempt_id": f"{cell_id}/attempt-1",
+        "attempt_number": 1,
+        "results_root": results_root,
+        "artifact_path": artifact_path,
+        "artifact_sha256": None,
+        "selected_well": None,
+        "selected_well_token": None,
+        "source_commit": source_commit,
+        "repository_tree_hash": repository_tree_hash,
         "worktree_status_clean": True,
         "container_digest": None,
         "sif_sha256": None,
         "python_version": "3.11.14",
         "pip_freeze_sha256": None,
+        "environment_contract_sha256": "sha256:"
+        + hashlib.sha256(canonical_text(environment_contract).strip().encode("utf-8")).hexdigest(),
         "torch_version": None,
         "torch_cuda_version": None,
         "cuda_runtime": None,
@@ -137,24 +172,103 @@ def valid_local_payload() -> dict[str, object]:
     }
 
 
+def campaign_authority(tmp_path: Path) -> tuple[CampaignManifest, str]:
+    source_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    tree_hash = subprocess.run(
+        ["git", "rev-parse", "HEAD^{tree}"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    freeze = subprocess.run(
+        [sys.executable, "-m", "pip", "freeze"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    ).stdout
+    pip_hash = "sha256:" + hashlib.sha256(freeze).hexdigest()
+    campaign_id = "rrv1-canary_3w-20260814T120000Z"
+    results_root = tmp_path / "rrv1" / "campaigns" / campaign_id / "artifacts"
+    contract = {
+        "container_digest": None,
+        "sif_sha256": None,
+        "pip_freeze_sha256": pip_hash,
+    }
+    header = {
+        "manifest_schema_version": 2,
+        "campaign_id": campaign_id,
+        "family": "canary_3w",
+        "source_commit": source_commit,
+        "repository_tree_hash": tree_hash,
+        "created_utc": "2026-08-14T12:00:00Z",
+        "created_by": "pytest",
+        "results_root": str(results_root),
+        "dataset_fingerprints": {"3w": "sha256:dataset"},
+        "notes": "receipt fixture",
+        "controller_id": "controller-a",
+        "campaign_revision": 1,
+        "supersedes_campaign_id": None,
+        "revision_reason": None,
+        "environment_contract": contract,
+        "environment_contract_sha256": "sha256:"
+        + hashlib.sha256(canonical_text(contract).strip().encode("utf-8")).hexdigest(),
+    }
+    authority = CampaignManifest.create(
+        tmp_path / "campaign",
+        header,
+        [
+            {
+                "dataset": "3w",
+                "dataset_fingerprint": "sha256:dataset",
+                "model": "random_forest",
+                "task": "final_fit",
+                "horizon": None,
+                "well_mode": "na",
+                "selected_well": None,
+                "selected_well_token": None,
+                "seed": 42,
+                "param_identity": "sha256:params",
+                "preprocessing_profile": "rrv1",
+                "config_hash": "sha256:config",
+                "artifact_relpath": "result.json",
+                "validator": "3w_v2",
+            }
+        ],
+    )
+    attempt_id = f"{campaign_id}/3w/random_forest/final_fit/na/na/na/42/attempt-1"
+    return authority, attempt_id
+
+
 def test_start_finish_round_trip_preserves_required_nulls(tmp_path: Path) -> None:
-    receipt_path = tmp_path / "receipt.json"
+    authority, attempt_id = campaign_authority(tmp_path)
+    receipt_path = authority.worker(
+        attempt_id, results_root=authority.results_root
+    ).execution_receipt_path
     start = run_emit(
         "--start",
-        "--receipt",
-        str(receipt_path),
-        "--campaign-id",
-        "rrv1-canary-3w-20260814T120000Z",
-        "--job-id",
-        "rrv1-canary-3w-20260814T120000Z/3w/random_forest/final_fit/na/na/na/42/1",
+        "--campaign-dir",
+        str(authority.campaign_dir),
+        "--attempt-id",
+        attempt_id,
+        "--results-root",
+        str(authority.results_root),
         env=local_environment(),
     )
 
     assert start.returncode == 0, start.stdout + start.stderr
     started = json.loads(receipt_path.read_text())
     assert set(started) == REQUIRED_KEYS
-    assert started["receipt_schema_version"] == 1
-    assert started["attempt"] == 1
+    assert started["receipt_schema_version"] == 2
+    assert started["attempt_number"] == 1
+    assert started["attempt_id"] == attempt_id
+    assert started["results_root"] == str(authority.results_root)
     assert started["venue"] == "local"
     assert started["finished_utc"] is None
     assert started["exit_code"] is None
@@ -171,8 +285,12 @@ def test_start_finish_round_trip_preserves_required_nulls(tmp_path: Path) -> Non
 
     finish = run_emit(
         "--finish",
-        "--receipt",
-        str(receipt_path),
+        "--campaign-dir",
+        str(authority.campaign_dir),
+        "--attempt-id",
+        attempt_id,
+        "--results-root",
+        str(authority.results_root),
         "--exit-code",
         "7",
         env=local_environment(),
@@ -208,13 +326,13 @@ def test_validate_rejects_a_missing_required_key(tmp_path: Path) -> None:
 def test_validate_rejects_wrong_schema_version(tmp_path: Path) -> None:
     receipt_path = tmp_path / "wrong-version.json"
     payload = valid_local_payload()
-    payload["receipt_schema_version"] = 2
+    payload["receipt_schema_version"] = 1
     receipt_path.write_text(canonical_text(payload))
 
     result = run_emit("--validate", str(receipt_path), env=local_environment())
 
     assert result.returncode != 0
-    assert "receipt_schema_version must be 1" in result.stderr
+    assert "receipt_schema_version must be 2" in result.stderr
 
 
 def test_validate_rejects_fabricated_slurm_identity_for_local_venue(
@@ -234,16 +352,19 @@ def test_validate_rejects_fabricated_slurm_identity_for_local_venue(
 def test_strict_json_rejects_nonfinite_input_without_creating_receipt(
     tmp_path: Path,
 ) -> None:
-    receipt_path = tmp_path / "nan.json"
+    authority, attempt_id = campaign_authority(tmp_path)
+    receipt_path = authority.worker(
+        attempt_id, results_root=authority.results_root
+    ).execution_receipt_path
 
     result = run_emit(
         "--start",
-        "--receipt",
-        str(receipt_path),
-        "--campaign-id",
-        "rrv1-canary-3w-20260814T120000Z",
-        "--job-id",
-        "rrv1-canary-3w-20260814T120000Z/job/1",
+        "--campaign-dir",
+        str(authority.campaign_dir),
+        "--attempt-id",
+        attempt_id,
+        "--results-root",
+        str(authority.results_root),
         "--config-hashes",
         '{"merged_config":NaN}',
         env=local_environment(),
@@ -259,8 +380,20 @@ def test_finish_write_failure_preserves_the_start_receipt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     module = load_emit_module()
-    receipt_path = tmp_path / "atomic.json"
-    payload = valid_local_payload()
+    authority, attempt_id = campaign_authority(tmp_path)
+    attempt = authority.attempt(attempt_id)
+    writer = authority.worker(attempt_id, results_root=authority.results_root)
+    receipt_path = writer.execution_receipt_path
+    receipt_path.parent.mkdir(parents=True)
+    payload = valid_local_payload(
+        campaign_id=str(authority.state()["campaign_id"]),
+        manifest_hash=authority.content_hash,
+        cell_id=str(attempt["cell_id"]),
+        results_root=str(authority.results_root),
+        artifact_path=str(writer.artifact_path),
+        source_commit=str(attempt["source_commit"]),
+        repository_tree_hash=str(attempt["repository_tree_hash"]),
+    )
     receipt_path.write_text(canonical_text(payload))
     original = receipt_path.read_bytes()
 
@@ -269,10 +402,15 @@ def test_finish_write_failure_preserves_the_start_receipt(
         (path.parent / f".{path.name}.partial.tmp").write_text(text[:17])
         raise OSError("simulated partial temporary write")
 
-    monkeypatch.setattr(module, "atomic_write_text", fail_partial_write)
+    monkeypatch.setattr(campaign_manifest_module, "atomic_write_text", fail_partial_write)
 
     with pytest.raises(OSError, match="simulated partial temporary write"):
-        module.finish_receipt(receipt_path, exit_code=9)
+        module.finish_receipt(
+            campaign_dir=authority.campaign_dir,
+            attempt_id=attempt_id,
+            results_root=authority.results_root,
+            exit_code=9,
+        )
 
     assert receipt_path.read_bytes() == original
     assert json.loads(receipt_path.read_text()) == payload
@@ -296,3 +434,116 @@ def test_nvidia_smi_unavailable_records_nulls_and_reason(
         "probe": "nvidia-smi",
         "reason": "command not found on PATH",
     }
+
+
+def test_receipt_preserves_raw_well_and_canonical_filename_token() -> None:
+    module = load_emit_module()
+    payload = valid_local_payload()
+    payload["selected_well"] = "49/22-Z01Z"
+    payload["selected_well_token"] = "49%2F22-Z01Z"
+
+    validated = module.validate_receipt_payload(payload)
+
+    assert validated["selected_well"] == "49/22-Z01Z"
+    assert validated["selected_well_token"] == "49%2F22-Z01Z"
+
+    payload["selected_well_token"] = "49%2f22-Z01Z"
+    with pytest.raises(module.ReceiptError, match="canonically encode"):
+        module.validate_receipt_payload(payload)
+
+
+def test_start_receipt_is_manifest_bound_and_attempt_local(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_emit_module()
+    campaign_id = "rrv1-canary_3w-20260814T120000Z"
+    pip_hash = f"sha256:{'c' * 64}"
+    environment_contract = {
+        "container_digest": None,
+        "sif_sha256": None,
+        "pip_freeze_sha256": pip_hash,
+    }
+    results_root = tmp_path / "rrv1" / "campaigns" / campaign_id / "artifacts"
+    header = {
+        "manifest_schema_version": 2,
+        "campaign_id": campaign_id,
+        "family": "canary_3w",
+        "source_commit": "a" * 40,
+        "repository_tree_hash": "b" * 40,
+        "created_utc": "2026-08-14T12:00:00Z",
+        "created_by": "pytest",
+        "results_root": str(results_root),
+        "dataset_fingerprints": {"3w": "sha256:dataset"},
+        "notes": "receipt fixture",
+        "controller_id": "controller-a",
+        "campaign_revision": 1,
+        "supersedes_campaign_id": None,
+        "revision_reason": None,
+        "environment_contract": environment_contract,
+        "environment_contract_sha256": "sha256:"
+        + hashlib.sha256(
+            json.dumps(
+                environment_contract,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest(),
+    }
+    authority = CampaignManifest.create(
+        tmp_path / "campaign",
+        header,
+        [
+            {
+                "dataset": "3w",
+                "dataset_fingerprint": "sha256:dataset",
+                "model": "random_forest",
+                "task": "final_fit",
+                "horizon": None,
+                "well_mode": "na",
+                "selected_well": None,
+                "selected_well_token": None,
+                "seed": 42,
+                "param_identity": "sha256:params",
+                "preprocessing_profile": "rrv1",
+                "config_hash": "sha256:config",
+                "artifact_relpath": "result.json",
+                "validator": "3w_v2",
+            }
+        ],
+    )
+    attempt_id = (
+        f"{campaign_id}/3w/random_forest/final_fit/na/na/na/42/attempt-1"
+    )
+    monkeypatch.setattr(module, "_git_provenance", lambda: ("a" * 40, "b" * 40, True))
+    monkeypatch.setattr(module, "_probe_pip_freeze", lambda: pip_hash)
+    monkeypatch.setattr(module, "_probe_torch", lambda: (None, None))
+    monkeypatch.setattr(module, "_probe_cuda_runtime", lambda: None)
+    monkeypatch.setattr(module, "_probe_nvidia_smi", lambda: (None, None))
+    monkeypatch.setattr(module, "_utc_now", lambda: "2026-08-14T12:01:00Z")
+
+    payload = module.start_receipt(
+        campaign_dir=authority.campaign_dir,
+        attempt_id=attempt_id,
+        results_root=results_root,
+        container_digest=None,
+        sif_sha256=None,
+        dataset_fingerprints={"3w": "sha256:dataset"},
+        config_hashes={"merged": "sha256:config"},
+        seed=42,
+        strict_determinism=True,
+    )
+
+    receipt_path = results_root / str(
+        authority.attempt(attempt_id)["execution_receipt_path"]
+    )
+    assert json.loads(receipt_path.read_text(encoding="utf-8")) == payload
+    assert payload["receipt_schema_version"] == 2
+    assert payload["manifest_hash"] == authority.content_hash
+    assert payload["cell_id"] == attempt_id.removesuffix("/attempt-1")
+    assert payload["attempt_id"] == attempt_id
+    assert payload["attempt_number"] == 1
+    assert payload["results_root"] == str(results_root)
+    assert payload["artifact_path"] == str(
+        results_root / str(authority.attempt(attempt_id)["artifact_path"])
+    )
