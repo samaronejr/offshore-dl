@@ -1,0 +1,114 @@
+name: Informational CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: informational-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+  PYTHONPATH: src
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  typing-evidence:
+    name: typing-evidence (non-blocking)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install project and pinned type checker
+        run: |
+          python -m pip install --upgrade pip
+          # openpyxl remains undeclared at this SHA; install the measured version.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          python -m pip install "basedpyright==1.31.4"
+      - name: Collect typing evidence
+        run: |
+          echo "::notice::No basedpyright config or diagnostic baseline is committed; this lane is evidence only."
+          basedpyright src scripts tests
+
+  ruff-evidence:
+    name: ruff-evidence (non-blocking)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install pinned Ruff
+        run: python -m pip install "ruff==0.12.9"
+      - name: Collect lint evidence without fabricating a clean baseline
+        run: |
+          echo "::notice::No Ruff configuration or lint baseline is committed; this lane is evidence only."
+          ruff check src scripts tests
+
+  gpu-optional:
+    name: gpu-optional (non-blocking)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the CPU environment only
+        run: |
+          python -m pip install --upgrade pip
+          # Do not install mamba-ssm here: hosted runners lack its CUDA build toolchain.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Require an actual CUDA and mamba backend
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import torch
+
+          cuda = torch.cuda.is_available()
+          mamba = importlib.util.find_spec("mamba_ssm") is not None
+          print(f"torch.cuda.is_available={cuda}")
+          print(f"mamba_ssm_available={mamba}")
+          if not cuda or not mamba:
+              raise SystemExit(
+                  "GPU evidence unavailable on this runner; use a reviewed self-hosted "
+                  "CUDA runner with the pinned mamba environment."
+              )
+          PY
+      - name: Run CUDA model tests when the backend exists
+        run: |
+          python -m pytest -q --tb=short -k "not zero_shot" \
+            tests/test_mambasl.py \
+            tests/test_fkmad.py
