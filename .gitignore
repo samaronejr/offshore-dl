@@ -79,7 +79,16 @@ scripts/
 !scripts/
 !scripts/sweep_utils.py
 session-*.md
-docs/
+# Keep the rrv1 campaign-evidence deliverables trackable while scratch docs stay ignored.
+docs/*
+!docs/rrv1_discovery.md
+!docs/rrv1_worktrees.md
+!docs/ci.md
+!docs/environment.md
+!docs/campaigns.md
+!docs/rrv1_discovery/
+docs/rrv1_discovery/*
+!docs/rrv1_discovery/*.md
 error_log_runtime/
 .dockerignore
 .gitignore
