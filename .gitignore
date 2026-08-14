@@ -78,12 +78,15 @@ AGENTS.md
 scripts/
 !scripts/
 !scripts/sweep_utils.py
+!scripts/ci/
+!scripts/ci/select_hosted_cpu_partition.py
 session-*.md
 # Keep the rrv1 campaign-evidence deliverables trackable while scratch docs stay ignored.
 docs/*
 !docs/rrv1_discovery.md
 !docs/rrv1_worktrees.md
 !docs/ci.md
+!docs/ci-partitions.md
 !docs/environment.md
 !docs/campaigns.md
 !docs/rrv1_discovery/
