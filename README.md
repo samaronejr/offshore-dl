@@ -386,7 +386,9 @@ Normalization is fitted on the training partition only and then applied to valid
 
 ### Configuration
 
-Hierarchical YAML via OmegaConf: `base.yaml` ← `data/*.yaml` ← `models/*.yaml` ← CLI overrides. All hyperparameters are set through config files or CLI dotlist overrides.
+Hierarchical YAML via OmegaConf: `base.yaml` ← `data/*.yaml` ← `models/*.yaml`. Configuration comes from that layered merge plus the explicit command-line flags each entry point defines (for example `--model`, `--dataset`, `--max-epochs`, `--device`); hyperparameters without a dedicated flag are changed by editing the YAML layers.
+
+`load_merged_config()` in `src/offshore_dl/utils/config.py` accepts an optional `overrides=` dotlist that is applied last, but that parameter is part of the library API only — no entry point currently exposes a dotlist flag, so arbitrary `key=value` overrides cannot be passed on the command line at this revision.
 
 ### Reproducibility
 
