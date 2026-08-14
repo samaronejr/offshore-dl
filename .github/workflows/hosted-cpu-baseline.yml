@@ -112,14 +112,10 @@ jobs:
           cache: pip
           cache-dependency-path: requirements/cpu.lock.txt
 
-      - name: Install the locked CPU-capable environment
+      - name: Install the locked CPU environment
         id: install
         shell: bash
-        run: |
-          python -m pip install --no-deps \
-            --extra-index-url https://download.pytorch.org/whl/cpu \
-            -r requirements/cpu.lock.txt
-          python -m pip install --no-deps -e .
+        run: bash scripts/ci/install_locked_cpu_environment.sh
 
       - name: Prove the hosted CPU execution class
         id: preflight
@@ -262,7 +258,9 @@ jobs:
           receipt = {
               "receipt_schema_version": 1,
               "partition": "hosted-cpu-py311",
-              "informational_measurement": True,
+              # This lane now enforces an exact comparison against the committed
+              # baseline, so it is no longer an informational measurement.
+              "informational_measurement": False,
               "runner_image_name": os.environ.get("RUNNER_IMAGE_NAME"),
               "runner_image_os": os.environ.get("ImageOS"),
               "runner_image_version": os.environ.get("ImageVersion"),
@@ -317,7 +315,10 @@ jobs:
               errors.append("failed count must equal the exact failed-node set")
           verdict = {
               "status": "fail" if errors else "pass",
-              "measurement_only": True,
+              # Integrity only. The authoritative set comparison is the separate
+              # baseline-comparison step, which must not be conflated with this.
+              "measurement_only": False,
+              "integrity_stage": True,
               "collection_errors": summary.get("collection_errors"),
               "pytest_exit_code": summary.get("pytest_exit_code"),
               "sorted_failed_node_ids": failed_nodes,
@@ -332,6 +333,55 @@ jobs:
           if errors:
               raise SystemExit("; ".join(errors))
           PY
+
+      - name: Compare the measurement against the committed hosted baseline
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          python scripts/ci/compare_hosted_baseline.py \
+            --summary "$EVIDENCE_DIR/collection-summary.json" \
+            --failed-nodes "$EVIDENCE_DIR/failed-node-ids.txt" \
+            --baseline tests/baselines/inherited_failures_hosted_cpu_py311.txt \
+            --cpu-lock requirements/cpu.lock.txt \
+            --partition-manifest "$PARTITION_MANIFEST" \
+            --output "$EVIDENCE_DIR/baseline-comparison.json"
+          comparison_status=$?
+          set -e
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          try:
+              payload = json.loads(
+                  (evidence / "baseline-comparison.json").read_text(encoding="utf-8")
+              )
+          except (OSError, json.JSONDecodeError):
+              payload = {"verdict": "fail", "errors": ["comparison artifact unavailable"]}
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with Path(summary_path).open("a", encoding="utf-8") as handle:
+                  handle.write("### hosted baseline comparison\n\n")
+                  handle.write(f"- verdict: `{payload.get('verdict')}`\n")
+                  handle.write(f"- source_sha: `{payload.get('source_sha')}`\n")
+                  handle.write(
+                      f"- measured: `{len(payload.get('measured_failed_node_ids') or [])}`\n"
+                  )
+                  handle.write(
+                      f"- committed: `{len(payload.get('committed_failed_node_ids') or [])}`\n"
+                  )
+                  handle.write(
+                      f"- new: `{len(payload.get('new_failure_node_ids') or [])}`\n"
+                  )
+                  handle.write(
+                      "- undeclared_resolved: "
+                      f"`{len(payload.get('undeclared_resolved_node_ids') or [])}`\n"
+                  )
+          PY
+          exit "$comparison_status"
 
       # actions/upload-artifact v7.0.1, verified from the official tag ref on 2026-08-14.
       - name: Upload hosted CPU measurement evidence
