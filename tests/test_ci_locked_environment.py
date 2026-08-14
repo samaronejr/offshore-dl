@@ -165,3 +165,30 @@ def test_non_mapping_workflow_document_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(TypeError, match="does not contain a YAML mapping"):
         verifier.build_report(path)
+
+
+def test_lint_only_job_may_skip_the_locked_install(tmp_path: Path) -> None:
+    job = compliant_job()
+    job["steps"][2]["run"] = "python -m pip install ruff==0.16.3"
+    job["steps"][3]["run"] = "python scripts/ci/ruff_delta.py --base-sha a --head-sha b"
+    del job["steps"][1]["with"]["cache-dependency-path"]
+    report = verifier.build_report(write_workflow(tmp_path, {"ruff-delta": job}))
+
+    assert report["status"] == "pass", report["errors"]
+    assert report["lint_only_jobs"] == ["ruff-delta"]
+
+
+def test_lint_only_job_running_pytest_is_rejected(tmp_path: Path) -> None:
+    job = compliant_job()
+    job["steps"][2]["run"] = "python -m pip install ruff==0.16.3"
+    report = verifier.build_report(write_workflow(tmp_path, {"ruff-delta": job}))
+
+    assert report["status"] == "fail"
+    assert any("runs pytest" in error for error in report["errors"])
+
+
+def test_checked_in_ruff_delta_job_is_declared_lint_only() -> None:
+    report = verifier.build_report(CI_WORKFLOW)
+
+    assert "ruff-delta" in report["lint_only_jobs"]
+    assert report["status"] == "pass", report["errors"]
