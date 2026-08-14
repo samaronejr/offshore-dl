@@ -31,7 +31,7 @@ jobs:
     env:
       # runner.* is unavailable in jobs.<id>.env; using it here made GitHub
       # reject the entire workflow file with zero jobs created.
-      EVIDENCE_DIR: ${{ github.workspace }}/.hosted-cpu-evidence
+      EVIDENCE_DIR: ${{ github.workspace }}/hosted-cpu-evidence
     steps:
       # actions/checkout v7.0.1, verified from the official tag ref on 2026-08-14.
       - name: Check out the measured source revision
@@ -113,6 +113,7 @@ jobs:
           python -m pip install --no-deps \
             --extra-index-url https://download.pytorch.org/whl/cu124 \
             -r requirements/cpu.lock.txt
+          python -m pip install --no-deps -e .
 
       - name: Prove the hosted CPU execution class
         id: preflight
