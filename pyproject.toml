@@ -43,6 +43,7 @@ fm = [
     "tirex-ts @ git+https://github.com/NX-AI/tirex",
 ]
 mamba = [
+    "einops>=0.8",
     "mamba-ssm>=2.2",
 ]
 aeon = [

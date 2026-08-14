@@ -23,14 +23,19 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
+
+_MAMBASL_DEPENDENCY_ERROR = (
+    "MambaSL requires both einops and mamba-ssm; install the optional extra "
+    "with `pip install 'offshore-dl[mamba]'`. CUDA-compatible Mamba execution "
+    "is required for real forward execution."
+)
+
 try:
     from einops import rearrange, repeat
     from mamba_ssm.ops.selective_scan_interface import selective_scan_fn
-    _MAMBASL_AVAILABLE = True
-except (ImportError, ModuleNotFoundError):
-    _MAMBASL_AVAILABLE = False
-
-from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
+except (ImportError, RuntimeError) as error:
+    raise ImportError(_MAMBASL_DEPENDENCY_ERROR) from error
 
 logger = logging.getLogger(__name__)
 
@@ -373,7 +378,7 @@ class MambaSLModel(BaseModel):
         focal_gamma: Focusing exponent for focal loss.
     """
 
-    runtime_available: ClassVar[bool] = _MAMBASL_AVAILABLE
+    runtime_available: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -407,12 +412,6 @@ class MambaSLModel(BaseModel):
                 "sequence classification."
             )
             raise ValueError(msg)
-
-        if not _MAMBASL_AVAILABLE:
-            raise ImportError(
-                "MambaSLModel requires mamba_ssm and einops. "
-                "Install with: pip install mamba-ssm einops"
-            )
 
         super().__init__(
             task=task,
