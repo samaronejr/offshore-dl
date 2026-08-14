@@ -1,0 +1,546 @@
+name: Blocking CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blocking-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Python 3.11 is mandatory: the timesfm extra does not support Python 3.12.
+  PYTHON_VERSION: "3.11"
+  # Keep this at workflow scope so every pytest invocation sees the package.
+  PYTHONPATH: src
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  baseline-vs-head:
+    name: baseline-vs-head
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # openpyxl is required by three spreadsheet preprocessors but is not
+          # declared in pyproject.toml at this SHA. Keep the measured 3.1.5 pin.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+
+      - name: Validate PR baseline declarations
+        id: baseline-policy
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          from __future__ import annotations
+
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          baseline_txt = Path("tests/baselines/inherited_failures.txt")
+          baseline_md = Path("tests/baselines/inherited_failures.md")
+          resolved_path = Path(os.environ["RUNNER_TEMP"]) / "resolved-nodes.txt"
+          base_baseline_path = Path(os.environ["RUNNER_TEMP"]) / "base-inherited-failures.txt"
+          body = os.environ.get("PR_BODY", "") or ""
+
+          def parse_nodes(text: str) -> list[str]:
+              nodes: list[str] = []
+              active = False
+              for raw in text.splitlines():
+                  stripped = raw.strip()
+                  if stripped.lower() == "resolved-nodes:":
+                      active = True
+                      continue
+                  if not active:
+                      continue
+                  if not stripped:
+                      continue
+                  candidate = stripped[2:].strip() if stripped.startswith("- ") else stripped
+                  if candidate.startswith("tests/") and "::" in candidate:
+                      nodes.append(candidate.strip("`"))
+                      continue
+                  break
+              if len(nodes) != len(set(nodes)):
+                  raise ValueError("resolved-nodes contains duplicate node IDs")
+              return nodes
+
+          def read_nodes(text: str) -> set[str]:
+              return {
+                  line.strip()
+                  for line in text.splitlines()
+                  if line.strip() and not line.lstrip().startswith("#")
+              }
+
+          try:
+              resolved = parse_nodes(body)
+          except ValueError as error:
+              print(f"::error::{error}")
+              raise SystemExit(1) from error
+          resolved_path.write_text("".join(f"{node}\n" for node in resolved), encoding="utf-8")
+
+          declared_change = bool(
+              re.search(r"(?im)^\s*baseline-change\s*:\s*yes\s*$", body)
+          )
+          changed = False
+
+          if os.environ.get("EVENT_NAME") == "pull_request":
+              base_sha = os.environ["PR_BASE_SHA"]
+              head_sha = os.environ["PR_HEAD_SHA"]
+              changed_paths = set(
+                  subprocess.check_output(
+                      ["git", "diff", "--name-only", base_sha, head_sha],
+                      text=True,
+                  ).splitlines()
+              )
+              txt_changed = baseline_txt.as_posix() in changed_paths
+              md_changed = baseline_md.as_posix() in changed_paths
+              changed = txt_changed or md_changed
+
+              errors: list[str] = []
+              if changed != declared_change:
+                  errors.append(
+                      "baseline files may change only when the PR body contains "
+                      "an exact 'baseline-change: yes' line"
+                  )
+              if txt_changed != md_changed:
+                  errors.append(
+                      "inherited_failures.txt and inherited_failures.md must change together"
+                  )
+
+              if txt_changed:
+                  base_text = subprocess.check_output(
+                      ["git", "show", f"{base_sha}:{baseline_txt.as_posix()}"],
+                      text=True,
+                  )
+                  base_baseline_path.write_text(base_text, encoding="utf-8")
+                  base_nodes = read_nodes(base_text)
+                  head_nodes = read_nodes(baseline_txt.read_text(encoding="utf-8"))
+                  added = sorted(head_nodes - base_nodes)
+                  removed = sorted(base_nodes - head_nodes)
+                  if added:
+                      errors.append(
+                          "the inherited baseline may never grow; new nodes were added: "
+                          + ", ".join(added)
+                      )
+                  if set(resolved) != set(removed):
+                      errors.append(
+                          "resolved-nodes must exactly equal the node IDs removed from "
+                          "inherited_failures.txt"
+                      )
+              elif resolved:
+                  errors.append(
+                      "resolved-nodes requires both baseline files to change in the same PR"
+                  )
+
+              if errors:
+                  for error in errors:
+                      print(f"::error::{error}")
+                  raise SystemExit(1)
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              output.write(f"baseline_changed={'true' if changed else 'false'}\n")
+          print(f"resolved declarations: {len(resolved)}")
+          print(f"baseline files changed: {changed}")
+          PY
+
+      - name: Run the full suite and enforce the three-set rule
+        run: |
+          junit_xml="$RUNNER_TEMP/full-suite.xml"
+          set +e
+          python -m pytest -q --tb=no -p no:cacheprovider \
+            --continue-on-collection-errors \
+            --junitxml="$junit_xml" \
+            tests
+          pytest_status=$?
+          set -e
+
+          if [[ ! -s "$junit_xml" ]]; then
+            echo "::error::pytest did not produce the required JUnit XML"
+            exit 2
+          fi
+          if [[ "$pytest_status" -ne 0 && "$pytest_status" -ne 1 ]]; then
+            echo "::error::pytest ended with infrastructure exit code $pytest_status"
+            exit "$pytest_status"
+          fi
+
+          # The comparator consumes pytest node IDs, not module-collection errors.
+          # Fail explicitly instead of crashing or silently discarding that red.
+          python - "$junit_xml" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          junit_path = Path(sys.argv[1])
+          unaddressable = []
+          for testcase in ET.parse(junit_path).getroot().iter("testcase"):
+              if testcase.find("failure") is None and testcase.find("error") is None:
+                  continue
+              parts = testcase.attrib.get("classname", "").split(".")
+              if not any(part.startswith("test_") for part in parts):
+                  unaddressable.append(testcase.attrib.get("name", "<unknown>"))
+          if unaddressable:
+              for node in unaddressable:
+                  print(f"::error::unaddressable pytest collection error: {node}")
+              raise SystemExit(1)
+          PY
+
+          python scripts/ci/compare_failed_nodes.py \
+            --junitxml "$junit_xml" \
+            --baseline tests/baselines/inherited_failures.txt \
+            --declare-resolved "$RUNNER_TEMP/resolved-nodes.txt" \
+            --format human
+
+      - name: Recheck a baseline-changing PR against the base baseline
+        if: steps.baseline-policy.outputs.baseline_changed == 'true'
+        run: |
+          python scripts/ci/compare_failed_nodes.py \
+            --junitxml "$RUNNER_TEMP/full-suite.xml" \
+            --baseline "$RUNNER_TEMP/base-inherited-failures.txt" \
+            --declare-resolved "$RUNNER_TEMP/resolved-nodes.txt" \
+            --format human
+
+  contract-scientific:
+    name: contract-scientific
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Run the PR 8 scientific contract suites
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_fold_aggregation.py \
+            tests/test_hpo_result_schema.py \
+            tests/test_hpo_artifact_pipeline.py \
+            tests/test_hpo_summary_integrity.py \
+            tests/test_prediction_artifacts.py \
+            tests/test_3w_prediction_producers.py \
+            tests/test_ensemble_3w.py \
+            tests/test_3w_ensemble_pipeline.py \
+            tests/test_final_retraining.py \
+            tests/test_forecasting_preprocessing_contract.py \
+            tests/test_forecasting_target_scale.py \
+            tests/test_forecasting_well_selection.py \
+            tests/test_missingness_contract.py \
+            tests/test_feature_checkpoint_compatibility.py \
+            tests/test_event_detection_rate.py \
+            tests/test_auc_pr_contract.py \
+            tests/test_forecasting_r2_contract.py \
+            tests/test_nullable_metric_consumers.py \
+            tests/test_trial_metric_provenance.py \
+            tests/test_optuna_state_accounting.py \
+            tests/test_claim_validity_index.py
+
+  audit-suites:
+    name: audit-suites / ${{ matrix.audit }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - audit: A1
+            tests: >-
+              tests/test_optuna_aggregate_objective.py::test_aggregate_only_unrepresentable_declared_mean_prunes_cleanly
+              tests/test_optuna_aggregate_objective.py::test_aggregate_only_objective_prunes_partial_coverage_as_one_of_two
+              tests/test_loss_and_metric_edge_cases.py::test_invalid_objective_intermediate_prunes_without_reporting
+          - audit: A2
+            tests: >-
+              tests/test_fold_aggregation.py::test_fold_aggregation_contract_counts_missing_invalid_and_single_value
+          - audit: A3
+            tests: >-
+              tests/test_hpo_result_schema.py::test_hpo_result_contract_pins_exact_kinds_statuses_and_versions
+              tests/test_hpo_artifact_pipeline.py::test_complete_trial_contract_rejects_malformed_or_partial_coverage
+          - audit: A4
+            tests: >-
+              tests/test_optuna_state_accounting.py::test_resumed_generic_hpo_counts_only_current_invocation_as_started
+              tests/test_optuna_state_accounting.py::test_trial_state_accounting_partitions_all_states_and_foreign_trials
+          - audit: A5
+            tests: >-
+              tests/test_trial_metric_provenance.py::test_consistent_mase_provenance_survives_sqlite_reload
+              tests/test_trial_metric_provenance.py::test_primary_mase_rejects_each_inconsistent_provenance_dimension
+          - audit: A6
+            tests: >-
+              tests/test_hpo_summary_integrity.py::test_valid_v2_model_artifact_produces_compact_reference
+              tests/test_hpo_summary_integrity.py::test_reference_resolves_relative_path_and_trials_pointer
+          - audit: A7
+            tests: >-
+              tests/test_fold_aggregation.py::test_fold_aggregation_contract_emits_flat_complete_metric_family
+              tests/test_fold_aggregation.py::test_cv_dispersion_ddof_requires_actual_integer
+          - audit: B1
+            tests: >-
+              tests/test_3w_ensemble_pipeline.py::test_pipeline_fits_stacker_once_on_exact_oof_only
+              tests/test_3w_ensemble_pipeline.py::test_same_exact_members_feed_stacking_majority_and_soft
+              tests/test_3w_ensemble_pipeline.py::test_heldout_label_mutation_changes_only_evaluation
+          - audit: B2
+            tests: >-
+              tests/test_final_retraining.py::test_fixed_epoch_budget_uses_lower_median_best_epoch_plus_one
+              tests/test_final_retraining.py::test_final_retrain_uses_every_observed_full_pool_target_and_skips_unobserved
+          - audit: B3
+            tests: >-
+              tests/test_forecasting_target_scale.py::test_base_model_training_step_uses_raw_physical_targets
+              tests/test_forecasting_target_scale.py::test_forecasting_loss_and_metrics_stay_on_raw_scale
+          - audit: B4
+            tests: >-
+              tests/test_forecasting_preprocessing_contract.py::test_checked_in_forecasting_configs_declare_every_todo13_decision
+              tests/test_forecasting_preprocessing_contract.py::test_each_preprocessor_rejects_invalid_config_before_any_io_or_mutation
+              tests/test_forecasting_preprocessing_contract.py::test_preprocessor_manifest_is_byte_stable_across_distinct_temp_parents
+          - audit: B5
+            tests: >-
+              tests/test_event_detection_rate.py::test_edr_counts_repeated_windows_for_one_event_once
+              tests/test_event_detection_rate.py::test_edr_distinguishes_same_instance_with_different_fault_classes
+              tests/test_event_detection_rate.py::test_class_detection_rate_is_separate_and_counted_without_ids
+          - audit: B6
+            tests: >-
+              tests/test_auc_pr_contract.py::test_nonperfect_reordered_columns_match_independent_sklearn_oracle
+              tests/test_auc_pr_contract.py::test_no_eligible_classes_is_nullable_and_strict_json_is_null
+              tests/test_auc_pr_model_constructor_contract.py::test_declared_class_labels_bind_auc_pr_score_columns
+          - audit: B7
+            tests: >-
+              tests/test_forecasting_r2_contract.py::test_observed_and_productive_metrics_use_the_declared_raw_populations
+              tests/test_forecasting_r2_contract.py::test_productive_r2_unavailability_never_falls_back_or_substitutes_zero
+              tests/test_forecasting_r2_contract.py::test_masks_identity_order_and_provenance_are_fail_closed
+          - audit: B8
+            tests: >-
+              tests/test_forecasting_well_selection.py::test_per_well_rejects_malformed_or_unknown_selection_before_windows
+              tests/test_forecasting_well_selection.py::test_multi_well_excludes_unconfigured_processed_population
+              tests/test_forecasting_well_selection.py::test_shutdown_only_per_well_fails_before_candidate_windows
+          - audit: B9
+            tests: >-
+              tests/test_missingness_contract.py::test_missingness_profile_preserves_feature_states_and_target_exclusions
+              tests/test_missingness_contract.py::test_forecasting_preprocessor_preserves_state_before_fill
+              tests/test_missingness_contract.py::test_profiled_input_imputer_fits_only_explicit_training_rows
+              tests/test_feature_checkpoint_compatibility.py::test_observed_target_mask_excludes_unobserved_values_from_training_loss
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Run audit ${{ matrix.audit }} canonical nodes
+        run: python -m pytest -q --tb=short ${{ matrix.tests }}
+
+  compile-import:
+    name: compile-import
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Compile source, scripts, and tests
+        run: python -m compileall -q src scripts tests
+      - name: Run packaging imports without hiding inherited red
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          source = Path("tests/baselines/inherited_failures.txt").read_text(encoding="utf-8")
+          selected = [
+              line.strip()
+              for line in source.splitlines()
+              if line.strip().startswith("tests/test_packaging_imports.py::")
+          ]
+          Path("${{ runner.temp }}/compile-import-baseline.txt").write_text(
+              "".join(f"{node}\n" for node in selected),
+              encoding="utf-8",
+          )
+          PY
+          junit_xml="$RUNNER_TEMP/compile-import.xml"
+          set +e
+          python -m pytest -q --tb=short --junitxml="$junit_xml" \
+            tests/test_packaging_imports.py
+          pytest_status=$?
+          set -e
+          if [[ "$pytest_status" -ne 0 && "$pytest_status" -ne 1 ]]; then
+            exit "$pytest_status"
+          fi
+          python scripts/ci/compare_failed_nodes.py \
+            --junitxml "$junit_xml" \
+            --baseline "$RUNNER_TEMP/compile-import-baseline.txt" \
+            --format human
+
+  strict-json:
+    name: strict-json
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Run strict JSON boundaries and claim-grade writers
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_results_utils.py \
+            tests/test_serialization_boundary_r14.py \
+            tests/test_forecasting_artifact_json_r5.py \
+            tests/test_hpo_result_schema.py \
+            tests/test_prediction_artifacts.py \
+            tests/test_preprocessing_schema.py
+
+  artifact-schemas:
+    name: artifact-schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Run HPO, prediction, preprocessing, forecasting, and campaign schemas
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_hpo_result_schema.py \
+            tests/test_prediction_artifacts.py \
+            tests/test_preprocessing_schema.py \
+            tests/test_forecasting_artifact_schema_r4.py \
+            tests/test_campaign_manifest.py
+
+  hash-determinism:
+    name: hash-determinism
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Run deterministic hash and manifest nodes
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_feature_schema.py::test_feature_schema_includes_indicators_and_is_deterministic \
+            tests/test_feature_schema.py::test_target_unit_changes_feature_hash_and_checkpoint_identity \
+            tests/test_prediction_artifacts.py::test_fingerprints_are_deterministic_and_target_sensitive \
+            tests/test_preprocessing_schema.py::test_target_metadata_and_manifest_are_deterministic_strict_json \
+            tests/test_forecasting_preprocessing_contract.py::test_preprocessor_manifest_is_byte_stable_across_distinct_temp_parents \
+            tests/test_3w_prediction_producers.py::test_fingerprint_algorithms_match_all_normative_golden_vectors \
+            tests/test_campaign_manifest.py::test_plan_is_canonical_and_hash_deterministic_across_directories \
+            tests/test_forecasting_split_identity_r10.py::test_chunked_file_hash_matches_one_shot_sha256 \
+            tests/test_results_utils.py::test_hpo_summary_hashes_exact_atomically_published_source_bytes
+
+  fail-closed-boundaries:
+    name: fail-closed-boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the measured CPU test environment
+        run: |
+          python -m pip install --upgrade pip
+          # Temporary explicit dependency; see baseline-vs-head for rationale.
+          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+      - name: Run wrong-kind, nonfinite, identity, and bounds rejections
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_hpo_result_schema.py::test_hpo_result_contract_rejects_invalid_envelope \
+            tests/test_hpo_result_schema.py::test_hpo_result_contract_rejects_malformed_metric_values \
+            tests/test_prediction_artifacts.py::test_untrusted_artifact_rejects_malformed_or_stale_payload \
+            tests/test_prediction_artifacts.py::test_manifest_rejects_cross_member_contract_drift \
+            tests/test_event_detection_rate.py::test_edr_rejects_misaligned_instance_ids_at_the_typed_boundary \
+            tests/test_forecasting_well_selection.py::test_per_well_rejects_malformed_or_unknown_selection_before_windows \
+            tests/test_forecasting_r2_contract.py::test_masks_identity_order_and_provenance_are_fail_closed \
+            tests/test_feature_checkpoint_compatibility.py::test_checkpoint_schema_drift_rejects_before_state_mutation
