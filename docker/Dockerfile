@@ -1,5 +1,9 @@
 # ─── Stage 1: Base (Python + PyTorch + scientific stack) ───
-FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04 AS base
+# Multi-arch INDEX digest, resolved 2026-08-14 via `docker buildx imagetools
+# inspect nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04` (Docker daemon 29.7.1).
+# A bare tag is mutable upstream, so it cannot identify a claim-grade image.
+# See docs/environment.md for the per-platform digests.
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04@sha256:2fcc4280646484290cc50dce5e65f388dd04352b07cbe89a635703bd1f9aedb6 AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
