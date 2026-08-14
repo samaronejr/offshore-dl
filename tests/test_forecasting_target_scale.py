@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Final, final, override
+from typing import Final, final
+from typing_extensions import override
 
 import numpy as np
 import pandas as pd
