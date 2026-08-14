@@ -54,6 +54,14 @@ when every condition below is true:
 2. The hosted `.txt` baseline and `.md` rationale are both newly added in the PR.
 3. The PR body contains exactly one exact line: `baseline-bootstrap: yes`.
 4. The PR body contains no `resolved-nodes:` declaration.
+
+> **Ordering matters.** The policy reads the PR body from the workflow event
+> payload, which GitHub captures when the run is triggered. Editing the PR body
+> after a push does not reach an already-triggered run, and re-running that run
+> replays the same stale payload. Add the declaration to the PR body **before**
+> the push you expect to satisfy the gate, or push again afterwards to raise a
+> fresh `synchronize` event carrying the current body.
+
 5. The hosted partition completes with zero collection errors.
 6. The measured hosted failed-node set exactly equals the committed hosted `.txt` file.
 
