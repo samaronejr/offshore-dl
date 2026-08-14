@@ -1,10 +1,6 @@
 name: Hosted CPU baseline measurement
 
 on:
-  pull_request:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -20,13 +16,11 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   RUNNER_IMAGE_NAME: ubuntu-24.04
   PARTITION_MANIFEST: tests/partitions/hosted_cpu_py311.txt
-  ENABLE_HOSTED_CPU_BASELINE_COMPARISON: "false"
 
 jobs:
   measure-hosted-cpu:
-    name: hosted-cpu / Ubuntu 24.04 x64 / Python 3.11 (informational)
+    name: hosted-cpu measurement / Ubuntu 24.04 x64 / Python 3.11
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 120
     env:
       # runner.* is unavailable in jobs.<id>.env; using it here made GitHub
@@ -94,6 +88,18 @@ jobs:
               encoding="utf-8",
           )
           (evidence / "environment-receipt.json").write_text("{}\n", encoding="utf-8")
+          (evidence / "measurement-verdict.json").write_text(
+              json.dumps(
+                  {
+                      "status": "fail",
+                      "errors": ["measurement not started"],
+                  },
+                  indent=2,
+                  sort_keys=True,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
           (evidence / "pip-freeze.txt").write_text("", encoding="utf-8")
           PY
 
@@ -111,7 +117,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install --no-deps \
-            --extra-index-url https://download.pytorch.org/whl/cu124 \
+            --extra-index-url https://download.pytorch.org/whl/cpu \
             -r requirements/cpu.lock.txt
           python -m pip install --no-deps -e .
 
@@ -194,14 +200,18 @@ jobs:
       - name: Measure the manifest-defined partition
         id: pytest-measurement
         if: steps.install.outcome == 'success' && steps.preflight.outcome == 'success'
-        continue-on-error: true
         shell: bash
         run: |
+          set +e
           python scripts/ci/select_hosted_cpu_partition.py run \
             --manifest "$PARTITION_MANIFEST" \
             --artifacts-dir "$EVIDENCE_DIR"
+          pytest_status=$?
+          set -e
+          printf '%s\n' "$pytest_status" > "$EVIDENCE_DIR/raw-pytest-exit-code.txt"
+          exit 0
 
-      - name: Emit the environment and result receipt
+      - name: Emit the receipt and enforce measurement integrity
         if: always()
         shell: bash
         run: |
@@ -285,67 +295,42 @@ jobs:
               "collection_errors": summary.get("collection_errors"),
               "sorted_failed_node_ids": failed_nodes,
               "pytest_exit_code": summary.get("pytest_exit_code"),
-              "pytest_step_outcome": os.environ.get("PYTEST_STEP_OUTCOME"),
           }
           (evidence / "environment-receipt.json").write_text(
               json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n",
               encoding="utf-8",
           )
-          print(json.dumps(receipt, indent=2, sort_keys=True))
-          PY
-        env:
-          PYTEST_STEP_OUTCOME: ${{ steps.pytest-measurement.outcome }}
 
-      # INACTIVE BASELINE GATE. Enable only after the named hosted baseline is
-      # reviewed and committed; disappearance of an inherited red remains red.
-      - name: INACTIVE — compare against reviewed hosted CPU baseline
-        if: always() && env.ENABLE_HOSTED_CPU_BASELINE_COMPARISON == 'true'
-        shell: bash
-        run: |
-          baseline="tests/baselines/inherited_failures_hosted_cpu_py311.txt"
-          test -f "$baseline"
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          summary = json.loads(
-              (Path(os.environ["EVIDENCE_DIR"]) / "collection-summary.json").read_text()
-          )
+          errors = []
+          if summary.get("infrastructure_error"):
+              errors.append(
+                  f"pytest infrastructure error: {summary['infrastructure_error']}"
+              )
           if summary.get("collection_errors") != 0:
-              raise SystemExit("collection_errors must equal 0 before baseline comparison")
-          PY
-          set +e
-          python scripts/ci/compare_failed_nodes.py \
-            --junitxml "$EVIDENCE_DIR/junit.xml" \
-            --baseline "$baseline" \
-            --format json > "$EVIDENCE_DIR/baseline-comparison.raw.json"
-          comparator_status=$?
-          set -e
-          COMPARATOR_STATUS="$comparator_status" python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          evidence = Path(os.environ["EVIDENCE_DIR"])
-          raw = json.loads(
-              (evidence / "baseline-comparison.raw.json").read_text(encoding="utf-8")
-          )
-          gate = {
-              "new_failure_node_ids": raw["new"],
-              "undeclared_resolved_node_ids": raw["undeclared_resolved"],
-              "collection_errors": 0,
-              "comparator_exit_code": int(os.environ["COMPARATOR_STATUS"]),
+              errors.append("collection_errors must equal 0")
+          if summary.get("pytest_exit_code") not in {0, 1}:
+              errors.append("pytest exit code must be 0 or 1 for a valid measurement")
+          selected = summary.get("selected")
+          if not isinstance(selected, int) or selected <= 0:
+              errors.append("selected test count must be a positive integer")
+          if summary.get("failed") != len(failed_nodes):
+              errors.append("failed count must equal the exact failed-node set")
+          verdict = {
+              "status": "fail" if errors else "pass",
+              "measurement_only": True,
+              "collection_errors": summary.get("collection_errors"),
+              "pytest_exit_code": summary.get("pytest_exit_code"),
+              "sorted_failed_node_ids": failed_nodes,
+              "errors": errors,
           }
-          (evidence / "baseline-comparison.json").write_text(
-              json.dumps(gate, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          (evidence / "measurement-verdict.json").write_text(
+              json.dumps(verdict, indent=2, sort_keys=True, allow_nan=False) + "\n",
+              encoding="utf-8",
           )
-          if gate["new_failure_node_ids"] != []:
-              raise SystemExit("new_failure_node_ids must equal []")
-          if gate["undeclared_resolved_node_ids"] != []:
-              raise SystemExit("undeclared_resolved_node_ids must equal []")
-          if gate["comparator_exit_code"] != 0:
-              raise SystemExit("comparator did not accept the exact node sets")
+          print(json.dumps(receipt, indent=2, sort_keys=True))
+          print(json.dumps(verdict, indent=2, sort_keys=True))
+          if errors:
+              raise SystemExit("; ".join(errors))
           PY
 
       # actions/upload-artifact v7.0.1, verified from the official tag ref on 2026-08-14.
