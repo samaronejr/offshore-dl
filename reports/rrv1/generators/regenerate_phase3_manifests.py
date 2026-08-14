@@ -26,7 +26,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 EXPECTED_MANIFEST_SHA256 = (
     "b0be8f123e9c11a20a71daa576783e58a79a9a200734fe743bd72839b48d84c7"
 )
@@ -97,7 +96,7 @@ def generate_manifest(root: Path, output: Path) -> tuple[str, int, int, list[tup
         file_hash = sha256_file(path)
         byte_count += path.stat().st_size
         records.append((relative, file_hash))
-        manifest.extend(f"{file_hash}  {relative}\n".encode("utf-8"))
+        manifest.extend(f"{file_hash}  {relative}\n".encode())
     atomic_write(output, bytes(manifest))
     return hashlib.sha256(manifest).hexdigest(), len(records), byte_count, records
 

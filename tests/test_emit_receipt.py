@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import importlib.util
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -13,7 +13,6 @@ import pytest
 
 import offshore_dl.campaigns.manifest as campaign_manifest_module
 from offshore_dl.campaigns.manifest import CampaignManifest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "emit_receipt.py"

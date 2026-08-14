@@ -4,17 +4,17 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
 import shlex
 import subprocess
 import sys
-from typing import Final, Literal, Sequence
 import xml.etree.ElementTree as ET
-
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Final, Literal
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 PARTITION_ID: Final = "hosted-cpu-py311"
@@ -136,7 +136,7 @@ _selected_count: int | None = None
 
 
 def pytest_deselected(items: Sequence[object]) -> None:
-    _deselected_nodes.update(str(getattr(item, "nodeid")) for item in items)
+    _deselected_nodes.update(str(item.nodeid) for item in items)
 
 
 def pytest_collectreport(report: object) -> None:
@@ -146,12 +146,12 @@ def pytest_collectreport(report: object) -> None:
 
 def pytest_collection_finish(session: object) -> None:
     global _selected_count
-    _selected_count = len(getattr(session, "items"))
+    _selected_count = len(session.items)
 
 
 def pytest_runtest_logreport(report: object) -> None:
-    node_id = str(getattr(report, "nodeid"))
-    when = str(getattr(report, "when"))
+    node_id = str(report.nodeid)
+    when = str(report.when)
     was_xfail = hasattr(report, "wasxfail")
 
     if bool(getattr(report, "failed", False)):

@@ -11,8 +11,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from offshore_dl.campaigns.manifest import (
-    CampaignRevisionRequired,
     CampaignManifest,
+    CampaignRevisionRequired,
     ControllerLeaseError,
     FreezeError,
     IllegalTransitionError,
@@ -25,7 +25,6 @@ from offshore_dl.campaigns.manifest import (
     WorkerPathError,
     load_validator_receipt,
 )
-
 
 CAMPAIGN_ID = "rrv1-canary_fc-20260813T120000Z"
 CREATED_UTC = "2026-08-13T12:00:00Z"
@@ -312,16 +311,15 @@ def test_every_illegal_same_attempt_transition_raises_typed_error(
     for step in PREFIXES[source]:
         _advance(authority, step)
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(IllegalTransitionError):
-            authority.transition(
-                JOB_ID,
-                target,
-                lease=lease,
-                reason={"code": "illegal_test", "text": "must be rejected"},
-                environment_contract=_environment_contract(),
-                ts="2026-08-13T12:05:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(IllegalTransitionError):
+        authority.transition(
+            JOB_ID,
+            target,
+            lease=lease,
+            reason={"code": "illegal_test", "text": "must be rejected"},
+            environment_contract=_environment_contract(),
+            ts="2026-08-13T12:05:00Z",
+        )
 
 
 @pytest.mark.parametrize(
@@ -336,16 +334,15 @@ def test_validator_cannot_enter_validated_from_any_other_state(
     for step in PREFIXES[source]:
         _advance(authority, step)
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(IllegalTransitionError):
-            authority.validator_verdict(
-                JOB_ID,
-                verdict="complete",
-                receipt_hash=RECEIPT_HASH,
-                lease=lease,
-                reason={"code": "validator_accept", "text": "wrong source"},
-                ts="2026-08-13T12:05:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(IllegalTransitionError):
+        authority.validator_verdict(
+            JOB_ID,
+            verdict="complete",
+            receipt_hash=RECEIPT_HASH,
+            lease=lease,
+            reason={"code": "validator_accept", "text": "wrong source"},
+            ts="2026-08-13T12:05:00Z",
+        )
 
 
 def test_validator_verdict_appends_exactly_one_receipt_event_and_unlocks_access(
@@ -622,16 +619,15 @@ def test_validator_rejects_non_sha256_receipt_hash(tmp_path: Path) -> None:
     for step in ("submitted", "running", "completed_unvalidated"):
         _advance(authority, step)
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(ValidationReceiptError, match="SHA-256"):
-            authority.validator_verdict(
-                JOB_ID,
-                verdict="complete",
-                receipt_hash="not-a-sha256",
-                lease=lease,
-                reason={"code": "validator_accept", "text": "bad receipt hash"},
-                ts="2026-08-13T12:04:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(ValidationReceiptError, match="SHA-256"):
+        authority.validator_verdict(
+            JOB_ID,
+            verdict="complete",
+            receipt_hash="not-a-sha256",
+            lease=lease,
+            reason={"code": "validator_accept", "text": "bad receipt hash"},
+            ts="2026-08-13T12:04:00Z",
+        )
 
 
 def test_validator_accept_requires_validator_accept_reason(tmp_path: Path) -> None:
@@ -639,16 +635,15 @@ def test_validator_accept_requires_validator_accept_reason(tmp_path: Path) -> No
     for step in ("submitted", "running", "completed_unvalidated"):
         _advance(authority, step)
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(SchemaValidationError, match="complete"):
-            authority.validator_verdict(
-                JOB_ID,
-                verdict="complete",
-                receipt_hash=RECEIPT_HASH,
-                lease=lease,
-                reason={"code": "arbitrary_accept", "text": "wrong code"},
-                ts="2026-08-13T12:04:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(SchemaValidationError, match="complete"):
+        authority.validator_verdict(
+            JOB_ID,
+            verdict="complete",
+            receipt_hash=RECEIPT_HASH,
+            lease=lease,
+            reason={"code": "arbitrary_accept", "text": "wrong code"},
+            ts="2026-08-13T12:04:00Z",
+        )
 
 
 def test_reconcile_rejects_receipts_with_additional_fields(tmp_path: Path) -> None:
@@ -671,13 +666,12 @@ def test_reconcile_rejects_receipts_with_additional_fields(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(ValidationReceiptError, match="shape"):
-            authority.reconcile(
-                live_attempt_ids=set(),
-                lease=lease,
-                ts="2026-08-13T12:07:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(ValidationReceiptError, match="shape"):
+        authority.reconcile(
+            live_attempt_ids=set(),
+            lease=lease,
+            ts="2026-08-13T12:07:00Z",
+        )
 
 
 def test_retry_preserves_cell_id_and_allocates_new_attempt_identity(
@@ -755,16 +749,15 @@ def test_execution_transition_requires_the_frozen_environment_contract(
     drifted = {**environment_contract, "container_digest": "sha256:changed"}
 
     before = authority.state()["event_count"]
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(CampaignRevisionRequired):
-            authority.transition(
-                attempt_id,
-                "submitted",
-                lease=lease,
-                reason=_reason("submitted"),
-                environment_contract=drifted,
-                ts="2026-08-13T12:05:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(CampaignRevisionRequired):
+        authority.transition(
+            attempt_id,
+            "submitted",
+            lease=lease,
+            reason=_reason("submitted"),
+            environment_contract=drifted,
+            ts="2026-08-13T12:05:00Z",
+        )
 
     assert authority.state()["event_count"] == before
 
@@ -806,9 +799,10 @@ def test_second_controller_cannot_acquire_live_campaign_lease(
     authority = _v2_authority(tmp_path)
     before = authority.events_path.read_bytes()
 
-    with authority.acquire_controller("controller-a"):
-        with pytest.raises(ControllerLeaseError, match="already held"):
-            authority.acquire_controller("controller-b")
+    with authority.acquire_controller("controller-a"), pytest.raises(
+        ControllerLeaseError, match="already held"
+    ):
+        authority.acquire_controller("controller-b")
 
     assert authority.events_path.read_bytes() == before
 
@@ -1301,15 +1295,14 @@ def test_execution_axis_rejects_validation_vocabulary_from_every_state(
     for step in PREFIXES[source]:
         _advance(authority, step)
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(IllegalTransitionError):
-            authority.transition(
-                JOB_ID,
-                validation_target,
-                lease=lease,
-                reason={"code": "illegal", "text": "wrong state axis"},
-                ts="2026-08-13T12:09:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(IllegalTransitionError):
+        authority.transition(
+            JOB_ID,
+            validation_target,
+            lease=lease,
+            reason={"code": "illegal", "text": "wrong state axis"},
+            ts="2026-08-13T12:09:00Z",
+        )
 
 
 @pytest.mark.parametrize("execution_target", STATES)
@@ -1323,13 +1316,12 @@ def test_validation_axis_rejects_execution_vocabulary(
     for step in ("submitted", "running", "completed_unvalidated"):
         _advance(authority, step)
 
-    with authority.acquire_controller("controller-a") as lease:
-        with pytest.raises(IllegalTransitionError):
-            authority.validator_verdict(
-                JOB_ID,
-                verdict=execution_target,
-                receipt_hash=RECEIPT_HASH,
-                lease=lease,
-                reason={"code": "illegal", "text": "wrong state axis"},
-                ts="2026-08-13T12:09:00Z",
-            )
+    with authority.acquire_controller("controller-a") as lease, pytest.raises(IllegalTransitionError):
+        authority.validator_verdict(
+            JOB_ID,
+            verdict=execution_target,
+            receipt_hash=RECEIPT_HASH,
+            lease=lease,
+            reason={"code": "illegal", "text": "wrong state axis"},
+            ts="2026-08-13T12:09:00Z",
+        )

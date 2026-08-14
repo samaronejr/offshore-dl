@@ -98,15 +98,15 @@ def _gpu_mamba_lane_only(*_args: object, **_kwargs: object) -> torch.Tensor:
 
 def _install_mambasl_constructor_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     einops_stub = ModuleType("einops")
-    setattr(einops_stub, "rearrange", _gpu_mamba_lane_only)
-    setattr(einops_stub, "repeat", _constructor_only_repeat)
+    einops_stub.rearrange = _gpu_mamba_lane_only
+    einops_stub.repeat = _constructor_only_repeat
 
     mamba_stub = ModuleType("mamba_ssm")
     mamba_ops_stub = ModuleType("mamba_ssm.ops")
     selective_scan_stub = ModuleType("mamba_ssm.ops.selective_scan_interface")
-    setattr(selective_scan_stub, "selective_scan_fn", _gpu_mamba_lane_only)
-    setattr(mamba_stub, "ops", mamba_ops_stub)
-    setattr(mamba_ops_stub, "selective_scan_interface", selective_scan_stub)
+    selective_scan_stub.selective_scan_fn = _gpu_mamba_lane_only
+    mamba_stub.ops = mamba_ops_stub
+    mamba_ops_stub.selective_scan_interface = selective_scan_stub
 
     monkeypatch.setitem(sys.modules, "einops", einops_stub)
     monkeypatch.setitem(sys.modules, "mamba_ssm", mamba_stub)
@@ -130,7 +130,7 @@ def _classification_model_from_production_registry(
 
     if model_name == "fkmad":
         mamba_stub = ModuleType("mamba_ssm")
-        setattr(mamba_stub, "Mamba", _IdentityMamba)
+        mamba_stub.Mamba = _IdentityMamba
         monkeypatch.setitem(sys.modules, "mamba_ssm", mamba_stub)
         monkeypatch.delitem(
             sys.modules,

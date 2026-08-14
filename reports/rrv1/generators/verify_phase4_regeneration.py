@@ -11,7 +11,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-
 EXPECTED_COPIED_MANIFEST = "b0be8f123e9c11a20a71daa576783e58a79a9a200734fe743bd72839b48d84c7"
 EXPECTED_SOURCE_SHA = "16c0e984bf41e0e99c499dc2e87ab7d9bedf0b6d"
 EXPECTED_PROTECTED_HEAD = "d2c91de30d84187f102579fdb324f069702f0bec"

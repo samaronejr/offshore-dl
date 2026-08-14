@@ -8,7 +8,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 EXPECTED = {
     "python": "3.11.14",
     "torch": "2.5.1+cu124",
@@ -38,11 +37,10 @@ def check(label: str, actual: object, expected: object) -> bool:
 
 
 def main() -> int:
+    import causal_conv1d
     import torch
     from mamba_ssm import Mamba
     from mamba_ssm.ops.selective_scan_interface import selective_scan_fn
-
-    import causal_conv1d
 
     script = Path(__file__).resolve()
     print("Phase 6 GPU/Mamba ABI probe")

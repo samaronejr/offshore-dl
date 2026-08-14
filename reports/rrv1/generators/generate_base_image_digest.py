@@ -9,7 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 IMAGE = "nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04"
 EXPECTED_INDEX = "sha256:2fcc4280646484290cc50dce5e65f388dd04352b07cbe89a635703bd1f9aedb6"
 EXPECTED_PLATFORMS = {

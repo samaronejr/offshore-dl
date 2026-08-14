@@ -1,8 +1,8 @@
 from offshore_dl.campaigns.manifest import (
     AttemptWriter,
-    CampaignRevisionRequired,
     CampaignManifest,
     CampaignManifestError,
+    CampaignRevisionRequired,
     CommittedTransitionError,
     ControllerLease,
     ControllerLeaseError,
@@ -20,9 +20,9 @@ from offshore_dl.campaigns.manifest import (
 
 __all__ = [
     "AttemptWriter",
-    "CampaignRevisionRequired",
     "CampaignManifest",
     "CampaignManifestError",
+    "CampaignRevisionRequired",
     "CommittedTransitionError",
     "ControllerLease",
     "ControllerLeaseError",

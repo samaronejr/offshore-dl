@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import os
@@ -14,10 +13,10 @@ import shutil
 import socket
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 from urllib.parse import quote
-
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -32,7 +31,6 @@ from offshore_dl.campaigns.manifest import (
 )
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import JsonValue
-
 
 RECEIPT_SCHEMA_VERSION: Final = 2
 ENV_VAR_NAMES: Final = (
@@ -99,7 +97,7 @@ class ReceiptError(Exception):
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _short_reason(error: object) -> str:
@@ -170,7 +168,8 @@ def _probe_pip_freeze() -> str | None:
 def _probe_torch() -> tuple[str | None, str | None]:
     try:
         import torch
-    except Exception as error:
+    except (ImportError, OSError, RuntimeError) as error:
+        # A CPU/CUDA wheel mismatch raises OSError for a missing .so, not ImportError.
         _warn_probe("torch", error)
         return None, None
     torch_version = str(torch.__version__) or None
@@ -184,7 +183,7 @@ def _probe_cuda_runtime() -> str | None:
             return importlib.metadata.version(distribution)
         except importlib.metadata.PackageNotFoundError:
             continue
-        except Exception as error:
+        except OSError as error:
             _warn_probe("cuda-runtime", error)
             return None
     cuda_version = os.environ.get("CUDA_VERSION")

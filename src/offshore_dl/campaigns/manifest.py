@@ -8,7 +8,7 @@ import re
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, TypeAlias, final
+from typing import Final, TypeAlias, final
 from urllib.parse import quote
 
 from offshore_dl.training.hpo_result_schema import ValidationStatus
@@ -642,7 +642,7 @@ def _attempt_layout(cell: Mapping[str, object], attempt_number: int) -> JsonObje
 
 @final
 class ControllerLease:
-    __slots__ = ("_authority", "_descriptor", "controller_id", "epoch", "active")
+    __slots__ = ("_authority", "_descriptor", "active", "controller_id", "epoch")
 
     def __init__(
         self,
@@ -674,13 +674,13 @@ class ControllerLease:
 @final
 class AttemptWriter:
     __slots__ = (
-        "_authority",
         "_attempt",
+        "_authority",
         "_manifest_hash",
-        "results_root",
-        "attempt_root",
         "artifact_path",
+        "attempt_root",
         "execution_receipt_path",
+        "results_root",
         "validator_receipt_path",
     )
 
@@ -1489,7 +1489,7 @@ class CampaignManifest:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             self._validate_lease(lease)
             _ = self._derive_state(check_history=True)
-            encoded = f"{_canonical_json(event)}\n".encode("utf-8")
+            encoded = f"{_canonical_json(event)}\n".encode()
             written = os.write(descriptor, encoded)
             if written != len(encoded):
                 raise LedgerIntegrityError("event ledger append was partial")
