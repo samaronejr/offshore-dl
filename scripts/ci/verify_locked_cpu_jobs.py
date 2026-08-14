@@ -33,6 +33,10 @@ FORBIDDEN_SUBSTRINGS: Final = (
     "actions/setup-python@v5",
 )
 
+# Exempt from the locked install because they never import the project. Kept safe
+# by forbidding pytest here, so such a job cannot become an unlocked test lane.
+LINT_ONLY_JOBS: Final = ("ruff-delta",)
+
 
 def _load_workflow(path: Path) -> dict[str, Any]:
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -65,11 +69,16 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
             continue
         steps = _steps(job)
         text = _job_text(job)
+        lint_only = name in LINT_ONLY_JOBS
 
         uses_installer = any(INSTALLER in str(step.get("run", "")) for step in steps)
         installs_locked[name] = uses_installer
-        if not uses_installer:
+        if not uses_installer and not lint_only:
             errors.append(f"job {name} does not install through {INSTALLER}")
+        if lint_only and "pytest" in text:
+            errors.append(
+                f"lint-only job {name} runs pytest and must install the locked environment"
+            )
 
         for forbidden in FORBIDDEN_SUBSTRINGS:
             if forbidden in text:
@@ -85,7 +94,7 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
                         f"job {name} does not pin actions/setup-python to the reviewed SHA"
                     )
                 cache_path = str((step.get("with") or {}).get("cache-dependency-path", ""))
-                if cache_path != REQUIRED_CACHE_PATH:
+                if cache_path != REQUIRED_CACHE_PATH and not lint_only:
                     errors.append(
                         f"job {name} caches on {cache_path!r} instead of {REQUIRED_CACHE_PATH!r}"
                     )
@@ -100,8 +109,11 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
             name for name, ok in installs_locked.items() if ok
         ),
         "jobs_not_installing_locked_environment": sorted(
-            name for name, ok in installs_locked.items() if not ok
+            name
+            for name, ok in installs_locked.items()
+            if not ok and name not in LINT_ONLY_JOBS
         ),
+        "lint_only_jobs": sorted(set(LINT_ONLY_JOBS) & set(jobs)),
         "forbidden_substrings": list(FORBIDDEN_SUBSTRINGS),
         "errors": errors,
     }

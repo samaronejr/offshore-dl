@@ -290,6 +290,67 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  ruff-delta:
+    name: ruff-delta
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Pinned so a Ruff release cannot turn this gate red on its own schedule.
+      RUFF_VERSION: "0.16.3"
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the pinned Ruff
+        run: python -m pip install "ruff==${RUFF_VERSION}"
+
+      - name: Fail on ruff diagnostics introduced by this pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python scripts/ci/ruff_delta.py \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --ruff "$(command -v ruff)" \
+            --output "$RUNNER_TEMP/ruff-delta.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(
+              Path(os.environ["RUNNER_TEMP"], "ruff-delta.json").read_text(encoding="utf-8")
+          )
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+              out.write("### ruff delta\n\n")
+              out.write(f"- ruff_version: `{report['ruff_version']}`\n")
+              out.write(f"- changed_python_paths: `{len(report['changed_python_paths'])}`\n")
+              out.write(f"- head_is_clean: `{str(report['head_is_clean']).lower()}`\n")
+              out.write(f"- inherited: `{report['inherited_count']}`\n")
+              out.write(f"- resolved: `{report['resolved_count']}`\n")
+              out.write(f"- introduced: `{report['introduced_count']}`\n")
+          PY
+
+      - name: Upload the ruff delta report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ruff-delta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ruff-delta.json
+          if-no-files-found: warn
+          retention-days: 30
+
   contract-scientific:
     name: contract-scientific
     runs-on: ubuntu-latest
