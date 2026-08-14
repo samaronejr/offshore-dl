@@ -21,9 +21,9 @@ from typing import (
     Protocol,
     TypedDict,
     final,
-    override,
     runtime_checkable,
 )
+from typing_extensions import override
 from unittest.mock import MagicMock, patch
 
 import numpy as np

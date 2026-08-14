@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from typing import final, override
+from typing import final
+from typing_extensions import override
 
 import optuna
 import pytest
