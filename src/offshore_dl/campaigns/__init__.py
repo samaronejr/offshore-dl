@@ -1,7 +1,11 @@
 from offshore_dl.campaigns.manifest import (
+    AttemptWriter,
+    CampaignRevisionRequired,
     CampaignManifest,
     CampaignManifestError,
     CommittedTransitionError,
+    ControllerLease,
+    ControllerLeaseError,
     FreezeError,
     IllegalTransitionError,
     LedgerIntegrityError,
@@ -10,13 +14,18 @@ from offshore_dl.campaigns.manifest import (
     SchemaValidationError,
     UnknownJobError,
     ValidationReceiptError,
+    WorkerPathError,
     load_validator_receipt,
 )
 
 __all__ = [
+    "AttemptWriter",
+    "CampaignRevisionRequired",
     "CampaignManifest",
     "CampaignManifestError",
     "CommittedTransitionError",
+    "ControllerLease",
+    "ControllerLeaseError",
     "FreezeError",
     "IllegalTransitionError",
     "LedgerIntegrityError",
@@ -25,5 +34,6 @@ __all__ = [
     "SchemaValidationError",
     "UnknownJobError",
     "ValidationReceiptError",
+    "WorkerPathError",
     "load_validator_receipt",
 ]

@@ -12,6 +12,36 @@ from pathlib import Path
 
 DEFAULT_RESULTS_ROOT = Path("results")
 DEFAULT_WRITE_RESULTS_DIR = DEFAULT_RESULTS_ROOT / "post_fix"
+_QUARANTINED_RESULT_CHILDREN = frozenset({"pre_fix", "post_fix", "hpo"})
+
+
+def authoritative_rrv1_results_root(
+    value: str | Path | None,
+    *,
+    manifest_root: str | Path | None = None,
+) -> Path:
+    if value is None or not str(value):
+        raise ValueError("results_root is required")
+    path = Path(value)
+    if not path.is_absolute():
+        raise ValueError("results_root must be an explicit absolute path")
+    resolved = path.resolve(strict=False)
+    if str(path) != str(resolved):
+        raise ValueError("results_root must be normalized")
+    parts = resolved.parts
+    for index, part in enumerate(parts):
+        if part != "results":
+            continue
+        if index == len(parts) - 1 or (
+            index + 1 < len(parts)
+            and parts[index + 1] in _QUARANTINED_RESULT_CHILDREN
+        ):
+            raise ValueError("results_root is a generic or quarantined historical root")
+    if manifest_root is not None:
+        manifest = authoritative_rrv1_results_root(manifest_root)
+        if resolved != manifest:
+            raise ValueError("results_root does not match the manifest-declared root")
+    return resolved
 
 
 def resolve_results_dir(
