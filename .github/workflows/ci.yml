@@ -128,14 +128,10 @@ jobs:
           cache: pip
           cache-dependency-path: requirements/cpu.lock.txt
 
-      - name: Install the locked CPU-capable environment
+      - name: Install the locked CPU environment
         id: install
         shell: bash
-        run: |
-          python -m pip install --no-deps \
-            --extra-index-url https://download.pytorch.org/whl/cpu \
-            -r requirements/cpu.lock.txt
-          python -m pip install --no-deps -e .
+        run: bash scripts/ci/install_locked_cpu_environment.sh
 
       - name: Prove the hosted CPU execution class
         id: preflight
@@ -300,20 +296,17 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run the PR 8 scientific contract suites
         run: |
           python -m pytest -q --tb=short \
@@ -421,20 +414,17 @@ jobs:
               tests/test_feature_checkpoint_compatibility.py::test_observed_target_mask_excludes_unobserved_values_from_training_loss
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run audit ${{ matrix.audit }} canonical nodes
         run: python -m pytest -q --tb=short ${{ matrix.tests }}
 
@@ -444,20 +434,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Prove every blocking CPU job installs the one locked environment
+        run: python scripts/ci/verify_locked_cpu_jobs.py --format json
+
       - name: Compile source, scripts, and tests
         run: python -m compileall -q src scripts tests
       - name: Run packaging imports without hiding inherited red
@@ -496,20 +486,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run strict JSON boundaries and claim-grade writers
         run: |
           python -m pytest -q --tb=short \
@@ -534,20 +521,17 @@ jobs:
           - artifact-schemas-forecasting-b
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Prove the artifact-schema shards are exact and disjoint
         run: python scripts/ci/verify_artifact_schema_shards.py --format json
       - name: Run ${{ matrix.name }}
@@ -593,20 +577,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run deterministic hash and manifest nodes
         run: |
           python -m pytest -q --tb=short \
@@ -626,20 +607,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Set up Python 3.11 with pip cache
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the measured CPU test environment
-        run: |
-          python -m pip install --upgrade pip
-          # Temporary explicit dependency; see baseline-vs-head for rationale.
-          python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run wrong-kind, nonfinite, identity, and bounds rejections
         run: |
           python -m pytest -q --tb=short \
