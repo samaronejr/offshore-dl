@@ -1,11 +1,11 @@
 # M1 / PR-A1 inherited-failure baseline
-# Generating command: .venv/bin/pytest tests/ --junitxml=/tmp/rrv1-baseline/junit2.xml
-# Measurement date: 2026-08-14 UTC
+# Generating command: PYTHONPATH=src CUBLAS_WORKSPACE_CONFIG=":4096:8" .venv/bin/python -m pytest tests -q --tb=no -p no:cacheprovider --junitxml=/tmp/rrv1-baseline/junit3.xml
+# Measurement date: 2026-08-14 05:21:05 UTC
 # Campaign SHA: c006575a5a4e8e6b7b9460e5d89b1e74d92b4d86
-# Repository tree hash: dd4d9f2126f208e00113ae953ad74ffa3b232123
+# Repository base tree hash: 817084392cb9e10f4b1ac84886d64e45942a2d03
 # Python: 3.11.14
-# Headline: 50 failed, 3477 passed, 4 skipped, 0 errors in 2722.52s
-# junit2.xml SHA256: 897304ecd535bce5adbc2b0c264a73b516660047b09153f7e0cf62bba8e060cf
+# Headline: 44 failed, 3490 passed, 4 skipped, 0 errors in 2594.04s
+# junit3.xml SHA256: 51b5c056e882639ffaf1410fda0cd359555242321828b2f23722ace249be4cf7
 tests/test_dataloaders.py::test_inner_mongolia_preprocess_uses_neutral_fill_for_leading_liquid_level
 tests/test_fkmad.py::TestFKMADInputNormModes::test_gated_mode_registers_scalar_gate_and_blends_inputs
 tests/test_fkmad.py::TestFKMADInputNormModes::test_instance_mode_passes_instance_normalized_input_to_projection
@@ -50,9 +50,3 @@ tests/test_production.py::TestGanymedeOutputNaming::test_horizon_mode_naming
 tests/test_production.py::TestGanymedeOutputNaming::test_per_well_mode_naming
 tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context
 tests/test_training.py::TestExperimentRunner::test_mlflow_logging
-tests/test_wavelet.py::test_threew_wavelet_dataset_concatenates_stat_and_wavelet_features
-tests/test_wavelet.py::test_threew_wavelet_dataset_metadata_exposes_pywt_backend
-tests/test_wavelet.py::test_wavelet_feature_extractor_handles_nan_input
-tests/test_wavelet.py::test_wavelet_feature_extractor_is_deterministic
-tests/test_wavelet.py::test_wavelet_feature_extractor_output_shape
-tests/test_wavelet.py::test_wavelet_feature_extractor_records_backend_metadata

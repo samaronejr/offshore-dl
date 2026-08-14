@@ -1,21 +1,21 @@
 # M1 / PR-A1 inherited-failure rationale ledger
 
-_Authoritative full-suite measurement from 2026-08-14 UTC at campaign SHA `c006575a5a4e8e6b7b9460e5d89b1e74d92b4d86`._
+_Authoritative full-suite re-measurement from 2026-08-14 05:21:05 UTC, based on campaign SHA `c006575a5a4e8e6b7b9460e5d89b1e74d92b4d86` and repository HEAD `ac976e4c10a69930854b7ba896244c7af72aa5b4` before this atomic dependency/baseline change._
 
 ---
 
 ## 📏 Measurement provenance
 
-- Command: `.venv/bin/pytest tests/ --junitxml=/tmp/rrv1-baseline/junit2.xml`
-- Repository tree: `dd4d9f2126f208e00113ae953ad74ffa3b232123`
+- Command: `PYTHONPATH=src CUBLAS_WORKSPACE_CONFIG=":4096:8" .venv/bin/python -m pytest tests -q --tb=no -p no:cacheprovider --junitxml=/tmp/rrv1-baseline/junit3.xml`
+- Repository base tree: `817084392cb9e10f4b1ac84886d64e45942a2d03` (the dependency declaration was the measured working-tree delta)
 - Runtime: Python 3.11.14
-- Measured result: **50 failed, 3477 passed, 4 skipped, 0 errors in 2722.52s**
-- JUnit SHA256: `897304ecd535bce5adbc2b0c264a73b516660047b09153f7e0cf62bba8e060cf`
+- Measured result: **44 failed, 3490 passed, 4 skipped, 0 errors in 2594.04s**
+- JUnit SHA256: `51b5c056e882639ffaf1410fda0cd359555242321828b2f23722ace249be4cf7`
 - Comparator input: [`inherited_failures.txt`](./inherited_failures.txt)
 
-The campaign plan claimed 41 inherited failures; this measurement found 50. The nine-node delta is recorded rather than normalized away. Plausible causes are a different or incompletely recorded earlier environment, current package drift, and PR #8's much larger contract-test surface: this run collected 3,531 tests, while the plan described approximately 673.
+The campaign plan claimed 41 inherited failures; the preceding authoritative measurement found 50. This re-measurement collected 3,538 tests and found 44 failures after the dependency repair. The comparator found **zero new nodes** and exactly six resolved `tests/test_wavelet.py` nodes, so the baseline shrinks only by that explicitly declared set. The original nine-node plan delta remains recorded rather than normalized away; plausible causes include a different or incompletely recorded earlier environment, current package drift, and PR #8's much larger contract-test surface than the approximately 673 tests described by the plan.
 
-The first full-suite attempt produced 78 failures and 92 errors. It contained 240 occurrences of `No module named 'openpyxl'`; `openpyxl` is required by the SPE Berg, Inner Mongolia, and Volve spreadsheet preprocessors but is undeclared. Installing `openpyxl==3.1.5` in the measured environment removed those 120 affected nodes. The 50 nodes below are the post-`openpyxl` inherited signal; the missing declaration remains a separate packaging defect and is not hidden in this baseline.
+The first full-suite attempt produced 78 failures and 92 errors. It contained 240 occurrences of `No module named 'openpyxl'`; `openpyxl` is required by the SPE Berg, Inner Mongolia, and Volve spreadsheet preprocessors. Installing `openpyxl==3.1.5` in the measured environment removed those 120 affected nodes before the preceding 50-node baseline was recorded. This change closes that packaging defect by declaring `openpyxl>=3.1` in core dependencies; it does not claim additional resolved baseline nodes because those nodes were already absent from the old 50-node set.
 
 ## 🧭 Classification rules
 
@@ -74,14 +74,22 @@ Each node has exactly one class:
 | `tests/test_production.py::TestGanymedeOutputNaming::test_per_well_mode_naming` | `FileNotFoundError` | **(d) data-absence / optional-dependency** | Same missing Ganymede CSV (`tests/test_production.py:397-405`). | Provide data or isolate the naming unit under test. |
 | `tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context` | `ValueError` | **(c) true-red** | `forecasting metric 'mae_reason' must be scalar`; test is `tests/test_sweep_utils.py:121-135`, while `src/offshore_dl/evaluation/metrics.py:751-780` emits the diagnostic field and aggregation treats it as numeric. | **KR-A1-004:** disclosed known-red—filter nonnumeric diagnostics or explicitly select scalar metric fields in a separate PR. |
 | `tests/test_training.py::TestExperimentRunner::test_mlflow_logging` | `AssertionError` | **(a) environment-class** | Expected temporary `mlruns` directory does not exist (`tests/test_training.py:1621-1645`); source passes a bare filesystem tracking URI at `src/offshore_dl/training/experiment.py:407-412`; measured MLflow is 3.15.1. | Confirm with an isolated `file://` tracking URI under the intended MLflow pin. If the directory still fails to appear, reclassify in a future justified baseline change rather than silently retaining (a). |
-| `tests/test_wavelet.py::test_threew_wavelet_dataset_concatenates_stat_and_wavelet_features` | `RuntimeError` | **(d) data-absence / optional-dependency** | `WaveletFeatureExtractor requires pywt for reproducible features`; test is `tests/test_wavelet.py:117-137`, guard at `src/offshore_dl/data/feature_extractor.py:159-161`. | Declare/install optional PyWavelets or condition the node on its availability. |
-| `tests/test_wavelet.py::test_threew_wavelet_dataset_metadata_exposes_pywt_backend` | `RuntimeError` | **(d) data-absence / optional-dependency** | Same missing `pywt` guard; test is `tests/test_wavelet.py:82-105`. | Declare/install PyWavelets; metadata logic is not reached. |
-| `tests/test_wavelet.py::test_wavelet_feature_extractor_handles_nan_input` | `RuntimeError` | **(d) data-absence / optional-dependency** | Same missing `pywt` guard; test is `tests/test_wavelet.py:23-30`. | Declare/install PyWavelets; NaN behavior is not reached. |
-| `tests/test_wavelet.py::test_wavelet_feature_extractor_is_deterministic` | `RuntimeError` | **(d) data-absence / optional-dependency** | Same missing `pywt` guard; test is `tests/test_wavelet.py:33-40`. | Declare/install PyWavelets; determinism assertion is not reached. |
-| `tests/test_wavelet.py::test_wavelet_feature_extractor_output_shape` | `RuntimeError` | **(d) data-absence / optional-dependency** | Same missing `pywt` guard; test is `tests/test_wavelet.py:14-20`. | Declare/install PyWavelets; shape assertion is not reached. |
-| `tests/test_wavelet.py::test_wavelet_feature_extractor_records_backend_metadata` | `RuntimeError` | **(d) data-absence / optional-dependency** | Same missing `pywt` guard; test is `tests/test_wavelet.py:76-80`, backend metadata at `src/offshore_dl/data/feature_extractor.py:159-169`. | Declare/install PyWavelets; backend metadata requires successful construction. |
+The active ledger reconciles to the JUnit exception distribution: 13 `FeatureSchemaContractError`, 10 `PredictionContractError`, 8 `FileNotFoundError`, 4 `ValueError`, 3 `AssertionError`, 2 `TypeError`, 2 `ConfigAttributeError`, 1 `CalledProcessError`, and 1 `AttributeError`.
 
-The ledger reconciles to the JUnit exception distribution: 13 `FeatureSchemaContractError`, 10 `PredictionContractError`, 8 `FileNotFoundError`, 6 `RuntimeError`, 4 `ValueError`, 3 `AssertionError`, 2 `TypeError`, 2 `ConfigAttributeError`, 1 `CalledProcessError`, and 1 `AttributeError`.
+## ✅ Resolved by declared dependencies
+
+The old-baseline/new-run comparator reported **0 new failures and 6 resolved inherited failures**. All six resolutions have one cause: `PyWavelets>=1.4` (import name `pywt`) is now declared in core dependencies and installed in the measured environment. Core placement is required rather than a `wavelet` extra because `scripts/run_production_3w_features.py` defines `--models` with `default=None` / “default: all” and, on that default path, unconditionally selects and instantiates the wavelet Stage-2 dataset. Although `feature_extractor.py` guards its module-level `pywt` import so unrelated imports remain usable, the default production path requires the backend.
+
+| Resolved node ID | Why it resolved |
+| --- | --- |
+| `tests/test_wavelet.py::test_threew_wavelet_dataset_concatenates_stat_and_wavelet_features` | `ThreeWWaveletDataset` can now construct `WaveletFeatureExtractor` and concatenate the measured CWT-energy rows. |
+| `tests/test_wavelet.py::test_threew_wavelet_dataset_metadata_exposes_pywt_backend` | Dataset metadata now reaches and reports the installed `pywt` backend. |
+| `tests/test_wavelet.py::test_wavelet_feature_extractor_handles_nan_input` | The extractor reaches the NaN-cleaning and CWT path instead of the missing-backend guard. |
+| `tests/test_wavelet.py::test_wavelet_feature_extractor_is_deterministic` | Two installed-backend extractions can now be compared for determinism. |
+| `tests/test_wavelet.py::test_wavelet_feature_extractor_output_shape` | The installed backend produces the expected scale-by-sensor feature matrix. |
+| `tests/test_wavelet.py::test_wavelet_feature_extractor_records_backend_metadata` | Construction succeeds and exposes backend, wavelet-name, and scale metadata. |
+
+`openpyxl>=3.1` is also now declared in core because three of six dataset preprocessors read `.xlsx` sources. It resolves packaging problem P7b, but no node is listed here: `openpyxl==3.1.5` was already installed before the old 50-node baseline was captured, so the comparator correctly attributes no baseline shrink to that declaration.
 
 ## 📊 Summary by class
 
@@ -90,15 +98,15 @@ The ledger reconciles to the JUnit exception distribution: 13 `FeatureSchemaCont
 | **(a) environment-class** | 3 | Keep visible as inherited failures while pins are investigated. A pin change must explain any resolution or movement; CI must not absorb a new node merely because the total stays constant. |
 | **(b) test-defect** | 18 | Repair fixtures/mocks in focused PRs. Each corrected node is an intentional resolution that must be declared and removed from the baseline in the same PR. |
 | **(c) true-red** | 6 | These are disclosed known-reds grouped as `KR-A1-001` through `KR-A1-004`. They require source/config repairs and review; they are not excused by this baseline. |
-| **(d) data-absence / optional-dependency** | 23 | Expected to remain red in dataset-free CI or when `pywt` is absent. Data-enabled/extra-enabled lanes should resolve them explicitly and must not reuse this dataset-free interpretation blindly. |
-| **Total** | **50** | The comparator enforces node identity, not a target failure count. |
+| **(d) data-absence / optional-dependency** | 17 | These remaining nodes depend on external datasets absent from the checkout. Data-enabled lanes should resolve them explicitly and must not reuse this dataset-free interpretation blindly. |
+| **Total** | **44** | The comparator enforces node identity, not a target failure count. |
 
-Class (a) means the CI image is part of the observable contract: dependency changes can legitimately move these nodes, but every movement needs evidence. Class (b) means CI is exposing tests that no longer construct valid governed inputs; correcting them is real maintenance, not weakening tests. Class (c) is the source backlog and must remain openly red until independently repaired. Class (d) records a known capability boundary of the dataset-free/default-extra CI environment rather than asserting that the underlying algorithms are broken.
+Class (a) means the CI image is part of the observable contract: dependency changes can legitimately move these nodes, but every movement needs evidence. Class (b) means CI is exposing tests that no longer construct valid governed inputs; correcting them is real maintenance, not weakening tests. Class (c) is the source backlog and must remain openly red until independently repaired. Class (d) now records the known external-data boundary of the dataset-free CI environment rather than asserting that the underlying algorithms are broken.
 
 ## 🚦 CI interpretation
 
-This baseline was measured **without datasets present** in `/home/samarone/Documents/final_msc_prh-rrv1-main`. That matches GitHub CI: datasets are external and are not committed. Consequently, class (d) dataset nodes are expected to stay red in GitHub CI, and the six `pywt` nodes also stay red wherever that optional dependency is absent. Recording those exact nodes is legitimate environment disclosure, not concealment.
+This baseline was measured **without datasets present** in `/home/samarone/Documents/final_msc_prh-rrv1-main`, but with all newly declared core dependencies installed (`openpyxl==3.1.5`, PyWavelets distribution `1.9.0`). That matches the intended GitHub CI capability boundary: datasets are external and are not committed, while core dependencies must be installed. Consequently, the 17 remaining class-(d) dataset nodes are expected to stay red in dataset-free CI. Recording those exact nodes is legitimate environment disclosure, not concealment.
 
 CI must never become “green” by exchanging failures or reducing only the total. `scripts/ci/compare_failed_nodes.py` applies the three-set rule—new, resolved, and still inherited—and fails on every new node and every undeclared resolution. The baseline may shrink only through a per-node, justified PR that declares the resolution and updates both artifacts. It must never grow to absorb a regression.
 
-The dataset-free baseline is not portable to a data-enabled validation lane: when datasets or optional extras are supplied, class (d) resolutions must be declared and investigated rather than treated as comparator noise.
+The dataset-free baseline is not portable to a data-enabled validation lane: when datasets are supplied, class-(d) resolutions must be declared and investigated rather than treated as comparator noise.
