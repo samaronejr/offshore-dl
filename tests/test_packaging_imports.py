@@ -25,6 +25,8 @@ def test_license_and_optional_extras_match_documented_install_paths() -> None:
     for key in ("dev", "fm", "mamba", "aeon", "stats"):
         assert key in extras
     assert any(req.startswith("mamba-ssm") for req in extras["mamba"])
+    assert "einops>=0.8" in extras["mamba"]
+    assert not any(req.startswith("einops") for req in project["dependencies"])
     assert any(req.startswith("aeon") for req in extras["aeon"])
     assert any(req.startswith("statsmodels") for req in extras["stats"])
 

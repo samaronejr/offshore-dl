@@ -82,10 +82,50 @@ class _IdentityMamba(torch.nn.Module):
         return x
 
 
+def _constructor_only_repeat(
+    tensor: torch.Tensor,
+    pattern: str,
+    **axes_lengths: int,
+) -> torch.Tensor:
+    if pattern != "n -> d n" or set(axes_lengths) != {"d"}:
+        raise AssertionError(f"unsupported constructor-only repeat pattern: {pattern}")
+    return tensor.unsqueeze(0).repeat(axes_lengths["d"], 1)
+
+
+def _gpu_mamba_lane_only(*_args: object, **_kwargs: object) -> torch.Tensor:
+    raise RuntimeError("real MambaSL execution belongs in the GPU/Mamba test lane")
+
+
+def _install_mambasl_constructor_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
+    einops_stub = ModuleType("einops")
+    setattr(einops_stub, "rearrange", _gpu_mamba_lane_only)
+    setattr(einops_stub, "repeat", _constructor_only_repeat)
+
+    mamba_stub = ModuleType("mamba_ssm")
+    mamba_ops_stub = ModuleType("mamba_ssm.ops")
+    selective_scan_stub = ModuleType("mamba_ssm.ops.selective_scan_interface")
+    setattr(selective_scan_stub, "selective_scan_fn", _gpu_mamba_lane_only)
+    setattr(mamba_stub, "ops", mamba_ops_stub)
+    setattr(mamba_ops_stub, "selective_scan_interface", selective_scan_stub)
+
+    monkeypatch.setitem(sys.modules, "einops", einops_stub)
+    monkeypatch.setitem(sys.modules, "mamba_ssm", mamba_stub)
+    monkeypatch.setitem(sys.modules, "mamba_ssm.ops", mamba_ops_stub)
+    monkeypatch.setitem(
+        sys.modules,
+        "mamba_ssm.ops.selective_scan_interface",
+        selective_scan_stub,
+    )
+    monkeypatch.delitem(sys.modules, "offshore_dl.models.mambasl", raising=False)
+
+
 def _classification_model_from_production_registry(
     model_name: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> BaseModel:
+    if model_name == "mambasl":
+        _install_mambasl_constructor_stubs(monkeypatch)
+
     run_experiment = import_module("offshore_dl.run_experiment")
 
     if model_name == "fkmad":
@@ -105,7 +145,11 @@ def _classification_model_from_production_registry(
         )
     elif model_name == "mambasl":
         mambasl_module = import_module("offshore_dl.models.mambasl")
-        monkeypatch.setattr(mambasl_module, "_MAMBASL_AVAILABLE", True)
+        monkeypatch.setitem(
+            run_experiment.MODEL_REGISTRY,
+            "mambasl",
+            mambasl_module.MambaSLModel,
+        )
 
     dataset = SimpleNamespace(n_vars=3)
     cfg = SimpleNamespace(
