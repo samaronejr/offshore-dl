@@ -1,6 +1,6 @@
 # CI test partitions and lane-local baselines
 
-**Status:** Phase 6 items 8 and 10 defined; workflow wiring is deferred.
+**Status:** Hosted selection and measurement workflow are wired; the first reviewed hosted baseline is still pending.
 **Campaign posture:** PAUSED; M4 outputs remain `exploratory_pre_gate`; full HPC is no-go; `promotion_allowed=false`.
 
 This document defines which tests belong on a GitHub-hosted CPU runner and which require the measured CUDA/Mamba environment. It is written for the engineer who will later wire the lanes without turning an environment mismatch into an inherited failure.
@@ -11,7 +11,7 @@ The two partitions are different execution environments and must use different t
 
 | Partition | Required capability | Included scope | Excluded scope | Merge-gate status now |
 | --- | --- | --- | --- | --- |
-| `hosted-cpu` | GitHub-hosted Linux CPU runner, Python 3.11, no external datasets, no CUDA/Mamba toolchain | Synthetic/unit/contract tests that execute without repository-external data and without `mamba_ssm`/`causal_conv1d` | The Mamba module suites and every test scope listed under “Dataset exclusions” | **Not eligible to gate merges:** item 9 has not been measured on an actual hosted image |
+| `hosted-cpu` | GitHub-hosted Linux CPU runner, Python 3.11, no external datasets, no CUDA/Mamba toolchain | Synthetic/unit/contract tests that execute without repository-external data and without `mamba_ssm`/`causal_conv1d` | The Mamba module suites and every test scope listed under “Dataset exclusions” | Bootstrap path is wired; it is not eligible to pass normally until the actual hosted baseline pair is reviewed and committed |
 | `gpu-mamba` | NVIDIA GPU, working CUDA runtime, `mamba_ssm==2.3.1`, `causal_conv1d==1.6.2.post1`, and the complete measured GPU lock | The complete FK-MAD and MambaSL module suites | Dataset-backed campaign/integration tests unless data are separately provided and fingerprinted | Self-hosted or local only; not a standard GitHub-hosted runner |
 
 `requirements/gpu.lock.txt` is the exact measured GPU-environment freeze. `requirements/cpu.lock.txt` is only the measured CPU-capable shared subset of that environment; it is **not** a GitHub runner image measurement and cannot serve as item 9 evidence.
@@ -103,28 +103,21 @@ The enforcement rule is:
 3. Baseline files never grow to absorb a capability error.
 4. The GPU lane uses its own selection and baseline; no baseline crosses lanes.
 
-## Item 9 remains unmeasured
+## Item 9: first hosted measurement and bootstrap remain pending
 
-No hosted-image-specific baseline has been measured. This workstation cannot reproduce a GitHub-hosted runner image, and a local run must not be labelled as one. **The `hosted-cpu` lane cannot gate merges until the selected suite is run on the actual hosted image and the result is reviewed.**
+No hosted-image-specific baseline is committed yet. This workstation cannot reproduce a GitHub-hosted runner image, and a local run must not be labelled as one. The manual hosted measurement workflow now produces JUnit, logs, exact failed-node IDs, collection totals, environment receipt, source/tree identity, runner image/version, Python version, CPU lock hash, and the exact pytest command.
 
-### Capture and storage mechanism once a hosted run is available
-
-Use a clean frozen source SHA and store two reviewed files:
+After a valid manual measurement is reviewed, store exactly these two files:
 
 ```text
-tests/baselines/inherited_failures.hosted-cpu-<image-os>-<image-version>.txt
-tests/baselines/inherited_failures.hosted-cpu-<image-os>-<image-version>.md
+tests/baselines/inherited_failures_hosted_cpu_py311.txt
+tests/baselines/inherited_failures_hosted_cpu_py311.md
 ```
 
-The `.txt` header must record the partition name; exact pytest command; selected-node-manifest SHA-256; UTC timestamp; source commit and tree hash; clean-worktree proof; runner OS/architecture/image label/image version; Python and pip versions; CPU/GPU result; explicit Mamba/causal-conv1d absence; explicit dataset absence; pip-freeze SHA-256; lockfile SHA-256; collected/passed/failed/skipped/error counts and duration; and JUnit SHA-256. The body contains only failed node IDs from the selected partition. The `.md` companion classifies every node and records remediation without normalizing environment errors into inheritance.
+The `.txt` body contains only the sorted failed node IDs from the selected hosted partition. The `.md` companion records the receipt identity, classifies every node, and explains remediation without relabelling capability or collection errors as inheritance.
 
-`compare_failed_nodes.py` already accepts an explicit `--baseline` path (`scripts/ci/compare_failed_nodes.py:84-89`). Each lane must pass it explicitly:
+The PR that first adds the pair must contain exactly `baseline-bootstrap: yes`, must not contain `resolved-nodes:`, and must add both files together. The blocking job then reruns the same hosted partition and requires zero collection errors plus exact measured-set equality with the new `.txt` file. It records `bootstrap_mode=true`, `base_baseline_present=false`, and `head_baseline_present=true`; it does not pretend a base comparison occurred.
 
-```text
-hosted-cpu: --baseline tests/baselines/inherited_failures.hosted-cpu-<image-os>-<image-version>.txt
-gpu-mamba:  --baseline tests/baselines/inherited_failures.gpu-mamba-<environment-id>.txt
-```
+After the pair exists at the PR base, bootstrap is disabled. The normal gate fails every node outside the base set and requires `resolved-nodes` to exactly match every measured shrink. Neither the historical local baseline nor the provisional 44/50-node evidence is accepted as the hosted baseline.
 
-Do not rely on the comparator's current default, `tests/baselines/inherited_failures.txt` (`scripts/ci/compare_failed_nodes.py:12`), for either partition. The JUnit input and baseline must have the same partition ID, source SHA, environment identity, and selection-manifest hash. A mismatch is a configuration error and must fail closed.
-
-Image-version drift creates a new measurement task; it is not an automatic baseline update. The hosted lane becomes merge-blocking only after its first actual-image measurement is reviewed and committed. Workflow wiring, baseline creation, and branch-protection changes remain later work.
+Image-version drift creates a new reviewed measurement task; it is not an automatic baseline update. The lane never edits or commits either baseline file.
