@@ -527,11 +527,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - shard: "1"
-            name: artifact-schemas-hpo-prediction-campaign
-          - shard: "2"
-            name: artifact-schemas-preprocessing-forecasting
+        name:
+          - artifact-schemas-hpo-prediction-campaign
+          - artifact-schemas-preprocessing
+          - artifact-schemas-forecasting-a
+          - artifact-schemas-forecasting-b
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@v4
@@ -550,17 +550,21 @@ jobs:
           python -m pip install -e ".[dev,stats]" "openpyxl==3.1.5"
       - name: Prove the artifact-schema shards are exact and disjoint
         run: python scripts/ci/verify_artifact_schema_shards.py --format json
-      - name: Run artifact-schema shard ${{ matrix.shard }}
+      - name: Run ${{ matrix.name }}
         env:
-          SHARD_ID: ${{ matrix.shard }}
           SHARD_NAME: ${{ matrix.name }}
+          SHARD_MAX_SECONDS: "1200"
         run: |
-          mapfile -t shard_tests < <(
-            python scripts/ci/verify_artifact_schema_shards.py --list-shard "$SHARD_ID"
+          mapfile -t shard_nodes < <(
+            python scripts/ci/verify_artifact_schema_shards.py --list-shard "$SHARD_NAME"
           )
+          if [[ "${#shard_nodes[@]}" -eq 0 ]]; then
+            echo "::error::shard $SHARD_NAME resolved to zero node IDs"
+            exit 1
+          fi
           started_at=$(date +%s)
           set +e
-          python -m pytest -q --tb=short "${shard_tests[@]}"
+          python -m pytest -q --tb=short "${shard_nodes[@]}"
           pytest_status=$?
           set -e
           finished_at=$(date +%s)
@@ -569,10 +573,19 @@ jobs:
             echo "### $SHARD_NAME"
             echo
             echo "- duration_seconds: $duration_seconds"
+            echo "- shard_max_seconds: $SHARD_MAX_SECONDS"
             echo "- pytest_exit_code: $pytest_status"
-            echo "- test_files: ${#shard_tests[@]}"
+            echo "- node_ids: ${#shard_nodes[@]}"
           } >> "$GITHUB_STEP_SUMMARY"
-          exit "$pytest_status"
+          if [[ "$pytest_status" -ne 0 ]]; then
+            exit "$pytest_status"
+          fi
+          # Split again rather than raising the cap: a shard that approaches the
+          # timeout is not dependable even while it is still passing.
+          if [[ "$duration_seconds" -ge "$SHARD_MAX_SECONDS" ]]; then
+            echo "::error::$SHARD_NAME took ${duration_seconds}s, at or over the ${SHARD_MAX_SECONDS}s budget; split the shard"
+            exit 1
+          fi
 
   hash-determinism:
     name: hash-determinism
