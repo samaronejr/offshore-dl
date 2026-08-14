@@ -29,7 +29,9 @@ jobs:
     continue-on-error: true
     timeout-minutes: 120
     env:
-      EVIDENCE_DIR: ${{ runner.temp }}/hosted-cpu-baseline
+      # runner.* is unavailable in jobs.<id>.env; using it here made GitHub
+      # reject the entire workflow file with zero jobs created.
+      EVIDENCE_DIR: ${{ github.workspace }}/.hosted-cpu-evidence
     steps:
       # actions/checkout v7.0.1, verified from the official tag ref on 2026-08-14.
       - name: Check out the measured source revision
@@ -351,7 +353,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: hosted-cpu-py311-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/hosted-cpu-baseline/
+          path: ${{ env.EVIDENCE_DIR }}/
           if-no-files-found: error
           retention-days: 30
 
