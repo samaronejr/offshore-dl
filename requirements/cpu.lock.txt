@@ -4,7 +4,7 @@
 # Source commit: 16c0e984bf41e0e99c499dc2e87ab7d9bedf0b6d
 # Snapshot class: MEASURED CPU-capable shared subset of the current GPU environment; no package or version was invented.
 # Excluded distributions: causal_conv1d, mamba_ssm, nvidia-*, and triton.
-# NOTE: torch==2.5.1+cu124 remains because it is the installed, measured PyTorch build and its CPU APIs are usable.
+# NOTE: The CPU lane uses torch==2.5.1+cpu after the Owner Decision 3 bridge returned PASS on measured CPU paths (reports/rrv1/torch-cpu-bridge.md); the cu124 wheel could not import on a CUDA-less runner with `libcudart.so.12` absent.
 # NOTE: This is not a measurement of a GitHub-hosted image and does not establish the hosted-cpu failed-node baseline.
 # Resolved tirex-ts commit: 2226da4c9fa298ff34ad5af05369851674d622e5
 # Owner-ratified RRV1 execution pin: transformers==5.15.0 (environment compatibility decision only).
@@ -136,7 +136,7 @@ threadpoolctl==3.6.0
 timesfm==2.0.2
 tirex-ts @ git+https://github.com/NX-AI/tirex@2226da4c9fa298ff34ad5af05369851674d622e5
 tokenizers==0.22.2
-torch==2.5.1+cu124
+torch==2.5.1+cpu
 tqdm==4.70.0
 transformers==5.15.0
 typer==0.27.1
