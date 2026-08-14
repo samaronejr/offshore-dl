@@ -7,13 +7,13 @@ per-well dataset variability, and CV performance fast-paths.
 from __future__ import annotations
 
 import argparse
-from array import array
-from dataclasses import dataclass
 import json
 import os
 import shutil
 import subprocess
 import sys
+from array import array
+from dataclasses import dataclass
 from pathlib import Path
 from typing import (
     ClassVar,
@@ -23,19 +23,19 @@ from typing import (
     final,
     runtime_checkable,
 )
-from typing_extensions import override
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-from numpy.typing import NDArray
 import pytest
 import torch
-import torch.nn as nn
+from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 from sklearn.metrics import mean_absolute_error, r2_score
+from torch import nn
 from torch.utils.data import Dataset
+from typing_extensions import override
 
-import offshore_dl.run_experiment as run_experiment
+from offshore_dl import run_experiment
 from offshore_dl.data.forecasting_well_selection import (
     ContractValue,
     ExperimentDatasetOptions,
@@ -505,7 +505,7 @@ class TestForecastingCampaignCLISmoke:
         tmp_path,
         monkeypatch,
     ):
-        import offshore_dl.run_experiment as run_experiment
+        from offshore_dl import run_experiment
 
         class DummyRunner:
             dataset: _ForecastingMetadataDataset
@@ -658,6 +658,7 @@ class TestStratifiedCVFastPath:
     def test_fast_path_uses_windows_attr(self, tmp_path):
         """When dataset has _windows, get_splits should NOT call __getitem__."""
         import pandas as pd
+
         from offshore_dl.evaluation.cv import StratifiedGroupKFoldCV
 
         # Create a minimal folds CSV
@@ -737,6 +738,7 @@ class TestCDFProductionCVGap:
 
     def test_cdf_sliding_window_cv_uses_central_resolver(self, monkeypatch):
         from omegaconf import OmegaConf
+
         import scripts.run_production_cdf as rpc
 
         captured = {}
@@ -768,6 +770,7 @@ class TestCDFProductionCVGap:
 
     def test_run_trained_model_constructs_sliding_window_cv_with_gap(self, monkeypatch):
         from omegaconf import OmegaConf
+
         import scripts.run_production_cdf as rpc
         from offshore_dl.evaluation.cv import resolve_cv_gap
 
@@ -835,6 +838,7 @@ class TestCDFProductionCVGap:
 
     def test_fm_cdf_gap_uses_mutated_dataset_config(self, monkeypatch):
         from omegaconf import OmegaConf
+
         import scripts.run_production_cdf as rpc
 
         captured = {}
@@ -888,6 +892,7 @@ class TestCDFStatisticalMetricSemantics:
         self, tmp_path, monkeypatch
     ):
         import json
+
         import scripts.run_statistical_tests as rst
 
         def write_cdf(model, metric_names, base):
@@ -1108,11 +1113,11 @@ class TestForecastingMaseManifest:
         assert {row["results_root"] for row in rows} == {"results/forecast_preproc_test"}
 
     def test_manifest_exact_grid_uses_validated_policy_for_all_datasets(self):
-        from scripts.build_forecasting_mase_manifest import build_rows
         from offshore_dl.data.forecasting_well_selection import (
             resolve_forecasting_well_selection,
         )
         from offshore_dl.utils.config import load_merged_config
+        from scripts.build_forecasting_mase_manifest import build_rows
 
         datasets = ["ganymede", "spe_berg", "volve", "inner_mongolia"]
 
@@ -1299,8 +1304,9 @@ class TestForecastingHPOCampaignPaths:
         )
 
     def test_configure_optuna_storage_uses_scoped_sqlite_path(self, tmp_path):
-        import scripts.run_optuna_hpo as hpo
         from omegaconf import OmegaConf
+
+        import scripts.run_optuna_hpo as hpo
 
         cfg = OmegaConf.create({"optuna": {"storage": None}})
 
@@ -1318,6 +1324,7 @@ class TestForecastingHPOCampaignPaths:
 
     def test_forecasting_hpo_functions_thread_scoped_storage(self):
         import inspect
+
         import scripts.run_optuna_hpo as hpo
 
         for func in (hpo.run_ganymede_hpo, hpo.run_spe_berg_hpo, hpo.run_volve_hpo):

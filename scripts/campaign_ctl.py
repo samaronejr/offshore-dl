@@ -43,7 +43,7 @@ def _read_object(path: Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"cannot read JSON object {path}: {error}") from error
     if not isinstance(payload, dict):
-        raise ValueError(f"JSON root must be an object: {path}")
+        raise TypeError(f"JSON root must be an object: {path}")
     return payload
 
 
@@ -53,7 +53,7 @@ def _parse_object(text: str, field: str) -> dict[str, object]:
     except json.JSONDecodeError as error:
         raise ValueError(f"{field} must be a JSON object: {error}") from error
     if not isinstance(payload, dict):
-        raise ValueError(f"{field} must be a JSON object")
+        raise TypeError(f"{field} must be a JSON object")
     return payload
 
 
@@ -69,7 +69,7 @@ def _load_authority(args: argparse.Namespace) -> CampaignManifest:
 def _header(authority: CampaignManifest) -> dict[str, Any]:
     header = authority.manifest().get("header")
     if not isinstance(header, dict):
-        raise ValueError("manifest header must be an object")
+        raise TypeError("manifest header must be an object")
     return header
 
 
@@ -83,7 +83,7 @@ def _controller_id(authority: CampaignManifest, args: argparse.Namespace) -> str
 def _environment_contract(authority: CampaignManifest) -> dict[str, object]:
     value = _header(authority).get("environment_contract")
     if not isinstance(value, dict):
-        raise ValueError("manifest environment_contract must be an object")
+        raise TypeError("manifest environment_contract must be an object")
     return value
 
 
@@ -224,7 +224,7 @@ def _revise(args: argparse.Namespace) -> int:
     old_cells = old_manifest.get("cells")
     old_attempts = old.state().get("attempts")
     if not isinstance(old_cells, list) or not isinstance(old_attempts, list):
-        raise ValueError("old campaign cells/attempts are invalid")
+        raise TypeError("old campaign cells/attempts are invalid")
     successful_cells = {
         str(row["cell_id"])
         for row in old_attempts
@@ -383,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         args.created_utc = _utc_now()
     try:
         return int(args.handler(args))
-    except (CampaignManifestError, ValueError, OSError) as error:
+    except (CampaignManifestError, TypeError, ValueError, OSError) as error:
         print(f"campaign_ctl: {error}", file=sys.stderr)
         return 2
 

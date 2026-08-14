@@ -9,13 +9,10 @@ measurements, and writes torch-cpu-bridge.md beside this script.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timezone
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shlex
@@ -23,8 +20,10 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final
-
 
 REPO: Final = Path("/home/samarone/Documents/final_msc_prh-rrv1-main")
 EXPECTED_HEAD: Final = "6d92d05e4d6d35339976acdac8908208b6c4bbf4"
@@ -180,6 +179,7 @@ def run_capture(
         [os.fspath(part) for part in command],
         cwd=cwd,
         env=None if env is None else dict(env),
+        check=False,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -789,7 +789,7 @@ def generate_report(
     passed: bool,
 ) -> None:
     script = Path(__file__).resolve()
-    generated = datetime.now(timezone.utc).isoformat()
+    generated = datetime.now(UTC).isoformat()
     verdict = "PASS" if passed else "FAIL"
     lines = [
         "# Owner Decision 3 — PyTorch 2.5.1 cu124-vs-CPU bridge\n",
@@ -1345,7 +1345,7 @@ def measure_arm(arm: str, output_json: Path, checkpoint_dir: Path) -> int:
         }
         write_json(output_json, payload)
         return 0
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - canary must still emit evidence
         write_json(
             output_json,
             {
@@ -1420,7 +1420,7 @@ def cross_check_arm(
         }
         write_json(output_json, payload)
         return 0 if all_within and all_labels else 1
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - canary must still emit evidence
         write_json(
             output_json,
             {
@@ -1507,7 +1507,7 @@ def compare_checkpoints(checkpoint_a: Path, checkpoint_b: Path, output_json: Pat
         }
         write_json(output_json, payload)
         return 0 if all_schema and all_within else 1
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - canary must still emit evidence
         write_json(
             output_json,
             {"status": "error", "error_type": type(error).__name__, "error": str(error)},
@@ -1577,7 +1577,7 @@ def orchestrate() -> int:
         print(f"RESULT torch-cpu-bridge: {'PASS' if passed else 'FAIL'}")
         print(f"report={REPORT_PATH}")
         return 0 if passed else 1
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - canary must still emit evidence
         generate_failure_report(error, provenance)
         print(f"RESULT torch-cpu-bridge: FAIL ({type(error).__name__}: {error})")
         print(f"report={REPORT_PATH}")

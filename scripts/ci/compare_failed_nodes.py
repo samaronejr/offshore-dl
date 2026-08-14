@@ -5,9 +5,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import xml.etree.ElementTree as ET
-
+from pathlib import Path
 
 DEFAULT_BASELINE = Path("tests/baselines/inherited_failures.txt")
 HELP_EPILOG = (

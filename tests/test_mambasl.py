@@ -30,7 +30,7 @@ MambaSLModel = mambasl_module.MambaSLModel
 MambaTimeVariant = mambasl_module.MambaTimeVariant
 TokenEmbedding = mambasl_module.TokenEmbedding
 AdaptiveAttentionPooling = mambasl_module.AdaptiveAttentionPooling
-from offshore_dl.models.base import model_summary  # noqa: E402
+from offshore_dl.models.base import model_summary
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA required for mamba_ssm")

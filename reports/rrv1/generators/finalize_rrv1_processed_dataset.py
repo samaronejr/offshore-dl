@@ -15,7 +15,6 @@ import importlib.metadata
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 from collections import defaultdict
@@ -29,7 +28,6 @@ from omegaconf import OmegaConf
 
 from offshore_dl.data.preprocessing_schema import validate_preprocessing_config
 from offshore_dl.utils.config import load_merged_config
-
 
 SCHEMA = "offshore_dl.rrv1_processed_dataset"
 VERSION = 1

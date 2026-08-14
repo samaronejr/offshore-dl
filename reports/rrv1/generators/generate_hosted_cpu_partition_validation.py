@@ -11,7 +11,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 REPO = Path("/home/samarone/Documents/final_msc_prh-rrv1-main")
 PYTHON = REPO / ".venv/bin/python"
 EXPECTED_FULL = 3_561
@@ -49,6 +48,7 @@ def collect(label: str, targets: list[str], environment: dict[str, str]) -> tupl
         command,
         cwd=REPO,
         env=environment,
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -114,6 +114,7 @@ def main() -> int:
             [os.fspath(PYTHON), "-c", "import mamba_ssm"],
             cwd=REPO,
             env=no_mamba_environment,
+            check=False,
             capture_output=True,
             text=True,
         )

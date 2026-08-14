@@ -20,8 +20,8 @@ import math
 from typing import ClassVar
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
