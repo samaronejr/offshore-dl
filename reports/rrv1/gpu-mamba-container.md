@@ -196,3 +196,119 @@ behaviour and requires a separate reviewed scientific source pull request.
 - Issue #13 remains blocked: no Singularity/Apptainer and no SLURM client are
   available, so `sif_sha256` stays `null` and no real receipt exists.
 - Issue #14 remains open: datasets are unchanged by this pull request.
+
+
+---
+
+# Addendum — enforced full-environment reproducibility
+
+Independent review found the Mamba source-build repair valid but the image not
+locked as a *complete* environment. This addendum records the corrections. It
+does not restate or replace section 1–8 above.
+
+## A. Interpreter is pinned, not distribution-supplied
+
+The measured GPU snapshot is Python `3.11.14`; the first candidate reported
+`3.11.0rc1` because Ubuntu 22.04 ships a release candidate as `python3.11`. The
+interpreter is now compiled from a checksum-pinned python.org tarball in a
+dedicated stage and copied into **both** the builder and the runtime.
+
+| Field | Value |
+|---|---|
+| Version | `3.11.14` |
+| Tarball SHA256 | `563d2a1b2a5ba5d5409b5ecd05a0e1bf9b028cf3e6a6f0c87a5dc8dc3f2d9182` |
+| Size | 26,561,042 bytes |
+| Enforcement | build fails unless the runtime reports exactly `3.11.14` |
+
+Both stages consume one `COPY --from=pythonbuild`, so builder and runtime
+cannot diverge.
+
+## B. Runtime is installed from the lock, not resolved
+
+`pip install -e ".[fm,dev]"`, `pip install aeon peft lightgbm` and the unpinned
+TiRex Git URL are gone from the image. The runtime installs
+`requirements/gpu-runtime.lock.txt`, derived from the measured snapshot by
+`scripts/ci/derive_gpu_runtime_lock.py` and identical to it except that the two
+CUDA extensions are removed (they are installed from locally built wheels,
+because the toolchain-free runtime cannot compile them). The project itself is
+installed with `pip install -e . --no-deps`.
+
+`scripts/ci/verify_gpu_runtime_environment.py` runs at build time, normalizes
+the realized freeze, and fails on any missing package, version drift, or
+unlocked package. Only `pip`, `setuptools`, `wheel` and the local project are
+exempt; the compiled extensions are deliberately **not** exempt, so their
+versions are still enforced against the full snapshot.
+
+Result: `python: 3.11.14 (expected 3.11.14)`, `locked entries: 156`,
+`realized entries: 159`, `environment matches the committed GPU lock`.
+TiRex resolves to `2226da4c9fa298ff34ad5af05369851674d622e5`.
+
+## C. Sources are hash-pinned
+
+`requirements/mamba-build.lock.txt` pins the sdists and the builder consumes it
+with `--require-hashes`:
+
+```
+245e314ea21064ded7a5bf6b3b842b644aa6f92e45cecfe3e935629744c35ff4  causal_conv1d-1.6.2.post1.tar.gz
+4d529477ad94753962216d583fc8f1c127c717b7d7c875d6bbb9376366d0d761  mamba_ssm-2.3.1.tar.gz
+```
+
+## D. Two independent builds
+
+| Field | Build 1 | Build 2 | Equal |
+|---|---|---|---|
+| Python full version | 3.11.14 | 3.11.14 | yes |
+| Interpreter build stamp | Aug 15 2026 22:08:06 | Aug 15 2026 22:08:06 | yes |
+| causal_conv1d sdist SHA256 | `245e314e…` | `245e314e…` | yes |
+| mamba_ssm sdist SHA256 | `4d529477…` | `4d529477…` | yes |
+| causal_conv1d wheel SHA256 | `0265c4e5…` | `2b7f2364…` | **no** |
+| mamba_ssm wheel SHA256 | `2bb7ab68…` | `e7582383…` | **no** |
+| `causal_conv1d_cuda…so` SHA256 | `25802d5f…` | `25802d5f…` | yes |
+| `selective_scan_cuda…so` SHA256 | `0807aca6…` | `0807aca6…` | yes |
+| Normalized freeze SHA256 | `e7bd052e…` | `e7bd052e…` | yes |
+| TiRex resolved commit | `2226da4c…` | `2226da4c…` | yes |
+| Image ID | `sha256:9a4f8702…` | `sha256:fa3229d5…` | **no** |
+
+**Classification: dependency-locked rebuild with byte-identical compiled
+extensions. Not a byte-reproducible image.**
+
+The wheel archives differ while the extension binaries inside them are
+byte-identical, which points at archive metadata (member timestamps) rather than
+at compiler nondeterminism. Image IDs differ for the same reason plus layer
+metadata. `SOURCE_DATE_EPOCH` and a deterministic archive step were not
+introduced here.
+
+Caveat recorded rather than hidden: the two builds report the same interpreter
+build stamp, so the `pythonbuild` layer was reused rather than independently
+recompiled. Interpreter identity across the two builds is therefore established
+by layer reuse, not by independent reproduction.
+
+## E. Revalidation
+
+Import matrix on the rebuilt image: all green, no stubs, `MODEL_REGISTRY`
+reporting `mambasl=True, fkmad=True`, torch `2.5.1+cu124`, CUDA available on the
+RTX 3090, Python `3.11.14`.
+
+Bounded GPU probes reproduce the earlier numbers exactly under the new
+interpreter: MambaSL loss `1.37776542` and gradient-norm sum `3.618265`;
+FK-MAD loss `1.37664866` and gradient-norm sum `1.38988`; both
+`reopen_matches_saved=true` across processes.
+
+Tests in the rebuilt image: `test_mambasl.py` 21 passed;
+`test_mambasl_availability.py` 3 passed; `test_packaging_imports.py` 2 failed /
+6 passed with both failures already in the committed baseline. On the host,
+`test_docker_gpu_environment.py` 34 passed; inside the image the module skips,
+because the build context it inspects is not shipped.
+
+## F. Documentation defect corrected
+
+The runtime image table in `docs/environment.md` had lost its `linux/amd64`,
+`linux/arm64` and `Resolved` rows behind the wheel-builder prose. The table is
+restored and `test_environment_doc_has_no_detached_table_rows` fails if any
+table row is ever separated from its header again.
+
+## G. FK-MAD failures tracked separately
+
+The two `tests/test_fkmad.py::TestFKMADInputNormModes` nodes are tracked in
+issue #20 as pre-existing scientific source behaviour, reproduced at unmodified
+`main` and in the container. They were not baselined and are out of scope here.
