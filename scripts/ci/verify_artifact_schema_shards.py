@@ -79,8 +79,17 @@ SHARDS: Final = (
 SHARD_NAMES: Final = tuple(shard["name"] for shard in SHARDS)
 
 
+COLLECT_TIMEOUT_SECONDS: Final = 300
+EXCERPT_LIMIT: Final = 400
+
+
 class ShardError(RuntimeError):
     pass
+
+
+def _excerpt(stream: str) -> str:
+    text = stream.strip()
+    return text[:EXCERPT_LIMIT] + "…" if len(text) > EXCERPT_LIMIT else text
 
 
 def node_file(node_id: str) -> str:
@@ -111,9 +120,32 @@ def collect_node_ids(paths: tuple[str, ...]) -> list[str]:
         "no:cacheprovider",
         *paths,
     ]
-    result = subprocess.run(
-        command, cwd=ROOT, check=False, capture_output=True, text=True
-    )
+    try:
+        result = subprocess.run(
+            command,
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=COLLECT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ShardError(
+            "pytest collection timed out after "
+            f"{COLLECT_TIMEOUT_SECONDS}s; the partition cannot be proved"
+        ) from error
+    except OSError as error:
+        raise ShardError(f"pytest collection could not be started: {error}") from error
+
+    # Healthy modules still emit node IDs when another module fails to collect,
+    # so a nonzero exit must fail closed or the proof validates a truncated set.
+    if result.returncode != 0:
+        raise ShardError(
+            f"pytest collection failed with exit code {result.returncode}; "
+            "the artifact-schema set is incomplete and cannot be partitioned. "
+            f"stdout={_excerpt(result.stdout)} stderr={_excerpt(result.stderr)}"
+        )
+
     node_ids = sorted(
         line.strip()
         for line in result.stdout.splitlines()
@@ -122,7 +154,7 @@ def collect_node_ids(paths: tuple[str, ...]) -> list[str]:
     if not node_ids:
         raise ShardError(
             "pytest collected no artifact-schema node IDs; "
-            f"exit={result.returncode} stderr={result.stderr.strip()[:400]}"
+            f"exit={result.returncode} stderr={_excerpt(result.stderr)}"
         )
     return node_ids
 
