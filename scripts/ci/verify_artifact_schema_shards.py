@@ -51,15 +51,27 @@ SHARDS: Final = (
         "claims_untagged": False,
     },
     {
-        "name": "artifact-schemas-forecasting-a",
+        "name": "artifact-schemas-forecasting-ganymede",
         "files": (FORECASTING_SCHEMA,),
-        "datasets": ("ganymede", "volve"),
+        "datasets": ("ganymede",),
         "claims_untagged": True,
     },
     {
-        "name": "artifact-schemas-forecasting-b",
+        "name": "artifact-schemas-forecasting-volve",
         "files": (FORECASTING_SCHEMA,),
-        "datasets": ("spe_berg", "inner_mongolia"),
+        "datasets": ("volve",),
+        "claims_untagged": False,
+    },
+    {
+        "name": "artifact-schemas-forecasting-spe-berg",
+        "files": (FORECASTING_SCHEMA,),
+        "datasets": ("spe_berg",),
+        "claims_untagged": False,
+    },
+    {
+        "name": "artifact-schemas-forecasting-inner-mongolia",
+        "files": (FORECASTING_SCHEMA,),
+        "datasets": ("inner_mongolia",),
         "claims_untagged": False,
     },
 )
