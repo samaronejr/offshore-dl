@@ -1,0 +1,11 @@
+# Build-only source artifacts for the CUDA extensions compiled in the
+# wheelbuilder stage. Hash-pinned so the compiled wheels are traceable to exact
+# source bytes rather than to version text that an index could re-point.
+#
+# Source: PyPI sdist digests, resolved 2026-08-15.
+# Consumed by: docker/Dockerfile wheelbuilder stage, with --require-hashes.
+# These are NOT runtime dependencies; the runtime installs the built wheels.
+causal_conv1d==1.6.2.post1 \
+    --hash=sha256:245e314ea21064ded7a5bf6b3b842b644aa6f92e45cecfe3e935629744c35ff4
+mamba_ssm==2.3.1 \
+    --hash=sha256:4d529477ad94753962216d583fc8f1c127c717b7d7c875d6bbb9376366d0d761
