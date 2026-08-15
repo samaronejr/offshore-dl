@@ -1,0 +1,400 @@
+name: Hosted CPU baseline measurement
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-cpu-baseline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+  PYTHONPATH: src
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  RUNNER_IMAGE_NAME: ubuntu-24.04
+  PARTITION_MANIFEST: tests/partitions/hosted_cpu_py311.txt
+
+jobs:
+  measure-hosted-cpu:
+    name: hosted-cpu measurement / Ubuntu 24.04 x64 / Python 3.11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      # runner.* is unavailable in jobs.<id>.env; using it here made GitHub
+      # reject the entire workflow file with zero jobs created.
+      EVIDENCE_DIR: ${{ github.workspace }}/hosted-cpu-evidence
+    steps:
+      # actions/checkout v7.0.1, verified from the official tag ref on 2026-08-14.
+      - name: Check out the measured source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Initialize always-uploaded evidence
+        shell: bash
+        run: |
+          mkdir -p "$EVIDENCE_DIR"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          suite = ET.Element(
+              "testsuite",
+              name="hosted-cpu-py311",
+              tests="1",
+              failures="0",
+              errors="1",
+              skipped="0",
+          )
+          case = ET.SubElement(
+              suite,
+              "testcase",
+              classname="hosted_cpu.infrastructure",
+              name="measurement-not-started",
+          )
+          ET.SubElement(case, "error", message="measurement not started")
+          ET.ElementTree(suite).write(
+              evidence / "junit.xml", encoding="utf-8", xml_declaration=True
+          )
+          (evidence / "pytest.log").write_text(
+              "hosted CPU pytest measurement not started\n", encoding="utf-8"
+          )
+          (evidence / "failed-node-ids.txt").write_text("", encoding="utf-8")
+          (evidence / "exact-pytest-command.txt").write_text(
+              "not-run\n", encoding="utf-8"
+          )
+          summary = {
+              "schema_version": 1,
+              "partition": "hosted-cpu-py311",
+              "collected": None,
+              "selected": None,
+              "deselected": None,
+              "passed": None,
+              "failed": None,
+              "skipped": None,
+              "xfailed": None,
+              "collection_errors": None,
+              "infrastructure_error": "measurement not started",
+          }
+          (evidence / "collection-summary.json").write_text(
+              json.dumps(summary, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          (evidence / "environment-receipt.json").write_text("{}\n", encoding="utf-8")
+          (evidence / "measurement-verdict.json").write_text(
+              json.dumps(
+                  {
+                      "status": "fail",
+                      "errors": ["measurement not started"],
+                  },
+                  indent=2,
+                  sort_keys=True,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          (evidence / "pip-freeze.txt").write_text("", encoding="utf-8")
+          PY
+
+      # actions/setup-python v7.0.0, verified from the official tag ref on 2026-08-14.
+      - name: Set up the owner-authorized Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+
+      - name: Install the locked CPU environment
+        id: install
+        shell: bash
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+
+      - name: Prove the hosted CPU execution class
+        id: preflight
+        if: steps.install.outcome == 'success'
+        shell: bash
+        run: |
+          python - <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import platform
+          import subprocess
+          import sys
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          dataset_roots = [
+              Path("data/processed/3w"),
+              Path("data/processed/cdf"),
+              Path("data/processed/ganymede"),
+              Path("data/processed/spe_berg"),
+              Path("data/processed/volve"),
+              Path("data/processed/inner_mongolia"),
+          ]
+          capabilities = {
+              name: importlib.util.find_spec(name) is not None
+              for name in ("mamba_ssm", "causal_conv1d", "selective_scan_cuda")
+          }
+          import torch
+
+          payload = {
+              "runner_image_name": os.environ["RUNNER_IMAGE_NAME"],
+              "runner_image_os": os.environ.get("ImageOS"),
+              "runner_image_version": os.environ.get("ImageVersion"),
+              "runner_os": os.environ.get("RUNNER_OS"),
+              "runner_arch": os.environ.get("RUNNER_ARCH"),
+              "platform": platform.platform(),
+              "python_full_version": sys.version,
+              "pip_version": subprocess.check_output(
+                  [sys.executable, "-m", "pip", "--version"], text=True
+              ).strip(),
+              "lockfile_sha256": hashlib.sha256(
+                  Path("requirements/cpu.lock.txt").read_bytes()
+              ).hexdigest(),
+              "manifest_sha256": hashlib.sha256(
+                  Path(os.environ["PARTITION_MANIFEST"]).read_bytes()
+              ).hexdigest(),
+              "torch_version": torch.__version__,
+              "torch_cuda_available": torch.cuda.is_available(),
+              "optional_capabilities_present": capabilities,
+              "external_dataset_roots_present": sorted(
+                  path.as_posix() for path in dataset_roots if path.exists()
+              ),
+          }
+          (evidence / "preflight.json").write_text(
+              json.dumps(payload, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          errors = []
+          if os.environ.get("RUNNER_ARCH") != "X64" or platform.machine() != "x86_64":
+              errors.append("runner is not x64")
+          if sys.version_info[:2] != (3, 11):
+              errors.append("Python is not 3.11")
+          if torch.cuda.is_available():
+              errors.append("torch CUDA is unexpectedly available")
+          if any(capabilities.values()):
+              errors.append("a GPU/Mamba-only dependency is unexpectedly importable")
+          if payload["external_dataset_roots_present"]:
+              errors.append("one or more repository-external dataset roots are present")
+          if errors:
+              raise SystemExit("; ".join(errors))
+          print(json.dumps(payload, indent=2, sort_keys=True))
+          PY
+
+      - name: Measure the manifest-defined partition
+        id: pytest-measurement
+        if: steps.install.outcome == 'success' && steps.preflight.outcome == 'success'
+        shell: bash
+        run: |
+          set +e
+          python scripts/ci/select_hosted_cpu_partition.py run \
+            --manifest "$PARTITION_MANIFEST" \
+            --artifacts-dir "$EVIDENCE_DIR"
+          pytest_status=$?
+          set -e
+          printf '%s\n' "$pytest_status" > "$EVIDENCE_DIR/raw-pytest-exit-code.txt"
+          exit 0
+
+      - name: Emit the receipt and enforce measurement integrity
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import platform
+          import subprocess
+          import sys
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+
+          def command(*arguments: str) -> str | None:
+              result = subprocess.run(
+                  arguments, check=False, capture_output=True, text=True
+              )
+              return result.stdout.strip() if result.returncode == 0 else None
+
+          def file_sha256(path: Path) -> str | None:
+              return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+          summary_path = evidence / "collection-summary.json"
+          try:
+              summary = json.loads(summary_path.read_text(encoding="utf-8"))
+          except (OSError, json.JSONDecodeError):
+              summary = {"infrastructure_error": "collection summary unavailable"}
+
+          freeze = command(sys.executable, "-m", "pip", "freeze", "--all") or ""
+          freeze_path = evidence / "pip-freeze.txt"
+          freeze_path.write_text(freeze + ("\n" if freeze else ""), encoding="utf-8")
+          failed_path = evidence / "failed-node-ids.txt"
+          failed_nodes = sorted(
+              line.strip()
+              for line in failed_path.read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ) if failed_path.is_file() else []
+          exact_command_path = evidence / "exact-pytest-command.txt"
+          exact_pytest_command = (
+              exact_command_path.read_text(encoding="utf-8").strip()
+              if exact_command_path.is_file()
+              else None
+          )
+          os_release = Path("/etc/os-release")
+          receipt = {
+              "receipt_schema_version": 1,
+              "partition": "hosted-cpu-py311",
+              # This lane now enforces an exact comparison against the committed
+              # baseline, so it is no longer an informational measurement.
+              "informational_measurement": False,
+              "runner_image_name": os.environ.get("RUNNER_IMAGE_NAME"),
+              "runner_image_os": os.environ.get("ImageOS"),
+              "runner_image_version": os.environ.get("ImageVersion"),
+              "runner_os": os.environ.get("RUNNER_OS"),
+              "runner_arch": os.environ.get("RUNNER_ARCH"),
+              "platform": platform.platform(),
+              "os_release": (
+                  os_release.read_text(encoding="utf-8").splitlines()
+                  if os_release.is_file()
+                  else []
+              ),
+              "python_full_version": sys.version,
+              "pip_version": command(sys.executable, "-m", "pip", "--version"),
+              "lockfile_sha256": file_sha256(Path("requirements/cpu.lock.txt")),
+              "partition_manifest_sha256": file_sha256(
+                  Path(os.environ["PARTITION_MANIFEST"])
+              ),
+              "pip_freeze_sha256": file_sha256(freeze_path),
+              "source_commit": command("git", "rev-parse", "HEAD"),
+              "repository_tree_hash": command("git", "rev-parse", "HEAD^{tree}"),
+              "github_sha": os.environ.get("GITHUB_SHA"),
+              "exact_pytest_command": exact_pytest_command,
+              "collected": summary.get("collected"),
+              "selected": summary.get("selected"),
+              "deselected": summary.get("deselected"),
+              "passed": summary.get("passed"),
+              "failed": summary.get("failed"),
+              "skipped": summary.get("skipped"),
+              "xfailed": summary.get("xfailed"),
+              "collection_errors": summary.get("collection_errors"),
+              "sorted_failed_node_ids": failed_nodes,
+              "pytest_exit_code": summary.get("pytest_exit_code"),
+          }
+          (evidence / "environment-receipt.json").write_text(
+              json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n",
+              encoding="utf-8",
+          )
+
+          errors = []
+          if summary.get("infrastructure_error"):
+              errors.append(
+                  f"pytest infrastructure error: {summary['infrastructure_error']}"
+              )
+          if summary.get("collection_errors") != 0:
+              errors.append("collection_errors must equal 0")
+          if summary.get("pytest_exit_code") not in {0, 1}:
+              errors.append("pytest exit code must be 0 or 1 for a valid measurement")
+          selected = summary.get("selected")
+          if not isinstance(selected, int) or selected <= 0:
+              errors.append("selected test count must be a positive integer")
+          if summary.get("failed") != len(failed_nodes):
+              errors.append("failed count must equal the exact failed-node set")
+          verdict = {
+              "status": "fail" if errors else "pass",
+              # Integrity only. The authoritative set comparison is the separate
+              # baseline-comparison step, which must not be conflated with this.
+              "measurement_only": False,
+              "integrity_stage": True,
+              "collection_errors": summary.get("collection_errors"),
+              "pytest_exit_code": summary.get("pytest_exit_code"),
+              "sorted_failed_node_ids": failed_nodes,
+              "errors": errors,
+          }
+          (evidence / "measurement-verdict.json").write_text(
+              json.dumps(verdict, indent=2, sort_keys=True, allow_nan=False) + "\n",
+              encoding="utf-8",
+          )
+          print(json.dumps(receipt, indent=2, sort_keys=True))
+          print(json.dumps(verdict, indent=2, sort_keys=True))
+          if errors:
+              raise SystemExit("; ".join(errors))
+          PY
+
+      - name: Compare the measurement against the committed hosted baseline
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          python scripts/ci/compare_hosted_baseline.py \
+            --summary "$EVIDENCE_DIR/collection-summary.json" \
+            --failed-nodes "$EVIDENCE_DIR/failed-node-ids.txt" \
+            --baseline tests/baselines/inherited_failures_hosted_cpu_py311.txt \
+            --cpu-lock requirements/cpu.lock.txt \
+            --partition-manifest "$PARTITION_MANIFEST" \
+            --output "$EVIDENCE_DIR/baseline-comparison.json"
+          comparison_status=$?
+          set -e
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          try:
+              payload = json.loads(
+                  (evidence / "baseline-comparison.json").read_text(encoding="utf-8")
+              )
+          except (OSError, json.JSONDecodeError):
+              payload = {"verdict": "fail", "errors": ["comparison artifact unavailable"]}
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with Path(summary_path).open("a", encoding="utf-8") as handle:
+                  handle.write("### hosted baseline comparison\n\n")
+                  handle.write(f"- verdict: `{payload.get('verdict')}`\n")
+                  handle.write(f"- source_sha: `{payload.get('source_sha')}`\n")
+                  handle.write(
+                      f"- measured: `{len(payload.get('measured_failed_node_ids') or [])}`\n"
+                  )
+                  handle.write(
+                      f"- committed: `{len(payload.get('committed_failed_node_ids') or [])}`\n"
+                  )
+                  handle.write(
+                      f"- new: `{len(payload.get('new_failure_node_ids') or [])}`\n"
+                  )
+                  handle.write(
+                      "- undeclared_resolved: "
+                      f"`{len(payload.get('undeclared_resolved_node_ids') or [])}`\n"
+                  )
+          PY
+          exit "$comparison_status"
+
+      # actions/upload-artifact v7.0.1, verified from the official tag ref on 2026-08-14.
+      - name: Upload hosted CPU measurement evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hosted-cpu-py311-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE_DIR }}/
+          if-no-files-found: error
+          retention-days: 30
+
+# HARD EXTERNAL GPU/MAMBA EVIDENCE GATE — DOCUMENTATION ONLY; NO JOB RUNS HERE.
+# A separately reviewed GPU/Mamba lane remains mandatory for any MambaSL,
+# FK-MAD, Mamba dependency, or trainer GPU-behaviour change. Promotion also
+# requires reviewed 3W canary exit, M4 exit, and full 3W execution evidence.
+# This hosted CPU measurement cannot satisfy, waive, or baseline those gates.

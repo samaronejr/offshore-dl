@@ -1,0 +1,42 @@
+# Authoritative hosted CPU Python 3.11 inherited-failure baseline
+# Workflow run ID: 31823076349
+# Source SHA: b0a9b23b8abb3d6b740f081ded09deaef597e9e1
+# Repository tree hash: 9388aac3017f36cbf662a3246d0e9e9f797e7542
+# Runner image name: ubuntu-24.04
+# Runner image version: 20260810.271.1
+# Runner image OS: ubuntu24
+# Runner architecture: X64
+# Python full version: 3.11.15
+# CPU lockfile SHA256: 31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea
+# Partition manifest SHA256: 00ac2396aa43c100ddf4f8cdd4740062c6a57d2973fe84606b5adfad1efb1942
+# Pip freeze SHA256: 6caa2bbb43d2dc5b22ff03ec0355f42c778ecbd2aebd292c42ef91caad8fdd91
+# Exact pytest command: /opt/hostedtoolcache/Python/3.11.15/x64/bin/python -m pytest -q --tb=short -ra -p no:cacheprovider -p scripts.ci.select_hosted_cpu_partition --continue-on-collection-errors --junitxml=/home/runner/work/offshore-dl/offshore-dl/hosted-cpu-evidence/junit.xml --ignore=tests/test_fkmad.py --ignore=tests/test_mambasl.py --deselect=tests/test_hpo_artifact_history.py::test_failed_rerun_preserves_existing_legacy_bytes_and_uses_error_sidecar --deselect=tests/test_hpo_artifact_history.py::test_nonfinite_failed_rerun_preserves_existing_legacy_bytes --deselect=tests/test_hpo_artifact_success_history.py --deselect=tests/test_integration.py::TestDataLoaderFactory --deselect=tests/test_production.py::TestGanymedeOutputNaming --deselect=tests/test_production.py::TestGanymedePerWell tests
+# Collection totals: collected 3517, selected 3498, deselected 19, passed 3465, failed 28, skipped 5, xfailed 0, xpassed 0, collection_errors 0, pytest_exit_code 1
+tests/test_dataloaders.py::test_inner_mongolia_preprocess_uses_neutral_fill_for_leading_liquid_level
+tests/test_fkmad_confirmatory_cli.py::test_submit_fkmad_fixed_params_seeds_dry_run
+tests/test_fkmad_feature_family_variants.py::test_feature_family_markdown_states_claim_boundary
+tests/test_fkmad_feature_family_variants.py::test_feature_family_report_keeps_wavelet_as_stage2_followup
+tests/test_fkmad_feature_family_variants.py::test_multiscale_config_summary_derives_stacked_descriptor_rows
+tests/test_fkmad_hpo_a2_metadata.py::test_fkmad_hpo_a2_routes_profile_and_records_effective_shape
+tests/test_fkmad_hpo_refinement.py::test_fkmad_run_3w_hpo_records_effective_norm_mode_when_trial_omits_it
+tests/test_forecasting_generic_writer_r14.py::test_generic_governed_forecasting_run_and_save_uses_real_nested_holdout
+tests/test_forecasting_profile_integration.py::test_optuna_objective_threads_forecasting_preprocessing_profile
+tests/test_forecasting_target_boundaries.py::test_positive_gap_multi_horizon_two_well_boundaries_are_disjoint[ganymede]
+tests/test_forecasting_target_boundaries.py::test_positive_gap_multi_horizon_two_well_boundaries_are_disjoint[inner_mongolia]
+tests/test_forecasting_target_boundaries.py::test_positive_gap_multi_horizon_two_well_boundaries_are_disjoint[spe_berg]
+tests/test_forecasting_target_boundaries.py::test_positive_gap_multi_horizon_two_well_boundaries_are_disjoint[volve]
+tests/test_forecasting_target_contract.py::test_globally_missing_target_fails_closed_when_non_strict[ganymede]
+tests/test_forecasting_target_contract.py::test_globally_missing_target_fails_closed_when_non_strict[inner_mongolia]
+tests/test_forecasting_target_contract.py::test_globally_missing_target_fails_closed_when_non_strict[spe_berg]
+tests/test_forecasting_target_contract.py::test_globally_missing_target_fails_closed_when_non_strict[volve]
+tests/test_forecasting_target_contract.py::test_missing_target_in_one_loaded_well_fails_closed_when_non_strict[ganymede]
+tests/test_forecasting_target_contract.py::test_missing_target_in_one_loaded_well_fails_closed_when_non_strict[inner_mongolia]
+tests/test_forecasting_target_contract.py::test_missing_target_in_one_loaded_well_fails_closed_when_non_strict[spe_berg]
+tests/test_forecasting_target_contract.py::test_missing_target_in_one_loaded_well_fails_closed_when_non_strict[volve]
+tests/test_missingness.py::test_threew_runner_fits_imputer_without_heldout_sentinel
+tests/test_packaging_imports.py::test_build_experiment_forwards_label_smoothing
+tests/test_packaging_imports.py::test_patchtst_build_experiment_sanitizes_short_window_kwargs
+tests/test_production.py::TestEmptySplitsGuard::test_empty_splits_returns_zero_folds
+tests/test_production.py::TestForecastingSlurmManifestParsing::test_empty_wells_column_does_not_shift_campaign_fields
+tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context
+tests/test_training.py::TestExperimentRunner::test_mlflow_logging

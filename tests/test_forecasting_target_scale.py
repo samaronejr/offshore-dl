@@ -2,21 +2,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Final, final, override
+from typing import Final, final
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
-import torch.nn as nn
 from omegaconf import OmegaConf
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from torch import nn
+from typing_extensions import override
 
+from offshore_dl.data.forecasting_target_scale import snapshot_raw_target
 from offshore_dl.data.preprocessing_schema import (
     PreprocessingContractError,
     validate_preprocessing_config,
 )
-from offshore_dl.data.forecasting_target_scale import snapshot_raw_target
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.base import BaseModel
 from offshore_dl.training.experiment import NormalizedSubset
