@@ -146,6 +146,20 @@ The execution image is pinned by immutable digest in `docker/Dockerfile`, so the
 | --- | --- |
 | Base image | `nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04` |
 | Index digest (used in `FROM`) | `sha256:2fcc4280646484290cc50dce5e65f388dd04352b07cbe89a635703bd1f9aedb6` |
+
+### Wheel-builder image (build only, never shipped)
+
+The pinned Mamba versions publish no wheel built against torch 2.5, so the
+extensions are compiled in a digest-pinned CUDA devel image and only the
+resulting wheels are copied into the runtime train image.
+
+| Field | Digest |
+|---|---|
+| `nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04` index | `sha256:622e78a1d02c0f90ed900e3985d6c975d8e2dc9ee5e61643aed587dcf9129f42` |
+| linux/amd64 platform | `sha256:0a1cb6e7bd047a1067efe14efdf0276352d5ca643dfd77963dab1a4f05a003a4` |
+
+Resolved 2026-08-15 via `docker buildx imagetools inspect` on Docker 29.7.1.
+See `reports/rrv1/gpu-mamba-container.md` for the generated wheel hashes.
 | `linux/amd64` platform digest | `sha256:0bb88834d973ca1b450fcc2a05333c6fe45510bee289912a5391274c351c4a4d` |
 | `linux/arm64` platform digest | `sha256:db2b1629f7b905dba40d5f3f55e2681c457c0e48910360fa421db7017377dda5` |
 | Resolved | 2026-08-14, `docker buildx imagetools inspect`, Docker daemon 29.7.1 |
