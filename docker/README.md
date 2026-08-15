@@ -40,10 +40,10 @@ Foundation model wrappers (Chronos, TimesFM, TiRex, MOMENT, MANTIS) require opti
 pip install -e ".[fm]"
 ```
 
-Or build an FM-enabled image target if available in the Dockerfile:
+There is no separate FM image target. `docker/Dockerfile` defines exactly two stages, `base` and `train`, and the `train` stage already installs the foundation-model stack via `pip install -e ".[fm,dev]"`. Build `train` and provide `HF_TOKEN` at runtime for gated model downloads:
 
 ```bash
-docker build -t offshore-dl:fm -f docker/Dockerfile --target fm .
+docker build -t offshore-dl:train -f docker/Dockerfile --target train .
 ```
 
 ## HPO and large-memory jobs

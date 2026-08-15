@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import json
-from typing import final, override
+from typing import final
 
 import optuna
 import pytest
 from omegaconf import DictConfig, OmegaConf
+from typing_extensions import override
 
 from offshore_dl.evaluation.aggregation import (
-    AggregationContractError, FoldResult, JsonValue, aggregate_scalar_fold_metrics,
+    AggregationContractError,
+    FoldResult,
+    JsonValue,
+    aggregate_scalar_fold_metrics,
 )
 from offshore_dl.training.optuna_objective import ObjectiveRunResult, OptunaObjective
 from offshore_dl.training.trial_metric_provenance import (

@@ -1,0 +1,694 @@
+name: Blocking CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blocking-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Python 3.11 is mandatory: the timesfm extra does not support Python 3.12.
+  PYTHON_VERSION: "3.11"
+  # Keep this at workflow scope so every pytest invocation sees the package.
+  PYTHONPATH: src
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  baseline-vs-head:
+    name: baseline-vs-head
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      EVIDENCE_DIR: ${{ github.workspace }}/hosted-cpu-baseline-evidence
+      RUNNER_IMAGE_NAME: ubuntu-24.04
+      PARTITION_MANIFEST: tests/partitions/hosted_cpu_py311.txt
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Initialize always-uploaded baseline evidence
+        shell: bash
+        run: |
+          mkdir -p "$EVIDENCE_DIR"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          suite = ET.Element(
+              "testsuite",
+              name="hosted-cpu-py311",
+              tests="1",
+              failures="0",
+              errors="1",
+              skipped="0",
+          )
+          case = ET.SubElement(
+              suite,
+              "testcase",
+              classname="hosted_cpu.infrastructure",
+              name="measurement-not-started",
+          )
+          ET.SubElement(case, "error", message="measurement not started")
+          ET.ElementTree(suite).write(
+              evidence / "junit.xml", encoding="utf-8", xml_declaration=True
+          )
+          (evidence / "pytest.log").write_text(
+              "hosted CPU pytest measurement not started\n", encoding="utf-8"
+          )
+          (evidence / "failed-node-ids.txt").write_text("", encoding="utf-8")
+          (evidence / "exact-pytest-command.txt").write_text(
+              "not-run\n", encoding="utf-8"
+          )
+          summary = {
+              "schema_version": 1,
+              "partition": "hosted-cpu-py311",
+              "exact_pytest_command": "not-run",
+              "collected": None,
+              "selected": None,
+              "deselected": None,
+              "passed": None,
+              "failed": None,
+              "skipped": None,
+              "xfailed": None,
+              "xpassed": None,
+              "collection_errors": None,
+              "pytest_exit_code": None,
+              "infrastructure_error": "measurement not started",
+          }
+          (evidence / "collection-summary.json").write_text(
+              json.dumps(summary, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          for name in (
+              "baseline-policy.json",
+              "baseline-verdict.json",
+              "baseline-receipt.json",
+          ):
+              (evidence / name).write_text(
+                  json.dumps(
+                      {"status": "fail", "errors": ["gate not started"]},
+                      indent=2,
+                      sort_keys=True,
+                  )
+                  + "\n",
+                  encoding="utf-8",
+              )
+          PY
+
+      - name: Authorize bootstrap or normal hosted baseline comparison
+        id: baseline-policy
+        shell: bash
+        run: |
+          python3 scripts/ci/hosted_baseline_policy.py prepare \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --event-json "$GITHUB_EVENT_PATH" \
+            --output "$EVIDENCE_DIR/baseline-policy.json" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+
+      - name: Install the locked CPU environment
+        id: install
+        shell: bash
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+
+      - name: Prove the hosted CPU execution class
+        id: preflight
+        if: steps.install.outcome == 'success'
+        shell: bash
+        run: |
+          python - <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import platform
+          import subprocess
+          import sys
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          dataset_roots = [
+              Path("data/processed/3w"),
+              Path("data/processed/cdf"),
+              Path("data/processed/ganymede"),
+              Path("data/processed/spe_berg"),
+              Path("data/processed/volve"),
+              Path("data/processed/inner_mongolia"),
+          ]
+          capabilities = {
+              name: importlib.util.find_spec(name) is not None
+              for name in ("mamba_ssm", "causal_conv1d", "selective_scan_cuda")
+          }
+          import torch
+
+          payload = {
+              "runner_image_name": os.environ["RUNNER_IMAGE_NAME"],
+              "runner_image_os": os.environ.get("ImageOS"),
+              "runner_image_version": os.environ.get("ImageVersion"),
+              "runner_os": os.environ.get("RUNNER_OS"),
+              "runner_arch": os.environ.get("RUNNER_ARCH"),
+              "platform": platform.platform(),
+              "python_full_version": sys.version,
+              "pip_version": subprocess.check_output(
+                  [sys.executable, "-m", "pip", "--version"], text=True
+              ).strip(),
+              "lockfile_sha256": hashlib.sha256(
+                  Path("requirements/cpu.lock.txt").read_bytes()
+              ).hexdigest(),
+              "manifest_sha256": hashlib.sha256(
+                  Path(os.environ["PARTITION_MANIFEST"]).read_bytes()
+              ).hexdigest(),
+              "torch_version": torch.__version__,
+              "torch_cuda_available": torch.cuda.is_available(),
+              "optional_capabilities_present": capabilities,
+              "external_dataset_roots_present": sorted(
+                  path.as_posix() for path in dataset_roots if path.exists()
+              ),
+          }
+          (evidence / "preflight.json").write_text(
+              json.dumps(payload, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          errors = []
+          if os.environ.get("RUNNER_ARCH") != "X64" or platform.machine() != "x86_64":
+              errors.append("runner is not x64")
+          if sys.version_info[:2] != (3, 11):
+              errors.append("Python is not 3.11")
+          if torch.cuda.is_available():
+              errors.append("torch CUDA is unexpectedly available")
+          if any(capabilities.values()):
+              errors.append("a GPU/Mamba-only dependency is unexpectedly importable")
+          if payload["external_dataset_roots_present"]:
+              errors.append("one or more repository-external dataset roots are present")
+          if errors:
+              raise SystemExit("; ".join(errors))
+          print(json.dumps(payload, indent=2, sort_keys=True))
+          PY
+
+      - name: Measure the manifest-defined hosted partition
+        id: pytest-measurement
+        if: steps.install.outcome == 'success' && steps.preflight.outcome == 'success'
+        shell: bash
+        run: |
+          set +e
+          python scripts/ci/select_hosted_cpu_partition.py run \
+            --manifest "$PARTITION_MANIFEST" \
+            --artifacts-dir "$EVIDENCE_DIR"
+          pytest_status=$?
+          set -e
+          printf '%s\n' "$pytest_status" > "$EVIDENCE_DIR/raw-pytest-exit-code.txt"
+          exit 0
+
+      - name: Record and enforce the hosted baseline verdict
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/ci/hosted_baseline_policy.py evaluate \
+            --policy "$EVIDENCE_DIR/baseline-policy.json" \
+            --summary "$EVIDENCE_DIR/collection-summary.json" \
+            --failed-nodes "$EVIDENCE_DIR/failed-node-ids.txt" \
+            --head-baseline tests/baselines/inherited_failures_hosted_cpu_py311.txt \
+            --cpu-lock requirements/cpu.lock.txt \
+            --partition-manifest "$PARTITION_MANIFEST" \
+            --verdict "$EVIDENCE_DIR/baseline-verdict.json" \
+            --receipt "$EVIDENCE_DIR/baseline-receipt.json"
+          verdict_status=$?
+          set -e
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          evidence = Path(os.environ["EVIDENCE_DIR"])
+          def load_object(name: str) -> dict[str, object]:
+              try:
+                  value = json.loads((evidence / name).read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  return {}
+              return value if isinstance(value, dict) else {}
+
+          verdict = load_object("baseline-verdict.json")
+          receipt = load_object("baseline-receipt.json")
+          label = verdict.get("label", "hosted baseline policy")
+          failed_nodes = receipt.get("sorted_failed_node_ids")
+          failed_node_count = len(failed_nodes) if isinstance(failed_nodes, list) else None
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write(f"### {label}\n\n")
+              summary.write(f"- verdict: `{verdict.get('status', 'fail')}`\n")
+              summary.write(
+                  f"- bootstrap_mode: "
+                  f"`{str(verdict.get('bootstrap_mode')).lower()}`\n"
+              )
+              summary.write(
+                  f"- base_baseline_present: "
+                  f"`{str(verdict.get('base_baseline_present')).lower()}`\n"
+              )
+              summary.write(
+                  f"- head_baseline_present: "
+                  f"`{str(verdict.get('head_baseline_present')).lower()}`\n"
+              )
+              summary.write(f"- selected: `{receipt.get('selected')}`\n")
+              summary.write(
+                  f"- collection_errors: `{receipt.get('collection_errors')}`\n"
+              )
+              summary.write(f"- failed_node_count: `{failed_node_count}`\n")
+          PY
+          exit "$verdict_status"
+
+      - name: Upload hosted baseline evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hosted-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE_DIR }}/
+          if-no-files-found: error
+          retention-days: 30
+
+  ruff-delta:
+    name: ruff-delta
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Pinned so a Ruff release cannot turn this gate red on its own schedule.
+      RUFF_VERSION: "0.16.3"
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the pinned Ruff
+        run: python -m pip install "ruff==${RUFF_VERSION}"
+
+      - name: Fail on ruff diagnostics introduced by this pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python scripts/ci/ruff_delta.py \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --ruff "$(command -v ruff)" \
+            --output "$RUNNER_TEMP/ruff-delta.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(
+              Path(os.environ["RUNNER_TEMP"], "ruff-delta.json").read_text(encoding="utf-8")
+          )
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+              out.write("### ruff delta\n\n")
+              out.write(f"- ruff_version: `{report['ruff_version']}`\n")
+              out.write(f"- changed_python_paths: `{len(report['changed_python_paths'])}`\n")
+              out.write(f"- head_is_clean: `{str(report['head_is_clean']).lower()}`\n")
+              out.write(f"- inherited: `{report['inherited_count']}`\n")
+              out.write(f"- resolved: `{report['resolved_count']}`\n")
+              out.write(f"- introduced: `{report['introduced_count']}`\n")
+          PY
+
+      - name: Upload the ruff delta report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ruff-delta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ruff-delta.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  contract-scientific:
+    name: contract-scientific
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Run the PR 8 scientific contract suites
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_fold_aggregation.py \
+            tests/test_hpo_result_schema.py \
+            tests/test_hpo_artifact_pipeline.py \
+            tests/test_hpo_summary_integrity.py \
+            tests/test_prediction_artifacts.py \
+            tests/test_3w_prediction_producers.py \
+            tests/test_ensemble_3w.py \
+            tests/test_3w_ensemble_pipeline.py \
+            tests/test_final_retraining.py \
+            tests/test_forecasting_preprocessing_contract.py \
+            tests/test_forecasting_target_scale.py \
+            tests/test_forecasting_well_selection.py \
+            tests/test_missingness_contract.py \
+            tests/test_feature_checkpoint_compatibility.py \
+            tests/test_event_detection_rate.py \
+            tests/test_auc_pr_contract.py \
+            tests/test_forecasting_r2_contract.py \
+            tests/test_nullable_metric_consumers.py \
+            tests/test_trial_metric_provenance.py \
+            tests/test_optuna_state_accounting.py \
+            tests/test_claim_validity_index.py
+
+  audit-suites:
+    name: audit-suites / ${{ matrix.audit }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - audit: A1
+            tests: >-
+              tests/test_optuna_aggregate_objective.py::test_aggregate_only_unrepresentable_declared_mean_prunes_cleanly
+              tests/test_optuna_aggregate_objective.py::test_aggregate_only_objective_prunes_partial_coverage_as_one_of_two
+              tests/test_loss_and_metric_edge_cases.py::test_invalid_objective_intermediate_prunes_without_reporting
+          - audit: A2
+            tests: >-
+              tests/test_fold_aggregation.py::test_fold_aggregation_contract_counts_missing_invalid_and_single_value
+          - audit: A3
+            tests: >-
+              tests/test_hpo_result_schema.py::test_hpo_result_contract_pins_exact_kinds_statuses_and_versions
+              tests/test_hpo_artifact_pipeline.py::test_complete_trial_contract_rejects_malformed_or_partial_coverage
+          - audit: A4
+            tests: >-
+              tests/test_optuna_state_accounting.py::test_resumed_generic_hpo_counts_only_current_invocation_as_started
+              tests/test_optuna_state_accounting.py::test_trial_state_accounting_partitions_all_states_and_foreign_trials
+          - audit: A5
+            tests: >-
+              tests/test_trial_metric_provenance.py::test_consistent_mase_provenance_survives_sqlite_reload
+              tests/test_trial_metric_provenance.py::test_primary_mase_rejects_each_inconsistent_provenance_dimension
+          - audit: A6
+            tests: >-
+              tests/test_hpo_summary_integrity.py::test_valid_v2_model_artifact_produces_compact_reference
+              tests/test_hpo_summary_integrity.py::test_reference_resolves_relative_path_and_trials_pointer
+          - audit: A7
+            tests: >-
+              tests/test_fold_aggregation.py::test_fold_aggregation_contract_emits_flat_complete_metric_family
+              tests/test_fold_aggregation.py::test_cv_dispersion_ddof_requires_actual_integer
+          - audit: B1
+            tests: >-
+              tests/test_3w_ensemble_pipeline.py::test_pipeline_fits_stacker_once_on_exact_oof_only
+              tests/test_3w_ensemble_pipeline.py::test_same_exact_members_feed_stacking_majority_and_soft
+              tests/test_3w_ensemble_pipeline.py::test_heldout_label_mutation_changes_only_evaluation
+          - audit: B2
+            tests: >-
+              tests/test_final_retraining.py::test_fixed_epoch_budget_uses_lower_median_best_epoch_plus_one
+              tests/test_final_retraining.py::test_final_retrain_uses_every_observed_full_pool_target_and_skips_unobserved
+          - audit: B3
+            tests: >-
+              tests/test_forecasting_target_scale.py::test_base_model_training_step_uses_raw_physical_targets
+              tests/test_forecasting_target_scale.py::test_forecasting_loss_and_metrics_stay_on_raw_scale
+          - audit: B4
+            tests: >-
+              tests/test_forecasting_preprocessing_contract.py::test_checked_in_forecasting_configs_declare_every_todo13_decision
+              tests/test_forecasting_preprocessing_contract.py::test_each_preprocessor_rejects_invalid_config_before_any_io_or_mutation
+              tests/test_forecasting_preprocessing_contract.py::test_preprocessor_manifest_is_byte_stable_across_distinct_temp_parents
+          - audit: B5
+            tests: >-
+              tests/test_event_detection_rate.py::test_edr_counts_repeated_windows_for_one_event_once
+              tests/test_event_detection_rate.py::test_edr_distinguishes_same_instance_with_different_fault_classes
+              tests/test_event_detection_rate.py::test_class_detection_rate_is_separate_and_counted_without_ids
+          - audit: B6
+            tests: >-
+              tests/test_auc_pr_contract.py::test_nonperfect_reordered_columns_match_independent_sklearn_oracle
+              tests/test_auc_pr_contract.py::test_no_eligible_classes_is_nullable_and_strict_json_is_null
+              tests/test_auc_pr_model_constructor_contract.py::test_declared_class_labels_bind_auc_pr_score_columns
+          - audit: B7
+            tests: >-
+              tests/test_forecasting_r2_contract.py::test_observed_and_productive_metrics_use_the_declared_raw_populations
+              tests/test_forecasting_r2_contract.py::test_productive_r2_unavailability_never_falls_back_or_substitutes_zero
+              tests/test_forecasting_r2_contract.py::test_masks_identity_order_and_provenance_are_fail_closed
+          - audit: B8
+            tests: >-
+              tests/test_forecasting_well_selection.py::test_per_well_rejects_malformed_or_unknown_selection_before_windows
+              tests/test_forecasting_well_selection.py::test_multi_well_excludes_unconfigured_processed_population
+              tests/test_forecasting_well_selection.py::test_shutdown_only_per_well_fails_before_candidate_windows
+          - audit: B9
+            tests: >-
+              tests/test_missingness_contract.py::test_missingness_profile_preserves_feature_states_and_target_exclusions
+              tests/test_missingness_contract.py::test_forecasting_preprocessor_preserves_state_before_fill
+              tests/test_missingness_contract.py::test_profiled_input_imputer_fits_only_explicit_training_rows
+              tests/test_feature_checkpoint_compatibility.py::test_observed_target_mask_excludes_unobserved_values_from_training_loss
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Run audit ${{ matrix.audit }} canonical nodes
+        run: python -m pytest -q --tb=short ${{ matrix.tests }}
+
+  compile-import:
+    name: compile-import
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Prove every blocking CPU job installs the one locked environment
+        run: python scripts/ci/verify_locked_cpu_jobs.py --format json
+
+      - name: Compile source, scripts, and tests
+        run: python -m compileall -q src scripts tests
+      - name: Run packaging imports without hiding inherited red
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          source = Path("tests/baselines/inherited_failures.txt").read_text(encoding="utf-8")
+          selected = [
+              line.strip()
+              for line in source.splitlines()
+              if line.strip().startswith("tests/test_packaging_imports.py::")
+          ]
+          Path("${{ runner.temp }}/compile-import-baseline.txt").write_text(
+              "".join(f"{node}\n" for node in selected),
+              encoding="utf-8",
+          )
+          PY
+          junit_xml="$RUNNER_TEMP/compile-import.xml"
+          set +e
+          python -m pytest -q --tb=short --junitxml="$junit_xml" \
+            tests/test_packaging_imports.py
+          pytest_status=$?
+          set -e
+          if [[ "$pytest_status" -ne 0 && "$pytest_status" -ne 1 ]]; then
+            exit "$pytest_status"
+          fi
+          python scripts/ci/compare_failed_nodes.py \
+            --junitxml "$junit_xml" \
+            --baseline "$RUNNER_TEMP/compile-import-baseline.txt" \
+            --format human
+
+  strict-json:
+    name: strict-json
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Run strict JSON boundaries and claim-grade writers
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_results_utils.py \
+            tests/test_serialization_boundary_r14.py \
+            tests/test_forecasting_artifact_json_r5.py \
+            tests/test_hpo_result_schema.py \
+            tests/test_prediction_artifacts.py \
+            tests/test_preprocessing_schema.py
+
+  artifact-schemas:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        name:
+          - artifact-schemas-hpo-prediction-campaign
+          - artifact-schemas-preprocessing
+          - artifact-schemas-forecasting-ganymede
+          - artifact-schemas-forecasting-volve
+          - artifact-schemas-forecasting-spe-berg
+          - artifact-schemas-forecasting-inner-mongolia
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Prove the artifact-schema shards are exact and disjoint
+        run: python scripts/ci/verify_artifact_schema_shards.py --format json
+      - name: Run ${{ matrix.name }}
+        env:
+          SHARD_NAME: ${{ matrix.name }}
+          SHARD_MAX_SECONDS: "1200"
+        run: |
+          mapfile -t shard_nodes < <(
+            python scripts/ci/verify_artifact_schema_shards.py --list-shard "$SHARD_NAME"
+          )
+          if [[ "${#shard_nodes[@]}" -eq 0 ]]; then
+            echo "::error::shard $SHARD_NAME resolved to zero node IDs"
+            exit 1
+          fi
+          started_at=$(date +%s)
+          set +e
+          python -m pytest -q --tb=short "${shard_nodes[@]}"
+          pytest_status=$?
+          set -e
+          finished_at=$(date +%s)
+          duration_seconds=$((finished_at - started_at))
+          {
+            echo "### $SHARD_NAME"
+            echo
+            echo "- duration_seconds: $duration_seconds"
+            echo "- shard_max_seconds: $SHARD_MAX_SECONDS"
+            echo "- pytest_exit_code: $pytest_status"
+            echo "- node_ids: ${#shard_nodes[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$pytest_status" -ne 0 ]]; then
+            exit "$pytest_status"
+          fi
+          # Split again rather than raising the cap: a shard that approaches the
+          # timeout is not dependable even while it is still passing.
+          if [[ "$duration_seconds" -ge "$SHARD_MAX_SECONDS" ]]; then
+            echo "::error::$SHARD_NAME took ${duration_seconds}s, at or over the ${SHARD_MAX_SECONDS}s budget; split the shard"
+            exit 1
+          fi
+
+  hash-determinism:
+    name: hash-determinism
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Run deterministic hash and manifest nodes
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_feature_schema.py::test_feature_schema_includes_indicators_and_is_deterministic \
+            tests/test_feature_schema.py::test_target_unit_changes_feature_hash_and_checkpoint_identity \
+            tests/test_prediction_artifacts.py::test_fingerprints_are_deterministic_and_target_sensitive \
+            tests/test_preprocessing_schema.py::test_target_metadata_and_manifest_are_deterministic_strict_json \
+            tests/test_forecasting_preprocessing_contract.py::test_preprocessor_manifest_is_byte_stable_across_distinct_temp_parents \
+            tests/test_3w_prediction_producers.py::test_fingerprint_algorithms_match_all_normative_golden_vectors \
+            tests/test_campaign_manifest.py::test_plan_is_canonical_and_hash_deterministic_across_directories \
+            tests/test_forecasting_split_identity_r10.py::test_chunked_file_hash_matches_one_shot_sha256 \
+            tests/test_results_utils.py::test_hpo_summary_hashes_exact_atomically_published_source_bytes
+
+  fail-closed-boundaries:
+    name: fail-closed-boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.11 with pip cache
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/cpu.lock.txt
+      - name: Install the locked CPU environment
+        run: bash scripts/ci/install_locked_cpu_environment.sh
+      - name: Run wrong-kind, nonfinite, identity, and bounds rejections
+        run: |
+          python -m pytest -q --tb=short \
+            tests/test_hpo_result_schema.py::test_hpo_result_contract_rejects_invalid_envelope \
+            tests/test_hpo_result_schema.py::test_hpo_result_contract_rejects_malformed_metric_values \
+            tests/test_prediction_artifacts.py::test_untrusted_artifact_rejects_malformed_or_stale_payload \
+            tests/test_prediction_artifacts.py::test_manifest_rejects_cross_member_contract_drift \
+            tests/test_event_detection_rate.py::test_edr_rejects_misaligned_instance_ids_at_the_typed_boundary \
+            tests/test_forecasting_well_selection.py::test_per_well_rejects_malformed_or_unknown_selection_before_windows \
+            tests/test_forecasting_r2_contract.py::test_masks_identity_order_and_provenance_are_fail_closed \
+            tests/test_feature_checkpoint_compatibility.py::test_checkpoint_schema_drift_rejects_before_state_mutation

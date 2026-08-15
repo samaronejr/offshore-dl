@@ -1,0 +1,32 @@
+# hosted-cpu / CPython 3.11 partition manifest, schema 1
+#
+# Positive definition: collect tests/, omit the two import-unsafe Mamba/CUDA
+# modules, then deselect only the declared dataset-backed scopes below.
+# Each non-comment line is "ignore PATH" or "deselect PYTEST_NODE_PREFIX".
+# scripts/ci/select_hosted_cpu_partition.py validates every referenced path.
+#
+# The Mamba modules are an execution-class boundary, not inherited failures.
+# They require CUDA plus mamba_ssm/selective_scan_cuda (and its
+# causal_conv1d companion) and belong in the separately measured GPU/Mamba
+# evidence lane.  Validated arithmetic at this revision is:
+#   full suite 3561 - Mamba/CUDA modules 47 = 3514 collectable CPU nodes.
+ignore tests/test_fkmad.py
+ignore tests/test_mambasl.py
+
+# Dataset-backed HPO history.  Keep the synthetic atomic-write test in
+# test_hpo_artifact_history.py.
+deselect tests/test_hpo_artifact_history.py::test_failed_rerun_preserves_existing_legacy_bytes_and_uses_error_sidecar
+deselect tests/test_hpo_artifact_history.py::test_nonfinite_failed_rerun_preserves_existing_legacy_bytes
+deselect tests/test_hpo_artifact_success_history.py
+
+# Real dataset DataLoader integration.  TestBalancedBatchSampler remains in
+# the partition because it is synthetic.
+deselect tests/test_integration.py::TestDataLoaderFactory
+
+# Ganymede metadata/per-well scopes require repository-external processed data.
+deselect tests/test_production.py::TestGanymedeOutputNaming
+deselect tests/test_production.py::TestGanymedePerWell
+
+# No other selected test may require a self-hosted GPU, submit a SLURM job, or
+# fetch proprietary/external model assets.  Synthetic CLI/contract tests and
+# explicit dependency-unavailable behavior remain selected.

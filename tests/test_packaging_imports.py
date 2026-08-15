@@ -25,6 +25,8 @@ def test_license_and_optional_extras_match_documented_install_paths() -> None:
     for key in ("dev", "fm", "mamba", "aeon", "stats"):
         assert key in extras
     assert any(req.startswith("mamba-ssm") for req in extras["mamba"])
+    assert "einops>=0.8" in extras["mamba"]
+    assert not any(req.startswith("einops") for req in project["dependencies"])
     assert any(req.startswith("aeon") for req in extras["aeon"])
     assert any(req.startswith("statsmodels") for req in extras["stats"])
 
@@ -59,7 +61,7 @@ def test_run_experiment_imports_without_patchtst(monkeypatch: pytest.MonkeyPatch
 
 
 def test_build_experiment_forwards_label_smoothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    import offshore_dl.run_experiment as run_experiment
+    from offshore_dl import run_experiment
 
     class DummyDataset:
         n_vars = 2
@@ -110,8 +112,8 @@ def test_build_experiment_forwards_label_smoothing(monkeypatch: pytest.MonkeyPat
 
 
 def test_cv_gap_policy_helpers() -> None:
-    from offshore_dl.run_experiment import _cdf_cv_gap, _forecast_cv_gap
     from offshore_dl.evaluation.cv import resolve_cv_gap_from_config
+    from offshore_dl.run_experiment import _cdf_cv_gap, _forecast_cv_gap
 
     class ForecastDataset:
         horizon = 7
@@ -178,7 +180,7 @@ def test_patchtst_build_experiment_sanitizes_short_window_kwargs(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import offshore_dl.run_experiment as run_experiment
+    from offshore_dl import run_experiment
 
     class DummyDataset:
         def __init__(self, *_args, **_kwargs):
@@ -247,7 +249,7 @@ def test_patchtst_build_experiment_sanitizes_short_window_kwargs(
 
 
 def test_patchtst_short_window_sanitizer_preserves_valid_kwargs() -> None:
-    import offshore_dl.run_experiment as run_experiment
+    from offshore_dl import run_experiment
 
     kwargs = {"window_size": 32, "patch_len": 16, "stride": 8}
     adjustments = run_experiment._sanitize_patchtst_short_window(kwargs)
@@ -257,7 +259,7 @@ def test_patchtst_short_window_sanitizer_preserves_valid_kwargs() -> None:
 
 
 def test_patchtst_short_window_sanitizer_reports_adjustments() -> None:
-    import offshore_dl.run_experiment as run_experiment
+    from offshore_dl import run_experiment
 
     kwargs = {"window_size": 14, "patch_len": 16, "stride": 32}
 
