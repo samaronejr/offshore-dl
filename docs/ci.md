@@ -35,7 +35,12 @@ committed baseline.
 | `compile-import` | Required | Compiles source, scripts, and tests, then checks packaging imports |
 | `strict-json` | Required | Exercises strict parsers, serializers, and claim-grade writers |
 | `artifact-schemas-hpo-prediction-campaign` | Candidate required check | Runs HPO, prediction, and campaign schema ownership |
-| `artifact-schemas-preprocessing-forecasting` | Candidate required check | Runs preprocessing and forecasting schema ownership |
+| `artifact-schemas-preprocessing` | Candidate required check | Runs preprocessing schema ownership |
+| `artifact-schemas-forecasting-ganymede` | Candidate required check | Runs the ganymede-parametrized and untagged forecasting schema nodes |
+| `artifact-schemas-forecasting-volve` | Candidate required check | Runs the volve-parametrized forecasting schema nodes |
+| `artifact-schemas-forecasting-spe-berg` | Candidate required check | Runs the spe_berg-parametrized forecasting schema nodes |
+| `artifact-schemas-forecasting-inner-mongolia` | Candidate required check | Runs the inner_mongolia-parametrized forecasting schema nodes |
+| `ruff-delta` | Required | Fails on ruff diagnostics introduced against the merge base |
 | `hash-determinism` | Required | Exercises deterministic hashes, fingerprints, and byte-stable manifests |
 | `fail-closed-boundaries` | Required | Rejects malformed, nonfinite, identity-drifted, and forged inputs |
 | `typing-evidence (non-blocking)` | Informational only | Runs pinned basedpyright and reports its true conclusion |
@@ -135,11 +140,16 @@ It was slow and fragile, not broken or hung. It is split by semantic ownership:
 
 - `artifact-schemas-hpo-prediction-campaign`: HPO result schema, prediction
   artifacts, and campaign manifest;
-- `artifact-schemas-preprocessing-forecasting`: preprocessing schema and the
-  runtime-dominant forecasting artifact schema.
+- `artifact-schemas-preprocessing`: preprocessing schema;
+- four `artifact-schemas-forecasting-*` shards, one per dataset, because the
+  forecasting module alone measured 1313s locally and a file-level split would
+  have left one shard near 24 minutes.
 
-Both shards run in parallel with independent 30-minute limits. The shard helper
-prints `original_set`, `shard_1_set`, `shard_2_set`, `union`, and
+Shard membership is proved over collected pytest node IDs rather than file paths,
+since the forecasting shards are subsets of one module. A shard also fails if it
+reaches the 1200s budget, so growth forces another split instead of drifting
+toward the timeout. All shards run in parallel with independent 30-minute limits.
+The shard helper prints
 `intersection`, then fails unless `union == original_set` and
 `intersection == empty`. The workflow obtains its pytest paths from that helper,
 so a separate YAML list cannot silently drop or duplicate a file. Each shard
@@ -169,7 +179,12 @@ shard names only after each has stayed below 20 minutes:
 
 ```text
 artifact-schemas-hpo-prediction-campaign
-artifact-schemas-preprocessing-forecasting
+artifact-schemas-preprocessing
+artifact-schemas-forecasting-ganymede
+artifact-schemas-forecasting-volve
+artifact-schemas-forecasting-spe-berg
+artifact-schemas-forecasting-inner-mongolia
+ruff-delta
 ```
 
 Do not add `typing-evidence`, `ruff-evidence`, the manual hosted measurement,
