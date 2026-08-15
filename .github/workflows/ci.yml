@@ -578,8 +578,10 @@ jobs:
         name:
           - artifact-schemas-hpo-prediction-campaign
           - artifact-schemas-preprocessing
-          - artifact-schemas-forecasting-a
-          - artifact-schemas-forecasting-b
+          - artifact-schemas-forecasting-ganymede
+          - artifact-schemas-forecasting-volve
+          - artifact-schemas-forecasting-spe-berg
+          - artifact-schemas-forecasting-inner-mongolia
     steps:
       - name: Check out the tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
