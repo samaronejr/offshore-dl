@@ -150,6 +150,34 @@ The execution image is pinned by immutable digest in `docker/Dockerfile`, so the
 | `linux/arm64` platform digest | `sha256:db2b1629f7b905dba40d5f3f55e2681c457c0e48910360fa421db7017377dda5` |
 | Resolved | 2026-08-14, `docker buildx imagetools inspect`, Docker daemon 29.7.1 |
 
+### Wheel-builder image (build only, never shipped)
+
+The pinned Mamba versions publish no wheel built against torch 2.5, so the
+extensions are compiled in a digest-pinned CUDA devel image and only the
+resulting wheels are copied into the runtime train image.
+
+| Field | Value |
+| --- | --- |
+| Base image | `nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04` |
+| Index digest (used in `FROM`) | `sha256:622e78a1d02c0f90ed900e3985d6c975d8e2dc9ee5e61643aed587dcf9129f42` |
+| `linux/amd64` platform digest | `sha256:0a1cb6e7bd047a1067efe14efdf0276352d5ca643dfd77963dab1a4f05a003a4` |
+| Resolved | 2026-08-15, `docker buildx imagetools inspect`, Docker daemon 29.7.1 |
+
+### Pinned interpreter identity
+
+The distribution `python3.11` package is `3.11.0rc1`, and an `apt-get update`
+can return a different build later, so the interpreter is compiled from a
+checksum-pinned source tarball and copied into both the builder and the runtime.
+
+| Field | Value |
+| --- | --- |
+| Version | `3.11.14` |
+| Source | `https://www.python.org/ftp/python/3.11.14/Python-3.11.14.tgz` |
+| Tarball SHA256 | `563d2a1b2a5ba5d5409b5ecd05a0e1bf9b028cf3e6a6f0c87a5dc8dc3f2d9182` |
+| Enforcement | build fails unless builder and runtime both report `3.11.14` |
+
+See `reports/rrv1/gpu-mamba-container.md` for generated wheel and extension hashes.
+
 `FROM` uses the multi-arch index digest so the pin stays valid on either architecture; the per-platform digests are recorded for provenance only and must not be substituted into `FROM`. This digest identifies the image definition. It does not by itself populate a receipt's `container_digest`, which stays `null` unless a job actually executes inside that image.
 
 ## Receipt lifecycle
