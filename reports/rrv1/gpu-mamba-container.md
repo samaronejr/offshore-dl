@@ -1,5 +1,12 @@
 # rrv1 GPU/Mamba container reproducibility evidence
 
+> **Sections 1–8 below are SUPERSEDED ROUND-1 CANDIDATE — HISTORICAL BUILD
+> EVIDENCE ONLY.** They describe the first candidate, which ran Python
+> `3.11.0rc1`, resolved its runtime dynamically, and produced image
+> `sha256:77e4e699…` with wheel hashes `bc864614…` / `a458143e…`. None of those
+> identities describe the current candidate. The current evidence is the
+> Round-2 addendum and the Round-3 section at the end of this file.
+
 Bound to base `49cda23d0447cff275cb68247858e6852c7f02a4`, tree
 `116a9932aa58d08ac9fe24b4af602f30a1240f18`. Addresses issue #12.
 `promotion_allowed=false`. No benchmark or canary was executed.
@@ -312,3 +319,102 @@ table row is ever separated from its header again.
 The two `tests/test_fkmad.py::TestFKMADInputNormModes` nodes are tracked in
 issue #20 as pre-existing scientific source behaviour, reproduced at unmodified
 `main` and in the container. They were not baselined and are out of scope here.
+
+
+---
+
+# Round 3 — fail-closed verifier and one genuinely uncached build
+
+## A. Verifier is now fail-closed
+
+`scripts/ci/verify_gpu_runtime_environment.py` previously skipped any line
+beginning with `-`, so an unrecognized directive could hide a requirement. It
+now rejects every nonempty, non-comment line that is not an explicitly supported
+pip option, an exact `name==version`, or a structurally valid `name @ URL`.
+
+- duplicate canonical names are rejected, including `foo-bar` / `foo_bar` / `foo.bar`;
+- a conflicting duplicate is an error, never a silent overwrite;
+- an exact duplicate line is an error;
+- VCS requirements must carry a 40-character commit, and that commit is preserved verbatim;
+- local wheel filenames are parsed with `packaging.utils.parse_wheel_filename`, not by splitting on hyphens;
+- `pip freeze` failure or timeout is fail-closed;
+- exemptions remain exactly `pip`, `setuptools`, `wheel`, and the local project;
+- `causal-conv1d` and `mamba-ssm` are **not** exempt;
+- the exact Python-version rejection is unchanged.
+
+The uncached build immediately exercised this: inside the image `pip freeze`
+renders the editable project as bare `-e /app` with no egg fragment. Rather than
+allowing any editable, the verifier now accepts an editable only when its
+`pyproject.toml` declares the local project name; a foreign editable, or one
+with no manifest, is rejected.
+
+`tests/test_verify_gpu_runtime_environment.py` covers 34 cases, the majority of
+them rejections.
+
+## B. Genuinely uncached build
+
+```
+docker build --no-cache --target train -t ol:train3-nocache -f docker/Dockerfile .
+```
+
+Source `03aeaaa…` plus the verifier correction, tree recorded in the PR body.
+Docker 29.7.1, buildx v0.36.0, x86_64. Only 2 CACHED entries appeared, both base
+image resolution; `pythonbuild` executed, verifying the tarball checksum and
+compiling CPython, and the interpreter build stamp moved from
+`Aug 15 2026 22:08:06` to `Aug 16 2026 00:45:09`.
+
+| Field | Prior candidate | Uncached build | Equal |
+|---|---|---|---|
+| Python full version | 3.11.14 | 3.11.14 | yes |
+| Interpreter build stamp | Aug 15 22:08:06 | Aug 16 00:45:09 | no |
+| `python3.11` SHA256 | `ca252588…` | `0e6bd604…` | no |
+| `libpython3.11.a` SHA256 | `a54d6499…` | `999d8191…` | no |
+| SOABI | `cpython-311-x86_64-linux-gnu` | same | yes |
+| EXT_SUFFIX | `.cpython-311-x86_64-linux-gnu.so` | same | yes |
+| Runtime dpkg manifest SHA256 | `ac657308…` | `ac657308…` | yes |
+| causal_conv1d sdist | `245e314e…` | `245e314e…` | yes |
+| mamba_ssm sdist | `4d529477…` | `4d529477…` | yes |
+| causal_conv1d wheel | `2b7f2364…` | `b7f162f6…` | no |
+| mamba_ssm wheel | `e7582383…` | `6c0de88c…` | no |
+| `causal_conv1d_cuda…so` | `25802d5f…` | `47ce0467…` | no |
+| `selective_scan_cuda…so` | `0807aca6…` | `b8f7be9d…` | no |
+| Version-only freeze | `26d99dcf…` | `26d99dcf…` | **yes** |
+| TiRex commit | `2226da4c…` | `2226da4c…` | yes |
+| MambaSL loss / grad | 1.37776542 / 3.618265 | identical | yes |
+| FK-MAD loss / grad | 1.37664866 / 1.38988 | identical | yes |
+
+Builder identities from the same build: gcc `11.4.0`, nvcc `12.4.131`, builder
+dpkg manifest `7794cf49…` (231 packages), runtime dpkg manifest `ac657308…`
+(164 packages). Builder and runtime report the same interpreter SHA256
+(`0e6bd604…`), SOABI and EXT_SUFFIX.
+
+## C. Classification
+
+**Dependency-locked rebuild with unexplained binary drift.**
+
+This is the conservative label and it is chosen deliberately. The compiled
+extensions are *not* stable across independent builds, so
+"dependency-locked rebuild with stable compiled extensions" would overclaim, and
+"byte-reproducible image" is plainly false.
+
+The mechanism is nevertheless identified rather than mysterious. Builds 1 and 2
+shared a reused `pythonbuild` layer and produced byte-identical extensions;
+build 3 recompiled CPython and produced different ones. The interpreter binary
+differs because the source build embeds a timestamp, and every downstream
+artifact inherits that. The drift is therefore traced but not eliminated, and no
+stronger claim is made until a reproducible interpreter build removes it.
+
+What did **not** drift is what the campaign depends on: every package version,
+the Python ABI fields, the runtime package manifest, the TiRex commit, and both
+model probes.
+
+## D. Scope statements
+
+- The environment is **exact-version / dependency locked**, enforced at build time.
+- The **Python interpreter and both Mamba source artifacts are hash-pinned**.
+- The complete runtime package set is **not** a universal `--require-hashes` lock:
+  versions are pinned and verified, but per-artifact hashes are pinned only for
+  CPython and the two extension sdists.
+- A **final registry digest and a canonical SIF remain required campaign
+  identities** and do not exist yet; issue #13 stays blocked.
+- **This pull request validates no benchmark performance.** `promotion_allowed=false`.
