@@ -147,12 +147,22 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          # Each push status is captured separately so a partial publication is
-          # recorded rather than aborting before remote state is inspected.
-          docker push "${REGISTRY_REPO}:${TAG_PRIMARY}"; primary_exit=$?
-          docker push "${REGISTRY_REPO}:${TAG_SHA}"; sha_exit=$?
-          echo "primary_push_exit=$primary_exit" >> "$GITHUB_OUTPUT"
-          echo "sha_push_exit=$sha_exit" >> "$GITHUB_OUTPUT"
+          # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`,
+          # so errexit is already on and omitting `set -e` does not disable it.
+          # Without `set +e` the first failed push would terminate this step before
+          # the second push and before either exit code reached GITHUB_OUTPUT.
+          set +e
+
+          docker push "${REGISTRY_REPO}:${TAG_PRIMARY}"
+          primary_exit=$?
+
+          docker push "${REGISTRY_REPO}:${TAG_SHA}"
+          sha_exit=$?
+
+          set -e
+
+          printf 'primary_push_exit=%s\n' "$primary_exit" >> "$GITHUB_OUTPUT"
+          printf 'sha_push_exit=%s\n' "$sha_exit" >> "$GITHUB_OUTPUT"
           exit 0
 
       - name: Validate remote publication and finalize evidence
@@ -162,6 +172,10 @@ jobs:
           set -uo pipefail
           # Outcomes are passed verbatim. A skipped step must stay null rather
           # than becoming an exit code, or it would mask the real root cause.
+          # The helper returns nonzero for every status except pass, and the
+          # runner supplies errexit, so capture its status with errexit disabled
+          # or the step dies before the summary is written.
+          set +e
           python3 "$PUBLISHER_ROOT/scripts/ci/record_image_publication.py" \
             --evidence "$EVIDENCE_JSON" --stage finalize \
             --repository-root "$SOURCE_ROOT" \
@@ -173,7 +187,10 @@ jobs:
             --sha-push-exit "${{ steps.push.outputs.sha_push_exit }}" \
             --build-log "$BUILD_LOG"
           status=$?
-          python3 - <<'PY'
+          set -e
+
+          # The summary is diagnostic only; it must never preempt the verdict.
+          if ! python3 - <<'PY'
           import json, os
           from pathlib import Path
           evidence = json.loads(Path(os.environ["EVIDENCE_JSON"]).read_text(encoding="utf-8"))
@@ -186,6 +203,9 @@ jobs:
               ):
                   out.write(f"- {key}: `{evidence.get(key)}`\n")
           PY
+          then
+            printf 'evidence summary could not be rendered\n' >&2
+          fi
           exit "$status"
 
       # actions/upload-artifact v7.0.1, pinned to an immutable commit SHA.

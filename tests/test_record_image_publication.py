@@ -555,3 +555,94 @@ def test_write_replaces_previous_content_completely(tmp_path: Path) -> None:
 @pytest.mark.parametrize("status", list(helper.STATUSES))
 def test_status_vocabulary_is_exposed(status: str) -> None:
     assert status in helper.STATUSES
+
+
+# ── indeterminate push: the step died before capturing its own exit codes ─────
+
+
+def test_failed_push_with_absent_exits_is_push_failed_not_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two absent tags plus a missing exit code means the push never completed."""
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", fake_docker({"imagetools": result(1, "", "not found")}))
+    code = finalize(evidence, tmp_path, push="failure", primary_exit="", sha_exit="")
+    payload = read(evidence)
+
+    assert code == 1
+    assert payload["status"] == "push_failed"
+    assert payload["status"] != "partial_publication"
+    assert any("before complete exit-code capture" in e for e in payload["errors"])
+
+
+def test_failed_push_with_one_absent_exit_is_push_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", fake_docker({"imagetools": result(1, "", "not found")}))
+    code = finalize(evidence, tmp_path, push="failure", primary_exit="0", sha_exit="")
+
+    assert code == 1
+    assert read(evidence)["status"] == "push_failed"
+
+
+def test_failed_push_with_absent_exits_does_not_become_partial_when_a_tag_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even a visible tag cannot upgrade an indeterminate push into a partial one."""
+
+    def _run(*args: str, timeout: int = 900):
+        joined = " ".join(args)
+        if "imagetools" in joined and "rrv1-e1abd6d1" in joined:
+            return result(0, json.dumps({"digest": DIGEST_A}))
+        if "imagetools" in joined:
+            return result(1, "", "not found")
+        return result(0, "{}")
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", _run)
+    code = finalize(evidence, tmp_path, push="failure", primary_exit="", sha_exit="")
+
+    assert code == 1
+    assert read(evidence)["status"] == "push_failed"
+
+
+def test_failed_push_with_complete_exits_still_classifies_normally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fully captured failure keeps the existing partial/push distinction."""
+
+    def _run(*args: str, timeout: int = 900):
+        joined = " ".join(args)
+        if "imagetools" in joined and "rrv1-e1abd6d1" in joined:
+            return result(0, json.dumps({"digest": DIGEST_A}))
+        if "imagetools" in joined:
+            return result(1, "", "not found")
+        return result(0, "{}")
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", _run)
+    code = finalize(evidence, tmp_path, push="failure", primary_exit="0", sha_exit="1")
+    payload = read(evidence)
+
+    assert code == 1
+    assert payload["status"] == "partial_publication"
+    assert not any("before complete exit-code capture" in e for e in payload["errors"])
+
+
+def test_skipped_push_is_not_reported_as_a_push_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push that never ran keeps null exits and must not be a push failure."""
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", fake_docker({"imagetools": result(1, "", "not found")}))
+    code = finalize(
+        evidence, tmp_path, build="failure", push="skipped", primary_exit="", sha_exit=""
+    )
+    payload = read(evidence)
+
+    assert code == 1
+    assert payload["status"] == "build_failed"
+    assert payload["primary_push_exit"] is None

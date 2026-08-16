@@ -345,6 +345,15 @@ def finalize(evidence: dict[str, Any], source_root: Path) -> None:
     exits = (evidence.get("primary_push_exit"), evidence.get("sha_tag_push_exit"))
     push_failed = any(code not in (0, None) for code in exits)
 
+    # A failed push step with a missing exit code died before capturing its own
+    # result. Absent remote tags then mean the push never completed, not that a
+    # publication was partial, so this must not be softened into
+    # partial_publication.
+    if str(evidence.get("push_outcome")) == "failure" and any(c is None for c in exits):
+        evidence["errors"].append("push step failed before complete exit-code capture")
+        evidence["status"] = "push_failed"
+        return
+
     if pushed and push_failed:
         evidence["status"] = (
             "partial_publication"

@@ -113,6 +113,36 @@ a readable artifact naming the stage it reached. Both the JSON and `build.log`
 are uploaded with `if: always()`, so the recorded log hash can be reopened
 against the actual bytes.
 
+## The runner's shell contract
+
+GitHub executes a step declared `shell: bash` as:
+
+```
+bash --noprofile --norc -eo pipefail {0}
+```
+
+`errexit` therefore comes from the runner. Omitting the literal text `set -e`
+from a step body does **not** disable it, so a step that needs to observe a
+failing command must say `set +e` explicitly.
+
+Two steps depend on this. The push step disables errexit around the two
+`docker push` commands so that a failing first push cannot terminate the step
+before the second push runs and before either exit code reaches
+`GITHUB_OUTPUT`; errexit is restored before the outputs are written. The
+finalize step disables errexit around the helper, which returns nonzero for
+every status except `pass`, so that `status=$?` and the step summary still run;
+the step then exits with the helper's real code. A failing summary cannot
+preempt that verdict, and `pipefail` and `nounset` stay enabled throughout.
+
+Because a text search for `set -e` proves nothing here, this contract is tested
+by executing the extracted step bodies under the real wrapper with a temporary
+fake `docker` and a temporary `GITHUB_OUTPUT`.
+
+If the push step fails before both exit codes are captured, the evidence records
+`push_failed` with `push step failed before complete exit-code capture`. Two
+absent remote tags in that situation mean the push never completed and must not
+be softened into `partial_publication`.
+
 `status` moves through a fixed vocabulary: `not_started`,
 `authentication_failed`, `build_failed`, `push_failed`, `partial_publication`,
 `digest_divergence`, `remote_inspection_failed`, `validation_failed`, `pass`.
