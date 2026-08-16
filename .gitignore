@@ -89,6 +89,7 @@ docs/*
 !docs/ci-partitions.md
 !docs/environment.md
 !docs/campaigns.md
+!docs/rrv1_image_publication.md
 !docs/rrv1_discovery/
 docs/rrv1_discovery/*
 !docs/rrv1_discovery/*.md
