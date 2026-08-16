@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Record and validate rrv1 campaign-image publication evidence.
 
-The evidence file is created *before* any mutating registry operation and is
-rewritten at each stage, so a run that dies during authentication, build or push
-still leaves a readable artifact naming the stage it reached. A missing artifact
-would otherwise be indistinguishable from a run that never started.
+This helper is part of the *publisher mechanism*, which is a different commit
+from the *campaign image source*. It is executed from the publisher checkout and
+reads lock files from the image-source checkout, so it never has to exist inside
+the published tree.
 
-Validation is deliberately remote-first: the campaign identity is the immutable
-registry digest, so labels and environment are read from the digest-addressed
-image that was actually pulled back, never from the local tag that produced it.
+Evidence is created before any mutating registry operation and rewritten at each
+stage, so a run that dies during authentication, build or push still leaves a
+readable artifact naming the stage it reached. Every write is atomic, and a
+missing or corrupt evidence file fails closed rather than being replaced by a
+fresh optimistic document.
+
+Status precedence is by root cause, not by the last thing that ran: an
+authentication or build failure is never overwritten by a later push or remote
+observation.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Final
 
@@ -34,7 +41,6 @@ REQUIRED_LABELS: Final = {
     "org.opencontainers.image.title": "offshore-dl",
 }
 
-# Ordered from earliest to latest reachable stage. Only `pass` is success.
 STATUSES: Final = (
     "not_started",
     "authentication_failed",
@@ -47,15 +53,33 @@ STATUSES: Final = (
     "pass",
 )
 
+# A GitHub step outcome that means the step did not run. Such a step must never
+# be converted into a failure exit code, or it would mask the real root cause.
+NOT_RUN_OUTCOMES: Final = frozenset({"skipped", "cancelled", ""})
+
+
+class EvidenceError(RuntimeError):
+    """Raised when evidence cannot be loaded and must fail closed."""
+
 
 def run(*args: str, timeout: int = 900) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        args, check=False, capture_output=True, text=True, timeout=timeout
-    )
+    """Run a command, converting timeout and start failure into a result object."""
+
+    try:
+        return subprocess.run(
+            args, check=False, capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", f"timeout after {timeout}s")
+    except OSError as error:
+        return subprocess.CompletedProcess(args, 127, "", f"could not start: {error}")
 
 
 def sha256_file(path: Path) -> str | None:
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def initial_evidence() -> dict[str, Any]:
@@ -64,11 +88,15 @@ def initial_evidence() -> dict[str, Any]:
         "gate": "rrv1-image-publication",
         "status": "not_started",
         "promotion_allowed": False,
+        "workflow_commit": os.environ.get("GITHUB_SHA"),
         "image_source_commit": IMAGE_SOURCE_COMMIT,
         "image_source_tree": IMAGE_SOURCE_TREE,
-        "workflow_commit": os.environ.get("GITHUB_SHA"),
         "registry_repository": os.environ.get("REGISTRY_REPO"),
         "tags": [os.environ.get("TAG_PRIMARY"), os.environ.get("TAG_SHA")],
+        "source_outcome": None,
+        "login_outcome": None,
+        "build_outcome": None,
+        "push_outcome": None,
         "primary_push_exit": None,
         "sha_tag_push_exit": None,
         "primary_tag_present": None,
@@ -93,37 +121,65 @@ def initial_evidence() -> dict[str, Any]:
     }
 
 
-def write(evidence: dict[str, Any], path: Path) -> None:
+def failed_closed_evidence(reason: str) -> dict[str, Any]:
+    evidence = initial_evidence()
+    evidence["status"] = "validation_failed"
+    evidence["errors"] = [reason]
+    return evidence
+
+
+def write_evidence(evidence: dict[str, Any], path: Path) -> None:
+    """Write atomically so a crash cannot leave a truncated artifact."""
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def load(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return initial_evidence()
+    payload = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
+    descriptor, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=path.name, suffix=".tmp")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return initial_evidence()
-    return payload if isinstance(payload, dict) else initial_evidence()
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def load_evidence(path: Path) -> dict[str, Any]:
+    """Load prior evidence, failing closed instead of inventing a fresh document."""
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise EvidenceError(f"evidence file is missing: {path}") from None
+    except OSError as error:
+        raise EvidenceError(f"evidence file is unreadable: {error}") from error
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise EvidenceError(f"evidence file is not valid JSON: {error}") from error
+    if not isinstance(payload, dict):
+        raise EvidenceError("evidence file does not contain a JSON object")
+    payload.setdefault("errors", [])
+    return payload
 
 
 def remote_digest(reference: str) -> tuple[str | None, str | None]:
-    """Return (digest, error) for a remote reference without pulling it."""
-
-    result = run("docker", "buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}")
+    result = run(
+        "docker", "buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}"
+    )
     if result.returncode != 0:
-        return None, result.stderr.strip()[:300]
+        return None, f"{reference}: {result.stderr.strip()[:300]}"
     try:
         digest = json.loads(result.stdout)["digest"]
     except (json.JSONDecodeError, KeyError, TypeError) as error:
         return None, f"unparsable manifest for {reference}: {error}"
-    return (str(digest), None) if DIGEST_RE.match(str(digest)) else (None, f"malformed digest: {digest!r}")
+    if not DIGEST_RE.match(str(digest)):
+        return None, f"malformed digest for {reference}: {digest!r}"
+    return str(digest), None
 
 
-def validate_remote(evidence: dict[str, Any], repo: str) -> None:
-    """Pull by digest and validate the remote object, not the local tag."""
-
+def validate_remote(evidence: dict[str, Any], repo: str, source_root: Path) -> None:
     digest = evidence["manifest_digest"]
     addressed = f"{repo}@{digest}"
 
@@ -133,7 +189,9 @@ def validate_remote(evidence: dict[str, Any], repo: str) -> None:
         evidence["errors"].append(f"digest pull failed: {pulled.stderr.strip()[:300]}")
         return
 
-    raw = run("docker", "buildx", "imagetools", "inspect", addressed, "--format", "{{json .Manifest}}")
+    raw = run(
+        "docker", "buildx", "imagetools", "inspect", addressed, "--format", "{{json .Manifest}}"
+    )
     if raw.returncode != 0:
         evidence["status"] = "remote_inspection_failed"
         evidence["errors"].append(f"remote inspect failed: {raw.stderr.strip()[:300]}")
@@ -145,18 +203,6 @@ def validate_remote(evidence: dict[str, Any], repo: str) -> None:
         evidence["errors"].append(f"unparsable remote manifest: {error}")
         return
 
-    platform_digest: str | None = None
-    entries = manifest.get("manifests")
-    if isinstance(entries, list) and entries:
-        for entry in entries:
-            platform = entry.get("platform") or {}
-            if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
-                platform_digest = entry.get("digest")
-    else:
-        # Single-platform manifest: only usable as the amd64 digest once the
-        # pulled object is confirmed to actually be linux/amd64 below.
-        platform_digest = digest
-
     inspected = run("docker", "image", "inspect", addressed)
     if inspected.returncode != 0:
         evidence["status"] = "remote_inspection_failed"
@@ -164,15 +210,39 @@ def validate_remote(evidence: dict[str, Any], repo: str) -> None:
         return
     try:
         image = json.loads(inspected.stdout)[0]
-    except (json.JSONDecodeError, IndexError, KeyError) as error:
+    except (json.JSONDecodeError, IndexError, KeyError, TypeError) as error:
         evidence["status"] = "remote_inspection_failed"
         evidence["errors"].append(f"unparsable image inspect: {error}")
         return
 
+    problems: list[str] = []
+    entries = manifest.get("manifests")
+    platform_digest: str | None = None
+    if isinstance(entries, list) and entries:
+        matches = [
+            entry.get("digest")
+            for entry in entries
+            if (entry.get("platform") or {}).get("os") == "linux"
+            and (entry.get("platform") or {}).get("architecture") == "amd64"
+        ]
+        if len(matches) > 1:
+            problems.append(f"manifest lists {len(matches)} ambiguous linux/amd64 entries")
+        platform_digest = matches[0] if matches else None
+        if platform_digest is None:
+            problems.append("manifest list contains no linux/amd64 entry")
+    else:
+        # Single-platform manifest. Reusing the manifest digest as the platform
+        # digest is only sound once the pulled object is confirmed linux/amd64.
+        if image.get("Os") == "linux" and image.get("Architecture") == "amd64":
+            platform_digest = digest
+        else:
+            problems.append("single-platform manifest is not linux/amd64")
+
     evidence["remote_os"] = image.get("Os")
     evidence["remote_architecture"] = image.get("Architecture")
-    evidence["image_config_digest"] = (manifest.get("config") or {}).get("digest") or image.get("Id")
     evidence["linux_amd64_platform_digest"] = platform_digest
+    config_digest = (manifest.get("config") or {}).get("digest") or image.get("Id")
+    evidence["image_config_digest"] = config_digest
     labels = {
         key: value
         for key, value in (image.get("Config", {}).get("Labels") or {}).items()
@@ -180,12 +250,12 @@ def validate_remote(evidence: dict[str, Any], repo: str) -> None:
     }
     evidence["remote_oci_labels"] = labels
 
-    problems: list[str] = []
     if image.get("Os") != "linux" or image.get("Architecture") != "amd64":
-        problems.append(f"remote platform is {image.get('Os')}/{image.get('Architecture')}, not linux/amd64")
+        problems.append(
+            f"remote platform is {image.get('Os')}/{image.get('Architecture')}, not linux/amd64"
+        )
     if not platform_digest or not DIGEST_RE.match(str(platform_digest)):
         problems.append(f"missing or malformed linux/amd64 platform digest: {platform_digest!r}")
-    config_digest = evidence["image_config_digest"]
     if not config_digest or not DIGEST_RE.match(str(config_digest)):
         problems.append(f"missing or malformed config digest: {config_digest!r}")
     for key, expected in REQUIRED_LABELS.items():
@@ -207,7 +277,7 @@ def validate_remote(evidence: dict[str, Any], repo: str) -> None:
     if verifier.returncode != 0:
         problems.append(f"digest-addressed environment verifier failed with exit {verifier.returncode}")
 
-    freeze = run("docker", "run", "--rm", addressed, "python", "-m", "pip", "freeze", "--all", timeout=900)
+    freeze = run("docker", "run", "--rm", addressed, "python", "-m", "pip", "freeze", "--all")
     if freeze.returncode == 0:
         normalized = "\n".join(sorted(l.strip() for l in freeze.stdout.splitlines() if l.strip()))
         evidence["normalized_pip_freeze_sha256"] = hashlib.sha256(normalized.encode()).hexdigest()
@@ -221,44 +291,28 @@ def validate_remote(evidence: dict[str, Any], repo: str) -> None:
     evidence["status"] = "pass"
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--stage", required=True, choices=("init", "mark", "finalize"))
-    parser.add_argument("--status", choices=STATUSES)
-    parser.add_argument("--error")
-    parser.add_argument("--primary-push-exit", type=int)
-    parser.add_argument("--sha-push-exit", type=int)
-    parser.add_argument("--build-log", type=Path)
-    args = parser.parse_args()
+def root_cause_status(evidence: dict[str, Any]) -> str | None:
+    """Return a terminal status implied by an earlier stage, if any.
 
-    if args.stage == "init":
-        evidence = initial_evidence()
-        write(evidence, args.evidence)
-        print(f"evidence initialized: status={evidence['status']}")
-        return 0
+    Precedence is by root cause. A push that never ran cannot be a push failure,
+    and a later remote observation must not overwrite an earlier failure.
+    """
 
-    evidence = load(args.evidence)
-    evidence.setdefault("errors", [])
+    if str(evidence.get("source_outcome")) not in {"success", "None", ""}:
+        return "validation_failed"
+    if str(evidence.get("login_outcome")) not in {"success", "None", ""}:
+        return "authentication_failed"
+    if str(evidence.get("build_outcome")) not in {"success", "None", ""}:
+        return "build_failed"
+    return None
 
-    if args.stage == "mark":
-        if args.status:
-            evidence["status"] = args.status
-        if args.error:
-            evidence["errors"].append(args.error)
-        write(evidence, args.evidence)
-        print(f"evidence status={evidence['status']}")
-        return 0
 
+def finalize(evidence: dict[str, Any], source_root: Path) -> None:
     repo = os.environ["REGISTRY_REPO"]
     primary, sha_tag = os.environ["TAG_PRIMARY"], os.environ["TAG_SHA"]
-    evidence["primary_push_exit"] = args.primary_push_exit
-    evidence["sha_tag_push_exit"] = args.sha_push_exit
 
-    if args.build_log:
-        evidence["build_log_sha256"] = sha256_file(args.build_log)
-    evidence["gpu_lock_sha256"] = sha256_file(Path("requirements/gpu.lock.txt"))
-    evidence["cpu_lock_sha256"] = sha256_file(Path("requirements/cpu.lock.txt"))
+    evidence["gpu_lock_sha256"] = sha256_file(source_root / "requirements" / "gpu.lock.txt")
+    evidence["cpu_lock_sha256"] = sha256_file(source_root / "requirements" / "cpu.lock.txt")
 
     local = run("docker", "image", "inspect", f"{repo}:{primary}")
     if local.returncode == 0:
@@ -266,39 +320,125 @@ def main() -> int:
             payload = json.loads(local.stdout)[0]
             evidence["local_image_id"] = payload.get("Id")
             evidence["local_image_size_bytes"] = payload.get("Size")
-        except (json.JSONDecodeError, IndexError):
+        except (json.JSONDecodeError, IndexError, KeyError, TypeError):
             pass
 
-    # Remote state is inspected regardless of push outcome, so a partial
-    # publication is recorded rather than hidden behind an early exit.
+    # Remote state is always observed, but only as supplemental evidence when an
+    # earlier stage already failed.
     primary_digest, primary_error = remote_digest(f"{repo}:{primary}")
     sha_digest, sha_error = remote_digest(f"{repo}:{sha_tag}")
     evidence["primary_digest"] = primary_digest
     evidence["sha_tag_digest"] = sha_digest
     evidence["primary_tag_present"] = primary_digest is not None
     evidence["sha_tag_present"] = sha_digest is not None
+
+    root_cause = root_cause_status(evidence)
+    if root_cause is not None:
+        evidence["status"] = root_cause
+        return
+
     for message in (primary_error, sha_error):
         if message:
             evidence["errors"].append(message)
 
-    if args.primary_push_exit or args.sha_push_exit:
+    pushed = str(evidence.get("push_outcome")) not in NOT_RUN_OUTCOMES | {"None"}
+    exits = (evidence.get("primary_push_exit"), evidence.get("sha_tag_push_exit"))
+    push_failed = any(code not in (0, None) for code in exits)
+
+    if pushed and push_failed:
         evidence["status"] = (
             "partial_publication"
             if (primary_digest is not None) != (sha_digest is not None)
             else "push_failed"
         )
-    elif primary_digest is None or sha_digest is None:
+        return
+    if primary_digest is None or sha_digest is None:
         evidence["status"] = "partial_publication"
-    elif primary_digest != sha_digest:
+        return
+    if primary_digest != sha_digest:
         evidence["status"] = "digest_divergence"
         evidence["tags_resolve_to_same_digest"] = False
         evidence["errors"].append(f"tags diverge: {primary_digest} vs {sha_digest}")
-    else:
-        evidence["tags_resolve_to_same_digest"] = True
-        evidence["manifest_digest"] = primary_digest
-        validate_remote(evidence, repo)
+        return
 
-    write(evidence, args.evidence)
+    evidence["tags_resolve_to_same_digest"] = True
+    evidence["manifest_digest"] = primary_digest
+    validate_remote(evidence, repo, source_root)
+
+
+def optional_int(value: str | None) -> int | None:
+    if value is None or value.strip() == "" or value.strip().lower() in {"none", "null"}:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--stage", required=True, choices=("init", "mark", "finalize"))
+    parser.add_argument("--repository-root", type=Path, default=Path())
+    parser.add_argument("--status", choices=STATUSES)
+    parser.add_argument("--error")
+    parser.add_argument("--source-outcome")
+    parser.add_argument("--login-outcome")
+    parser.add_argument("--build-outcome")
+    parser.add_argument("--push-outcome")
+    parser.add_argument("--primary-push-exit")
+    parser.add_argument("--sha-push-exit")
+    parser.add_argument("--build-log", type=Path)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    if args.stage == "init":
+        evidence = initial_evidence()
+        write_evidence(evidence, args.evidence)
+        print(f"evidence initialized: status={evidence['status']}")
+        return 0
+
+    try:
+        evidence = load_evidence(args.evidence)
+    except EvidenceError as error:
+        evidence = failed_closed_evidence(str(error))
+        write_evidence(evidence, args.evidence)
+        print(f"::error::{error}")
+        return 1
+
+    for field, value in (
+        ("source_outcome", args.source_outcome),
+        ("login_outcome", args.login_outcome),
+        ("build_outcome", args.build_outcome),
+        ("push_outcome", args.push_outcome),
+    ):
+        if value is not None:
+            evidence[field] = value
+
+    if args.stage == "mark":
+        if args.status:
+            evidence["status"] = args.status
+        if args.error:
+            evidence["errors"].append(args.error)
+        write_evidence(evidence, args.evidence)
+        print(f"evidence status={evidence['status']}")
+        return 0
+
+    evidence["primary_push_exit"] = optional_int(args.primary_push_exit)
+    evidence["sha_tag_push_exit"] = optional_int(args.sha_push_exit)
+    if args.build_log:
+        evidence["build_log_sha256"] = sha256_file(args.build_log)
+
+    try:
+        finalize(evidence, args.repository_root)
+    except Exception as error:  # noqa: BLE001 - must still emit an artifact
+        evidence["status"] = "validation_failed"
+        evidence["errors"].append(f"unexpected finalize failure: {type(error).__name__}: {error}")
+
+    write_evidence(evidence, args.evidence)
     print(json.dumps(evidence, indent=2, sort_keys=True))
     for message in evidence["errors"]:
         print(f"::error::{message}")

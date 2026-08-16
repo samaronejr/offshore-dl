@@ -14,10 +14,22 @@ image are deliberately different, and conflating them would corrupt provenance.
 | Campaign source tree | `9c6ab030b1a6010def471701e387fbad6b1f2bef` | the exact content of that image |
 | Publishing workflow commit | whatever commit carries `.github/workflows/publish-rrv1-image.yml` | only the mechanism that performs the push |
 
-`.github/workflows/publish-rrv1-image.yml` therefore checks out the campaign
-commit explicitly rather than the ref it happens to be running from. It refuses
-to continue unless `git rev-parse HEAD` and `git rev-parse HEAD^{tree}` equal the
-values above and the working tree is clean.
+The publisher and the source are **two separate checkouts**, because the helper
+that records evidence is introduced by the publisher pull request and does **not
+exist at `e1abd6d1`**. Checking the source into the workspace root and then
+calling that helper from it could never work.
+
+| Path | Ref | Purpose |
+|---|---|---|
+| `publisher/` | `${{ github.sha }}` | the workflow and `scripts/ci/record_image_publication.py` |
+| `source/` | `e1abd6d1…` | the tree that is built and published |
+
+Both are verified separately: the publisher HEAD must equal `GITHUB_SHA` and be
+clean; the source HEAD and tree must equal the campaign values and be clean. The
+helper is executed only from `$PUBLISHER_ROOT`, the image is built only with
+`-f "$SOURCE_ROOT/docker/Dockerfile" "$SOURCE_ROOT"`, and the helper is told to
+read lock files from `--repository-root "$SOURCE_ROOT"`. The helper is never
+copied into the published tree.
 
 **The campaign container identity is the immutable registry digest, never a
 tag.** `rrv1-e1abd6d1` and `sha-e1abd6d1ad5c` are conveniences that must both
@@ -104,9 +116,21 @@ against the actual bytes.
 `status` moves through a fixed vocabulary: `not_started`,
 `authentication_failed`, `build_failed`, `push_failed`, `partial_publication`,
 `digest_divergence`, `remote_inspection_failed`, `validation_failed`, `pass`.
-Each push exit status is captured separately and **both remote tags are
-inspected regardless of push outcome**, so a partial publication is recorded
-rather than hidden. A partial publication is never automatically deleted or
+
+**Status is decided by root cause, not by the last thing that ran.** Real step
+outcomes are passed to the finalizer, and precedence is: source identity failure
+→ `validation_failed`; authentication failure → `authentication_failed`; build
+failure → `build_failed`; a push that actually ran and failed → `push_failed` or
+`partial_publication`; otherwise the remote checks decide. A step that was
+skipped keeps a null push exit and can never be reported as a push failure.
+Remote tags are still inspected after an earlier failure, but only as
+supplemental evidence that must not overwrite the root cause.
+
+Evidence writes are atomic (temporary sibling, flush, `fsync`, `os.replace`), and
+`mark`/`finalize` **fail closed**: a missing or corrupt evidence file produces a
+`validation_failed` document naming the corruption rather than a fresh
+optimistic one. Subprocess timeouts and a missing executable are converted into
+result objects, so a JSON artifact is always produced instead of a traceback. A partial publication is never automatically deleted or
 retagged; it is left for a human to inspect. The job fails unless `status` is
 `pass`.
 

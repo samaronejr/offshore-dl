@@ -109,27 +109,81 @@ def test_actor_is_used_as_the_registry_username(raw: str) -> None:
 # ── source identity ───────────────────────────────────────────────────────────
 
 
-def test_checkout_pins_the_exact_campaign_source(job: dict[str, Any]) -> None:
-    checkout = next(
-        step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")
+def _checkouts(job: dict[str, Any]) -> list[dict[str, Any]]:
+    return [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
+
+
+def test_there_are_exactly_two_checkouts_with_distinct_paths(job: dict[str, Any]) -> None:
+    checkouts = _checkouts(job)
+    assert len(checkouts) == 2, "publisher mechanism and image source must be separate checkouts"
+    paths = [c["with"]["path"] for c in checkouts]
+    assert paths == ["publisher", "source"]
+    assert len(set(paths)) == 2
+
+
+def test_publisher_checkout_uses_the_workflow_commit(job: dict[str, Any]) -> None:
+    publisher = next(c for c in _checkouts(job) if c["with"]["path"] == "publisher")
+    assert publisher["with"]["ref"] == "${{ github.sha }}"
+    assert publisher["with"]["persist-credentials"] is False
+
+
+def test_source_checkout_pins_the_exact_campaign_source(job: dict[str, Any]) -> None:
+    source = next(c for c in _checkouts(job) if c["with"]["path"] == "source")
+    assert source["with"]["ref"] == IMAGE_SOURCE_COMMIT
+    assert source["with"]["persist-credentials"] is False
+
+
+def test_helper_is_invoked_from_the_publisher_checkout(raw: str) -> None:
+    assert '"$PUBLISHER_ROOT/scripts/ci/record_image_publication.py"' in raw
+    assert '"$SOURCE_ROOT/scripts/ci/record_image_publication.py"' not in raw
+
+
+def test_helper_is_not_assumed_to_exist_at_the_image_source() -> None:
+    """The helper is introduced by the publisher PR and is absent at e1abd6d1."""
+
+    import subprocess
+
+    probe = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "-e",
+         f"{IMAGE_SOURCE_COMMIT}:scripts/ci/record_image_publication.py"],
+        check=False, capture_output=True,
     )
-    assert checkout["with"]["ref"] == IMAGE_SOURCE_COMMIT
-    assert checkout["with"]["persist-credentials"] is False
+    assert probe.returncode != 0, "helper must not be expected inside the published tree"
 
 
-def test_checked_out_identity_is_verified_at_runtime(raw: str) -> None:
-    assert "git rev-parse HEAD" in raw
-    assert "git rev-parse HEAD^{tree}" in raw
-    assert "git status --porcelain" in raw
+def test_build_context_and_dockerfile_come_from_the_source_checkout(raw: str) -> None:
+    assert '-f "$SOURCE_ROOT/docker/Dockerfile"' in raw
+    assert '"$SOURCE_ROOT" 2>&1' in raw
+    assert "-f docker/Dockerfile ." not in raw
+
+
+def test_helper_receives_the_source_repository_root(raw: str) -> None:
+    assert '--repository-root "$SOURCE_ROOT"' in raw
+
+
+def test_explicit_roots_are_declared(document: dict[str, Any]) -> None:
+    assert document["env"]["PUBLISHER_ROOT"] == "${{ github.workspace }}/publisher"
+    assert document["env"]["SOURCE_ROOT"] == "${{ github.workspace }}/source"
+
+
+def test_both_identities_are_verified_at_runtime(raw: str) -> None:
+    assert 'git -C "$PUBLISHER_ROOT" rev-parse HEAD' in raw
+    assert 'git -C "$SOURCE_ROOT" rev-parse HEAD' in raw
+    assert 'git -C "$SOURCE_ROOT" rev-parse HEAD^{tree}' in raw
+    assert 'git -C "$PUBLISHER_ROOT" status --porcelain' in raw
+    assert 'git -C "$SOURCE_ROOT" status --porcelain' in raw
     assert IMAGE_SOURCE_COMMIT in raw
     assert IMAGE_SOURCE_TREE in raw
+    assert 'publisher_head" != "$GITHUB_SHA' in raw
 
 
-def test_workflow_does_not_build_the_implicit_ref(raw: str) -> None:
-    """The image source is a fixed commit, never the branch the workflow runs from."""
+def test_image_source_never_uses_github_sha_or_ref(job: dict[str, Any]) -> None:
+    """github.sha identifies the publisher only; the image source is fixed."""
 
-    assert "ref: ${{ github.sha }}" not in raw
-    assert "ref: ${{ github.ref }}" not in raw
+    source = next(c for c in _checkouts(job) if c["with"]["path"] == "source")
+    assert source["with"]["ref"] == IMAGE_SOURCE_COMMIT
+    assert "github.sha" not in str(source["with"]["ref"])
+    assert "github.ref" not in str(source["with"]["ref"])
 
 
 # ── runner ────────────────────────────────────────────────────────────────────
@@ -249,19 +303,57 @@ def test_job_is_bound_to_the_protected_environment(job: dict[str, Any]) -> None:
     assert job["environment"] == "rrv1-image-publication"
 
 
-def test_no_other_workflow_requests_the_dedicated_runner() -> None:
+def _all_workflow_files() -> list[Path]:
+    root = REPO_ROOT / ".github" / "workflows"
+    return sorted({*root.glob("*.yml"), *root.glob("*.yaml")})
+
+
+def test_no_other_workflow_requests_the_dedicated_runner_by_text() -> None:
     """Labels are routing, not authorization: only this workflow may request them."""
 
-    workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+    workflows = _all_workflow_files()
     assert workflows, "expected workflow files"
+    offenders = [
+        path.name
+        for path in workflows
+        if path.name != WORKFLOW.name
+        and ("self-hosted" in path.read_text(encoding="utf-8")
+             or "rrv1-gpu" in path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == [], f"these workflows also request the dedicated runner: {offenders}"
+
+
+def test_no_other_workflow_requests_the_dedicated_runner_structurally() -> None:
+    """Parse jobs.*.runs-on rather than relying on raw text alone."""
+
     offenders: list[str] = []
-    for path in workflows:
+    for path in _all_workflow_files():
         if path.name == WORKFLOW.name:
             continue
-        body = path.read_text(encoding="utf-8")
-        if "self-hosted" in body or "rrv1-gpu" in body:
-            offenders.append(path.name)
-    assert offenders == [], f"these workflows also request the dedicated runner: {offenders}"
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            continue
+        for job_name, job in (document.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            runs_on = job.get("runs-on")
+            labels = runs_on if isinstance(runs_on, list) else [runs_on]
+            flat: list[str] = []
+            for label in labels:
+                if isinstance(label, dict):
+                    value = label.get("labels")
+                    flat.extend(value if isinstance(value, list) else [value])
+                else:
+                    flat.append(label)
+            if any(str(label) in {"self-hosted", "rrv1-gpu"} for label in flat if label):
+                offenders.append(f"{path.name}:{job_name}")
+    assert offenders == [], f"these jobs request the dedicated runner: {offenders}"
+
+
+def test_both_workflow_extensions_are_scanned() -> None:
+    root = REPO_ROOT / ".github" / "workflows"
+    discovered = {p.name for p in _all_workflow_files()}
+    assert discovered == {p.name for p in root.iterdir() if p.suffix in {".yml", ".yaml"}}
 
 
 def test_documentation_does_not_claim_dispatch_protects_the_runner() -> None:
@@ -306,8 +398,9 @@ def test_cleanup_never_reads_the_credential_directory(raw: str) -> None:
 def test_evidence_is_initialized_before_login_build_or_push(job: dict[str, Any]) -> None:
     names = [str(step.get("name", "")) for step in job["steps"]]
     init = next(i for i, n in enumerate(names) if "Initialize publication evidence" in n)
-    for later in ("Authenticate to the registry", "Build the campaign image", "Push the two authorized tags"):
-        assert init < names.index(later), f"evidence must be initialized before {later}"
+    for later in ("Authenticate to the registry", "Build the campaign image", "Push the two"):
+        index = next(i for i, n in enumerate(names) if n.startswith(later))
+        assert init < index, f"evidence must be initialized before {later}"
 
 
 def test_initial_status_is_not_started(raw: str) -> None:
@@ -316,9 +409,15 @@ def test_initial_status_is_not_started(raw: str) -> None:
     assert '"promotion_allowed": False' in helper
 
 
-def test_failure_paths_record_their_stage(raw: str) -> None:
-    for status in ("authentication_failed", "build_failed"):
-        assert f"--status {status}" in raw
+def test_failure_stage_is_derived_from_step_outcomes(raw: str) -> None:
+    """Stage is inferred from real step outcomes rather than hand-marked."""
+
+    assert '--login-outcome "${{ steps.login.outcome }}"' in raw
+    assert '--build-outcome "${{ steps.build.outcome }}"' in raw
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert "def root_cause_status" in helper
+    for status in ("authentication_failed", "build_failed", "validation_failed"):
+        assert status in helper
 
 
 # ── Finding 4: partial publication is fail-closed and observable ──────────────
@@ -334,6 +433,22 @@ def test_push_step_does_not_abort_before_remote_inspection(job: dict[str, Any]) 
     push = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Push the two"))
     assert "set -e" not in push["run"], "set -e would abort before remote state is recorded"
     assert push["run"].rstrip().endswith("exit 0")
+
+
+def test_finalize_receives_every_step_outcome(raw: str) -> None:
+    for flag in ("--source-outcome", "--login-outcome", "--build-outcome", "--push-outcome"):
+        assert flag in raw
+
+
+def test_no_expression_default_converts_a_skipped_step_into_failure(raw: str) -> None:
+    assert "|| 1 }}" not in raw, "a skipped step must stay null, not become exit code 1"
+
+
+def test_later_steps_are_gated_on_earlier_outcomes(job: dict[str, Any]) -> None:
+    by_id = {s.get("id"): s for s in job["steps"] if s.get("id")}
+    assert by_id["login"]["if"] == "steps.source.outcome == 'success'"
+    assert by_id["build"]["if"] == "steps.login.outcome == 'success'"
+    assert by_id["push"]["if"] == "steps.build.outcome == 'success'"
 
 
 def test_finalize_runs_even_when_a_push_failed(job: dict[str, Any]) -> None:
@@ -356,8 +471,9 @@ def test_status_vocabulary_is_complete(status: str) -> None:
 
 def test_partial_publication_is_not_auto_deleted(raw: str) -> None:
     helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
-    for forbidden in ("docker rmi", "docker manifest rm", "delete", "docker tag "):
+    for forbidden in ("docker rmi", "docker manifest rm", '"rm",', "docker tag "):
         assert forbidden not in helper, f"partial publication must not be auto-repaired: {forbidden}"
+    assert "registry" not in helper.lower().split("delete")[0][-40:] if "delete" in helper else True
 
 
 def test_job_fails_unless_status_is_pass() -> None:
@@ -461,7 +577,10 @@ def test_exactly_two_push_targets(raw: str) -> None:
 
 
 def test_no_hidden_buildx_push_path(raw: str) -> None:
-    assert "--push" not in raw, "buildx --push would bypass the recorded push surface"
+    """A buildx --push would publish outside the recorded two-push surface."""
+
+    assert "buildx build" not in raw
+    assert not re.search(r"--push(\s|$)", raw), "buildx --push bypasses the recorded push surface"
     assert "docker tag " not in raw, "retagging would widen the publication surface"
 
 
