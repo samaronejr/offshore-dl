@@ -52,10 +52,10 @@ def test_dockerfile_exists() -> None:
     assert DOCKERFILE.is_file(), f"missing {DOCKERFILE}"
 
 
-def _from_references(dockerfile: str) -> list[tuple[str, str]]:
-    """Return (image_reference, full_line) for every FROM instruction."""
+def iter_from_instructions(dockerfile: str) -> list[tuple[str, str | None, str]]:
+    """Yield (image_reference, alias, line) for each FROM, honouring continuations."""
 
-    refs: list[tuple[str, str]] = []
+    out: list[tuple[str, str | None, str]] = []
     continuation = False
     for raw in dockerfile.splitlines():
         line = raw.strip()
@@ -66,43 +66,67 @@ def _from_references(dockerfile: str) -> list[tuple[str, str]]:
         continuation = is_continued
         if not line.upper().startswith("FROM "):
             continue
-        tokens = line.split()
-        if len(tokens) >= 2:
-            refs.append((tokens[1], line))
-    return refs
+        tokens = line.split()[1:]
+        while tokens and tokens[0].startswith("--"):
+            option = tokens.pop(0)
+            if option.startswith("--platform") and "=" not in option and tokens:
+                tokens.pop(0)
+        if not tokens:
+            continue
+        image = tokens[0]
+        alias = None
+        if len(tokens) >= 3 and tokens[1].upper() == "AS":
+            alias = tokens[2]
+        out.append((image, alias, line))
+    return out
 
 
-def _stage_names(dockerfile: str) -> set[str]:
-    names: set[str] = set()
-    for _, line in _from_references(dockerfile):
-        tokens = line.split()
-        if len(tokens) >= 4 and tokens[2].upper() == "AS":
-            names.add(tokens[3])
-    return names
+def unpinned_external_bases(dockerfile: str) -> list[str]:
+    """Order-aware check: a stage alias counts as internal only once declared.
+
+    A forward reference to a stage defined later is external at the point of
+    use, so it must still be digest-pinned.
+    """
+
+    known: set[str] = set()
+    offenders: list[str] = []
+    for image, alias, line in iter_from_instructions(dockerfile):
+        if image not in known and "@sha256:" not in image:
+            offenders.append(line)
+        if alias:
+            known.add(alias)
+    return offenders
 
 
 def test_every_external_from_is_digest_pinned(dockerfile: str) -> None:
-    """Any base not produced by an earlier stage must carry an @sha256 digest.
-
-    Registry-agnostic on purpose: a future non-NVIDIA base must fail too.
-    """
-
-    internal = _stage_names(dockerfile)
-    external = [
-        (image, line) for image, line in _from_references(dockerfile) if image not in internal
-    ]
-    assert external, "expected at least one external base image"
-    for image, line in external:
-        assert "@sha256:" in image, f"external base is not digest-pinned: {line}"
+    assert iter_from_instructions(dockerfile), "expected at least one FROM"
+    assert unpinned_external_bases(dockerfile) == []
 
 
-def test_a_hypothetical_unpinned_external_base_would_be_rejected() -> None:
-    sample = "FROM python:3.11-slim AS runtime\nRUN echo hi\n"
-    internal = _stage_names(sample)
-    external = [(i, l) for i, l in _from_references(sample) if i not in internal]
-    assert external and all("@sha256:" not in i for i, _ in external), (
-        "the detector must flag an unpinned non-NVIDIA base"
-    )
+@pytest.mark.parametrize(
+    ("sample", "expect_offenders"),
+    [
+        ("FROM ubuntu@sha256:" + "a" * 64 + " AS base\n", 0),
+        ("FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04 AS base\n", 1),
+        ("FROM python:3.11-slim AS runtime\n", 1),
+        ("FROM ubuntu@sha256:" + "a" * 64 + " AS base\nFROM base AS train\n", 0),
+        ("FROM base AS early\nFROM ubuntu@sha256:" + "a" * 64 + " AS base\n", 1),
+        ("FROM --platform=linux/amd64 ubuntu@sha256:" + "a" * 64 + " AS base\n", 0),
+        ("FROM --platform linux/amd64 python:3.11-slim AS base\n", 1),
+    ],
+    ids=[
+        "pinned-external",
+        "unpinned-nvidia",
+        "unpinned-non-nvidia",
+        "backward-stage-reference",
+        "forward-stage-reference",
+        "platform-equals-form",
+        "platform-space-form",
+    ],
+)
+def test_ordered_from_classification(sample: str, expect_offenders: int) -> None:
+    assert len(unpinned_external_bases(sample)) == expect_offenders
+
 
 
 def test_runtime_and_builder_bases_are_the_reviewed_digests(dockerfile: str) -> None:
@@ -301,3 +325,8 @@ def test_environment_doc_has_no_detached_table_rows() -> None:
             in_table = False
         else:
             in_table = False
+
+
+def test_verifier_is_invoked_with_the_expected_local_project_root(dockerfile: str) -> None:
+    train = dockerfile[dockerfile.index("AS train") :]
+    assert "--expected-local-project-root /app" in train

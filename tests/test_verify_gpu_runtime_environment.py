@@ -43,8 +43,17 @@ verifier = _load()
 LOCK_TEXT: Final = "torch==2.5.1+cu124\ntransformers==5.15.0\n" + TIREX + "\n"
 
 
-def parse(text: str, origin: str = "test"):
-    return verifier.parse_requirements(text, origin)
+def parse(text: str, origin: str = "test", root: Path | None = None):
+    return verifier.parse_requirements(text, origin, root)
+
+
+def _local_project(tmp_path: Path, name: str = "offshore-dl") -> Path:
+    root = tmp_path / "proj"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    return root
 
 
 # ── happy path ────────────────────────────────────────────────────────────────
@@ -136,11 +145,6 @@ def test_bare_package_name_is_rejected() -> None:
         parse("torch\n")
 
 
-def test_unsupported_option_line_is_rejected() -> None:
-    with pytest.raises(verifier.LockParseError, match="unsupported option line"):
-        parse("--totally-unknown-flag value\n")
-
-
 def test_malformed_vcs_line_without_commit_is_rejected() -> None:
     with pytest.raises(verifier.LockParseError, match="not pinned to a 40-character commit"):
         parse("tirex-ts @ git+https://github.com/NX-AI/tirex\n")
@@ -175,13 +179,38 @@ def test_conflicting_duplicate_does_not_overwrite_silently() -> None:
 def _run_cli(tmp_path: Path, lock_text: str, expected_python: str) -> subprocess.CompletedProcess[str]:
     lock = tmp_path / "lock.txt"
     lock.write_text(lock_text, encoding="utf-8")
+    root = _local_project(tmp_path)
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--lock", str(lock), "--expected-python", expected_python],
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--lock",
+            str(lock),
+            "--expected-python",
+            expected_python,
+            "--expected-local-project-root",
+            str(root),
+        ],
         check=False,
         capture_output=True,
         text=True,
         timeout=300,
     )
+
+
+def test_cli_requires_the_expected_local_project_root(tmp_path: Path) -> None:
+    lock = tmp_path / "lock.txt"
+    lock.write_text(LOCK_TEXT, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--lock", str(lock), "--expected-python", "3.11.14"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert result.returncode == 2
+    assert "--expected-local-project-root" in result.stderr
 
 
 def test_cli_rejects_python_version_mismatch(tmp_path: Path) -> None:
@@ -213,22 +242,7 @@ def test_cli_rejects_duplicate_lock_entry(tmp_path: Path) -> None:
     assert "conflicting duplicate" in result.stdout
 
 
-def test_editable_local_project_line_is_accepted() -> None:
-    line = (
-        "-e git+https://github.com/samaronejr/offshore-dl.git"
-        "@fb5de25cd422465ccfc9a2f4483e0d1410d3a992#egg=offshore_dl"
-    )
-    assert parse(line + "\ntorch==2.5.1+cu124\n") == {"torch": "2.5.1+cu124"}
 
-
-def test_foreign_editable_requirement_is_rejected() -> None:
-    with pytest.raises(verifier.LockParseError, match="unexpected editable requirement"):
-        parse("-e git+https://example.invalid/other.git@" + "b" * 40 + "#egg=other\n")
-
-
-def test_editable_without_egg_fragment_is_rejected() -> None:
-    with pytest.raises(verifier.LockParseError, match="unexpected editable requirement"):
-        parse("-e /some/local/path\n")
 
 
 def test_pip_freeze_failure_is_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -259,23 +273,137 @@ def test_committed_gpu_locks_parse_cleanly() -> None:
         assert "torch" in entries
 
 
-def test_bare_editable_local_project_is_accepted(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "offshore-dl"\nversion = "0.1.0"\n', encoding="utf-8"
-    )
-
-    assert parse(f"-e {tmp_path}\ntorch==2.5.1+cu124\n") == {"torch": "2.5.1+cu124"}
 
 
-def test_bare_editable_foreign_project_is_rejected(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "something-else"\nversion = "0.1.0"\n', encoding="utf-8"
-    )
-
-    with pytest.raises(verifier.LockParseError, match="unexpected editable requirement"):
-        parse(f"-e {tmp_path}\n")
+# ── Finding 1: exact option-token parsing ─────────────────────────────────────
 
 
-def test_bare_editable_without_pyproject_is_rejected(tmp_path: Path) -> None:
-    with pytest.raises(verifier.LockParseError, match="unexpected editable requirement"):
-        parse(f"-e {tmp_path / 'absent'}\n")
+@pytest.mark.parametrize(
+    "line",
+    [
+        "--require-hashes",
+        "--prefer-binary",
+        "--index-url https://example.invalid/simple",
+        "--extra-index-url https://example.invalid/simple",
+        "--find-links /wheels",
+        "--no-binary :all:",
+        "--only-binary :all:",
+        "--index-url=https://example.invalid/simple",
+        "--extra-index-url=https://example.invalid/simple",
+        '--find-links "/path with spaces"',
+    ],
+)
+def test_supported_option_forms_are_accepted(line: str) -> None:
+    assert parse(line + "\ntorch==2.5.1+cu124\n") == {"torch": "2.5.1+cu124"}
+
+
+@pytest.mark.parametrize(
+    ("line", "match"),
+    [
+        ("--extra-index-url-evil x", "unsupported option"),
+        ("--require-hashes-extra", "unsupported option"),
+        ("--prefer-binary=unexpected", "takes no value"),
+        ("--index-url", "requires exactly one value"),
+        ("--extra-index-url", "requires exactly one value"),
+        ("--require-hashes unexpected-value", "takes no value"),
+        ("--index-url https://example.invalid/simple torch==2.5.1", "requires exactly one value"),
+        ("--index-url=", "requires a value"),
+        ("-x value", "unsupported option"),
+        ('--find-links "unterminated', "malformed quoting"),
+    ],
+)
+def test_malformed_option_lines_are_rejected(line: str, match: str) -> None:
+    with pytest.raises(verifier.LockParseError, match=match):
+        parse(line + "\n")
+
+
+# ── Finding 2: editable bound to the exact local project root ─────────────────
+
+
+def test_editable_matching_expected_root_is_accepted(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+
+    assert parse(f"-e {root}\ntorch==2.5.1+cu124\n", root=root) == {"torch": "2.5.1+cu124"}
+
+
+def test_long_editable_flag_is_accepted(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+
+    assert parse(f"--editable {root}\n", root=root) == {}
+
+
+def test_normalized_equivalent_path_is_accepted(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+    equivalent = root.parent / "." / root.name
+
+    assert parse(f"-e {equivalent}\n", root=root) == {}
+
+
+def test_malicious_vcs_editable_with_local_egg_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+    line = "-e git+https://evil.invalid/x.git@" + "c" * 40 + "#egg=offshore_dl"
+
+    with pytest.raises(verifier.LockParseError, match="VCS editable requirements are not permitted"):
+        parse(line + "\n", root=root)
+
+
+def test_foreign_project_with_same_name_at_wrong_path_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+    impostor = _local_project(tmp_path / "elsewhere")
+
+    with pytest.raises(verifier.LockParseError, match="is not the expected local project root"):
+        parse(f"-e {impostor}\n", root=root)
+
+
+def test_expected_root_with_wrong_project_name_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path, name="not-offshore")
+
+    with pytest.raises(verifier.LockParseError, match="declares"):
+        parse(f"-e {root}\n", root=root)
+
+
+def test_nonexistent_editable_path_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+
+    with pytest.raises(verifier.LockParseError, match="does not resolve"):
+        parse(f"-e {tmp_path / 'absent'}\n", root=root)
+
+
+def test_expected_root_without_pyproject_is_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "bare"
+    root.mkdir()
+
+    with pytest.raises(verifier.LockParseError, match="no readable project.name"):
+        parse(f"-e {root}\n", root=root)
+
+
+def test_symlink_resolving_elsewhere_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+    other = _local_project(tmp_path / "other")
+    link = tmp_path / "link"
+    link.symlink_to(other)
+
+    with pytest.raises(verifier.LockParseError, match="is not the expected local project root"):
+        parse(f"-e {link}\n", root=root)
+
+
+def test_parent_directory_trick_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+    _local_project(tmp_path / "other")
+
+    with pytest.raises(verifier.LockParseError, match="is not the expected local project root"):
+        parse(f"-e {root}/../other\n", root=root)
+
+
+def test_editable_without_expected_root_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+
+    with pytest.raises(verifier.LockParseError, match="no expected root given"):
+        parse(f"-e {root}\n")
+
+
+def test_editable_with_multiple_targets_is_rejected(tmp_path: Path) -> None:
+    root = _local_project(tmp_path)
+
+    with pytest.raises(verifier.LockParseError, match="exactly one target"):
+        parse(f"-e {root} {root}\n", root=root)
