@@ -18,10 +18,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The image source is a fixed campaign commit, deliberately not github.sha:
-  # the workflow commit and the published tree are different identities.
+  # The publisher mechanism and the published tree are different commits. The
+  # helper lives in the publisher checkout and does not exist at the image
+  # source, so the two are never conflated.
   IMAGE_SOURCE_COMMIT: e1abd6d1ad5c4b99e80775637ba372ab0e911f70
   IMAGE_SOURCE_TREE: 9c6ab030b1a6010def471701e387fbad6b1f2bef
+  PUBLISHER_ROOT: ${{ github.workspace }}/publisher
+  SOURCE_ROOT: ${{ github.workspace }}/source
   REGISTRY_REPO: ghcr.io/samaronejr/offshore-dl
   TAG_PRIMARY: rrv1-e1abd6d1
   TAG_SHA: sha-e1abd6d1ad5c
@@ -44,42 +47,25 @@ jobs:
       - rrv1-gpu
     timeout-minutes: 180
     env:
-      # Docker credentials are confined to a run-scoped directory so nothing is
-      # written to a persistent per-user Docker configuration.
       DOCKER_CONFIG: ${{ runner.temp }}/docker-config
       EVIDENCE_JSON: ${{ runner.temp }}/rrv1-image-publication.json
       BUILD_LOG: ${{ runner.temp }}/build.log
     steps:
       # actions/checkout v7.0.1, pinned to an immutable commit SHA.
-      - name: Check out the exact campaign source commit
+      - name: Check out the publisher mechanism
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: publisher
+          persist-credentials: false
+
+      - name: Check out the exact campaign image source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: e1abd6d1ad5c4b99e80775637ba372ab0e911f70
+          path: source
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Prove the checked-out identity is the campaign source
-        shell: bash
-        run: |
-          set -euo pipefail
-          head="$(git rev-parse HEAD)"
-          tree="$(git rev-parse HEAD^{tree})"
-          porcelain="$(git status --porcelain)"
-          echo "head=$head"
-          echo "tree=$tree"
-          if [[ "$head" != "$IMAGE_SOURCE_COMMIT" ]]; then
-            echo "::error::checked-out HEAD $head is not the campaign source $IMAGE_SOURCE_COMMIT"
-            exit 1
-          fi
-          if [[ "$tree" != "$IMAGE_SOURCE_TREE" ]]; then
-            echo "::error::checked-out tree $tree is not the campaign tree $IMAGE_SOURCE_TREE"
-            exit 1
-          fi
-          if [[ -n "$porcelain" ]]; then
-            echo "::error::working tree is not clean"
-            printf '%s\n' "$porcelain"
-            exit 1
-          fi
 
       - name: Initialize publication evidence before any mutating operation
         shell: bash
@@ -87,32 +73,63 @@ jobs:
           set -euo pipefail
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           : > "$BUILD_LOG"
-          python3 scripts/ci/record_image_publication.py \
+          python3 "$PUBLISHER_ROOT/scripts/ci/record_image_publication.py" \
             --evidence "$EVIDENCE_JSON" --stage init
+
+      - name: Prove the publisher and image-source identities separately
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          publisher_head="$(git -C "$PUBLISHER_ROOT" rev-parse HEAD)"
+          publisher_porcelain="$(git -C "$PUBLISHER_ROOT" status --porcelain)"
+          source_head="$(git -C "$SOURCE_ROOT" rev-parse HEAD)"
+          source_tree="$(git -C "$SOURCE_ROOT" rev-parse HEAD^{tree})"
+          source_porcelain="$(git -C "$SOURCE_ROOT" status --porcelain)"
+          echo "publisher_head=$publisher_head"
+          echo "source_head=$source_head"
+          echo "source_tree=$source_tree"
+          if [[ "$publisher_head" != "$GITHUB_SHA" ]]; then
+            echo "::error::publisher HEAD $publisher_head is not the workflow commit $GITHUB_SHA"
+            exit 1
+          fi
+          if [[ -n "$publisher_porcelain" ]]; then
+            echo "::error::publisher checkout is not clean"
+            exit 1
+          fi
+          if [[ "$source_head" != "$IMAGE_SOURCE_COMMIT" ]]; then
+            echo "::error::source HEAD $source_head is not the campaign source $IMAGE_SOURCE_COMMIT"
+            exit 1
+          fi
+          if [[ "$source_tree" != "$IMAGE_SOURCE_TREE" ]]; then
+            echo "::error::source tree $source_tree is not the campaign tree $IMAGE_SOURCE_TREE"
+            exit 1
+          fi
+          if [[ -n "$source_porcelain" ]]; then
+            echo "::error::source checkout is not clean"
+            exit 1
+          fi
 
       - name: Authenticate to the registry
         id: login
+        if: steps.source.outcome == 'success'
         shell: bash
         env:
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
           # Piped through stdin so the credential never appears in argv or logs.
-          if ! printf '%s' "$REGISTRY_PASSWORD" \
-            | docker login ghcr.io --username "${{ github.actor }}" --password-stdin; then
-            python3 scripts/ci/record_image_publication.py \
-              --evidence "$EVIDENCE_JSON" --stage mark \
-              --status authentication_failed --error "docker login to ghcr.io failed"
-            exit 1
-          fi
+          printf '%s' "$REGISTRY_PASSWORD" \
+            | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
           echo "registry login: ok"
 
-      - name: Build the campaign image
+      - name: Build the campaign image from the source checkout
         id: build
+        if: steps.login.outcome == 'success'
         shell: bash
         run: |
           set -uo pipefail
-          if ! docker build \
+          docker build \
             --platform linux/amd64 \
             --target train \
             --label org.opencontainers.image.source=https://github.com/samaronejr/offshore-dl \
@@ -121,15 +138,12 @@ jobs:
             --label org.opencontainers.image.title=offshore-dl \
             -t "${REGISTRY_REPO}:${TAG_PRIMARY}" \
             -t "${REGISTRY_REPO}:${TAG_SHA}" \
-            -f docker/Dockerfile . 2>&1 | tee -a "$BUILD_LOG"; then
-            python3 scripts/ci/record_image_publication.py \
-              --evidence "$EVIDENCE_JSON" --stage mark \
-              --status build_failed --error "docker build failed"
-            exit 1
-          fi
+            -f "$SOURCE_ROOT/docker/Dockerfile" \
+            "$SOURCE_ROOT" 2>&1 | tee -a "$BUILD_LOG"
 
       - name: Push the two authorized tags
         id: push
+        if: steps.build.outcome == 'success'
         shell: bash
         run: |
           set -uo pipefail
@@ -146,10 +160,17 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          python3 scripts/ci/record_image_publication.py \
+          # Outcomes are passed verbatim. A skipped step must stay null rather
+          # than becoming an exit code, or it would mask the real root cause.
+          python3 "$PUBLISHER_ROOT/scripts/ci/record_image_publication.py" \
             --evidence "$EVIDENCE_JSON" --stage finalize \
-            --primary-push-exit "${{ steps.push.outputs.primary_push_exit || 1 }}" \
-            --sha-push-exit "${{ steps.push.outputs.sha_push_exit || 1 }}" \
+            --repository-root "$SOURCE_ROOT" \
+            --source-outcome "${{ steps.source.outcome }}" \
+            --login-outcome "${{ steps.login.outcome }}" \
+            --build-outcome "${{ steps.build.outcome }}" \
+            --push-outcome "${{ steps.push.outcome }}" \
+            --primary-push-exit "${{ steps.push.outputs.primary_push_exit }}" \
+            --sha-push-exit "${{ steps.push.outputs.sha_push_exit }}" \
             --build-log "$BUILD_LOG"
           status=$?
           python3 - <<'PY'
@@ -159,9 +180,9 @@ jobs:
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
               out.write("### rrv1 image publication\n\n")
               for key in (
-                  "status", "manifest_digest", "linux_amd64_platform_digest",
-                  "image_config_digest", "tags_resolve_to_same_digest",
-                  "primary_tag_present", "sha_tag_present",
+                  "status", "workflow_commit", "image_source_commit", "manifest_digest",
+                  "linux_amd64_platform_digest", "image_config_digest",
+                  "tags_resolve_to_same_digest", "primary_tag_present", "sha_tag_present",
               ):
                   out.write(f"- {key}: `{evidence.get(key)}`\n")
           PY
