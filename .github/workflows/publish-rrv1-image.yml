@@ -1,15 +1,14 @@
 name: Publish rrv1 campaign image
 
-# Manual only. This workflow runs on a dedicated self-hosted GPU runner in a
-# public repository, so it must never be reachable from pull_request,
-# pull_request_target, issue_comment, or any other event that can carry
-# untrusted code. workflow_dispatch restricts triggering to accounts with write
-# access.
+# Manual only. workflow_dispatch limits who can start THIS workflow, but it does
+# NOT secure the self-hosted runner: runner labels are routing, not
+# authorization, and any workflow -- including one altered in a pull request --
+# can request the same labels. The runner must therefore be ephemeral, isolated,
+# and online only for the single dispatched job. See
+# docs/rrv1_image_publication.md for the required operating model.
 on:
   workflow_dispatch:
 
-# The registry credential is the repository-scoped GITHUB_TOKEN. No personal
-# access token is referenced anywhere in this workflow.
 permissions:
   contents: read
   packages: write
@@ -19,9 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The image source is a fixed campaign commit. It is deliberately NOT
-  # github.sha: the workflow file and the published tree are different
-  # identities. See docs/rrv1_image_publication.md.
+  # The image source is a fixed campaign commit, deliberately not github.sha:
+  # the workflow commit and the published tree are different identities.
   IMAGE_SOURCE_COMMIT: e1abd6d1ad5c4b99e80775637ba372ab0e911f70
   IMAGE_SOURCE_TREE: 9c6ab030b1a6010def471701e387fbad6b1f2bef
   REGISTRY_REPO: ghcr.io/samaronejr/offshore-dl
@@ -31,12 +29,26 @@ env:
 jobs:
   publish:
     name: publish rrv1 campaign image
+    # Defense in depth only. These conditions bound who and what can reach this
+    # job; they are not a substitute for an ephemeral, isolated runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'samaronejr/offshore-dl' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner
+    environment: rrv1-image-publication
     runs-on:
       - self-hosted
       - linux
       - x64
       - rrv1-gpu
     timeout-minutes: 180
+    env:
+      # Docker credentials are confined to a run-scoped directory so nothing is
+      # written to a persistent per-user Docker configuration.
+      DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+      EVIDENCE_JSON: ${{ runner.temp }}/rrv1-image-publication.json
+      BUILD_LOG: ${{ runner.temp }}/build.log
     steps:
       # actions/checkout v7.0.1, pinned to an immutable commit SHA.
       - name: Check out the exact campaign source commit
@@ -69,22 +81,38 @@ jobs:
             exit 1
           fi
 
+      - name: Initialize publication evidence before any mutating operation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          : > "$BUILD_LOG"
+          python3 scripts/ci/record_image_publication.py \
+            --evidence "$EVIDENCE_JSON" --stage init
+
       - name: Authenticate to the registry
+        id: login
         shell: bash
         env:
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           # Piped through stdin so the credential never appears in argv or logs.
-          printf '%s' "$REGISTRY_PASSWORD" \
-            | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          if ! printf '%s' "$REGISTRY_PASSWORD" \
+            | docker login ghcr.io --username "${{ github.actor }}" --password-stdin; then
+            python3 scripts/ci/record_image_publication.py \
+              --evidence "$EVIDENCE_JSON" --stage mark \
+              --status authentication_failed --error "docker login to ghcr.io failed"
+            exit 1
+          fi
           echo "registry login: ok"
 
       - name: Build the campaign image
+        id: build
         shell: bash
         run: |
-          set -euo pipefail
-          docker build \
+          set -uo pipefail
+          if ! docker build \
             --platform linux/amd64 \
             --target train \
             --label org.opencontainers.image.source=https://github.com/samaronejr/offshore-dl \
@@ -93,115 +121,69 @@ jobs:
             --label org.opencontainers.image.title=offshore-dl \
             -t "${REGISTRY_REPO}:${TAG_PRIMARY}" \
             -t "${REGISTRY_REPO}:${TAG_SHA}" \
-            -f docker/Dockerfile . 2>&1 | tee "${RUNNER_TEMP}/build.log"
+            -f docker/Dockerfile . 2>&1 | tee -a "$BUILD_LOG"; then
+            python3 scripts/ci/record_image_publication.py \
+              --evidence "$EVIDENCE_JSON" --stage mark \
+              --status build_failed --error "docker build failed"
+            exit 1
+          fi
 
       - name: Push the two authorized tags
+        id: push
         shell: bash
         run: |
-          set -euo pipefail
-          docker push "${REGISTRY_REPO}:${TAG_PRIMARY}"
-          docker push "${REGISTRY_REPO}:${TAG_SHA}"
+          set -uo pipefail
+          # Each push status is captured separately so a partial publication is
+          # recorded rather than aborting before remote state is inspected.
+          docker push "${REGISTRY_REPO}:${TAG_PRIMARY}"; primary_exit=$?
+          docker push "${REGISTRY_REPO}:${TAG_SHA}"; sha_exit=$?
+          echo "primary_push_exit=$primary_exit" >> "$GITHUB_OUTPUT"
+          echo "sha_push_exit=$sha_exit" >> "$GITHUB_OUTPUT"
+          exit 0
 
-      - name: Record immutable registry identities
-        id: identities
+      - name: Validate remote publication and finalize evidence
+        if: always()
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          python3 scripts/ci/record_image_publication.py \
+            --evidence "$EVIDENCE_JSON" --stage finalize \
+            --primary-push-exit "${{ steps.push.outputs.primary_push_exit || 1 }}" \
+            --sha-push-exit "${{ steps.push.outputs.sha_push_exit || 1 }}" \
+            --build-log "$BUILD_LOG"
+          status=$?
           python3 - <<'PY'
-          import hashlib, json, os, subprocess, sys
+          import json, os
           from pathlib import Path
-
-          repo = os.environ["REGISTRY_REPO"]
-          primary, sha_tag = os.environ["TAG_PRIMARY"], os.environ["TAG_SHA"]
-
-          def run(*args: str) -> str:
-              result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=600)
-              if result.returncode != 0:
-                  raise SystemExit(f"::error::{' '.join(args[:3])} failed: {result.stderr.strip()[:300]}")
-              return result.stdout
-
-          def manifest_digest(reference: str) -> str:
-              raw = run("docker", "buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}")
-              return str(json.loads(raw)["digest"])
-
-          primary_digest = manifest_digest(f"{repo}:{primary}")
-          sha_digest = manifest_digest(f"{repo}:{sha_tag}")
-          if primary_digest != sha_digest:
-              raise SystemExit(
-                  f"::error::tags resolve to different digests: {primary_digest} vs {sha_digest}"
-              )
-
-          manifest = json.loads(
-              run("docker", "buildx", "imagetools", "inspect", f"{repo}@{primary_digest}", "--format", "{{json .Manifest}}")
-          )
-          platform_digest = primary_digest
-          for entry in (manifest.get("manifests") or []):
-              platform = entry.get("platform") or {}
-              if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
-                  platform_digest = entry["digest"]
-          config_digest = (manifest.get("config") or {}).get("digest")
-
-          local = json.loads(run("docker", "image", "inspect", f"{repo}:{primary}"))[0]
-          labels = {
-              k: v for k, v in (local["Config"].get("Labels") or {}).items()
-              if k.startswith("org.opencontainers.image.")
-          }
-
-          def digest_of(path: str) -> str | None:
-              file = Path(path)
-              return hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else None
-
-          freeze = run(
-              "docker", "run", "--rm", f"{repo}@{primary_digest}",
-              "python", "-m", "pip", "freeze", "--all",
-          )
-          normalized = "\n".join(sorted(line.strip() for line in freeze.splitlines() if line.strip()))
-
-          evidence = {
-              "schema_version": 1,
-              "gate": "rrv1-image-publication",
-              "image_source_commit": os.environ["IMAGE_SOURCE_COMMIT"],
-              "image_source_tree": os.environ["IMAGE_SOURCE_TREE"],
-              "workflow_commit": os.environ.get("GITHUB_SHA"),
-              "registry_repository": repo,
-              "tags": [primary, sha_tag],
-              "manifest_digest": primary_digest,
-              "tags_resolve_to_same_digest": True,
-              "linux_amd64_platform_digest": platform_digest,
-              "image_config_digest": config_digest,
-              "image_size_bytes": local.get("Size"),
-              "local_image_id": local.get("Id"),
-              "oci_labels": labels,
-              "gpu_lock_sha256": digest_of("requirements/gpu.lock.txt"),
-              "cpu_lock_sha256": digest_of("requirements/cpu.lock.txt"),
-              "normalized_pip_freeze_sha256": hashlib.sha256(normalized.encode()).hexdigest(),
-              "build_log_sha256": digest_of(os.path.join(os.environ["RUNNER_TEMP"], "build.log")),
-              "promotion_allowed": False,
-          }
-          out = Path(os.environ["RUNNER_TEMP"]) / "rrv1-image-publication.json"
-          out.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-          print(json.dumps(evidence, indent=2, sort_keys=True))
-
-          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-              summary.write("### rrv1 image publication\n\n")
-              summary.write(f"- image source commit: `{evidence['image_source_commit']}`\n")
-              summary.write(f"- manifest digest: `{primary_digest}`\n")
-              summary.write(f"- linux/amd64 digest: `{platform_digest}`\n")
-              summary.write(f"- config digest: `{config_digest}`\n")
-              summary.write("- both authorized tags resolve to the same digest\n")
+          evidence = json.loads(Path(os.environ["EVIDENCE_JSON"]).read_text(encoding="utf-8"))
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+              out.write("### rrv1 image publication\n\n")
+              for key in (
+                  "status", "manifest_digest", "linux_amd64_platform_digest",
+                  "image_config_digest", "tags_resolve_to_same_digest",
+                  "primary_tag_present", "sha_tag_present",
+              ):
+                  out.write(f"- {key}: `{evidence.get(key)}`\n")
           PY
+          exit "$status"
 
       # actions/upload-artifact v7.0.1, pinned to an immutable commit SHA.
-      - name: Upload the publication evidence
+      - name: Upload the publication evidence and build log
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: rrv1-image-publication-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rrv1-image-publication.json
-          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/rrv1-image-publication.json
+            ${{ runner.temp }}/build.log
+          if-no-files-found: warn
           retention-days: 90
 
-      - name: Log out of the registry
+      - name: Log out and destroy the isolated Docker configuration
         if: always()
         shell: bash
-        run: docker logout ghcr.io || true
+        run: |
+          set -uo pipefail
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
+          echo "isolated docker config removed"

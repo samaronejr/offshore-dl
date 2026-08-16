@@ -189,9 +189,10 @@ def test_no_floating_action_tag_anywhere(raw: str) -> None:
 # ── evidence ──────────────────────────────────────────────────────────────────
 
 
-def test_workflow_proves_both_tags_share_one_digest(raw: str) -> None:
-    assert "tags_resolve_to_same_digest" in raw
-    assert "resolve to different digests" in raw, "digest divergence must fail the run"
+def test_publisher_proves_both_tags_share_one_digest() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert "tags_resolve_to_same_digest" in helper
+    assert "digest_divergence" in helper, "digest divergence must be its own terminal status"
 
 
 @pytest.mark.parametrize(
@@ -202,22 +203,14 @@ def test_workflow_proves_both_tags_share_one_digest(raw: str) -> None:
         "image_config_digest",
         "image_source_commit",
         "image_source_tree",
-        "oci_labels",
+        "remote_oci_labels",
         "gpu_lock_sha256",
         "normalized_pip_freeze_sha256",
     ],
 )
 def test_evidence_records_every_required_identity(raw: str, field: str) -> None:
-    assert field in raw
-
-
-def test_evidence_artifact_is_uploaded(job: dict[str, Any]) -> None:
-    upload = next(
-        step
-        for step in job["steps"]
-        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
-    )
-    assert upload["with"]["if-no-files-found"] == "error"
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert field in helper or field in raw
 
 
 @pytest.mark.parametrize(
@@ -236,6 +229,240 @@ def test_required_oci_labels_are_applied(raw: str, label: str) -> None:
 def test_build_targets_the_train_stage_on_amd64(raw: str) -> None:
     assert "--platform linux/amd64" in raw
     assert "--target train" in raw
+
+
+# ── Finding 1: runner threat model and defense in depth ───────────────────────
+
+
+def test_job_is_guarded_by_event_repository_ref_and_actor(job: dict[str, Any]) -> None:
+    guard = " ".join(str(job["if"]).split())
+    for clause in (
+        "github.event_name == 'workflow_dispatch'",
+        "github.repository == 'samaronejr/offshore-dl'",
+        "github.ref == 'refs/heads/main'",
+        "github.actor == github.repository_owner",
+    ):
+        assert clause in guard, f"missing defense-in-depth clause: {clause}"
+
+
+def test_job_is_bound_to_the_protected_environment(job: dict[str, Any]) -> None:
+    assert job["environment"] == "rrv1-image-publication"
+
+
+def test_no_other_workflow_requests_the_dedicated_runner() -> None:
+    """Labels are routing, not authorization: only this workflow may request them."""
+
+    workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+    assert workflows, "expected workflow files"
+    offenders: list[str] = []
+    for path in workflows:
+        if path.name == WORKFLOW.name:
+            continue
+        body = path.read_text(encoding="utf-8")
+        if "self-hosted" in body or "rrv1-gpu" in body:
+            offenders.append(path.name)
+    assert offenders == [], f"these workflows also request the dedicated runner: {offenders}"
+
+
+def test_documentation_does_not_claim_dispatch_protects_the_runner() -> None:
+    note = (REPO_ROOT / "docs" / "rrv1_image_publication.md").read_text(encoding="utf-8")
+    assert "does not protect the runner" in note
+    assert "--ephemeral" in note
+    assert "only after this pull request has merged" in note
+    assert "Runner labels are *routing*, not authorization" in note
+
+
+# ── Finding 2: Docker credential isolation ────────────────────────────────────
+
+
+def test_docker_config_is_isolated_under_runner_temp(job: dict[str, Any]) -> None:
+    assert job["env"]["DOCKER_CONFIG"] == "${{ runner.temp }}/docker-config"
+
+
+def test_docker_config_directory_is_created_restrictively(raw: str) -> None:
+    assert 'mkdir -p -m 0700 "$DOCKER_CONFIG"' in raw
+
+
+def test_cleanup_always_runs_and_removes_the_config(job: dict[str, Any]) -> None:
+    cleanup = job["steps"][-1]
+    assert cleanup["if"] == "always()"
+    assert "docker logout ghcr.io" in cleanup["run"]
+    assert 'rm -rf "$DOCKER_CONFIG"' in cleanup["run"]
+
+
+def test_no_persistent_docker_config_path_is_referenced(raw: str) -> None:
+    for forbidden in ("~/.docker", "$HOME/.docker", "/root/.docker"):
+        assert forbidden not in raw
+
+
+def test_cleanup_never_reads_the_credential_directory(raw: str) -> None:
+    for forbidden in ("cat $DOCKER_CONFIG", 'cat "$DOCKER_CONFIG', "config.json"):
+        assert forbidden not in raw
+
+
+# ── Finding 3: evidence exists before any mutating operation ──────────────────
+
+
+def test_evidence_is_initialized_before_login_build_or_push(job: dict[str, Any]) -> None:
+    names = [str(step.get("name", "")) for step in job["steps"]]
+    init = next(i for i, n in enumerate(names) if "Initialize publication evidence" in n)
+    for later in ("Authenticate to the registry", "Build the campaign image", "Push the two authorized tags"):
+        assert init < names.index(later), f"evidence must be initialized before {later}"
+
+
+def test_initial_status_is_not_started(raw: str) -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert '"status": "not_started"' in helper
+    assert '"promotion_allowed": False' in helper
+
+
+def test_failure_paths_record_their_stage(raw: str) -> None:
+    for status in ("authentication_failed", "build_failed"):
+        assert f"--status {status}" in raw
+
+
+# ── Finding 4: partial publication is fail-closed and observable ──────────────
+
+
+def test_each_push_exit_is_captured_separately(raw: str) -> None:
+    assert "primary_exit=$?" in raw
+    assert "sha_exit=$?" in raw
+    assert "primary_push_exit=" in raw and "sha_push_exit=" in raw
+
+
+def test_push_step_does_not_abort_before_remote_inspection(job: dict[str, Any]) -> None:
+    push = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Push the two"))
+    assert "set -e" not in push["run"], "set -e would abort before remote state is recorded"
+    assert push["run"].rstrip().endswith("exit 0")
+
+
+def test_finalize_runs_even_when_a_push_failed(job: dict[str, Any]) -> None:
+    finalize = next(s for s in job["steps"] if "finalize evidence" in str(s.get("name", "")))
+    assert finalize["if"] == "always()"
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "not_started", "authentication_failed", "build_failed", "push_failed",
+        "partial_publication", "digest_divergence", "remote_inspection_failed",
+        "validation_failed", "pass",
+    ],
+)
+def test_status_vocabulary_is_complete(status: str) -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert f'"{status}"' in helper
+
+
+def test_partial_publication_is_not_auto_deleted(raw: str) -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    for forbidden in ("docker rmi", "docker manifest rm", "delete", "docker tag "):
+        assert forbidden not in helper, f"partial publication must not be auto-repaired: {forbidden}"
+
+
+def test_job_fails_unless_status_is_pass() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert 'if evidence["status"] != "pass":' in helper
+    assert "return 1" in helper
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "primary_push_exit", "sha_tag_push_exit", "primary_tag_present", "sha_tag_present",
+        "primary_digest", "sha_tag_digest", "tags_resolve_to_same_digest", "errors", "status",
+    ],
+)
+def test_required_partial_publication_fields_exist(field: str) -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert field in helper
+
+
+# ── Finding 5: remote digest-addressed validation ─────────────────────────────
+
+
+def test_digest_format_is_validated() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert r"^sha256:[0-9a-f]{64}$" in helper
+
+
+def test_image_is_pulled_by_digest_not_tag() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert 'addressed = f"{repo}@{digest}"' in helper
+    assert '"docker", "pull", addressed' in helper
+
+
+def test_remote_platform_is_asserted_linux_amd64() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert 'image.get("Os") != "linux"' in helper
+    assert 'image.get("Architecture") != "amd64"' in helper
+
+
+def test_platform_digest_fallback_is_guarded() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert "Single-platform manifest" in helper, "the fallback must be explicitly justified"
+    assert "missing or malformed linux/amd64 platform digest" in helper
+
+
+def test_labels_are_read_from_the_digest_addressed_image() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert '"docker", "image", "inspect", addressed' in helper
+    assert "remote_oci_labels" in helper
+    assert "REQUIRED_LABELS" in helper
+
+
+def test_environment_verifier_runs_inside_the_digest_image() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert "verify_gpu_runtime_environment.py" in helper
+    assert '"--expected-python", "3.11.14"' in helper
+    assert '"--expected-local-project-root", "/app"' in helper
+
+
+def test_local_identity_is_supplemental_only() -> None:
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert "local_image_id" in helper and "local_image_size_bytes" in helper
+    assert "manifest_digest" in helper
+
+
+# ── Finding 6: reopenable evidence ────────────────────────────────────────────
+
+
+def test_both_evidence_files_are_uploaded(job: dict[str, Any]) -> None:
+    upload = next(
+        s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    path = str(upload["with"]["path"])
+    assert "rrv1-image-publication.json" in path
+    assert "build.log" in path
+    assert upload["if"] == "always()"
+
+
+def test_upload_does_not_mask_an_earlier_failure(job: dict[str, Any]) -> None:
+    upload = next(
+        s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert upload["with"]["if-no-files-found"] == "warn"
+
+
+def test_no_layer_or_credential_artifact_is_uploaded(raw: str) -> None:
+    for forbidden in ("docker save", "config.json", "/var/lib/docker"):
+        assert forbidden not in raw
+
+
+# ── Finding 7: exact publication surface ──────────────────────────────────────
+
+
+def test_exactly_two_push_targets(raw: str) -> None:
+    pushes = re.findall(r'docker push "([^"]+)"', raw)
+    assert pushes == [
+        "${REGISTRY_REPO}:${TAG_PRIMARY}",
+        "${REGISTRY_REPO}:${TAG_SHA}",
+    ], f"unexpected push targets: {pushes}"
+
+
+def test_no_hidden_buildx_push_path(raw: str) -> None:
+    assert "--push" not in raw, "buildx --push would bypass the recorded push surface"
+    assert "docker tag " not in raw, "retagging would widen the publication surface"
 
 
 def test_publication_identity_note_is_documented() -> None:

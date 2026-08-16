@@ -37,31 +37,90 @@ expires with the run, and is passed to `docker login` through stdin so it never
 appears in a process argument or a log line. No PAT secret is defined, and the
 structural tests fail if any secret other than `GITHUB_TOKEN` is referenced.
 
-## Why the trigger surface is one event
+## Runner threat model — read this before registering anything
 
-The job runs on a dedicated self-hosted GPU runner in a **public** repository. A
-self-hosted runner executes whatever the workflow tells it to, on hardware that
-persists between jobs, so any trigger reachable by an outside contributor would
-hand that hardware to untrusted code.
+**`workflow_dispatch` protects this workflow. It does not protect the runner.**
 
-`workflow_dispatch` is therefore the only trigger, and only accounts with write
-access can fire it. `pull_request`, `pull_request_target`, `issue_comment`,
-`workflow_call` and `repository_dispatch` are each asserted absent by
-`tests/test_publish_rrv1_image_workflow.py`. Adding any of them to this file
-should be treated as a security regression rather than a convenience.
+Runner labels are *routing*, not authorization. Any workflow in this repository
+can request `self-hosted`, `linux`, `x64`, `rrv1-gpu`, including a workflow file
+altered inside a pull request. A persistent self-hosted runner attached to a
+public repository is therefore reachable by code that has not been reviewed,
+regardless of how this workflow is triggered. Nothing in this file changes that.
 
-Every action is pinned to a full commit SHA, and the workflow uses only
-`actions/checkout` and `actions/upload-artifact` — both already pinned elsewhere
-in this repository — so the Docker steps introduce no additional third-party
-action into the supply chain.
+The only supported operating model is an ephemeral runner that exists for one
+dispatched job:
+
+- register the runner **only after this pull request has merged**;
+- register it **immediately before** the owner dispatches the workflow;
+- run it with the runner's `--ephemeral` mode so it accepts exactly one job;
+- give it a dedicated OS user, VM, or comparably isolated execution environment;
+- give it **no access to `/home/samarone/Documents/final_msc_prh`**;
+- give it **no** personal GitHub, SSH, cloud, or unrelated-repository
+  credentials;
+- remove or destroy it automatically once the single job finishes;
+- never leave it online while pull-request workflows can queue jobs.
+
+If the runner is left registered, a pull request can schedule work on it. Treat
+that as the primary risk of this feature.
+
+### Defense in depth inside the workflow
+
+These reduce the blast radius; they are **not** runner isolation and must not be
+described as such:
+
+```yaml
+if: >-
+  github.event_name == 'workflow_dispatch' &&
+  github.repository == 'samaronejr/offshore-dl' &&
+  github.ref == 'refs/heads/main' &&
+  github.actor == github.repository_owner
+environment: rrv1-image-publication
+```
+
+The job is additionally bound to the `rrv1-image-publication` environment. **The
+owner must configure that environment to permit only the `main` branch**, and may
+add a required reviewer. Environment protection is another layer, not a
+substitute for the ephemeral runner above.
+
+`tests/test_publish_rrv1_image_workflow.py` asserts that **no other workflow in
+this repository requests `self-hosted` or `rrv1-gpu`**, so a second workflow
+cannot quietly acquire the same runner.
+
+### Credential isolation
+
+Docker authentication is confined to `DOCKER_CONFIG` under `runner.temp`,
+created with mode `0700` before login. An `if: always()` cleanup logs out of
+`ghcr.io` and removes that directory. Its contents are never read or printed,
+and no persistent per-user Docker configuration is written.
 
 ## Evidence produced
 
-A compact JSON artifact records the manifest digest, the `linux/amd64` platform
-digest, the image config digest, the campaign source commit and tree, the
-publishing workflow commit, the OCI labels, the GPU and CPU lock digests, the
-normalized pip-freeze digest, and the build-log digest. Image layers, SIF
-binaries, datasets, checkpoints and credentials are never uploaded.
+Evidence is created **before** any mutating registry operation and rewritten at
+each stage, so a run that dies during authentication, build or push still leaves
+a readable artifact naming the stage it reached. Both the JSON and `build.log`
+are uploaded with `if: always()`, so the recorded log hash can be reopened
+against the actual bytes.
+
+`status` moves through a fixed vocabulary: `not_started`,
+`authentication_failed`, `build_failed`, `push_failed`, `partial_publication`,
+`digest_divergence`, `remote_inspection_failed`, `validation_failed`, `pass`.
+Each push exit status is captured separately and **both remote tags are
+inspected regardless of push outcome**, so a partial publication is recorded
+rather than hidden. A partial publication is never automatically deleted or
+retagged; it is left for a human to inspect. The job fails unless `status` is
+`pass`.
+
+Validation is remote-first. Every digest must match
+`sha256:<64 lowercase hex>`; the image is pulled by
+`${REGISTRY_REPO}@${MANIFEST_DIGEST}`; and the OCI labels, `linux/amd64`
+platform, config digest and the merged environment verifier are all read from
+that **digest-addressed** image. `manifest_digest` is only used as the platform
+digest once the pulled object is confirmed to be a single-platform `linux/amd64`
+manifest. Local image ID and size are retained as supplemental fields only and
+are never presented as the remote identity.
+
+Image layers, Docker configuration, credentials, SIF binaries, datasets,
+checkpoints and authorization output are never uploaded.
 
 ## What this does not do
 
