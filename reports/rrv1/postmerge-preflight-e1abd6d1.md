@@ -211,3 +211,80 @@ Plan-only M4 manifests remain cancelled; none exist.
 
 All other rows recorded earlier in this report are unchanged and still bound to
 `e1abd6d1` evidence.
+
+---
+
+# Addendum 2 — second registry publication attempt
+
+Status unchanged: **`M4_HOLD`**. The registry gate was retried after the owner
+reported authenticating Docker to `ghcr.io` with a classic personal access token
+carrying `write:packages`. The attempt was refused again. No gate was
+reclassified after observing the result.
+
+## Identity verified before pushing
+
+The existing local merge-SHA image was verified rather than rebuilt, because it
+matched every required identity:
+
+| Field | Value | Result |
+|---|---|---|
+| Local image ID | `sha256:7854e5ee62240174f695ebee67aa47d4ac37bbe5880a63edaf7314c49dff6e0b` | matches expected prefix |
+| Image size | 6,698,179,561 bytes | unchanged |
+| `org.opencontainers.image.source` | `https://github.com/samaronejr/offshore-dl` | OK |
+| `org.opencontainers.image.revision` | `e1abd6d1ad5c4b99e80775637ba372ab0e911f70` | OK |
+| `org.opencontainers.image.version` | `rrv1-e1abd6d1` | OK |
+| `org.opencontainers.image.title` | `offshore-dl` | OK |
+
+Re-running the verifier inside that image reported `python: 3.11.14 (expected
+3.11.14)`, `locked entries: 156`, `realized entries: 159`, and `environment
+matches the committed GPU lock`.
+
+Source and worktree identity were confirmed first: `origin/main` at
+`e1abd6d1…`, tree `9c6ab030…`, the detached execution worktree clean at the same
+commit and tree, and the protected worktree at `fkmad-improvement` /
+`d2c91de3…` / 1114.
+
+## Outcome
+
+Both authorized tags were refused:
+
+```
+error from registry: denied
+```
+
+Per the standing instruction the attempt stopped there. No credential file,
+credential-helper record, token, authorization header, or Docker configuration
+was inspected, and no further permission probing was performed.
+
+Whether an interactive `docker login` previously returned success cannot be
+asserted from inside this task: that login was performed externally, and
+confirming it would require reading credential state, which is prohibited. The
+only observable fact is the registry's response to the push.
+
+Verified after the attempt: `rrv1-e1abd6d1`, `sha-e1abd6d1ad5c` and `latest` are
+all **absent** remotely. Nothing was published, retagged, or deleted, and
+`latest` was never referenced.
+
+## Consequences, applied unchanged
+
+- no immutable manifest digest, platform digest, or config digest exists;
+- the digest-addressed pull and its GPU probe receipt cannot be produced;
+- there is still no campaign container identity;
+- dataset regeneration remains blocked, because each dataset's provenance must
+  bind the container identity that produced it.
+
+Re-verified afterwards: exactly four prior dataset roots, all mode `555`, with
+no new root, no overwrite of any root or provenance manifest, and no write to
+`data/raw`, `data/processed`, or any historical result root. No M4 manifest
+exists.
+
+## Unresolved external gates
+
+`apptainer`, `singularity`, `sbatch`, `squeue`, `sacct`, `sinfo` and `scontrol`
+remain absent, so `sif_sha256` and `slurm_job_id` stay `null` and issue #13
+stays NON_PASS. Nothing was installed, simulated, or substituted.
+
+Governance is unchanged: a single collaborator who is also the pull-request
+author, required approvals `0`, issue #17 open and NON_PASS.
+
+Plan-only M4 manifests remain cancelled.
