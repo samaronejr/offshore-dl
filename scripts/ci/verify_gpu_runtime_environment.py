@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -30,17 +31,13 @@ from packaging.utils import InvalidWheelFilename, parse_wheel_filename
 BOOTSTRAP_EXEMPT: Final = frozenset({"pip", "setuptools", "wheel"})
 LOCAL_PROJECT_EXEMPT: Final = frozenset({"offshore-dl", "offshore_dl"})
 
-# Options a lock may legitimately carry. Anything else is rejected rather than
-# skipped, so an unrecognized directive cannot hide a requirement.
-SUPPORTED_OPTIONS: Final = (
-    "--extra-index-url",
-    "--index-url",
-    "--find-links",
-    "--no-binary",
-    "--only-binary",
-    "--prefer-binary",
-    "--require-hashes",
+# Options a lock may legitimately carry, matched as exact tokens. Prefix
+# matching would accept near-miss names such as --extra-index-url-evil.
+ZERO_ARG_OPTIONS: Final = frozenset({"--require-hashes", "--prefer-binary"})
+ONE_VALUE_OPTIONS: Final = frozenset(
+    {"--index-url", "--extra-index-url", "--find-links", "--no-binary", "--only-binary"}
 )
+SUPPORTED_OPTIONS: Final = tuple(sorted(ZERO_ARG_OPTIONS | ONE_VALUE_OPTIONS))
 
 NAME_RE: Final = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 EGG_RE: Final = re.compile(r"[#&]egg=(?P<name>[A-Za-z0-9._-]+)")
@@ -50,27 +47,86 @@ GIT_COMMIT_RE: Final = re.compile(r"@(?P<commit>[0-9a-fA-F]{40})$")
 ALLOWED_SCHEMES: Final = ("git+https://", "git+ssh://", "https://", "file://")
 
 
-def _is_local_project_editable(line: str) -> bool:
-    """True only for an editable install of this repository.
+def _tokenize(line: str, where: str) -> list[str]:
+    try:
+        return shlex.split(line)
+    except ValueError as error:
+        raise LockParseError(f"{where}: malformed quoting: {error}") from error
 
-    An egg fragment is matched by name. A bare path (how pip renders it inside
-    the image) is accepted only if its pyproject declares the local project, so
-    an arbitrary editable path is still rejected.
+
+def _validate_option_line(line: str, where: str) -> None:
+    """Accept only the exact supported option tokens and their exact arity."""
+
+    tokens = _tokenize(line, where)
+    if not tokens:
+        raise LockParseError(f"{where}: empty option line")
+    head, rest = tokens[0], tokens[1:]
+
+    if "=" in head:
+        name, _, value = head.partition("=")
+        if name in ZERO_ARG_OPTIONS:
+            raise LockParseError(f"{where}: {name} takes no value: {line}")
+        if name not in ONE_VALUE_OPTIONS:
+            raise LockParseError(f"{where}: unsupported option {name!r}: {line}")
+        if not value:
+            raise LockParseError(f"{where}: {name} requires a value: {line}")
+        if rest:
+            raise LockParseError(f"{where}: unexpected extra tokens after {name}: {line}")
+        return
+
+    if head in ZERO_ARG_OPTIONS:
+        if rest:
+            raise LockParseError(f"{where}: {head} takes no value: {line}")
+        return
+    if head in ONE_VALUE_OPTIONS:
+        if len(rest) != 1:
+            raise LockParseError(
+                f"{where}: {head} requires exactly one value, got {len(rest)}: {line}"
+            )
+        return
+    raise LockParseError(f"{where}: unsupported option {head!r}: {line}")
+
+
+def _validate_local_project_editable(
+    line: str, expected_root: Path | None, where: str
+) -> None:
+    """Accept an editable only when it is exactly the expected local project.
+
+    A VCS editable is always rejected: the image never needs one, and an egg
+    fragment is attacker-controlled text rather than proof of identity.
     """
 
-    local = {normalize(n) for n in LOCAL_PROJECT_EXEMPT}
-    egg = EGG_RE.search(line)
-    if egg:
-        return normalize(egg.group("name")) in local
-    target = line.split(maxsplit=1)[1].strip() if " " in line else ""
-    if not target or "://" in target:
-        return False
-    manifest = Path(target) / "pyproject.toml"
+    if expected_root is None:
+        raise LockParseError(f"{where}: editable requirement seen but no expected root given")
+    tokens = _tokenize(line, where)
+    targets = tokens[1:]
+    if len(targets) != 1:
+        raise LockParseError(f"{where}: editable requires exactly one target: {line}")
+    target = targets[0]
+    if "://" in target or target.startswith("git+"):
+        raise LockParseError(f"{where}: VCS editable requirements are not permitted: {line}")
+
+    try:
+        resolved = Path(target).resolve(strict=True)
+        expected = expected_root.resolve(strict=True)
+    except OSError as error:
+        raise LockParseError(f"{where}: editable target does not resolve: {error}") from error
+    if resolved != expected:
+        raise LockParseError(
+            f"{where}: editable target {resolved} is not the expected local project root {expected}"
+        )
+
+    manifest = resolved / "pyproject.toml"
     try:
         declared = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["name"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError):
-        return False
-    return normalize(str(declared)) in local
+    except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
+        raise LockParseError(
+            f"{where}: expected local project root has no readable project.name: {error}"
+        ) from error
+    if normalize(str(declared)) not in {normalize(n) for n in LOCAL_PROJECT_EXEMPT}:
+        raise LockParseError(
+            f"{where}: expected local project root declares {declared!r}, not the local project"
+        )
 
 
 class LockParseError(ValueError):
@@ -116,21 +172,19 @@ def _classify_url(name: str, url: str, origin: str) -> str:
     return url
 
 
-def parse_requirements(text: str, origin: str) -> dict[str, str]:
+def parse_requirements(
+    text: str, origin: str, expected_local_project_root: Path | None = None
+) -> dict[str, str]:
     entries: dict[str, str] = {}
     for number, line in enumerate(_join_continuations(text), start=1):
         if not line or line.startswith("#"):
             continue
         where = f"{origin}:{number}"
         if line.startswith(("-e ", "--editable ")):
-            # pip freeze renders the editable local project this way. Only the
-            # documented local project may appear as an editable install.
-            if _is_local_project_editable(line):
-                continue
-            raise LockParseError(f"{where}: unexpected editable requirement: {line}")
+            _validate_local_project_editable(line, expected_local_project_root, where)
+            continue
         if line.startswith("-"):
-            if not line.startswith(SUPPORTED_OPTIONS):
-                raise LockParseError(f"{where}: unsupported option line: {line}")
+            _validate_option_line(line, where)
             continue
 
         pin = PIN_RE.match(line)
@@ -192,6 +246,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, required=True)
     parser.add_argument("--expected-python", required=True)
+    parser.add_argument("--expected-local-project-root", type=Path, required=True)
     args = parser.parse_args()
 
     actual_python = platform.python_version()
@@ -203,11 +258,12 @@ def main() -> int:
         return 1
 
     try:
-        lock = parse_requirements(args.lock.read_text(encoding="utf-8"), str(args.lock))
+        root = args.expected_local_project_root
+        lock = parse_requirements(args.lock.read_text(encoding="utf-8"), str(args.lock), root)
         if not lock:
             print(f"::error::no pinned entries parsed from {args.lock}")
             return 1
-        realized = parse_requirements(realized_freeze(), "pip-freeze")
+        realized = parse_requirements(realized_freeze(), "pip-freeze", root)
     except (LockParseError, OSError) as error:
         print(f"::error::{error}")
         return 1

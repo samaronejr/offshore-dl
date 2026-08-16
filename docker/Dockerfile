@@ -137,7 +137,8 @@ print('mamba stack import OK')"
 COPY scripts/ci/verify_gpu_runtime_environment.py /tmp/verify_gpu_runtime_environment.py
 RUN python /tmp/verify_gpu_runtime_environment.py \
         --lock requirements/gpu.lock.txt \
-        --expected-python 3.11.14
+        --expected-python 3.11.14 \
+        --expected-local-project-root /app
 
 # Copy configs, scripts, tests
 COPY configs/ configs/
