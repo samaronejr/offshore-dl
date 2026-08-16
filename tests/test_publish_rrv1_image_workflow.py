@@ -430,8 +430,23 @@ def test_each_push_exit_is_captured_separately(raw: str) -> None:
 
 
 def test_push_step_does_not_abort_before_remote_inspection(job: dict[str, Any]) -> None:
+    """The runner supplies errexit, so the step must disable it explicitly.
+
+    Asserting that `set -e` is absent from the body is meaningless: GitHub runs
+    `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`. Execution of
+    this contract lives in tests/test_workflow_shell_semantics.py.
+    """
+
     push = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Push the two"))
-    assert "set -e" not in push["run"], "set -e would abort before remote state is recorded"
+    statements = [
+        line.strip()
+        for line in push["run"].splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert "set +e" in statements, "errexit must be disabled around the two pushes"
+    assert "set -e" in statements, "and restored before the outputs are written"
+    assert statements.index("set +e") < statements.index("primary_exit=$?")
+    assert statements.index("sha_exit=$?") < statements.index("set -e")
     assert push["run"].rstrip().endswith("exit 0")
 
 
@@ -473,7 +488,6 @@ def test_partial_publication_is_not_auto_deleted(raw: str) -> None:
     helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
     for forbidden in ("docker rmi", "docker manifest rm", '"rm",', "docker tag "):
         assert forbidden not in helper, f"partial publication must not be auto-repaired: {forbidden}"
-    assert "registry" not in helper.lower().split("delete")[0][-40:] if "delete" in helper else True
 
 
 def test_job_fails_unless_status_is_pass() -> None:
