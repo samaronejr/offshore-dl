@@ -109,3 +109,105 @@ interpretation and later FK-MAD campaign work. No FK-MAD source, assertion,
 tolerance, or baseline was touched, no FK-MAD confirmation was run, and no
 promotion decision was made. The planned M4 positive canary cells do not include
 FK-MAD.
+
+---
+
+# Addendum — registry push attempt at e1abd6d1
+
+Status unchanged: **`M4_HOLD`**. This addendum records a second attempt at the
+registry gate and its outcome. No gate was reclassified after the fact.
+
+## What was attempted
+
+The authoritative train image was rebuilt from the clean detached worktree at
+`e1abd6d1` for `linux/amd64`, target `train`, with the verifier forced to
+execute rather than resolve from cache.
+
+| Field | Value |
+|---|---|
+| Build command | `docker build --platform linux/amd64 --no-cache-filter train --target train --label …revision=e1abd6d1… -t ghcr.io/samaronejr/offshore-dl:rrv1-e1abd6d1 -t ghcr.io/samaronejr/offshore-dl:sha-e1abd6d1ad5c -f docker/Dockerfile .` |
+| Source commit | `e1abd6d1ad5c4b99e80775637ba372ab0e911f70` |
+| Repository tree | `9c6ab030b1a6010def471701e387fbad6b1f2bef` |
+| Local image ID | `sha256:7854e5ee62240174f695ebee67aa47d4ac37bbe5880a63edaf7314c49dff6e0b` |
+| Image size | 6,698,179,561 bytes |
+| Build log SHA256 | `c587ac52c060ac51518531f442e6b8dbc36723affce0a7ddd8b7709bc0fd0359` |
+| GPU lock SHA256 | `7c7447533063168134bf99316c219ad43ec82cccf40ea160e6f2797e717c294e` |
+
+Verifier executed at this tree, **not cached**, reporting `python: 3.11.14
+(expected 3.11.14)`, `locked entries: 156`, `realized entries: 159`,
+`--expected-local-project-root /app`, and `environment matches the committed GPU
+lock`. The Mamba stack imported during the build.
+
+OCI labels present on the built image:
+
+```
+org.opencontainers.image.source   = https://github.com/samaronejr/offshore-dl
+org.opencontainers.image.revision = e1abd6d1ad5c4b99e80775637ba372ab0e911f70
+org.opencontainers.image.version  = rrv1-e1abd6d1
+org.opencontainers.image.title    = offshore-dl
+```
+
+## Outcome — registry gate remains NON_PASS
+
+Both pushes were refused by the registry:
+
+```
+error from registry: denied
+```
+
+Connectivity and client were isolated as healthy: an anonymous read of a public
+GHCR image succeeds from this host, so the refusal is authorization, not
+network. Neither `rrv1-e1abd6d1` nor `sha-e1abd6d1ad5c` exists remotely
+afterwards, so nothing was published, retagged, or deleted, and `latest` was
+never referenced.
+
+No credential, token, Docker configuration, credential-helper record, or
+authorization header was read, printed, logged, or committed at any point.
+
+**Consequences, applied without reinterpretation:**
+
+- no immutable registry manifest digest exists;
+- no `linux/amd64` platform digest or image config digest exists;
+- the digest-pull revalidation could not be performed;
+- there is still no campaign container identity, because a local tag is not one.
+
+## Dataset regeneration — deliberately not performed
+
+Regeneration is legal only once the immutable registry digest and the
+digest-pull validation pass, because each dataset's provenance must bind the
+container identity that produced it. That identity does not exist, so no
+preprocessing was run.
+
+Verified unchanged afterwards: the four prior dataset roots remain exactly four,
+all mode `555`; no new root was created; no prior root or provenance manifest
+was overwritten; `data/raw`, `data/processed` and every historical result root
+were untouched.
+
+## SIF, SLURM and governance — unchanged
+
+`apptainer`, `singularity`, `sbatch`, `squeue`, `sacct`, `sinfo` and `scontrol`
+are all absent, with zero SLURM environment variables and no cluster
+configuration. `sif_sha256` stays `null`, `slurm_job_id` stays `null`, and no
+local process was substituted. Issue #13 remains NON_PASS.
+
+Governance is unchanged: the repository still has a single collaborator who is
+also the pull-request author, and required approvals remain `0`. No collaborator
+was invited or added. Issue #17 remains open and NON_PASS.
+
+Plan-only M4 manifests remain cancelled; none exist.
+
+## Revised gate rows
+
+| # | Gate | Status | Reason |
+|---|---|---|---|
+| 12 | Registry digest | **NON_PASS** | push refused with `denied`; no digest exists |
+| 13 | OCI source-revision label | PASS (local only) | correct labels on an unpublished image |
+| 14 | Canonical SIF SHA256 | **NON_PASS** | no apptainer or singularity |
+| 15 | Real SLURM job and receipt | **NON_PASS** | no scheduler client; nothing substituted |
+| 21–24 | Four dataset fingerprints | NOT_APPLICABLE | blocked by gate 12; not attempted |
+| 25 | Dataset roots read-only | NOT_APPLICABLE | no new roots produced |
+| 29–30 | M4 cells and negative probes | NOT_APPLICABLE | cancelled while technical gates fail |
+| 8 | Independent reviewer governance | **NON_PASS** | no eligible reviewer |
+
+All other rows recorded earlier in this report are unchanged and still bound to
+`e1abd6d1` evidence.
