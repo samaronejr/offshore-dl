@@ -57,10 +57,11 @@ def good_labels() -> dict[str, str]:
 
 
 def image_payload(
-    os_name: str = "linux", arch: str = "amd64", labels: dict[str, str] | None = None
+    os_name: str = "linux", arch: str = "amd64", labels: dict[str, str] | None = None,
+    image_id: str = CONFIG_DIGEST,
 ) -> str:
     return json.dumps(
-        [{"Os": os_name, "Architecture": arch, "Id": CONFIG_DIGEST,
+        [{"Os": os_name, "Architecture": arch, "Id": image_id,
           "Config": {"Labels": labels if labels is not None else good_labels()},
           "Size": 123}]
     )
@@ -816,3 +817,251 @@ def test_no_stage_combination_other_than_full_success_reaches_pass(
                         passing.append((source, login, build, push))
 
     assert passing == [("success", "success", "success", "success")], passing
+
+
+# ── OCI config-digest extraction (schema 2) ───────────────────────────────────
+#
+# The top-level object of a buildx push is an OCI index. An index carries no
+# config descriptor: the config belongs to the selected linux/amd64 platform
+# manifest and must be read from a second, digest-addressed inspection. The
+# schema-1 helper fell back to `docker image inspect .Id`, which for a buildx
+# push equals the index digest, so it silently recorded the wrong object.
+
+INDEX_DIGEST: Final = "sha256:" + "1" * 64
+PLATFORM_DIGEST: Final = "sha256:" + "2" * 64
+PLATFORM_CONFIG_DIGEST: Final = "sha256:" + "3" * 64
+ATTEST_DIGEST: Final = "sha256:" + "4" * 64
+
+
+def index_payload(entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if entries is None:
+        entries = [
+            {"digest": PLATFORM_DIGEST, "platform": {"os": "linux", "architecture": "amd64"},
+             "mediaType": "application/vnd.oci.image.manifest.v1+json"},
+            {"digest": ATTEST_DIGEST, "platform": {"os": "unknown", "architecture": "unknown"},
+             "mediaType": "application/vnd.oci.image.manifest.v1+json"},
+        ]
+    return {"mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": INDEX_DIGEST, "manifests": entries}
+
+
+_OMITTED: Final = object()
+
+
+def platform_payload(config: Any = _OMITTED) -> dict[str, Any]:
+    payload: dict[str, Any] = {"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                               "digest": PLATFORM_DIGEST, "layers": []}
+    descriptor = {"digest": PLATFORM_CONFIG_DIGEST} if config is _OMITTED else config
+    if descriptor is not None:
+        payload["config"] = descriptor
+    return payload
+
+
+def hierarchy_run(
+    *,
+    index: dict[str, Any] | None = None,
+    platform: dict[str, Any] | None = None,
+    platform_rc: int = 0,
+    image_id: str = INDEX_DIGEST,
+):
+    """Mock the two-step inspection: index first, then the platform manifest."""
+
+    idx = index if index is not None else index_payload()
+    plat = platform if platform is not None else platform_payload()
+
+    def _run(*args: str, timeout: int = 900):
+        joined = " ".join(args)
+        if "imagetools" in joined:
+            if PLATFORM_DIGEST in joined or ATTEST_DIGEST in joined:
+                if platform_rc != 0:
+                    return result(platform_rc, "", "platform inspect exploded")
+                return result(0, json.dumps(plat))
+            return result(0, json.dumps(idx))
+        if "image inspect" in joined or ("inspect" in args and "image" in args):
+            return result(0, image_payload(image_id=image_id))
+        if "verify_gpu_runtime_environment.py" in joined:
+            return result(0, "environment matches the committed GPU lock")
+        if "freeze" in joined:
+            return result(0, "torch==2.5.1+cu124")
+        return result(0, "{}")
+
+    return _run
+
+
+def test_schema_version_is_two(tmp_path: Path) -> None:
+    assert read(init(tmp_path))["schema_version"] == 2
+
+
+def test_config_digest_comes_from_the_platform_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run())
+    code = finalize(evidence, tmp_path)
+    payload = read(evidence)
+
+    assert code == 0, payload["errors"]
+    assert payload["status"] == "pass"
+    assert payload["image_config_digest"] == PLATFORM_CONFIG_DIGEST
+    assert payload["linux_amd64_platform_digest"] == PLATFORM_DIGEST
+    assert payload["attestation_manifest_digest"] == ATTEST_DIGEST
+
+
+def test_index_platform_and_config_digests_are_all_distinct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run())
+    finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert len({p["manifest_digest"], p["linux_amd64_platform_digest"], p["image_config_digest"]}) == 3
+
+
+def test_local_image_id_is_never_used_as_the_config_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """docker image inspect .Id equals the index digest for a buildx push."""
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(image_id=INDEX_DIGEST))
+    finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert p["image_config_digest"] == PLATFORM_CONFIG_DIGEST
+    assert p["image_config_digest"] != INDEX_DIGEST
+    assert p["image_config_digest"] != p["manifest_digest"]
+
+
+def test_single_platform_manifest_uses_its_own_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    single = {"mediaType": "application/vnd.oci.image.manifest.v1+json",
+              "digest": INDEX_DIGEST, "config": {"digest": PLATFORM_CONFIG_DIGEST}, "layers": []}
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(index=single))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 0, p["errors"]
+    assert p["image_config_digest"] == PLATFORM_CONFIG_DIGEST
+    assert p["linux_amd64_platform_digest"] == p["manifest_digest"]
+
+
+def test_missing_config_descriptor_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(platform=platform_payload(config=None)))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert p["status"] == "validation_failed"
+    assert p["image_config_digest"] is None
+    assert any("config descriptor" in e for e in p["errors"])
+
+
+def test_malformed_config_digest_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(platform=platform_payload(config={"digest": "sha256:short"})))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert p["status"] == "validation_failed"
+    assert any("config digest" in e for e in p["errors"])
+
+
+def test_platform_manifest_that_is_itself_an_index_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(platform=index_payload()))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert any("itself an index" in e for e in p["errors"])
+    assert p["image_config_digest"] is None
+
+
+def test_no_linux_amd64_entry_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = [{"digest": ATTEST_DIGEST, "platform": {"os": "unknown", "architecture": "unknown"}}]
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(index=index_payload(entries)))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert any("no linux/amd64 entry" in e for e in p["errors"])
+    assert p["image_config_digest"] is None
+
+
+def test_multiple_linux_amd64_entries_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = [
+        {"digest": PLATFORM_DIGEST, "platform": {"os": "linux", "architecture": "amd64"}},
+        {"digest": "sha256:" + "5" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+    ]
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(index=index_payload(entries)))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert any("ambiguous linux/amd64" in e for e in p["errors"])
+    assert p["image_config_digest"] is None
+
+
+def test_attestation_only_index_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unknown/unknown descriptor must never be selected as the image."""
+
+    entries = [{"digest": ATTEST_DIGEST, "platform": {"os": "unknown", "architecture": "unknown"}}]
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(index=index_payload(entries)))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert p["status"] == "validation_failed"
+    assert p["image_config_digest"] != ATTEST_DIGEST
+
+
+def test_platform_manifest_inspection_failure_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run(platform_rc=1))
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 1
+    assert any("platform manifest inspect failed" in e for e in p["errors"])
+    assert p["image_config_digest"] is None
+
+
+def test_pass_requires_a_real_config_digest_and_verifier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", hierarchy_run())
+    code = finalize(evidence, tmp_path)
+    p = read(evidence)
+
+    assert code == 0
+    assert p["status"] == "pass"
+    assert p["remote_environment_verifier"] == {"exit_code": 0, "matched_lock": True}
+    assert p["image_config_digest"] == PLATFORM_CONFIG_DIGEST
+
+
+def test_no_pass_route_when_config_would_come_from_a_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sweep the fallback candidates: none may ever produce a passing evidence."""
+
+    for candidate in (INDEX_DIGEST, PLATFORM_DIGEST):
+        evidence = init(tmp_path / f"c{candidate[-4:]}")
+        monkeypatch.setattr(helper, "run", hierarchy_run(platform=platform_payload(config=None),
+                                                         image_id=candidate))
+        finalize(evidence, tmp_path)
+        p = read(evidence)
+        assert p["status"] != "pass"
+        assert p["image_config_digest"] is None, "a fallback value leaked into the config field"
