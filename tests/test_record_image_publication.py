@@ -646,3 +646,173 @@ def test_skipped_push_is_not_reported_as_a_push_failure(
     assert code == 1
     assert payload["status"] == "build_failed"
     assert payload["primary_push_exit"] is None
+
+
+# ── every stage outcome is required, not optional ─────────────────────────────
+#
+# GitHub runs `if: always()` steps during cancellation, so the finalizer can run
+# with a skipped push while both tags already exist from an earlier publication.
+# Valid remote state must never certify a publication this run did not perform.
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    ["skipped", "cancelled", "", "failure"],
+)
+def test_push_that_did_not_succeed_cannot_pass_on_pre_existing_tags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    code = finalize(evidence, tmp_path, push=outcome, primary_exit="", sha_exit="")
+    payload = read(evidence)
+
+    assert payload["status"] != "pass", f"push_outcome={outcome!r} must not pass"
+    assert payload["status"] == "push_failed"
+    assert code == 1
+
+
+def test_cancelled_push_names_the_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    finalize(evidence, tmp_path, push="cancelled", primary_exit="", sha_exit="")
+
+    assert any("cancelled" in e for e in read(evidence)["errors"])
+
+
+def test_skipped_push_names_the_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    finalize(evidence, tmp_path, push="skipped", primary_exit="", sha_exit="")
+
+    assert any("skipped" in e for e in read(evidence)["errors"])
+
+
+def test_missing_push_outcome_names_the_absence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    finalize(evidence, tmp_path, push="", primary_exit="", sha_exit="")
+
+    assert any("missing" in e for e in read(evidence)["errors"])
+
+
+@pytest.mark.parametrize(
+    ("primary_exit", "sha_exit"),
+    [("", "0"), ("0", ""), ("", "")],
+)
+def test_successful_push_without_both_exit_codes_cannot_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, primary_exit: str, sha_exit: str
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    code = finalize(
+        evidence, tmp_path, push="success", primary_exit=primary_exit, sha_exit=sha_exit
+    )
+    payload = read(evidence)
+
+    assert payload["status"] == "push_failed"
+    assert any("both exit codes" in e for e in payload["errors"])
+    assert code == 1
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        ("source", "validation_failed"),
+        ("login", "authentication_failed"),
+        ("build", "build_failed"),
+    ],
+)
+def test_missing_earlier_stage_outcome_cannot_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, expected: str
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    code = finalize(evidence, tmp_path, **{stage: ""})
+    payload = read(evidence)
+
+    assert payload["status"] == expected
+    assert any("missing" in e for e in payload["errors"])
+    assert code == 1
+
+
+@pytest.mark.parametrize("stage", ["source", "login", "build"])
+def test_cancelled_earlier_stage_cannot_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    code = finalize(evidence, tmp_path, **{stage: "cancelled"})
+
+    assert read(evidence)["status"] != "pass"
+    assert code == 1
+
+
+def test_exact_all_stage_success_with_zero_exits_may_reach_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The single permitted route to pass."""
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    code = finalize(
+        evidence,
+        tmp_path,
+        source="success",
+        login="success",
+        build="success",
+        push="success",
+        primary_exit="0",
+        sha_exit="0",
+    )
+    payload = read(evidence)
+
+    assert payload["status"] == "pass", payload["errors"]
+    assert code == 0
+
+
+def test_remote_tags_are_still_recorded_after_a_skipped_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Supplemental evidence is preserved; it just cannot decide the verdict."""
+
+    evidence = init(tmp_path)
+    monkeypatch.setattr(helper, "run", remote_run())
+    finalize(evidence, tmp_path, push="skipped", primary_exit="", sha_exit="")
+    payload = read(evidence)
+
+    assert payload["status"] == "push_failed"
+    assert payload["primary_tag_present"] is True
+    assert payload["sha_tag_present"] is True
+    assert payload["primary_push_exit"] is None
+
+
+def test_no_stage_combination_other_than_full_success_reaches_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exhaustive sweep: only the all-success tuple may certify a publication."""
+
+    outcomes = ["success", "failure", "skipped", "cancelled", ""]
+    passing = []
+    for source in outcomes:
+        for login in outcomes:
+            for build in outcomes:
+                for push in outcomes:
+                    evidence = init(tmp_path / f"{source}{login}{build}{push}")
+                    monkeypatch.setattr(helper, "run", remote_run())
+                    finalize(
+                        evidence,
+                        tmp_path,
+                        source=source,
+                        login=login,
+                        build=build,
+                        push=push,
+                        primary_exit="0",
+                        sha_exit="0",
+                    )
+                    if read(evidence)["status"] == "pass":
+                        passing.append((source, login, build, push))
+
+    assert passing == [("success", "success", "success", "success")], passing

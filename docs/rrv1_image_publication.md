@@ -113,6 +113,36 @@ a readable artifact naming the stage it reached. Both the JSON and `build.log`
 are uploaded with `if: always()`, so the recorded log hash can be reopened
 against the actual bytes.
 
+## Every stage outcome is required
+
+`if: always()` means the finalizer runs during cancellation, when step outcomes
+are missing and the push never happened. If an absent or non-success outcome
+were treated as permission to continue, tags left in the registry by an earlier
+publication would certify a publication that this run did not perform.
+
+The only route to `pass` is therefore exact:
+
+```
+source_outcome == success
+login_outcome  == success
+build_outcome  == success
+push_outcome   == success
+primary_push_exit == 0
+sha_tag_push_exit == 0
+```
+
+Anything else is terminal before remote validation is allowed to influence the
+verdict: a non-success or missing source is `validation_failed`, login is
+`authentication_failed`, build is `build_failed`, and a push that was skipped,
+cancelled, missing, or failed before complete capture is `push_failed`. A
+captured nonzero push is `partial_publication` only when exactly one remote tag
+exists, and `push_failed` when zero or two do.
+
+Remote tags are still inspected and recorded after a failure, cancellation or
+skipped step, because their presence is useful evidence. They are supplemental
+only and can never override the root cause. An exhaustive test sweeps all 625
+stage-outcome combinations and asserts that exactly one reaches `pass`.
+
 ## The runner's shell contract
 
 GitHub executes a step declared `shell: bash` as:
