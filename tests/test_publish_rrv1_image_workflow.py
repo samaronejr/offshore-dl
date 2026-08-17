@@ -368,7 +368,22 @@ def test_documentation_does_not_claim_dispatch_protects_the_runner() -> None:
 
 
 def test_docker_config_is_isolated_under_runner_temp(job: dict[str, Any]) -> None:
-    assert job["env"]["DOCKER_CONFIG"] == "${{ runner.temp }}/docker-config"
+    """Declared per step, because the runner context is illegal in jobs.<id>.env.
+
+    Scope enforcement lives in tests/test_workflow_context_scope.py.
+    """
+
+    assert "env" not in job, "a job-level env using runner.* makes GitHub reject the file"
+    declaring = [
+        step
+        for step in job["steps"]
+        if (step.get("env") or {}).get("DOCKER_CONFIG") == "${{ runner.temp }}/docker-config"
+    ]
+    assert len(declaring) == 6, "every docker-touching step must declare the isolated config"
+    for step in job["steps"]:
+        env = step.get("env") or {}
+        if "DOCKER_CONFIG" in env:
+            assert env["DOCKER_CONFIG"] == "${{ runner.temp }}/docker-config"
 
 
 def test_docker_config_directory_is_created_restrictively(raw: str) -> None:
@@ -379,7 +394,8 @@ def test_cleanup_always_runs_and_removes_the_config(job: dict[str, Any]) -> None
     cleanup = job["steps"][-1]
     assert cleanup["if"] == "always()"
     assert "docker logout ghcr.io" in cleanup["run"]
-    assert 'rm -rf "$DOCKER_CONFIG"' in cleanup["run"]
+    assert 'rm -rf -- "$DOCKER_CONFIG"' in cleanup["run"]
+    assert (cleanup.get("env") or {})["DOCKER_CONFIG"] == "${{ runner.temp }}/docker-config"
 
 
 def test_no_persistent_docker_config_path_is_referenced(raw: str) -> None:

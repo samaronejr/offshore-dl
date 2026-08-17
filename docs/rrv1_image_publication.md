@@ -113,6 +113,33 @@ a readable artifact naming the stage it reached. Both the JSON and `build.log`
 are uploaded with `if: always()`, so the recorded log hash can be reopened
 against the actual bytes.
 
+## Context scope: runner.* is illegal in workflow and job env
+
+The `runner` context is unavailable in workflow-level `env` and in
+`jobs.<id>.env`. Using it there does not degrade gracefully. GitHub rejects the
+**entire workflow file** and creates a run record with **zero jobs**, so the
+workflow can never be dispatched. `.github/workflows/hosted-cpu-baseline.yml`
+already records this exact failure and uses `${{ github.workspace }}` instead.
+
+The publisher reintroduced it by declaring three paths at `jobs.publish.env`.
+Four push-event records were produced as a result, at `2e059b1`, `9a78e30`,
+`87acd82` and `d85f1dd`. All four are zero-job startup-validation failures. None
+was a publication: no runner was allocated, no login, build or push step ran,
+and no registry mutation occurred.
+
+`DOCKER_CONFIG`, `EVIDENCE_JSON` and `BUILD_LOG` are therefore declared in the
+`env:` block of each step that needs them, where the runner context is legal.
+They are deliberately **not** published through `GITHUB_ENV`: the finalizer and
+the cleanup run under `if: always()` and must still have their paths when an
+earlier step failed or was skipped, which a `GITHUB_ENV` write from a skipped
+step would not provide.
+
+`DOCKER_CONFIG` stays under `runner.temp` and is never moved into
+`github.workspace`, so credentials remain outside both the publisher and source
+checkouts. A repository-wide guard parses every `*.yml` and `*.yaml` workflow and
+rejects any `${{ runner.` expression in workflow-level or job-level `env`, while
+leaving step-level `env`, `with` and `run` untouched.
+
 ## Every stage outcome is required
 
 `if: always()` means the finalizer runs during cancellation, when step outcomes

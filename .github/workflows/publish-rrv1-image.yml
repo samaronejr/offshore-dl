@@ -46,10 +46,12 @@ jobs:
       - x64
       - rrv1-gpu
     timeout-minutes: 180
-    env:
-      DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-      EVIDENCE_JSON: ${{ runner.temp }}/rrv1-image-publication.json
-      BUILD_LOG: ${{ runner.temp }}/build.log
+    # NOTE: the runner context is unavailable in jobs.<id>.env. Declaring these
+    # paths here made GitHub reject the whole workflow with zero jobs created,
+    # exactly as .github/workflows/hosted-cpu-baseline.yml already records. They
+    # are therefore declared per step, where the runner context is legal, and
+    # not through GITHUB_ENV, so the always-run finalizer and cleanup still have
+    # them when an earlier step failed or was skipped.
     steps:
       # actions/checkout v7.0.1, pinned to an immutable commit SHA.
       - name: Check out the publisher mechanism
@@ -69,6 +71,10 @@ jobs:
 
       - name: Initialize publication evidence before any mutating operation
         shell: bash
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+          EVIDENCE_JSON: ${{ runner.temp }}/rrv1-image-publication.json
+          BUILD_LOG: ${{ runner.temp }}/build.log
         run: |
           set -euo pipefail
           mkdir -p -m 0700 "$DOCKER_CONFIG"
@@ -115,6 +121,7 @@ jobs:
         if: steps.source.outcome == 'success'
         shell: bash
         env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
@@ -127,6 +134,9 @@ jobs:
         id: build
         if: steps.login.outcome == 'success'
         shell: bash
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+          BUILD_LOG: ${{ runner.temp }}/build.log
         run: |
           set -uo pipefail
           docker build \
@@ -145,6 +155,8 @@ jobs:
         id: push
         if: steps.build.outcome == 'success'
         shell: bash
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         run: |
           set -uo pipefail
           # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`,
@@ -168,6 +180,10 @@ jobs:
       - name: Validate remote publication and finalize evidence
         if: always()
         shell: bash
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+          EVIDENCE_JSON: ${{ runner.temp }}/rrv1-image-publication.json
+          BUILD_LOG: ${{ runner.temp }}/build.log
         run: |
           set -uo pipefail
           # Outcomes are passed verbatim. A skipped step must stay null rather
@@ -223,8 +239,10 @@ jobs:
       - name: Log out and destroy the isolated Docker configuration
         if: always()
         shell: bash
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         run: |
           set -uo pipefail
           docker logout ghcr.io || true
-          rm -rf "$DOCKER_CONFIG"
+          rm -rf -- "$DOCKER_CONFIG"
           echo "isolated docker config removed"
