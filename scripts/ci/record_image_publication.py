@@ -55,7 +55,6 @@ STATUSES: Final = (
 
 # A GitHub step outcome that means the step did not run. Such a step must never
 # be converted into a failure exit code, or it would mask the real root cause.
-NOT_RUN_OUTCOMES: Final = frozenset({"skipped", "cancelled", ""})
 
 
 class EvidenceError(RuntimeError):
@@ -291,19 +290,76 @@ def validate_remote(evidence: dict[str, Any], repo: str, source_root: Path) -> N
     evidence["status"] = "pass"
 
 
+# Every stage outcome is required. An absent outcome is not permission to
+# continue: `if: always()` runs the finalizer during cancellation, when outcomes
+# are missing and a push never happened, so treating absence as acceptable would
+# let pre-existing tags certify a publication this run did not perform.
+REQUIRED_STAGES: Final = (
+    ("source_outcome", "source", "validation_failed"),
+    ("login_outcome", "login", "authentication_failed"),
+    ("build_outcome", "build", "build_failed"),
+)
+
+
+def describe_outcome(value: Any) -> str:
+    """Render an outcome for an error message, naming absence explicitly."""
+
+    text = "" if value is None else str(value)
+    return text if text and text != "None" else "missing"
+
+
 def root_cause_status(evidence: dict[str, Any]) -> str | None:
     """Return a terminal status implied by an earlier stage, if any.
 
-    Precedence is by root cause. A push that never ran cannot be a push failure,
-    and a later remote observation must not overwrite an earlier failure.
+    Precedence is by root cause, and every stage must be exactly ``success``.
+    A later remote observation must not overwrite an earlier failure.
     """
 
-    if str(evidence.get("source_outcome")) not in {"success", "None", ""}:
-        return "validation_failed"
-    if str(evidence.get("login_outcome")) not in {"success", "None", ""}:
-        return "authentication_failed"
-    if str(evidence.get("build_outcome")) not in {"success", "None", ""}:
-        return "build_failed"
+    for key, label, status in REQUIRED_STAGES:
+        outcome = describe_outcome(evidence.get(key))
+        if outcome != "success":
+            if outcome == "missing":
+                evidence["errors"].append(f"{label} step outcome is missing; expected success")
+            else:
+                evidence["errors"].append(
+                    f"{label} step outcome was {outcome}; expected success"
+                )
+            return status
+    return None
+
+
+def push_stage_status(evidence: dict[str, Any]) -> str | None:
+    """Return a terminal status unless the push stage completed cleanly.
+
+    Remote validation may only begin after an observed, fully captured, wholly
+    successful push. Anything else is a push failure, regardless of what already
+    exists in the registry.
+    """
+
+    outcome = describe_outcome(evidence.get("push_outcome"))
+    exits = (evidence.get("primary_push_exit"), evidence.get("sha_tag_push_exit"))
+
+    if outcome == "missing":
+        evidence["errors"].append("push outcome is missing")
+        return "push_failed"
+    if outcome != "success":
+        evidence["errors"].append(f"push step outcome was {outcome}; expected success")
+        if outcome == "failure" and any(code is None for code in exits):
+            evidence["errors"].append("push step failed before complete exit-code capture")
+            return "push_failed"
+        if any(code not in (0, None) for code in exits):
+            # A captured nonzero push with exactly one remote tag is partial.
+            primary, sha_tag = evidence.get("primary_tag_present"), evidence.get("sha_tag_present")
+            return "partial_publication" if bool(primary) != bool(sha_tag) else "push_failed"
+        return "push_failed"
+
+    if any(code is None for code in exits):
+        evidence["errors"].append("push step did not provide both exit codes")
+        return "push_failed"
+    if any(code != 0 for code in exits):
+        evidence["errors"].append(f"push exit codes were {exits[0]} and {exits[1]}; expected 0 and 0")
+        primary, sha_tag = evidence.get("primary_tag_present"), evidence.get("sha_tag_present")
+        return "partial_publication" if bool(primary) != bool(sha_tag) else "push_failed"
     return None
 
 
@@ -341,26 +397,13 @@ def finalize(evidence: dict[str, Any], source_root: Path) -> None:
         if message:
             evidence["errors"].append(message)
 
-    pushed = str(evidence.get("push_outcome")) not in NOT_RUN_OUTCOMES | {"None"}
-    exits = (evidence.get("primary_push_exit"), evidence.get("sha_tag_push_exit"))
-    push_failed = any(code not in (0, None) for code in exits)
-
-    # A failed push step with a missing exit code died before capturing its own
-    # result. Absent remote tags then mean the push never completed, not that a
-    # publication was partial, so this must not be softened into
-    # partial_publication.
-    if str(evidence.get("push_outcome")) == "failure" and any(c is None for c in exits):
-        evidence["errors"].append("push step failed before complete exit-code capture")
-        evidence["status"] = "push_failed"
+    # The push stage must have run, been fully captured and wholly succeeded
+    # before any remote observation is allowed to influence the verdict.
+    push_status = push_stage_status(evidence)
+    if push_status is not None:
+        evidence["status"] = push_status
         return
 
-    if pushed and push_failed:
-        evidence["status"] = (
-            "partial_publication"
-            if (primary_digest is not None) != (sha_digest is not None)
-            else "push_failed"
-        )
-        return
     if primary_digest is None or sha_digest is None:
         evidence["status"] = "partial_publication"
         return
