@@ -83,7 +83,7 @@ def sha256_file(path: Path) -> str | None:
 
 def initial_evidence() -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "gate": "rrv1-image-publication",
         "status": "not_started",
         "promotion_allowed": False,
@@ -106,6 +106,7 @@ def initial_evidence() -> dict[str, Any]:
         "tags_resolve_to_same_digest": None,
         "linux_amd64_platform_digest": None,
         "image_config_digest": None,
+        "attestation_manifest_digest": None,
         "remote_os": None,
         "remote_architecture": None,
         "remote_oci_labels": None,
@@ -178,6 +179,32 @@ def remote_digest(reference: str) -> tuple[str | None, str | None]:
     return str(digest), None
 
 
+def platform_config_digest(repo: str, platform_digest: str) -> tuple[str | None, str | None]:
+    """Return the config digest of a platform manifest, or a problem string.
+
+    The selected object must be an image manifest, not another index, and its
+    config descriptor must be present. There is deliberately no fallback: a
+    missing config digest is an error, never a substitute value.
+    """
+
+    raw = run(
+        "docker", "buildx", "imagetools", "inspect",
+        f"{repo}@{platform_digest}", "--format", "{{json .Manifest}}",
+    )
+    if raw.returncode != 0:
+        return None, f"platform manifest inspect failed: {raw.stderr.strip()[:300]}"
+    try:
+        selected = json.loads(raw.stdout)
+    except json.JSONDecodeError as error:
+        return None, f"unparsable platform manifest: {error}"
+    if isinstance(selected.get("manifests"), list):
+        return None, "selected platform manifest is itself an index"
+    descriptor = selected.get("config")
+    if not isinstance(descriptor, dict) or not descriptor.get("digest"):
+        return None, "selected platform manifest has no config descriptor"
+    return descriptor.get("digest"), None
+
+
 def validate_remote(evidence: dict[str, Any], repo: str, source_root: Path) -> None:
     digest = evidence["manifest_digest"]
     addressed = f"{repo}@{digest}"
@@ -217,30 +244,58 @@ def validate_remote(evidence: dict[str, Any], repo: str, source_root: Path) -> N
     problems: list[str] = []
     entries = manifest.get("manifests")
     platform_digest: str | None = None
+    config_digest: str | None = None
+
     if isinstance(entries, list) and entries:
+        # An index/manifest-list carries no config descriptor of its own. The
+        # config belongs to the selected platform manifest, so it must be read
+        # from a second, digest-addressed inspection. Attestation descriptors
+        # (unknown/unknown) are never selectable.
         matches = [
             entry.get("digest")
             for entry in entries
             if (entry.get("platform") or {}).get("os") == "linux"
             and (entry.get("platform") or {}).get("architecture") == "amd64"
         ]
+        attestations = [
+            entry.get("digest")
+            for entry in entries
+            if (entry.get("platform") or {}).get("os") == "unknown"
+            and (entry.get("platform") or {}).get("architecture") == "unknown"
+        ]
+        evidence["attestation_manifest_digest"] = attestations[0] if len(attestations) == 1 else None
         if len(matches) > 1:
             problems.append(f"manifest lists {len(matches)} ambiguous linux/amd64 entries")
-        platform_digest = matches[0] if matches else None
-        if platform_digest is None:
+        elif not matches:
             problems.append("manifest list contains no linux/amd64 entry")
+        else:
+            platform_digest = matches[0]
+            config_digest, config_problem = platform_config_digest(repo, platform_digest)
+            if config_problem:
+                problems.append(config_problem)
     else:
-        # Single-platform manifest. Reusing the manifest digest as the platform
-        # digest is only sound once the pulled object is confirmed linux/amd64.
+        # Genuinely single-platform top level: it must itself be an image
+        # manifest, its platform confirmed by digest-addressed inspection, and
+        # its own config descriptor read directly.
+        media_type = str(manifest.get("mediaType") or "")
+        if media_type and not media_type.endswith("manifest.v1+json") and not media_type.endswith("manifest.v2+json"):
+            problems.append(f"top-level object is not an image manifest: {media_type}")
         if image.get("Os") == "linux" and image.get("Architecture") == "amd64":
             platform_digest = digest
+            descriptor = manifest.get("config")
+            if not isinstance(descriptor, dict) or not descriptor.get("digest"):
+                problems.append("single-platform manifest has no config descriptor")
+            else:
+                config_digest = descriptor.get("digest")
         else:
             problems.append("single-platform manifest is not linux/amd64")
 
     evidence["remote_os"] = image.get("Os")
     evidence["remote_architecture"] = image.get("Architecture")
     evidence["linux_amd64_platform_digest"] = platform_digest
-    config_digest = (manifest.get("config") or {}).get("digest") or image.get("Id")
+    # Never fall back to docker image inspect Id, the index digest, or the
+    # platform digest: each is a different object and recording one as the
+    # config digest silently misidentifies the image.
     evidence["image_config_digest"] = config_digest
     labels = {
         key: value

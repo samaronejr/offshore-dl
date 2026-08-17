@@ -546,8 +546,17 @@ def test_remote_platform_is_asserted_linux_amd64() -> None:
 
 def test_platform_digest_fallback_is_guarded() -> None:
     helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
-    assert "Single-platform manifest" in helper, "the fallback must be explicitly justified"
+    assert "single-platform manifest is not linux/amd64" in helper
     assert "missing or malformed linux/amd64 platform digest" in helper
+
+
+def test_config_digest_has_no_image_id_fallback() -> None:
+    """An index has no config descriptor; falling back to the image ID misreports it."""
+
+    helper = (REPO_ROOT / "scripts" / "ci" / "record_image_publication.py").read_text(encoding="utf-8")
+    assert 'get("digest") or image.get("Id")' not in helper
+    assert 'or image.get("Id")' not in helper
+    assert "def platform_config_digest" in helper
 
 
 def test_labels_are_read_from_the_digest_addressed_image() -> None:
