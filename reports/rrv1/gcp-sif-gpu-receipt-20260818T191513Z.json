@@ -1,113 +1,273 @@
 {
+  "acceptance_checks": [
+    {
+      "expected": 5987848192,
+      "id": "sif_size",
+      "observed": 5987848192,
+      "passed": true
+    },
+    {
+      "expected": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
+      "id": "sif_sha256_before",
+      "observed": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
+      "passed": true
+    },
+    {
+      "expected": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
+      "id": "sif_sha256_after",
+      "observed": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
+      "passed": true
+    },
+    {
+      "expected": "before == after",
+      "id": "sif_hash_stable",
+      "observed": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b == 58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
+      "passed": true
+    },
+    {
+      "expected": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
+      "id": "in_image_verifier_hash",
+      "observed": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
+      "passed": true
+    },
+    {
+      "expected": 0,
+      "id": "in_image_verifier_exit_zero",
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "expected": true,
+      "id": "in_image_verifier_lock_match",
+      "observed": true,
+      "passed": true
+    },
+    {
+      "expected": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
+      "id": "source_bound_verifier_hash",
+      "observed": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
+      "passed": true
+    },
+    {
+      "expected": 0,
+      "id": "source_bound_verifier_exit_zero",
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "expected": true,
+      "id": "source_bound_verifier_lock_match",
+      "observed": true,
+      "passed": true
+    },
+    {
+      "expected": true,
+      "id": "verifier_hashes_equal",
+      "observed": true,
+      "passed": true
+    },
+    {
+      "expected": "NVIDIA L4, >=1",
+      "id": "nvidia_l4_visible",
+      "observed": "NVIDIA L4 x1",
+      "passed": true
+    },
+    {
+      "expected": "8.9",
+      "id": "compute_capability_8_9",
+      "observed": "8.9",
+      "passed": true
+    },
+    {
+      "expected": true,
+      "id": "compiled_cuda_path_executed",
+      "observed": true,
+      "passed": true
+    },
+    {
+      "expected": "all true",
+      "id": "mambasl_chain",
+      "observed": {
+        "forward_finite": true,
+        "gradient_finite": true,
+        "gradient_received": true,
+        "loss_finite": true,
+        "optimizer_step": true,
+        "output_shape": [
+          4,
+          10
+        ]
+      },
+      "passed": true
+    },
+    {
+      "expected": "all true",
+      "id": "fkmad_chain",
+      "observed": {
+        "forward_finite": true,
+        "gradient_finite": true,
+        "gradient_received": true,
+        "loss_finite": true,
+        "optimizer_step": true,
+        "output_shape": [
+          2,
+          4
+        ]
+      },
+      "passed": true
+    },
+    {
+      "expected": false,
+      "id": "dataset_read_false",
+      "observed": false,
+      "passed": true
+    },
+    {
+      "expected": false,
+      "id": "checkpoint_written_false",
+      "observed": false,
+      "passed": true
+    },
+    {
+      "expected": false,
+      "id": "benchmark_performed_false",
+      "observed": false,
+      "passed": true
+    },
+    {
+      "expected": false,
+      "id": "scientific_training_false",
+      "observed": false,
+      "passed": true
+    },
+    {
+      "expected": [],
+      "id": "errors_empty",
+      "observed": [],
+      "passed": true
+    },
+    {
+      "expected": false,
+      "id": "promotion_allowed_false",
+      "observed": false,
+      "passed": true
+    }
+  ],
+  "acceptance_checks_passed": 22,
+  "acceptance_checks_total": 22,
   "attestation_manifest_digest": "sha256:9fbc2611c4f0d70c62e2717a7f9ada58872310eca28775772156a2d12b0b3c2b",
-  "benchmark_performed": false,
-  "boot_image": "c2d-dl-platform-ml-images",
-  "causal_conv1d_import": true,
-  "causal_conv1d_path": "/opt/venv/lib/python3.11/site-packages/causal_conv1d/__init__.py",
-  "checkpoint_written": false,
-  "compiled_cuda_path_executed": true,
-  "completed_utc": "20260818T191513Z",
+  "boot_disk_licenses": [
+    "c2d-dl-platform-dlvm",
+    "c2d-dl-platform-gvnic",
+    "c2d-dl-platform-py310",
+    "c2d-dl-platform-gpu-common-cu129",
+    "c2d-dl-platform-ubuntu-2204",
+    "c2d-dl-platform-ml-images"
+  ],
+  "boot_disk_name": "vps-offshoredl",
+  "boot_disk_size_gb": 120,
+  "boot_disk_source_image": "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818",
+  "boot_disk_source_image_id": "2812062039724899457",
+  "boot_disk_type": "pd-balanced",
+  "boot_image_note": "The completion receipt recorded 'c2d-dl-platform-ml-images', which is a disk license, not an image identity. The authoritative source image is recorded here.",
+  "campaign_status": "M4_HOLD",
+  "compiled_extension_paths": {
+    "causal_conv1d": "/opt/venv/lib/python3.11/site-packages/causal_conv1d/__init__.py",
+    "mamba_ssm": "/opt/venv/lib/python3.11/site-packages/mamba_ssm/__init__.py",
+    "selective_scan_cuda": "/opt/venv/lib/python3.11/site-packages/selective_scan_cuda.cpython-311-x86_64-linux-gnu.so"
+  },
+  "completion_receipt_completed_utc": "20260818T191513Z",
   "compute_capability": "8.9",
   "config_digest": "sha256:ec3c7df8c74e739d3b0cfa2301f2958e8cb392d9dc0c59db1d6851252ee27e52",
-  "cuda_available": true,
-  "dataset_read": false,
-  "errors": [],
-  "failed_slurm_job_end": "2026-08-18T13:30:10",
-  "failed_slurm_job_exit_code": "1:0",
-  "failed_slurm_job_id": "17590",
-  "failed_slurm_job_node": "caloba65",
-  "failed_slurm_job_start": "2026-08-18T13:29:06",
-  "failed_slurm_job_state": "FAILED",
-  "fkmad_forward_finite": true,
-  "fkmad_gradient_finite": true,
-  "fkmad_gradient_received": true,
-  "fkmad_import": true,
-  "fkmad_loss_finite": true,
-  "fkmad_optimizer_step": true,
-  "fkmad_output_shape": [
-    2,
-    4
+  "constructor_source_files": [
+    {
+      "git_blob_sha": "147fe266362067d8ddfa648f5179d7727cab310d",
+      "path": "tests/test_mambasl.py",
+      "runtime_source_commit": "e1abd6d1ad5c4b99e80775637ba372ab0e911f70"
+    },
+    {
+      "git_blob_sha": "f05dde3e38f27a98cd62d880f0a69fd013cdc9d0",
+      "path": "tests/test_fkmad.py",
+      "runtime_source_commit": "e1abd6d1ad5c4b99e80775637ba372ab0e911f70"
+    }
   ],
-  "gate": "gcp-sif-gpu-smoke",
+  "contractual_status": "SIF_SLURM_HOLD",
+  "errors": [],
+  "failed_slurm_job": {
+    "completion_receipt_present": false,
+    "end": "2026-08-18T13:30:10",
+    "exit_code": "1:0",
+    "job_id": "17590",
+    "node": "caloba65",
+    "start": "2026-08-18T13:29:06",
+    "state": "FAILED",
+    "supplement_receipt_present": false
+  },
+  "gate": "gcp-sif-gpu-validation",
   "gcp_instance_id": "7443716177155138345",
   "gcp_instance_name": "vps-offshoredl",
+  "gcp_instance_status_at_validation": "TERMINATED",
   "gcp_project_id": "plexiform-notch-505916-n0",
   "gcp_zone": "us-central1-a",
-  "gpu_count": 1,
-  "gpu_memory_bytes": 23659151360,
   "gpu_name": "NVIDIA L4",
   "gpu_type": "nvidia-l4",
-  "host_architecture": "x86_64",
   "host_driver_version": "580.173.02",
-  "host_kernel": "6.8.0-1066-gcp",
-  "host_memory_bytes": 33651982336,
-  "host_os": "Ubuntu 22.04.5 LTS",
-  "host_vcpus": 8,
-  "image_and_source_verifier_hashes_equal": true,
-  "in_image_app_verifier_exit_code": 0,
-  "in_image_app_verifier_matched_lock": true,
-  "in_image_app_verifier_path": "/app/scripts/ci/verify_gpu_runtime_environment.py",
-  "in_image_app_verifier_sha256": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
-  "known_tmp_verifier_access_error": "permission_denied",
-  "lps_gpu_completion_receipt_present": false,
-  "lps_gpu_start_receipt_path": "/opt/rrv1/receipts/sif-gpu-smoke-start-17590.json",
-  "lps_gpu_start_receipt_sha256": "f28b2d2c6db6f769796bac0011d260c29f7b7d63bbc09132019e064105cd1f34",
-  "lps_gpu_supplement_receipt_present": false,
-  "machine_type": "g2-standard-8",
-  "mamba_ssm_import": true,
-  "mamba_ssm_path": "/opt/venv/lib/python3.11/site-packages/mamba_ssm/__init__.py",
-  "mambasl_forward_finite": true,
-  "mambasl_gradient_finite": true,
-  "mambasl_gradient_received": true,
-  "mambasl_import": true,
-  "mambasl_loss_finite": true,
-  "mambasl_optimizer_step": true,
-  "mambasl_output_shape": [
-    4,
-    10
+  "is_slurm_evidence": false,
+  "limitations": [
+    "The original start and completion receipts reused the same run timestamp (20260818T191513Z). Their timestamp fields therefore do not independently prove execution chronology. No trustworthy retained source proves distinct actual start and completion times, so those times are unavailable and were not invented.",
+    "The exact temporary probe source was not retained. The receipt records the constructors, input shapes, and resulting boolean checks, but not the executed script bytes. No script was reconstructed and presented as the executed one.",
+    "Apptainer package integrity rests on a TLS download from the official release plus a locally recorded SHA256 and an API size match. Upstream published no checksum asset, so this is not upstream checksum verification.",
+    "The in-image /tmp verifier copy is mode 0700 and was unreadable to the unprivileged LPS user; it is a redundant build-gate artifact and was never used as an acceptance gate.",
+    "This is GCP evidence. SLURM job 17590 ran and failed, no SLURM completion receipt exists, and the SLURM-specific acceptance criterion is not satisfied."
   ],
-  "materialization_job_id": "17588",
+  "machine_type": "g2-standard-8",
   "orchestration_commit": "6a717d1e92abe3092bfec4af6aa2b3e81ade680b",
   "orchestration_tree": "58a7da79c9ce783274a877fae55e5b1c5b8466c8",
-  "original_materialization_receipt_path": "/opt/rrv1/receipts/sif-materialization-17588.json",
-  "original_materialization_receipt_sha256": "c396b53990228d403f11d7e22667293aea131cb8fc310c8591ad05a6e8e5fb02",
-  "original_materialization_status": "incomplete",
-  "phase": "complete",
   "platform_manifest_digest": "sha256:8f850bf6db995b2d5cfbe4ffa6f1df30df656d6b4d275c4db4040a6ef33c2d99",
+  "probe_invocation_retained": false,
+  "probe_invocation_sha256": null,
+  "probe_source_path": null,
+  "probe_source_retained": false,
+  "probe_source_sha256": null,
   "promotion_allowed": false,
   "publication_run_id": "32075597637",
+  "receipt_timestamp_collision": true,
   "runtime_name": "apptainer",
+  "runtime_package_filename": "apptainer_1.5.3_amd64.deb",
+  "runtime_package_sha256": "82b0bdddf459087d202383360b8318d526ad6826c748a2f669913cc6aef9ee40",
+  "runtime_package_size_bytes": 32818944,
+  "runtime_package_source": "official apptainer/apptainer v1.5.3 GitHub release asset",
   "runtime_source_commit": "e1abd6d1ad5c4b99e80775637ba372ab0e911f70",
   "runtime_source_tree": "9c6ab030b1a6010def471701e387fbad6b1f2bef",
+  "runtime_verification_method": "TLS download from the official apptainer/apptainer release, locally recorded SHA256, and asset size matched against the GitHub API metadata. Upstream published no separate checksum asset, so this is NOT upstream checksum verification.",
   "runtime_version": "apptainer version 1.5.3",
   "scheduler_type": "none",
   "schema_version": 1,
-  "scientific_training_performed": false,
-  "selective_scan_cuda_import": true,
-  "selective_scan_cuda_path": "/opt/venv/lib/python3.11/site-packages/selective_scan_cuda.cpython-311-x86_64-linux-gnu.so",
-  "selective_scan_fn_import": true,
-  "sif_mode": "444",
+  "sif_hash_stable": true,
   "sif_path": "/opt/rrv1/sif/offshore-dl_train.sif",
   "sif_sha256_after": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
   "sif_sha256_before": "58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
   "sif_size_bytes": 5987848192,
   "slurm_receipt_complete": false,
-  "source_bound_verifier_exit_code": 0,
-  "source_bound_verifier_matched_lock": true,
-  "source_bound_verifier_path": "/app/scripts/ci/verify_gpu_runtime_environment.py",
-  "source_bound_verifier_sha256": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
-  "source_verifier_path": "/opt/rrv1/checkouts/offshore-dl-e1abd6d1/scripts/ci/verify_gpu_runtime_environment.py",
-  "source_verifier_sha256": "9122cad646dd3ca5f1c6915b34a653932ce8f6e7c24b071a4a2918bb0c65ee25",
-  "start_receipt_sha256": "f5c0535fe1d2b75333fb45ae294155eaeee84fc113a71e85e49b966c104043ec",
+  "source_receipts": {
+    "completion": {
+      "git_blob_sha": "ca87dace7a391b70de948c1a5cadcbfb86e0eb94",
+      "path": "reports/rrv1/gcp-sif-gpu-smoke-completion-20260818T191513Z.json",
+      "sha256": "fd3cf2f1b7830f125e662790b9b6fc04cb97ff381138b122d284440d6e93eaca"
+    },
+    "start": {
+      "git_blob_sha": "cccb7eeab29247e58d79a80bb9b2bccce46312f8",
+      "path": "reports/rrv1/gcp-sif-gpu-smoke-start-20260818T191513Z.json",
+      "sha256": "f5c0535fe1d2b75333fb45ae294155eaeee84fc113a71e85e49b966c104043ec"
+    }
+  },
+  "source_receipts_immutable": true,
+  "start_receipt_started_utc": "20260818T191513Z",
   "status": "complete",
-  "synthetic_optimizer_step_performed": true,
   "tmp_verifier_access_status": "readable_under_apptainer_rootless_userns",
   "tmp_verifier_lps_status": "permission_denied_under_setuid_singularity_3.8.4",
   "tmp_verifier_observed_mode": "700",
   "top_level_index_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
-  "torch_cuda_version": "12.4",
-  "torch_version": "2.5.1+cu124",
-  "visible_gpu_count": 1,
-  "wrapper_path": "/opt/rrv1/checkouts/offshore-dl-e1abd6d1/scripts/singularity_run.sh",
-  "wrapper_sha256": "b07a3841e5eecdad5ca7c012caf51b5eea625990c5348bc499ea0766a6a200d8"
+  "validated_utc": "20260818T191513Z",
+  "verdict": "GCP_SIF_GPU_PASS"
 }
