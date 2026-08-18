@@ -200,3 +200,41 @@ PYTHONPATH=src .venv/bin/python scripts/ci/emit_receipt.py \
 The start phase sets `started_utc` and leaves `finished_utc` and `exit_code` as `null`. The finish phase atomically replaces the same receipt with those two completion fields populated. Receipt JSON is canonical (`sort_keys=True`, compact stable separators, and `allow_nan=False`) so its SHA-256 can be referenced without serialization ambiguity by campaign evidence.
 
 A prior campaign lacked a start-of-campaign receipt, and that provenance is permanently unrecoverable. No baseline was fabricated. Receipt creation is therefore a submit-preflight hard gate for new campaign jobs.
+
+---
+
+## Proposed GCP execution venue — not yet effective
+
+> **This section is a proposal, not an authorization.** Nothing in it is in force.
+
+A reviewed GCP NVIDIA L4 technical receipt was merged in
+[#25](https://github.com/samaronejr/offshore-dl/pull/25)
+(`reports/rrv1/gcp-sif-gpu-receipt-20260818T191513Z.json`, verdict
+`GCP_SIF_GPU_PASS`, 22/22 checks). A separate proposal would allow that evidence to
+replace the SLURM-specific GPU-readiness requirement for a **future, explicitly
+revised** RRV1 campaign:
+
+- `reports/rrv1/gcp-authoritative-execution-contract-proposal.json`
+- `reports/rrv1/gcp-authoritative-execution-contract-proposal.md`
+
+State of play while that proposal is unratified:
+
+- **The active schema still supports `local` and `hpc` only.** `emit_receipt.py`
+  derives the venue from SLURM environment variables, so a GCP execution would today be
+  misclassified as `local`.
+- **GCP is not yet a valid campaign receipt venue.** No manifest may select it.
+- The active `environment_contract` is exactly `container_digest`, `sif_sha256`,
+  `pip_freeze_sha256`, and rejects additional fields. GCP identity is not representable
+  without a schema revision.
+- **This proposal is not an execution authorization.** It authorizes no campaign, no
+  canary, and no M4 work.
+- SLURM job 17590 `FAILED` (`1:0`) with no completion receipt; that is unchanged and is
+  not reinterpreted.
+- **`SIF_SLURM_HOLD` remains** under the current contract.
+- **`M4_HOLD` remains.**
+- **`promotion_allowed=false`.**
+
+Ratification requires owner review and merge of the proposal, a separate
+implementation PR delivering the schema and validation surfaces, a new or revised
+campaign manifest that explicitly selects the GCP execution contract, dataset identity
+validation, and independent governance disposition.
