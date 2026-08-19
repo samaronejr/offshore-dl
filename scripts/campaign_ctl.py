@@ -240,7 +240,32 @@ def _revise(args: argparse.Namespace) -> int:
     if not unresolved:
         raise ValueError("old campaign has no unresolved cells to revise")
     contract = _parse_object(args.environment_contract, "environment_contract")
+    old_version = int(old_header.get("manifest_schema_version", 2))
+    target_version = (
+        old_version
+        if args.manifest_schema_version is None
+        else int(args.manifest_schema_version)
+    )
+    if target_version not in {2, 3}:
+        raise ValueError("manifest_schema_version must be 2 or 3")
+    if old_version == 3 and target_version == 2:
+        raise ValueError(
+            "a schema-3 campaign cannot be revised down to schema 2"
+        )
+    if target_version == 3 and args.execution_contract is None:
+        raise ValueError("schema-3 revision requires --execution-contract")
+    if target_version == 2 and args.execution_contract is not None:
+        raise ValueError("--execution-contract requires manifest schema 3")
     header = dict(old_header)
+    header.pop("execution_contract", None)
+    header.pop("execution_contract_sha256", None)
+    header["manifest_schema_version"] = target_version
+    if target_version == 3:
+        execution = _parse_object(args.execution_contract, "execution_contract")
+        header["execution_contract"] = execution
+        header["execution_contract_sha256"] = "sha256:" + hashlib.sha256(
+            _canonical(execution).encode("utf-8")
+        ).hexdigest()
     header.update(
         {
             "campaign_id": args.campaign_id,
@@ -262,6 +287,7 @@ def _revise(args: argparse.Namespace) -> int:
             "campaign_dir": str(revised.campaign_dir),
             "campaign_id": args.campaign_id,
             "campaign_revision": header["campaign_revision"],
+            "manifest_schema_version": target_version,
             "supersedes_campaign_id": old_header["campaign_id"],
             "results_root": str(revised.results_root),
             "cell_count": len(unresolved),
@@ -368,6 +394,8 @@ def build_parser() -> argparse.ArgumentParser:
     revise.add_argument("--campaign-id", required=True)
     revise.add_argument("--results-root", type=Path, required=True)
     revise.add_argument("--environment-contract", required=True, metavar="JSON_OBJECT")
+    revise.add_argument("--execution-contract", default=None, metavar="JSON_OBJECT")
+    revise.add_argument("--manifest-schema-version", default=None, type=int)
     revise.add_argument("--reason", required=True)
     revise.add_argument("--created-utc", default=None)
     revise.add_argument("--controller-id", required=True)
