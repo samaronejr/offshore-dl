@@ -1,0 +1,454 @@
+"""Execution receipt schema v3 tests. All probes injected; no real runtime."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from offshore_dl.campaigns.execution_identity import (
+    EXECUTION_IDENTITY_FIELDS,
+    MEASUREMENT_SOURCES,
+    CommandResult,
+    execution_identity_sha256,
+)
+from offshore_dl.campaigns.receipt_v3 import (
+    ENVIRONMENT_FIELDS,
+    RECEIPT_SCHEMA_VERSION_V2,
+    RECEIPT_SCHEMA_VERSION_V3,
+    SIGNED_IDENTITY_FIELDS,
+    SUPPORTED_RECEIPT_SCHEMA_VERSIONS,
+    V3_EXTRA_KEYS,
+    EnvironmentDriftError,
+    IdentityDriftError,
+    ReceiptV3Error,
+    RuntimeSifEnvironmentProbe,
+    apply_finish_identity,
+    build_v3_identity_sections,
+    compare_environment_contract,
+    environment_contract_sha256,
+    measure_environment_contract,
+    promotion_acceptable,
+    raw_token_absent,
+    validate_v3_sections,
+)
+
+SYNTHETIC_TOKEN = "synthetic.not.a.real.credential"
+AUDIENCE = "rrv1-campaign-execution:c:a:sha256:" + "a" * 64
+
+
+class FakeRunner:
+    def __init__(self, result: CommandResult) -> None:
+        self.result = result
+        self.calls: list[list[str]] = []
+
+    def run(self, argv) -> CommandResult:
+        self.calls.append(list(argv))
+        return self.result
+
+
+def _identity(**over: Any) -> dict[str, Any]:
+    base = {
+        "project_id": "synthetic-project",
+        "zone": "synthetic-zone-a",
+        "instance_id": "1234567890123456789",
+        "instance_name": "synthetic-instance",
+        "machine_type": "g2-standard-8",
+        "boot_image": "synthetic-boot-image",
+        "accelerator_type": "nvidia-l4",
+        "accelerator_count": 1,
+        "compute_capability": "8.9",
+        "driver_version": "580.173.02",
+        "container_runtime": "apptainer",
+        "container_runtime_version": "1.5.3",
+        "container_runtime_binary_path": "/opt/synthetic/bin/apptainer",
+        "container_runtime_binary_sha256": f"sha256:{'c' * 64}",
+        "technical_validator_path": "scripts/ci/validator.py",
+        "technical_validator_sha256": f"sha256:{'e' * 64}",
+    }
+    base.update(over)
+    return base
+
+
+def _environment(**over: Any) -> dict[str, Any]:
+    env = {
+        "container_digest": f"sha256:{'1' * 64}",
+        "sif_sha256": f"sha256:{'2' * 64}",
+        "pip_freeze_sha256": f"sha256:{'3' * 64}",
+    }
+    env.update(over)
+    return env
+
+
+def _signed(**over: Any) -> dict[str, Any]:
+    signed = {
+        "identity_token_sha256": f"sha256:{'9' * 64}",
+        "identity_token_audience": AUDIENCE,
+        "identity_token_verified_issuer": "https://accounts.google.com",
+        "identity_token_verified_claims": {
+            "project_id": "synthetic-project",
+            "zone": "synthetic-zone-a",
+            "instance_id": "1234567890123456789",
+            "instance_name": "synthetic-instance",
+        },
+        "identity_token_verification_utc": "2026-08-19T00:00:00Z",
+        "identity_token_verification_status": "verified",
+    }
+    signed.update(over)
+    return signed
+
+
+def _sections(**over: Any) -> dict[str, Any]:
+    contract = _identity()
+    env = _environment()
+    sections = build_v3_identity_sections(
+        execution_contract=contract,
+        observed_identity=_identity(),
+        signed_identity=_signed(),
+        expected_environment=env,
+        observed_environment=dict(env),
+    )
+    sections.update(over)
+    return sections
+
+
+def _payload(**over: Any) -> dict[str, Any]:
+    sections = _sections()
+    payload = {
+        "venue": "gcp",
+        "slurm_job_id": None,
+        "slurm_partition": None,
+        "slurm_array_task_id": None,
+        "environment_contract_sha256": environment_contract_sha256(_environment()),
+        "finished_utc": None,
+        "exit_code": None,
+        **sections,
+    }
+    payload.update(over)
+    return payload
+
+
+# ------------------------------------------------------------------ schema
+
+
+def test_supported_versions_are_two_and_three() -> None:
+    assert SUPPORTED_RECEIPT_SCHEMA_VERSIONS == frozenset({2, 3})
+    assert RECEIPT_SCHEMA_VERSION_V2 == 2
+    assert RECEIPT_SCHEMA_VERSION_V3 == 3
+
+
+def test_v3_extra_keys_are_exactly_the_declared_sections() -> None:
+    assert len(V3_EXTRA_KEYS) == 14
+    assert "signed_instance_identity" in V3_EXTRA_KEYS
+    assert "execution_identity_stable" in V3_EXTRA_KEYS
+
+
+def test_valid_v3_sections_validate() -> None:
+    validate_v3_sections(_payload())
+
+
+# ------------------------------------------------------------------- venue
+
+
+@pytest.mark.parametrize("venue", ["local", "hpc", "aws", None, ""])
+def test_v3_supports_gcp_only(venue: Any) -> None:
+    with pytest.raises(ReceiptV3Error, match="venue gcp only"):
+        validate_v3_sections(_payload(venue=venue))
+
+
+@pytest.mark.parametrize(
+    "field", ["slurm_job_id", "slurm_partition", "slurm_array_task_id"]
+)
+def test_gcp_rejects_slurm_identity(field: str) -> None:
+    with pytest.raises(ReceiptV3Error, match="SLURM"):
+        validate_v3_sections(_payload(**{field: "12345"}))
+
+
+def test_venue_is_not_inferred_from_slurm_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SLURM variables must not select the venue for schema v3."""
+    monkeypatch.setenv("SLURM_JOB_ID", "999999")
+    monkeypatch.setenv("SLURM_PARTITION", "gpu")
+    validate_v3_sections(_payload())
+
+
+# ------------------------------------------------------------- environment
+
+
+def test_expected_and_observed_environment_are_separate_fields() -> None:
+    payload = _payload()
+    assert payload["expected_environment_contract"] is not payload[
+        "observed_environment_contract"
+    ]
+    assert set(payload["expected_environment_contract"]) == set(ENVIRONMENT_FIELDS)
+
+
+@pytest.mark.parametrize("field", ENVIRONMENT_FIELDS)
+def test_environment_mismatch_fails_before_execution(field: str) -> None:
+    with pytest.raises(EnvironmentDriftError, match=field):
+        build_v3_identity_sections(
+            execution_contract=_identity(),
+            observed_identity=_identity(),
+            signed_identity=_signed(),
+            expected_environment=_environment(),
+            observed_environment=_environment(**{field: f"sha256:{'f' * 64}"}),
+        )
+
+
+def test_environment_contract_hash_must_match_observed() -> None:
+    with pytest.raises(ReceiptV3Error, match="does not match the observed"):
+        validate_v3_sections(_payload(environment_contract_sha256=f"sha256:{'0' * 64}"))
+
+
+def test_compare_environment_reports_all_differences() -> None:
+    assert compare_environment_contract(
+        _environment(), _environment(sif_sha256="x", container_digest="y")
+    ) == ["container_digest", "sif_sha256"]
+
+
+# --------------------------------------------------------- SIF measurement
+
+
+def _sif(tmp_path: Path, body: bytes = b"synthetic sif bytes") -> Path:
+    sif = tmp_path / "image.sif"
+    sif.write_bytes(body)
+    return sif
+
+
+def _sif_sha(path: Path) -> str:
+    return f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
+
+
+def test_actual_sif_hash_is_measured_from_the_file(tmp_path: Path) -> None:
+    sif = _sif(tmp_path)
+    runner = FakeRunner(CommandResult(0, "numpy==2.3.5\n", ""))
+    observed = measure_environment_contract(
+        sif_path=sif,
+        runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+        probe=RuntimeSifEnvironmentProbe(runner),
+        provenance={"sif_sha256": _sif_sha(sif), "container_digest": f"sha256:{'1' * 64}"},
+    )
+    assert observed["sif_sha256"] == _sif_sha(sif)
+
+
+def test_sif_hash_cannot_be_supplied_by_a_caller(tmp_path: Path) -> None:
+    """A caller-supplied SIF hash cannot override the measured file hash."""
+    sif = _sif(tmp_path)
+    runner = FakeRunner(CommandResult(0, "numpy==2.3.5\n", ""))
+    spoofed = f"sha256:{'b' * 64}"
+    with pytest.raises(EnvironmentDriftError, match="provenance"):
+        measure_environment_contract(
+            sif_path=sif,
+            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+            probe=RuntimeSifEnvironmentProbe(runner),
+            provenance={"sif_sha256": spoofed, "container_digest": f"sha256:{'1' * 64}"},
+        )
+
+
+def test_missing_sif_path_fails(tmp_path: Path) -> None:
+    with pytest.raises(ReceiptV3Error, match="SIF image is missing"):
+        measure_environment_contract(
+            sif_path=tmp_path / "absent.sif",
+            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x", ""))),
+            provenance={"sif_sha256": f"sha256:{'2' * 64}",
+                        "container_digest": f"sha256:{'1' * 64}"},
+        )
+
+
+def test_missing_container_to_sif_provenance_fails(tmp_path: Path) -> None:
+    sif = _sif(tmp_path)
+    with pytest.raises(ReceiptV3Error, match="provenance container_digest"):
+        measure_environment_contract(
+            sif_path=sif,
+            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x", ""))),
+            provenance={"sif_sha256": _sif_sha(sif)},
+        )
+
+
+def test_pip_freeze_is_measured_through_the_runtime_and_actual_sif(
+    tmp_path: Path,
+) -> None:
+    sif = _sif(tmp_path)
+    runner = FakeRunner(CommandResult(0, "numpy==2.3.5\ntorch==2.5.1\n", ""))
+    observed = measure_environment_contract(
+        sif_path=sif,
+        runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+        probe=RuntimeSifEnvironmentProbe(runner),
+        provenance={"sif_sha256": _sif_sha(sif), "container_digest": f"sha256:{'1' * 64}"},
+    )
+    argv = runner.calls[0]
+    assert argv[0] == "/opt/synthetic/bin/apptainer"
+    assert "exec" in argv and str(sif) in argv
+    assert argv[-3:] == ["-m", "pip", "freeze"] or "freeze" in argv
+    expected = "sha256:" + hashlib.sha256(
+        b"numpy==2.3.5\ntorch==2.5.1\n").hexdigest()
+    assert observed["pip_freeze_sha256"] == expected
+
+
+def test_pip_freeze_failure_fails_closed(tmp_path: Path) -> None:
+    sif = _sif(tmp_path)
+    with pytest.raises(ReceiptV3Error, match="pip freeze failed"):
+        measure_environment_contract(
+            sif_path=sif,
+            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(1, "", "boom"))),
+            provenance={"sif_sha256": _sif_sha(sif),
+                        "container_digest": f"sha256:{'1' * 64}"},
+        )
+
+
+# ------------------------------------------------------------ signed identity
+
+
+def test_signed_instance_identity_is_mandatory() -> None:
+    payload = _payload()
+    del payload["signed_instance_identity"]
+    with pytest.raises(ReceiptV3Error, match="signed_instance_identity"):
+        validate_v3_sections(payload)
+
+
+def test_signed_identity_field_set_is_exact() -> None:
+    with pytest.raises(ReceiptV3Error):
+        build_v3_identity_sections(
+            execution_contract=_identity(), observed_identity=_identity(),
+            signed_identity={"identity_token_sha256": f"sha256:{'9' * 64}"},
+            expected_environment=_environment(),
+            observed_environment=_environment())
+
+
+def test_unverified_signed_identity_is_rejected() -> None:
+    payload = _payload(
+        signed_instance_identity=_signed(identity_token_verification_status="skipped"))
+    with pytest.raises(ReceiptV3Error, match="must be verified"):
+        validate_v3_sections(payload)
+
+
+def test_signed_identity_fields_match_the_proposal() -> None:
+    assert SIGNED_IDENTITY_FIELDS == frozenset(_signed())
+
+
+def test_raw_identity_token_is_never_persisted() -> None:
+    payload = _payload()
+    assert raw_token_absent(payload, SYNTHETIC_TOKEN)
+    assert SYNTHETIC_TOKEN not in json.dumps(payload, sort_keys=True, default=str)
+
+
+# ------------------------------------------------------------------ identity
+
+
+@pytest.mark.parametrize("field", EXECUTION_IDENTITY_FIELDS)
+def test_identity_mismatch_fails_closed(field: str) -> None:
+    observed = _identity(**{field: "drifted-value"})
+    with pytest.raises(IdentityDriftError, match=field):
+        build_v3_identity_sections(
+            execution_contract=_identity(), observed_identity=observed,
+            signed_identity=_signed(), expected_environment=_environment(),
+            observed_environment=_environment())
+
+
+def test_measurement_sources_cover_every_identity_field() -> None:
+    payload = _payload()
+    assert payload["execution_identity_measurement_sources"] == dict(MEASUREMENT_SOURCES)
+    validate_v3_sections(payload)
+
+
+def test_start_hash_must_match_observed_identity() -> None:
+    with pytest.raises(ReceiptV3Error, match="does not match observed identity"):
+        validate_v3_sections(
+            _payload(execution_identity_sha256_at_start=f"sha256:{'7' * 64}"))
+
+
+# -------------------------------------------------------------- two phase
+
+
+def test_unfinished_receipt_must_not_carry_finish_evidence() -> None:
+    with pytest.raises(ReceiptV3Error, match="must not carry finish"):
+        validate_v3_sections(
+            _payload(execution_identity_sha256_at_finish=f"sha256:{'5' * 64}"))
+
+
+def test_stable_finish_is_accepted() -> None:
+    payload = _payload()
+    apply_finish_identity(payload, observed_identity=_identity(),
+                          observed_environment=_environment())
+    payload["finished_utc"] = "2026-08-19T01:00:00Z"
+    payload["exit_code"] = 0
+    validate_v3_sections(payload)
+    assert payload["execution_identity_stable"] is True
+    assert payload["environment_identity_stable"] is True
+
+
+def test_execution_identity_drift_during_attempt_fails() -> None:
+    payload = _payload()
+    with pytest.raises(IdentityDriftError, match="drifted"):
+        apply_finish_identity(payload, observed_identity=_identity(zone="moved-zone"),
+                              observed_environment=_environment())
+    assert payload["execution_identity_stable"] is False
+
+
+def test_environment_drift_during_attempt_fails() -> None:
+    payload = _payload()
+    with pytest.raises(EnvironmentDriftError, match="drifted"):
+        apply_finish_identity(
+            payload, observed_identity=_identity(),
+            observed_environment=_environment(pip_freeze_sha256=f"sha256:{'8' * 64}"))
+
+
+def test_finished_receipt_requires_stability_flags() -> None:
+    payload = _payload(finished_utc="2026-08-19T01:00:00Z", exit_code=0)
+    payload["execution_identity_sha256_at_finish"] = payload[
+        "execution_identity_sha256_at_start"]
+    payload["execution_identity_stable"] = False
+    with pytest.raises(ReceiptV3Error, match="requires execution_identity_stable"):
+        validate_v3_sections(payload)
+
+
+def test_identity_hash_is_recorded_at_both_phases() -> None:
+    payload = _payload()
+    assert payload["execution_identity_sha256_at_start"] == execution_identity_sha256(
+        _identity())
+    apply_finish_identity(payload, observed_identity=_identity(),
+                          observed_environment=_environment())
+    assert payload["execution_identity_sha256_at_finish"] == payload[
+        "execution_identity_sha256_at_start"]
+
+
+# ------------------------------------------------------------- promotion
+
+
+def test_nonzero_exit_is_structurally_complete_but_not_promotable() -> None:
+    payload = _payload()
+    apply_finish_identity(payload, observed_identity=_identity(),
+                          observed_environment=_environment())
+    payload["finished_utc"] = "2026-08-19T01:00:00Z"
+    payload["exit_code"] = 1
+    validate_v3_sections(payload)
+    assert promotion_acceptable(payload) is False
+    payload["exit_code"] = 0
+    assert promotion_acceptable(payload) is True
+
+
+# ------------------------------------------------------------- v2 dispatch
+
+
+def test_v2_receipt_cannot_emit_gcp() -> None:
+    import scripts.ci.emit_receipt as emit
+
+    payload = {"receipt_schema_version": 2, "venue": "gcp"}
+    with pytest.raises(emit.ReceiptError):
+        emit.validate_receipt_payload(payload)
+
+
+def test_receipt_dispatch_routes_by_version() -> None:
+    import scripts.ci.emit_receipt as emit
+
+    assert emit.RECEIPT_SCHEMA_VERSION == 2
+    assert emit.RECEIPT_SCHEMA_VERSION_V3 == 3
+    with pytest.raises(emit.ReceiptError, match="receipt missing fields"):
+        emit.validate_receipt_payload({"receipt_schema_version": 3})
