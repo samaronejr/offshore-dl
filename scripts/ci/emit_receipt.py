@@ -29,10 +29,23 @@ from offshore_dl.campaigns.manifest import (
     _canonical_json,
     _strict_json_loads,
 )
+from offshore_dl.campaigns.receipt_v3 import (
+    RECEIPT_SCHEMA_VERSION_V2 as RECEIPT_SCHEMA_VERSION_V2_ALIAS,
+)
+from offshore_dl.campaigns.receipt_v3 import (
+    RECEIPT_SCHEMA_VERSION_V3 as RECEIPT_SCHEMA_VERSION_V3_ALIAS,
+)
+from offshore_dl.campaigns.receipt_v3 import (
+    V3_EXTRA_KEYS,
+    ReceiptV3Error,
+    validate_v3_sections,
+)
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import JsonValue
 
 RECEIPT_SCHEMA_VERSION: Final = 2
+RECEIPT_SCHEMA_VERSION_V2: Final = RECEIPT_SCHEMA_VERSION_V2_ALIAS
+RECEIPT_SCHEMA_VERSION_V3: Final = RECEIPT_SCHEMA_VERSION_V3_ALIAS
 ENV_VAR_NAMES: Final = (
     "PYTHONPATH",
     "CUBLAS_WORKSPACE_CONFIG",
@@ -87,6 +100,7 @@ REQUIRED_KEYS: Final = frozenset(
         "exit_code",
     }
 )
+REQUIRED_KEYS_V3: Final = REQUIRED_KEYS | V3_EXTRA_KEYS
 _GIT_HASH: Final = re.compile(r"^[0-9a-f]{40}$")
 _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _UTC_TIMESTAMP: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -263,6 +277,12 @@ def _validate_string_map(value: object, field: str) -> None:
 def validate_receipt_payload(payload: object) -> dict[str, JsonValue]:
     if not isinstance(payload, dict):
         raise ReceiptError("receipt root must be a JSON object")
+    if payload.get("receipt_schema_version") == RECEIPT_SCHEMA_VERSION_V3:
+        return _validate_receipt_v3(payload)
+    return _validate_receipt_v2(payload)
+
+
+def _validate_receipt_v2(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
     missing = REQUIRED_KEYS - payload.keys()
     additional = payload.keys() - REQUIRED_KEYS
     if missing:
@@ -375,6 +395,130 @@ def validate_receipt_payload(payload: object) -> dict[str, JsonValue]:
         "slurm_array_task_id",
     )):
         raise ReceiptError("local venue requires all SLURM fields to be null")
+    _validate_string_map(payload["dataset_fingerprints"], "dataset_fingerprints")
+    _validate_string_map(payload["config_hashes"], "config_hashes")
+    env_vars = payload["env_vars"]
+    if not isinstance(env_vars, dict):
+        raise ReceiptError("env_vars must be a JSON object")
+    if env_vars.keys() != set(ENV_VAR_NAMES):
+        raise ReceiptError("env_vars must contain exactly the governed environment keys")
+    for name in ENV_VAR_NAMES:
+        _require_nullable_string(env_vars[name], f"env_vars.{name}")
+    started_utc = _require_nonempty_string(payload["started_utc"], "started_utc")
+    if _UTC_TIMESTAMP.fullmatch(started_utc) is None:
+        raise ReceiptError("started_utc must be a second-precision UTC timestamp")
+    finished_utc = payload["finished_utc"]
+    exit_code = payload["exit_code"]
+    if finished_utc is None and exit_code is None:
+        return payload
+    if not isinstance(finished_utc, str) or _UTC_TIMESTAMP.fullmatch(finished_utc) is None:
+        raise ReceiptError("finished_utc must be null or a second-precision UTC timestamp")
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        raise ReceiptError("exit_code must be null or an integer")
+    return payload
+
+
+
+
+def _validate_receipt_v3(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    fields = REQUIRED_KEYS_V3
+    missing = fields - payload.keys()
+    additional = payload.keys() - fields
+    if missing:
+        raise ReceiptError(f"receipt missing fields: {','.join(sorted(missing))}")
+    if additional:
+        raise ReceiptError(f"receipt has additional fields: {','.join(sorted(additional))}")
+    if payload["receipt_schema_version"] != RECEIPT_SCHEMA_VERSION_V3:
+        raise ReceiptError("receipt_schema_version must be 3")
+    for field in (
+        "campaign_id",
+        "manifest_hash",
+        "cell_id",
+        "attempt_id",
+        "results_root",
+        "artifact_path",
+        "environment_contract_sha256",
+        "python_version",
+        "hostname",
+    ):
+        _require_nonempty_string(payload[field], field)
+    for field in ("manifest_hash", "environment_contract_sha256"):
+        if not _SHA256.fullmatch(str(payload[field])):
+            raise ReceiptError(f"{field} must be sha256:<64-hex>")
+    for field in ("source_commit", "repository_tree_hash"):
+        value = _require_nonempty_string(payload[field], field)
+        if _GIT_HASH.fullmatch(value) is None:
+            raise ReceiptError(f"{field} must be a 40-hex git object id")
+    attempt_number = payload["attempt_number"]
+    if (
+        isinstance(attempt_number, bool)
+        or not isinstance(attempt_number, int)
+        or attempt_number < 1
+    ):
+        raise ReceiptError("attempt_number must be a positive integer")
+    if payload["attempt_id"] != f"{payload['cell_id']}/attempt-{attempt_number}":
+        raise ReceiptError("attempt_id must match cell_id and attempt_number")
+    seed = payload["seed"]
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ReceiptError("seed must be an integer")
+    if not isinstance(payload["worktree_status_clean"], bool):
+        raise ReceiptError("worktree_status_clean must be a boolean")
+    if not isinstance(payload["strict_determinism"], bool):
+        raise ReceiptError("strict_determinism must be a boolean")
+    for field in (
+        "container_digest",
+        "sif_sha256",
+        "pip_freeze_sha256",
+        "torch_version",
+        "torch_cuda_version",
+        "cuda_runtime",
+        "gpu_model",
+        "driver_version",
+        "slurm_job_id",
+        "slurm_partition",
+        "slurm_array_task_id",
+        "artifact_sha256",
+        "selected_well",
+        "selected_well_token",
+    ):
+        _require_nullable_string(payload[field], field)
+    selected_well = payload["selected_well"]
+    selected_well_token = payload["selected_well_token"]
+    if selected_well is None:
+        if selected_well_token is not None:
+            raise ReceiptError("selected_well_token requires selected_well")
+    elif selected_well_token != quote(str(selected_well), safe=""):
+        raise ReceiptError(
+            "selected_well_token must canonically encode selected_well"
+        )
+    pip_freeze_sha256 = payload["pip_freeze_sha256"]
+    if pip_freeze_sha256 is not None and (
+        not isinstance(pip_freeze_sha256, str)
+        or _SHA256.fullmatch(pip_freeze_sha256) is None
+    ):
+        raise ReceiptError("pip_freeze_sha256 must be null or sha256:<64-hex>")
+    artifact_sha256 = payload["artifact_sha256"]
+    if artifact_sha256 is not None and (
+        not isinstance(artifact_sha256, str)
+        or _SHA256.fullmatch(artifact_sha256) is None
+    ):
+        raise ReceiptError("artifact_sha256 must be null or sha256:<64-hex>")
+    results_root = Path(str(payload["results_root"]))
+    artifact_path = Path(str(payload["artifact_path"]))
+    if (
+        not results_root.is_absolute()
+        or str(results_root.resolve(strict=False)) != str(results_root)
+    ):
+        raise ReceiptError("results_root must be a normalized absolute path")
+    if (
+        not artifact_path.is_absolute()
+        or not artifact_path.resolve(strict=False).is_relative_to(results_root)
+    ):
+        raise ReceiptError("artifact_path must be contained by results_root")
+    try:
+        validate_v3_sections(payload)
+    except ReceiptV3Error as error:
+        raise ReceiptError(f"receipt schema 3 invalid: {error}") from error
     _validate_string_map(payload["dataset_fingerprints"], "dataset_fingerprints")
     _validate_string_map(payload["config_hashes"], "config_hashes")
     env_vars = payload["env_vars"]
