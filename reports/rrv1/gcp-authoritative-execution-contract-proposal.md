@@ -68,7 +68,7 @@ referenced environment_contract  = {container_digest, sif_sha256, pip_freeze_sha
 environment_contract_sha256      = sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f
 
 proposed_execution_contract_sha256
-                                 = sha256:9205bbe2a31f2ccc5185f9a40868b1f92b23cbdd76bac432c44d3d2325e5b9b2
+                                 = sha256:52c2b572ac0a8669623322ed72bf12d40e54b29cde2aa96157d25f521c5d87b1
 ```
 
 | fact | authoritative owner |
@@ -88,9 +88,10 @@ environment contract requires a **new campaign revision**.
 
 ## Signed instance identity is mandatory, not supplemental
 
-The earlier draft claimed a non-GCP host could not emit a GCP receipt while treating
-the identity token as *optional*. Those are incompatible: **an unauthenticated metadata
-endpoint can be emulated**, so plain metadata fields cannot prove host authenticity.
+An earlier revision of this proposal did not require the identity token, while
+simultaneously claiming a non-GCP host could not emit a GCP receipt. Those two
+positions are incompatible: **an unauthenticated metadata endpoint can be emulated**,
+so plain metadata fields cannot prove host authenticity.
 
 For `venue=gcp` a **full-format Compute Engine instance identity token is required**:
 
