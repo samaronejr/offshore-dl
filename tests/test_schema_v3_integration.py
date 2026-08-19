@@ -20,6 +20,7 @@ from offshore_dl.campaigns import (
 )
 from offshore_dl.campaigns.execution_identity import (
     CommandResult,
+    MetadataResponse,
     StrictMetadataClient,
     canonical_audience,
     compare_execution_identity,
@@ -39,7 +40,6 @@ from offshore_dl.campaigns.receipt_v3 import (
     validate_v3_sections,
 )
 from tests.test_campaign_manifest_v2_golden import golden_v2_header, golden_v2_jobs
-from offshore_dl.campaigns.execution_identity import MetadataResponse
 from tests.test_execution_identity import (
     SYNTHETIC_TOKEN,
     FakeClock,

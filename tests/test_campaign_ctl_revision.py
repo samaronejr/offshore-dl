@@ -137,7 +137,7 @@ def test_unresolved_cells_carry_forward_unchanged(tmp_path: Path, capsys) -> Non
     report = json.loads(capsys.readouterr().out)
     after = CampaignManifest.load(Path(report["campaign_dir"])).manifest()["cells"]
     assert report["cell_count"] == len(before)
-    strip = lambda rows: [  # noqa: E731 - local projection for comparison only
+    strip = lambda rows: [
         {k: v for k, v in row.items() if k not in {"cell_id"}} for row in rows
     ]
     assert strip(after) == strip(before)
