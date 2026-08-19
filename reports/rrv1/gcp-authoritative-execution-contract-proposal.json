@@ -1,4 +1,7 @@
 {
+  "activation_blocked_by_unmeasured_fields": true,
+  "all_execution_contract_fields_have_measurement_rules": true,
+  "all_execution_contract_fields_measured": false,
   "backward_compatibility": {
     "environment_contract_retained": true,
     "execution_contract_is_additive": true,
@@ -6,8 +9,10 @@
     "existing_schema_v2_receipts": "read-compatible, unchanged",
     "historical_artifacts_rewritten": false
   },
+  "boot_image_id_disposition": "REMOVED from execution_contract. The mandatory in-guest metadata set does not measure the numeric image resource ID, and an immutable-but-unmeasured field is not acceptable. It is retained only in the technical validator evidence. Re-adding it would require a separately authenticated Compute API measurement with defined permissions and fail-closed behaviour.",
   "campaign_status": "M4_HOLD",
   "canary_gate_preserved": true,
+  "container_digest_user_asserted_values_allowed": false,
   "current_contractual_status": "SIF_SLURM_HOLD",
   "current_environment_contract_fields": [
     "container_digest",
@@ -25,9 +30,172 @@
   ],
   "dataset_gate_preserved": true,
   "effective": false,
+  "environment_contract_observed_from_runtime": true,
   "environment_contract_reference_required": true,
+  "environment_identity_measurement": {
+    "cli_and_env_may_never_supply": [
+      "observed sif_sha256",
+      "observed container_digest",
+      "observed pip_freeze_sha256"
+    ],
+    "cli_and_env_may_supply": [
+      "SIF path"
+    ],
+    "container_digest_binding": "bound through the reviewed technical validator or SIF-materialization provenance whose recorded SIF SHA256 equals the actual observed SIF SHA256",
+    "execution_contract_env_hash_must_equal_canonical_expected_hash": true,
+    "expected_source": "immutable manifest environment_contract",
+    "fails_before_campaign_execution_on_any_difference": true,
+    "observed_pip_freeze_sha256_source": "the Python environment executing the attempt",
+    "observed_sif_sha256_source": "sha256 of the actual SIF_IMAGE file used for the attempt",
+    "receipt_fields": [
+      "expected_environment_contract",
+      "observed_environment_contract",
+      "environment_contract_matches"
+    ],
+    "technical_validator_must_bind": [
+      "the same container digest",
+      "the same SIF SHA256",
+      "the same runtime source",
+      "the same GPU lock where applicable"
+    ],
+    "v2_behaviour": "the active v2 emitter accepts container digest and SIF SHA256 as command-line values; v2 semantics stay frozen, and v3 must not carry that behaviour forward"
+  },
   "errors": [],
   "execution_contract_schema_version": 1,
+  "execution_identity_measurement_matrix": [
+    {
+      "field": "project_id",
+      "measured": true,
+      "source": "verified_signed_identity_token_claim"
+    },
+    {
+      "field": "zone",
+      "measured": true,
+      "source": "verified_signed_identity_token_claim"
+    },
+    {
+      "field": "instance_id",
+      "measured": true,
+      "source": "verified_signed_identity_token_claim"
+    },
+    {
+      "field": "instance_name",
+      "measured": true,
+      "source": "verified_signed_identity_token_claim"
+    },
+    {
+      "field": "machine_type",
+      "measured": true,
+      "source": "compute_engine_metadata_after_signed_core_identity_verifies"
+    },
+    {
+      "field": "boot_image",
+      "measured": true,
+      "source": "compute_engine_metadata_after_signed_core_identity_verifies"
+    },
+    {
+      "field": "accelerator_type",
+      "measured": true,
+      "source": "live_nvidia_smi_inventory_normalized"
+    },
+    {
+      "field": "accelerator_count",
+      "measured": true,
+      "source": "count_of_live_nvidia_smi_gpu_rows"
+    },
+    {
+      "field": "compute_capability",
+      "measured": true,
+      "source": "live_cuda_runtime_device_capability_query"
+    },
+    {
+      "field": "driver_version",
+      "measured": true,
+      "source": "live_nvidia_smi_query"
+    },
+    {
+      "field": "container_runtime",
+      "measured": true,
+      "source": "resolved_executable_identity"
+    },
+    {
+      "field": "container_runtime_version",
+      "measured": true,
+      "source": "live_executable_version_output"
+    },
+    {
+      "blocks_activation": true,
+      "field": "container_runtime_binary_path",
+      "measured": false,
+      "source": "resolved_normalized_executable_path",
+      "status": "unavailable_pending_measurement"
+    },
+    {
+      "blocks_activation": true,
+      "field": "container_runtime_binary_sha256",
+      "measured": false,
+      "source": "sha256_of_the_actual_executable_used",
+      "status": "unavailable_pending_measurement"
+    },
+    {
+      "field": "container_runtime_package_sha256",
+      "measured": true,
+      "note": "provenance of the installer archive; NOT a substitute for binary identity",
+      "source": "installer_artifact_provenance_only"
+    },
+    {
+      "field": "environment_contract_sha256",
+      "measured": true,
+      "source": "immutable_manifest_reference_compared_to_validated_environment_contract"
+    },
+    {
+      "field": "technical_validator_sha256",
+      "measured": true,
+      "source": "sha256_of_the_actual_tracked_validator_file"
+    },
+    {
+      "field": "venue",
+      "measured": true,
+      "source": "immutable_manifest_declaration"
+    },
+    {
+      "field": "provider",
+      "measured": true,
+      "source": "immutable_manifest_declaration"
+    },
+    {
+      "field": "technical_validator_path",
+      "measured": true,
+      "source": "tracked_repository_path"
+    },
+    {
+      "field": "execution_contract_schema_version",
+      "measured": true,
+      "source": "schema_constant"
+    }
+  ],
+  "execution_identity_receipt_fields": [
+    "expected_execution_identity",
+    "observed_execution_identity",
+    "execution_identity_matches",
+    "execution_identity_measurement_sources"
+  ],
+  "execution_identity_two_phase_stability": {
+    "applies_to": "receipt schema v3",
+    "equality_required_for_successful_finish": true,
+    "measure_at": [
+      "receipt_start",
+      "receipt_finish"
+    ],
+    "recorded_fields": [
+      "execution_identity_sha256_at_start",
+      "execution_identity_sha256_at_finish",
+      "execution_identity_stable"
+    ],
+    "required": true,
+    "retroactive_to_v2": false
+  },
+  "execution_identity_two_phase_stability_required": true,
   "gate": "gcp-execution-contract-proposal",
   "gcp_identity_measurement": {
     "comparison_model": {
@@ -94,6 +262,8 @@
   "historical_slurm_job_id": "17590",
   "historical_slurm_reinterpreted": false,
   "historical_slurm_state": "FAILED",
+  "identity_token_format": "full",
+  "identity_token_raw_storage_allowed": false,
   "implementation_acceptance_checks": [
     {
       "expectation": "pass",
@@ -314,6 +484,146 @@
     {
       "expectation": "reject",
       "id": "gcp_metadata_on_local_contract_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_unavailable_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_signature_invalid_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_issuer_invalid_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_audience_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_expired_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_project_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_zone_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_instance_id_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "identity_token_instance_name_mismatch_fails"
+    },
+    {
+      "expectation": "invariant",
+      "id": "raw_identity_token_is_never_persisted"
+    },
+    {
+      "expectation": "pass",
+      "id": "non_gcp_metadata_emulation_cannot_satisfy_signed_identity"
+    },
+    {
+      "expectation": "reject",
+      "id": "accelerator_type_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "accelerator_count_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "compute_capability_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "driver_version_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "runtime_executable_missing_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "runtime_version_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "runtime_binary_hash_mismatch_fails"
+    },
+    {
+      "expectation": "invariant",
+      "id": "runtime_package_hash_does_not_substitute_for_binary_hash"
+    },
+    {
+      "expectation": "reject",
+      "id": "technical_validator_file_hash_mismatch_fails"
+    },
+    {
+      "expectation": "invariant",
+      "id": "unmeasured_contract_field_is_schema_error"
+    },
+    {
+      "expectation": "pass",
+      "id": "every_contract_field_has_exactly_one_measurement_rule"
+    },
+    {
+      "expectation": "pass",
+      "id": "actual_sif_hash_is_measured"
+    },
+    {
+      "expectation": "reject",
+      "id": "sif_hash_cli_spoofing_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "actual_sif_hash_mismatch_fails"
+    },
+    {
+      "expectation": "pass",
+      "id": "pip_freeze_is_measured"
+    },
+    {
+      "expectation": "reject",
+      "id": "pip_freeze_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "missing_sif_path_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "technical_validator_sif_binding_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "technical_validator_container_binding_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "technical_validator_environment_binding_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "missing_container_to_sif_provenance_fails"
+    },
+    {
+      "expectation": "pass",
+      "id": "expected_and_observed_environment_are_separate"
+    },
+    {
+      "expectation": "pass",
+      "id": "environment_contract_match_is_required_before_execution"
+    },
+    {
+      "expectation": "reject",
+      "id": "execution_identity_drift_during_attempt_fails"
     }
   ],
   "implementation_required": true,
@@ -350,7 +660,8 @@
     "The redundant in-image /tmp verifier is mode 0700 and failed under the LPS setuid Singularity execution model; it is not an acceptance gate.",
     "SLURM job 17590 FAILED with ExitCode 1:0 and produced no completion receipt. That result is immutable historical evidence and is not reinterpreted as success.",
     "A single bounded L4 smoke proves compiled-kernel execution only. It does not prove dataset capacity, full-cell memory feasibility, runtime duration, storage capacity, HPO feasibility, convergence, metric equivalence, performance, or cost acceptability.",
-    "The GCP identity measurement model is specified but not implemented. Until the v3 emitter exists, no receipt measures cloud identity and a GCP run would still be misclassified as local by the active v2 emitter."
+    "The GCP identity and environment measurement models are specified but not implemented. Until the v3 emitter exists, no receipt measures cloud identity, and a GCP run would still be misclassified as local by the active v2 emitter.",
+    "container_runtime_binary_path and container_runtime_binary_sha256 were never retained by the prior GCP evidence and cannot be measured without starting the VM, which is out of scope. They are recorded null and explicitly block activation. They were not replaced with a manifest-supplied or reconstructed value, and measuring them will change the execution-contract hash and therefore require a new contract revision."
   ],
   "m4_authorized": false,
   "merged_evidence_pr": 25,
@@ -371,9 +682,10 @@
     "accelerator_count": 1,
     "accelerator_type": "nvidia-l4",
     "boot_image": "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818",
-    "boot_image_id": "2812062039724899457",
     "compute_capability": "8.9",
     "container_runtime": "apptainer",
+    "container_runtime_binary_path": null,
+    "container_runtime_binary_sha256": null,
     "container_runtime_package_sha256": "sha256:82b0bdddf459087d202383360b8318d526ad6826c748a2f669913cc6aef9ee40",
     "container_runtime_version": "1.5.3",
     "driver_version": "580.173.02",
@@ -389,7 +701,7 @@
     "venue": "gcp",
     "zone": "us-central1-a"
   },
-  "proposed_execution_contract_sha256": "sha256:9205bbe2a31f2ccc5185f9a40868b1f92b23cbdd76bac432c44d3d2325e5b9b2",
+  "proposed_execution_contract_sha256": "sha256:52c2b572ac0a8669623322ed72bf12d40e54b29cde2aa96157d25f521c5d87b1",
   "proposed_manifest_schema_version": 3,
   "proposed_receipt_schema_version": 3,
   "proposed_venue": "gcp",
@@ -426,6 +738,45 @@
     "proposed_receipt_schema_version": 3
   },
   "schema_version": 1,
+  "sif_hash_user_asserted_values_allowed": false,
+  "signed_instance_identity": {
+    "applies_to_venue": "gcp",
+    "audience_derivation": "campaign_id + attempt_id + manifest_sha256",
+    "fail_closed_when": [
+      "no service account attached",
+      "token unavailable",
+      "signature invalid",
+      "issuer invalid",
+      "audience mismatch",
+      "token expired or not yet valid",
+      "any verified claim mismatches the manifest execution_contract"
+    ],
+    "mechanism": "Compute Engine full-format instance identity token",
+    "raw_token_storage_allowed": false,
+    "recorded_fields": [
+      "identity_token_sha256",
+      "identity_token_audience",
+      "identity_token_verified_issuer",
+      "identity_token_verified_claims",
+      "identity_token_verification_utc",
+      "identity_token_verification_status"
+    ],
+    "required": true,
+    "role": "This signed token is the cryptographic proof that the host is a genuine Compute Engine instance. Plain metadata fields are additional runtime observation and are NOT proof of host authenticity, because a non-GCP host can emulate an unauthenticated metadata endpoint.",
+    "token_format": "full",
+    "verified_properties": [
+      "google_signature",
+      "issuer",
+      "audience",
+      "expiry",
+      "issued_at",
+      "project_id",
+      "zone",
+      "instance_id",
+      "instance_name"
+    ]
+  },
+  "signed_instance_identity_required": true,
   "software_identity_duplication_allowed": false,
   "software_identity_ownership": {
     "binding_mechanism": "execution_contract.environment_contract_sha256",
@@ -439,6 +790,10 @@
     "sif_sha256": "environment_contract"
   },
   "status": "proposed",
+  "unmeasured_execution_contract_fields": [
+    "container_runtime_binary_path",
+    "container_runtime_binary_sha256"
+  ],
   "venue_selection": {
     "inferred_from_environment": false,
     "sequence": [

@@ -86,41 +86,95 @@ values.
 instance, machine type, accelerator, boot image, driver, runtime, or referenced
 environment contract requires a **new campaign revision**.
 
-## GCP identity must be measured, not asserted
+## Signed instance identity is mandatory, not supplemental
 
-The earlier draft required "cloud identity" without saying how it is obtained — which
-would have allowed a receipt to assert its own venue. Corrected:
+The earlier draft claimed a non-GCP host could not emit a GCP receipt while treating
+the identity token as *optional*. Those are incompatible: **an unauthenticated metadata
+endpoint can be emulated**, so plain metadata fields cannot prove host authenticity.
 
-- **Observed** identity comes only from the Compute Engine metadata server at
-  `http://metadata.google.internal/computeMetadata/v1/` with header
-  `Metadata-Flavor: Google`.
-- **Expected** identity comes only from the immutable manifest.
-- The emitter compares them and emits only on exact match, recording
-  `expected_venue_identity`, `observed_venue_identity`, `venue_identity_matches` as
-  **separate** fields.
+For `venue=gcp` a **full-format Compute Engine instance identity token is required**:
 
-Observed fields: `project_id`, `zone`, `instance_id`, `instance_name`, `machine_type`,
-`boot_image`. Query properties: redirects disabled, bounded connect and total timeouts,
-response-size limits, strict UTF-8 parsing, and **fail closed** on any unavailable,
-malformed, or unexpected response.
+- audience derived from `campaign_id + attempt_id + manifest_sha256`
+- verify Google signature, issuer, audience, expiry and issued-at
+- verify `project_id`, `zone`, `instance_id`, `instance_name` against the manifest
+- **fail closed** when no service account is attached, the token is unavailable, or any
+  claim mismatches
 
-**Environment variables, CLI arguments, config files, and manifest strings are never
-accepted as observed identity.** A non-GCP host must not be able to emit a GCP receipt.
+**The raw token is never persisted.** Only `identity_token_sha256`, audience, verified
+issuer, verified claims, verification timestamp and verification status are recorded.
 
-Optionally, a full-format Compute Engine instance identity token with a
-campaign/attempt-specific audience may be used as **supplemental** attestation: verify
-signature and issuer, record verified claims, token SHA256 and audience, and never
-store the raw token or treat it as a mutable contract field.
+Plain metadata remains useful for *additional* measured attributes, read **only after**
+the signed core identity verifies — it is not the proof.
 
-## Venue is selected by the manifest, never by the environment
+## Every contract field has exactly one observed source
 
-1. load immutable manifest → 2. read `execution_contract.venue` → 3. measure
-venue-specific runtime identity → 4. compare expected vs observed → 5. emit only on
-match.
+The earlier draft measured six metadata fields while the contract carried more, leaving
+fields immutable but unmeasured. There is now a machine-readable matrix with **21 rules
+for 21 fields — none missing, none orphaned**.
 
-SLURM variables remain *observations* for `venue=hpc`. Their **presence must not select
-the venue**, and their **absence must not select `local`** — that inference is exactly
-the defect that makes a GCP run masquerade as `local` today.
+| field | observed source |
+|---|---|
+| `project_id`, `zone`, `instance_id`, `instance_name` | **verified signed identity-token claim** |
+| `machine_type`, `boot_image` | metadata, read only after signed identity verifies |
+| `accelerator_type` | live `nvidia-smi` inventory, normalized |
+| `accelerator_count` | count of live `nvidia-smi` GPU rows |
+| `compute_capability` | live CUDA runtime device-capability query |
+| `driver_version` | live `nvidia-smi` query |
+| `container_runtime`, `container_runtime_version` | resolved executable identity / live version output |
+| `container_runtime_binary_path`, `container_runtime_binary_sha256` | resolved path / SHA256 of the **actual executable** — **unavailable, blocks activation** |
+| `container_runtime_package_sha256` | installer-artifact provenance **only** — not a substitute for binary identity |
+| `environment_contract_sha256` | manifest reference compared to the validated environment contract |
+| `technical_validator_sha256` | hash of the actual tracked validator file |
+
+Receipt fields: `expected_execution_identity`, `observed_execution_identity`,
+`execution_identity_matches`, `execution_identity_measurement_sources`. Emission
+requires every required measured field to match.
+
+### `boot_image_id` removed
+
+The mandatory in-guest metadata set does **not** measure the numeric image resource ID.
+Rather than leave an immutable-but-unmeasured field, `boot_image_id` is **removed** from
+the execution contract and retained only in the technical validator evidence. Re-adding
+it would require a separately authenticated Compute API measurement with defined
+permissions and fail-closed behaviour.
+
+### Runtime binary identity is unavailable and blocks activation
+
+The package archive hash proves what was *downloaded*, not what *ran*. The contract
+therefore carries `container_runtime_binary_path` and `container_runtime_binary_sha256`
+— both **`null`**, because the prior GCP evidence never retained them and measuring
+them would require starting the VM, which is out of scope.
+
+They are recorded as **unavailable with `activation_blocked_by_unmeasured_fields=true`**.
+They were **not** replaced with a manifest-supplied or reconstructed value. Measuring
+them will change the execution-contract hash and therefore require a new contract
+revision.
+
+## v3 environment identity must be measured, not supplied
+
+The active v2 emitter accepts container digest and SIF SHA256 as **command-line
+values**. v2 semantics stay frozen, but v3 must not inherit that.
+
+- manifest supplies **expected** `environment_contract`
+- emitter computes `observed_sif_sha256` from the **actual `SIF_IMAGE` file used**
+- emitter computes `observed_pip_freeze_sha256` from the **Python environment executing
+  the attempt**
+- the OCI container digest is bound through the reviewed technical validator or
+  SIF-materialization provenance whose recorded SIF SHA256 equals the observed one
+- CLI and environment may identify the **SIF path**; they may **never** supply observed
+  digest values
+- receipt records `expected_environment_contract`, `observed_environment_contract`,
+  `environment_contract_matches` separately, and **fails before campaign execution** on
+  any difference
+- `execution_contract.environment_contract_sha256` must equal the canonical hash of the
+  expected environment contract
+
+## Two-phase execution-identity stability
+
+Execution identity is measured at receipt **start** and verified again at **finish**:
+`execution_identity_sha256_at_start`, `execution_identity_sha256_at_finish`,
+`execution_identity_stable`. Equality is required for a successful finished receipt, so
+a machine swapped mid-attempt is caught. **Not retroactive to v2.**
 
 ## Schema decision — explicit target versions
 
@@ -145,7 +199,7 @@ execution receipts require receipt v3, with an explicit manifest-driven venue.
 | `tests/test_emit_receipt.py` | venue acceptance/rejection matrix | — |
 | `tests/test_campaign_manifest.py` | execution-contract validation, hashing, revision gating | — |
 
-### Acceptance matrix for the implementation PR — 55 checks
+### Acceptance matrix for the implementation PR — 90 checks
 
 Grouped by the gap each closes:
 
@@ -153,6 +207,10 @@ Grouped by the gap each closes:
 - **Measured identity (fail-closed)** — `metadata_server_unavailable_fails`, `metadata_server_timeout_fails`, `metadata_server_redirect_fails`, `metadata_response_without_google_flavor_fails`, and per-field mismatch failures for project, zone, instance id, instance name, machine type, boot image; plus `environment_variable_spoofing_cannot_satisfy_gcp_identity`, `cli_identity_spoofing_cannot_satisfy_gcp_identity`, `non_gcp_host_cannot_emit_gcp_receipt`.
 - **Single-owner software identity** — `execution_contract_environment_hash_matches`, `execution_contract_environment_hash_mismatch_fails`, `container_digest_has_one_authoritative_owner`, `sif_sha256_has_one_authoritative_owner`, `duplicate_software_identity_fields_rejected`, `technical_validator_hash_mismatch_fails`, `technical_validator_contract_binding_mismatch_fails`.
 - **Schema v3** — `v2_manifest_reads_unchanged`, `v2_receipt_reads_unchanged`, `v2_receipt_cannot_emit_gcp`, `v3_manifest_requires_execution_contract`, `v3_manifest_requires_execution_contract_hash`, `v3_receipt_requires_explicit_venue`, `v3_gcp_requires_measured_cloud_identity`, `v3_local_rejects_cloud_identity`, `v3_hpc_requires_scheduler_identity`, `v3_gcp_rejects_slurm_identity`, `schema_version_two_semantics_remain_frozen`.
+- **Signed identity (11)** — token unavailable / signature / issuer / audience / expiry / project / zone / instance-id / instance-name failures, `raw_identity_token_is_never_persisted`, `non_gcp_metadata_emulation_cannot_satisfy_signed_identity`.
+- **Per-field measurement (11)** — accelerator type/count, compute capability, driver, runtime executable/version/binary-hash failures, `runtime_package_hash_does_not_substitute_for_binary_hash`, `technical_validator_file_hash_mismatch_fails`, `unmeasured_contract_field_is_schema_error`, `every_contract_field_has_exactly_one_measurement_rule`.
+- **Measured environment (12)** — `actual_sif_hash_is_measured`, `sif_hash_cli_spoofing_fails`, pip-freeze measurement/mismatch, missing SIF path, validator SIF/container/environment binding mismatches, `missing_container_to_sif_provenance_fails`, `expected_and_observed_environment_are_separate`, `environment_contract_match_is_required_before_execution`.
+- **Stability (1)** — `execution_identity_drift_during_attempt_fails`.
 - **Venue selection** — `venue_is_selected_by_manifest_not_environment`, `unexpected_slurm_environment_for_gcp_fails`, `missing_slurm_environment_for_hpc_fails`, `local_venue_requires_explicit_local_contract`, `gcp_metadata_on_local_contract_fails`.
 - **Revision + compatibility** — any contract-field change changes the hash and requires a new campaign revision; v2 artifacts remain readable and unrewritten.
 
