@@ -198,37 +198,47 @@
   "execution_identity_two_phase_stability_required": true,
   "gate": "gcp-execution-contract-proposal",
   "gcp_identity_measurement": {
+    "additional_metadata_observations": {
+      "endpoint": "http://metadata.google.internal/computeMetadata/v1/",
+      "fields": [
+        "machine_type",
+        "boot_image"
+      ],
+      "note": "Metadata alone does not prove GCP authenticity: an unauthenticated metadata endpoint can be emulated by a non-GCP host.",
+      "required_header": {
+        "Metadata-Flavor": "Google"
+      },
+      "source": "Compute Engine metadata server, queried only after signed identity verifies"
+    },
     "comparison_model": {
       "emit_only_when_matching": true,
       "expected_identity_source": "immutable manifest execution_contract",
-      "observed_identity_source": "compute engine metadata server",
+      "observed_identity_source": "signed token claims plus authenticated-context metadata and live runtime measurements",
       "receipt_fields": [
         "expected_venue_identity",
         "observed_venue_identity",
         "venue_identity_matches"
       ]
     },
-    "endpoint": "http://metadata.google.internal/computeMetadata/v1/",
-    "observed_fields": [
-      "project_id",
-      "zone",
-      "instance_id",
-      "instance_name",
-      "machine_type",
-      "boot_image"
-    ],
-    "optional_supplemental_attestation": {
-      "audience": "campaign/attempt-specific",
-      "issuer_verified": true,
-      "mechanism": "Compute Engine full-format instance identity token",
-      "raw_token_stored_in_receipt": false,
-      "recorded": [
-        "verified_claims",
-        "token_sha256",
-        "audience"
+    "live_runtime_measurements": {
+      "fields": [
+        "accelerator_type",
+        "accelerator_count",
+        "compute_capability",
+        "driver_version"
       ],
-      "role": "supplemental attestation, not a mutable contract field",
-      "signature_verified": true
+      "source": "live nvidia-smi and CUDA runtime queries on the executing host"
+    },
+    "mandatory_core_identity": {
+      "fields": [
+        "project_id",
+        "zone",
+        "instance_id",
+        "instance_name"
+      ],
+      "note": "This is the sole cryptographic proof of host authenticity. It is not a mutable contract field, which is different from being optional.",
+      "required": true,
+      "source": "verified full-format Compute Engine instance identity token"
     },
     "query_properties": {
       "connect_timeout_bounded": true,
@@ -244,10 +254,6 @@
       "config files",
       "manifest strings used as observed identity"
     ],
-    "required_header": {
-      "Metadata-Flavor": "Google"
-    },
-    "source": "compute_engine_metadata_server",
     "user_asserted_values_allowed": false
   },
   "gcp_identity_measurement_source": "compute_engine_metadata_server",
