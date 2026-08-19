@@ -1,0 +1,479 @@
+{
+  "activation_blocked_by_unmeasured_fields": true,
+  "active_manifest_schema_version": 2,
+  "active_receipt_schema_version": 2,
+  "analyzed_main_commit": "2ffbed8aaa91567dd45a70e108481946df860cc3",
+  "analyzed_main_parents": [
+    "d80aeb6a737997134fa680fee4664f1c748a264d",
+    "32e82ddf943da7e1149c4816269d25da91e58b4a"
+  ],
+  "analyzed_main_tree": "157b2b1be38bb94385878a46d36d76d16ef7bf0e",
+  "campaign_status": "M4_HOLD",
+  "critical_package_drift": {
+    "drift_detected": false,
+    "observed_versions_cpu": {
+      "aeon": "1.5.0",
+      "lightgbm": "4.7.0",
+      "mlflow": "3.15.1",
+      "numpy": "2.3.5",
+      "optuna": "4.9.0",
+      "pandas": "2.3.3",
+      "peft": "0.20.0",
+      "pyarrow": "25.0.1",
+      "scikit-learn": "1.8.0",
+      "scipy": "1.17.1",
+      "torch": "2.5.1+cpu",
+      "transformers": "5.15.0"
+    },
+    "packages_checked": [
+      "torch",
+      "numpy",
+      "pandas",
+      "pyarrow",
+      "scipy",
+      "scikit-learn",
+      "lightgbm",
+      "mlflow",
+      "optuna",
+      "transformers",
+      "peft",
+      "aeon",
+      "chronos",
+      "timesfm",
+      "tirex",
+      "causal-conv1d",
+      "mamba-ssm",
+      "CUDA packages",
+      "NVIDIA packages"
+    ],
+    "reason": "No dependency resolution is triggered, because the required version is already installed and frozen in every lock that executes receipts.",
+    "verdict": "NO_CRITICAL_DRIFT"
+  },
+  "current_contractual_status": "SIF_SLURM_HOLD",
+  "dependency_surfaces": [
+    "pyproject.toml (15 direct runtime deps; google-auth NOT declared)",
+    "requirements/cpu.lock.txt (hosted CPU Blocking CI, informational CI, local tests)",
+    "requirements/gpu.lock.txt (GPU runtime)",
+    "requirements/gpu-runtime.lock.txt (derived from gpu.lock.txt)",
+    "requirements/mamba-build.lock.txt (wheel building only)",
+    ".github/workflows/ci.yml (installs from requirements/cpu.lock.txt)"
+  ],
+  "effective": false,
+  "errors": [],
+  "gate": "schema-v3-impact-and-lock-analysis",
+  "go_no_go_by_pr": {
+    "A": "GO - complete",
+    "B": "GO - no dependency or activation risk; must include v2 golden-byte fixtures first",
+    "C": "GO - google-auth already locked at 2.56.3 with the required API; only pyproject.toml changes",
+    "D1": "GO after B and C",
+    "D2": "GO after D1",
+    "E": "GO after B",
+    "F": "BLOCKED until B-E reviewed; requires explicit VM authorization not granted in any implementation PR"
+  },
+  "google_auth_api_feasibility": {
+    "acquisition_separate_from_verification": true,
+    "certificate_fetch": "google.auth.transport.requests.Request (present) - must be dependency-injected so tests never reach Google endpoints.",
+    "clock_skew_supported": true,
+    "explicit_audience_supported": true,
+    "feasible": true,
+    "forbidden_helper": "google.oauth2.id_token.fetch_id_token exists at this version and MUST NOT be used; it can discover credentials from sources other than the GCE metadata server.",
+    "issuer_check": "verify_oauth2_token enforces Google issuers; with verify_token the issuer claim check remains repository responsibility and must be asserted explicitly.",
+    "locked_version": "2.56.3",
+    "optional_crypto_dependency_required": false,
+    "repository_responsibility_claims": [
+      "issuer allow-list",
+      "project_id",
+      "zone",
+      "instance_id",
+      "instance_name",
+      "audience equality re-assertion"
+    ],
+    "signature": "verify_token(id_token, request, audience=None, certs_url='https://www.googleapis.com/oauth2/v1/certs', clock_skew_in_seconds=0)",
+    "signature_and_exp_handled_by_library": true,
+    "verification_callable": "google.oauth2.id_token.verify_token"
+  },
+  "google_auth_candidate_state": {
+    "change_required": "add \"google-auth>=2.56,<3\" to pyproject.toml [project] dependencies",
+    "files_NOT_to_change": [
+      "requirements/cpu.lock.txt",
+      "requirements/gpu.lock.txt",
+      "requirements/gpu-runtime.lock.txt",
+      "requirements/mamba-build.lock.txt"
+    ],
+    "files_to_change_in_pr_c": [
+      "pyproject.toml"
+    ],
+    "lock_delta": "none",
+    "rationale": "The installed and locked version already satisfies the proposed bound, so no resolution occurs and no lock line changes.",
+    "resolved_version_after": "2.56.3",
+    "version_change": false
+  },
+  "google_auth_current_state": {
+    "auth_family_locked": {
+      "cachetools": "7.1.7",
+      "pyasn1": "0.6.4",
+      "pyasn1_modules": "0.4.2"
+    },
+    "cpu_and_gpu_agree": true,
+    "declared_directly": false,
+    "importable": true,
+    "installed_in_test_env": "2.56.3",
+    "introduced_by": "databricks-sdk==0.128.0 <- mlflow==3.15.1",
+    "locks_record_hashes": false,
+    "present_transitively": true,
+    "risk": "Being transitive-only, google-auth would silently disappear if mlflow or databricks-sdk dropped it. This is exactly why a direct declaration is required.",
+    "version_cpu_lock": "2.56.3",
+    "version_gpu_lock": "2.56.3",
+    "version_gpu_runtime_lock": "2.56.3",
+    "version_mamba_build_lock": null
+  },
+  "impact_surfaces": [
+    {
+      "additional_tests": "v2 golden-byte fixtures; v3 contract accept/reject matrix; hash-change and revision-required tests.",
+      "classification": [
+        "manifest producer",
+        "manifest reader",
+        "manifest validator"
+      ],
+      "compat_risk": "high",
+      "current_behavior": "Single schema 2. environment_contract is exactly {container_digest, sif_sha256, pip_freeze_sha256}; additional fields rejected. Contract hashed via _canonical_json + _sha256_text.",
+      "existing_tests": "tests/test_campaign_manifest.py (39 tests)",
+      "owner_pr": "B (validation) + D (integration)",
+      "path": "src/offshore_dl/campaigns/manifest.py",
+      "symbol": "MANIFEST_SCHEMA_VERSION=2, _ENVIRONMENT_FIELDS, CampaignManifest",
+      "v3_effect": "Add LATEST/SUPPORTED version sets, schema dispatch, execution_contract + execution_contract_sha256 (21 fields), v3-only gcp venue, revision gating on contract change."
+    },
+    {
+      "additional_tests": "v2 golden-byte receipt; full token/metadata/probe negative matrix; drift matrix.",
+      "classification": [
+        "receipt producer",
+        "receipt reader",
+        "receipt validator"
+      ],
+      "compat_risk": "high",
+      "current_behavior": "venue must be local|hpc (line 370). venue inferred as 'hpc' if any SLURM env var else 'local' (line 448) -- a GCP run is silently recorded as local. Rejects receipt_schema_version != 2 (line 272).",
+      "existing_tests": "tests/test_emit_receipt.py (9 tests)",
+      "owner_pr": "C (identity modules) + D (receipt v3)",
+      "path": "scripts/ci/emit_receipt.py",
+      "symbol": "RECEIPT_SCHEMA_VERSION=2, SLURM_ENV_NAMES, venue",
+      "v3_effect": "Manifest-driven venue; gcp venue; measured identity; expected/observed environment; two-phase drift; v2 behaviour frozen."
+    },
+    {
+      "additional_tests": "revision matrix incl. downgrade rejection and carry-forward parity.",
+      "classification": [
+        "campaign controller",
+        "manifest producer"
+      ],
+      "compat_risk": "medium",
+      "current_behavior": "9 subcommands. revise increments campaign_revision and rehashes environment_contract only.",
+      "existing_tests": "covered indirectly via tests/test_campaign_manifest.py",
+      "owner_pr": "E",
+      "path": "scripts/campaign_ctl.py",
+      "symbol": "plan/submit/reconcile/validate/status/retry/exclude/freeze/revise, campaign_revision, revision_reason",
+      "v3_effect": "--manifest-schema-version, --execution-contract; v2 unchanged; explicit v2->v3; v3->v2 rejected."
+    },
+    {
+      "additional_tests": "assert new typed errors are exported.",
+      "classification": [
+        "manifest reader"
+      ],
+      "compat_risk": "low",
+      "current_behavior": "Re-exports CampaignManifest and the exception family. Exports no schema constants.",
+      "existing_tests": "import-surface covered by packaging/import tests",
+      "note": "NOT named in the merged proposal's five files. Small but real surface.",
+      "owner_pr": "B",
+      "path": "src/offshore_dl/campaigns/__init__.py",
+      "symbol": "re-export list + __all__ (17 names)",
+      "v3_effect": "If v3 introduces new typed errors (e.g. venue-contract-not-specified), they must be re-exported here for API parity."
+    },
+    {
+      "additional_tests": "see B.",
+      "classification": [
+        "manifest validator"
+      ],
+      "compat_risk": "medium",
+      "current_behavior": "Exercises v2 only.",
+      "existing_tests": "self",
+      "owner_pr": "B",
+      "path": "tests/test_campaign_manifest.py",
+      "symbol": "39 test functions",
+      "v3_effect": "Must remain green unchanged; v3 cases added."
+    },
+    {
+      "additional_tests": "see C and D.",
+      "classification": [
+        "receipt validator"
+      ],
+      "compat_risk": "medium",
+      "current_behavior": "Exercises v2 only; already pins that schema 1 is rejected.",
+      "existing_tests": "self",
+      "owner_pr": "C/D",
+      "path": "tests/test_emit_receipt.py",
+      "symbol": "9 test functions; line 328 asserts v1 is rejected",
+      "v3_effect": "Must remain green unchanged; v3 cases added."
+    },
+    {
+      "additional_tests": "none (documentation).",
+      "classification": [
+        "documentation"
+      ],
+      "compat_risk": "low",
+      "current_behavior": "States venue is hpc if SLURM env present else local.",
+      "existing_tests": "none",
+      "owner_pr": "D",
+      "path": "docs/environment.md",
+      "symbol": "lines 112 and 222 document venue inference",
+      "v3_effect": "Must be updated when v3 lands or it will contradict the implementation."
+    }
+  ],
+  "implementation_started": false,
+  "lock_diffs": [
+    {
+      "delta": "none",
+      "google_auth_after": "2.56.3",
+      "google_auth_before": "2.56.3",
+      "lock": "requirements/cpu.lock.txt",
+      "reason": "already frozen at the required version"
+    },
+    {
+      "delta": "none",
+      "google_auth_after": "2.56.3",
+      "google_auth_before": "2.56.3",
+      "lock": "requirements/gpu.lock.txt",
+      "reason": "already frozen at the required version"
+    },
+    {
+      "delta": "none",
+      "google_auth_after": "2.56.3",
+      "google_auth_before": "2.56.3",
+      "lock": "requirements/gpu-runtime.lock.txt",
+      "reason": "derived from gpu.lock.txt; unchanged"
+    },
+    {
+      "delta": "none",
+      "google_auth_after": null,
+      "google_auth_before": null,
+      "lock": "requirements/mamba-build.lock.txt",
+      "reason": "wheel-build lock (11 lines); does not execute receipts"
+    }
+  ],
+  "m4_authorized": false,
+  "mock_only_implementation_limit": "PRs B-E can only be verified against injected/mocked metadata, token, GPU, container-runtime and subprocess interfaces, because the authorization boundary forbids contacting the metadata server, acquiring a real token, running nvidia-smi/CUDA, and executing Apptainer/Singularity. Mock-only verification is necessary and sufficient for implementation review, but INSUFFICIENT for contract activation. Two prior SIF probe failures (host /tmp shadowing, then mode 0700) were both real-container semantics that reasoning did not predict and only execution revealed.",
+  "non_campaign_namespaces_excluded": [
+    {
+      "classification": "receipt producer - DIFFERENT NAMESPACE",
+      "evidence": "Imports nothing from emit_receipt or CampaignManifest; zero 'venue' references; emits a CI baseline gate receipt.",
+      "path": "scripts/ci/hosted_baseline_policy.py",
+      "symbol": "receipt_schema_version: 1, gate=\"hosted-cpu-baseline\"",
+      "verdict": "NOT a campaign execution receipt. Out of scope for v3. Must not be coupled to campaign receipt dispatch."
+    },
+    {
+      "classification": "manifest producer - DIFFERENT NAMESPACE",
+      "evidence": "Independent preprocessing manifest schema.",
+      "path": "src/offshore_dl/data/preprocessing_schema.py",
+      "symbol": "PREPROCESSING_MANIFEST_SCHEMA_VERSION=1",
+      "verdict": "Out of scope."
+    },
+    {
+      "classification": "manifest producer - DIFFERENT NAMESPACE",
+      "evidence": "Independent ensemble manifest schema.",
+      "path": "src/offshore_dl/evaluation/prediction_artifacts.py",
+      "symbol": "ENSEMBLE_MANIFEST_SCHEMA_VERSION=1",
+      "verdict": "Out of scope."
+    },
+    {
+      "classification": "manifest producer - DIFFERENT NAMESPACE",
+      "evidence": "Independent 3W ensemble contract; version 2 is unrelated to campaign manifest version 2.",
+      "path": "src/offshore_dl/evaluation/three_w_prediction_contract.py",
+      "symbol": "ENSEMBLE_MANIFEST_SCHEMA_VERSION=2",
+      "verdict": "Out of scope. Name collision only."
+    },
+    {
+      "classification": "manifest producer - DIFFERENT NAMESPACE",
+      "evidence": "Consumes the preprocessing contract version.",
+      "path": "src/offshore_dl/data/forecasting_manifest_builder.py",
+      "symbol": "run.contract.manifest_schema_version",
+      "verdict": "Out of scope."
+    },
+    {
+      "classification": "manifest reader - DIFFERENT NAMESPACE",
+      "evidence": "Reads the ensemble namespace.",
+      "path": "src/offshore_dl/evaluation/three_w_campaign_registry.py",
+      "symbol": "manifest_schema_version (ensemble)",
+      "verdict": "Out of scope."
+    },
+    {
+      "classification": "historical-only",
+      "evidence": "Referenced only by reports/rrv1_canary_evidence_20260814.md; no code reads the directory. The active v2 validator already rejects schema 1 (emit_receipt.py:272), and tests/test_emit_receipt.py:328 pins that rejection.",
+      "path": "reports/rrv1_canary_receipts/rrv1-canary-fc-20260814T053527Z.json",
+      "symbol": "receipt_schema_version=1, venue=local",
+      "verdict": "Historical artifact. NOT an active producer. v3 dispatch must NOT resurrect schema 1."
+    }
+  ],
+  "official_lock_generation_route": {
+    "blocker_rationale": "Not a blocker for this change, because the required version is already present in every measured environment, so no lock regeneration is needed at all.",
+    "cpu_and_gpu": "Derived by `PYTHONPATH=src .venv/bin/python -m pip freeze`, excluding measured GPU/Mamba-only distributions (declared in the lock header).",
+    "gpu_runtime": "Derived from requirements/gpu.lock.txt by `python scripts/ci/derive_gpu_runtime_lock.py`; CI fails if stale.",
+    "is_this_a_blocker": false,
+    "regeneration_would_require": "Re-measuring the actual CPU and GPU environments, which is out of scope for PR A and unnecessary here.",
+    "resolver_based_scratch_diff_applicable": false,
+    "route_exists": true,
+    "type": "measurement_snapshot_not_resolver",
+    "why": "The locks are pip-freeze snapshots of measured environments, not resolver output. A scratch `pip-compile`-style candidate resolution cannot be produced, and fabricating one would misrepresent the repository's model."
+  },
+  "omitted_active_producer_forcing_hold": false,
+  "omitted_active_surfaces": [
+    {
+      "forces_hold": false,
+      "path": "src/offshore_dl/campaigns/__init__.py",
+      "resolution": "Assigned to PR B. It exports no schema constants, so no schema coupling exists; only new typed errors need re-exporting.",
+      "severity": "low",
+      "why_omitted_from_proposal": "The merged proposal named five files; this re-export module was not among them."
+    }
+  ],
+  "post_merge_blocking_ci_run": "32221190757",
+  "pr_d_split_reason": "PR D as specified spans receipt emission and CampaignManifest/worker integration, two independently reviewable concerns with different rollback boundaries. Splitting into D1 and D2 keeps each diff reviewable.",
+  "pr_d_split_recommended": true,
+  "promotion_allowed": false,
+  "proposal_commit": "32e82ddf943da7e1149c4816269d25da91e58b4a",
+  "proposal_json_sha256": "f6cebf8db8a16f967bf2619092620513cfe825c3ef0d2d7f63fcbd734f8029b8",
+  "proposal_md_sha256": "87c8f45c563db3a68329112160fecb5a6f917dd46517e68dc6e4e7d0b1c2da27",
+  "proposal_pr": 26,
+  "recommended_pr_sequence": [
+    {
+      "activation_impact": "none",
+      "allowed_files": [
+        "reports/rrv1/schema-v3-impact-and-lock-analysis.json",
+        "reports/rrv1/schema-v3-impact-and-lock-analysis.md"
+      ],
+      "expected_tests": "none (report only)",
+      "pr": "A",
+      "predecessors": [],
+      "rollback_boundary": "revert one report commit",
+      "scope": "impact and lock analysis (this report)"
+    },
+    {
+      "activation_impact": "none (no v3 manifest created)",
+      "allowed_files": [
+        "src/offshore_dl/campaigns/manifest.py",
+        "src/offshore_dl/campaigns/__init__.py",
+        "tests/test_campaign_manifest.py"
+      ],
+      "expected_tests": "v2 golden-byte parity; v3 accept/reject matrix; hash-change and revision gating",
+      "pr": "B",
+      "predecessors": [
+        "A"
+      ],
+      "rollback_boundary": "schema dispatch is additive; v2 path untouched",
+      "scope": "manifest schema v2/v3 dispatch, strict v3 contract validation, v2 golden-byte fixtures"
+    },
+    {
+      "activation_impact": "none (not wired into the emitter)",
+      "allowed_files": [
+        "src/offshore_dl/campaigns/execution_identity.py",
+        "src/offshore_dl/campaigns/runtime_probe.py",
+        "tests/test_execution_identity.py",
+        "pyproject.toml"
+      ],
+      "expected_tests": "audience determinism; full token negative matrix; metadata normalization; probe mismatches",
+      "pr": "C",
+      "predecessors": [
+        "A"
+      ],
+      "rollback_boundary": "new modules only; no existing behaviour changed",
+      "scope": "audience function, strict metadata transport, token verification, identity/runtime probes, direct google-auth declaration"
+    },
+    {
+      "activation_impact": "none",
+      "allowed_files": [
+        "scripts/ci/emit_receipt.py",
+        "tests/test_emit_receipt.py",
+        "docs/environment.md"
+      ],
+      "expected_tests": "v2 golden-byte receipt parity; v3 emission; drift matrix",
+      "pr": "D1",
+      "predecessors": [
+        "B",
+        "C"
+      ],
+      "rollback_boundary": "v2 emission path frozen and independently tested",
+      "scope": "receipt schema v3 start/finish, expected/observed environment, two-phase drift"
+    },
+    {
+      "activation_impact": "none",
+      "allowed_files": [
+        "src/offshore_dl/campaigns/manifest.py",
+        "tests/test_campaign_manifest.py"
+      ],
+      "expected_tests": "v3 transition/retry/revision-required integration",
+      "pr": "D2",
+      "predecessors": [
+        "D1"
+      ],
+      "rollback_boundary": "integration only",
+      "scope": "CampaignManifest and worker integration for v3 receipts"
+    },
+    {
+      "activation_impact": "none (dry-run/fixture only)",
+      "allowed_files": [
+        "scripts/campaign_ctl.py",
+        "tests/test_campaign_manifest.py"
+      ],
+      "expected_tests": "v2 unchanged; explicit v2->v3; v3->v3 increments; v3->v2 rejected",
+      "pr": "E",
+      "predecessors": [
+        "B"
+      ],
+      "rollback_boundary": "CLI surface additive",
+      "scope": "campaign_ctl revision support"
+    },
+    {
+      "activation_impact": "PREREQUISITE for effective=true",
+      "allowed_files": [
+        "reports/rrv1/* evidence only"
+      ],
+      "expected_tests": "real-runtime evidence, not unit tests",
+      "predecessors": [
+        "B",
+        "C",
+        "D1",
+        "D2",
+        "E"
+      ],
+      "rollback_boundary": "evidence only; no code",
+      "scope": "one real GCP/SIF integration validation",
+      "task": "F"
+    }
+  ],
+  "required_real_runtime_integration_gate": {
+    "also_resolves": "container_runtime_binary_path and container_runtime_binary_sha256, which remain null and activation-blocking in the merged policy evidence.",
+    "must_prove_on_real_vm": [
+      "strict metadata token acquisition",
+      "real google-auth signature and claim verification",
+      "metadata normalization (zone, machine type, boot image)",
+      "runtime binary path and binary SHA256",
+      "actual SIF SHA256",
+      "pip-freeze measurement through the actual Apptainer binary and actual SIF",
+      "actual GPU/runtime identity",
+      "start/finish identity stability",
+      "no scientific workload"
+    ],
+    "occurs_after": "PRs B-E reviewed",
+    "occurs_before": [
+      "effective=true",
+      "production v3 manifest creation",
+      "dataset regeneration",
+      "M4 execution"
+    ],
+    "task": "F"
+  },
+  "schema_namespace_findings": {
+    "campaign_manifest": "MANIFEST_SCHEMA_VERSION=2 (campaigns/manifest.py) - the v3 target",
+    "campaign_receipt": "RECEIPT_SCHEMA_VERSION=2 (scripts/ci/emit_receipt.py) - the v3 target",
+    "independent_namespaces": 4,
+    "note": "Four distinct manifest-schema namespaces and two distinct receipt-schema namespaces exist. Only one of each is the v3 target. A naive repository-wide rename would corrupt the others.",
+    "second_receipt_producer": "scripts/ci/hosted_baseline_policy.py emits receipt_schema_version=1 for gate 'hosted-cpu-baseline'; independent, out of scope"
+  },
+  "schema_version": 1,
+  "status": "SCHEMA_V3_PR_A_PASS"
+}
