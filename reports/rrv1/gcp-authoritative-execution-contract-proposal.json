@@ -25,8 +25,65 @@
   ],
   "dataset_gate_preserved": true,
   "effective": false,
+  "environment_contract_reference_required": true,
   "errors": [],
+  "execution_contract_schema_version": 1,
   "gate": "gcp-execution-contract-proposal",
+  "gcp_identity_measurement": {
+    "comparison_model": {
+      "emit_only_when_matching": true,
+      "expected_identity_source": "immutable manifest execution_contract",
+      "observed_identity_source": "compute engine metadata server",
+      "receipt_fields": [
+        "expected_venue_identity",
+        "observed_venue_identity",
+        "venue_identity_matches"
+      ]
+    },
+    "endpoint": "http://metadata.google.internal/computeMetadata/v1/",
+    "observed_fields": [
+      "project_id",
+      "zone",
+      "instance_id",
+      "instance_name",
+      "machine_type",
+      "boot_image"
+    ],
+    "optional_supplemental_attestation": {
+      "audience": "campaign/attempt-specific",
+      "issuer_verified": true,
+      "mechanism": "Compute Engine full-format instance identity token",
+      "raw_token_stored_in_receipt": false,
+      "recorded": [
+        "verified_claims",
+        "token_sha256",
+        "audience"
+      ],
+      "role": "supplemental attestation, not a mutable contract field",
+      "signature_verified": true
+    },
+    "query_properties": {
+      "connect_timeout_bounded": true,
+      "fail_closed_on_unavailable_malformed_or_unexpected": true,
+      "redirects_followed": false,
+      "response_size_limited": true,
+      "strict_utf8_string_parsing": true,
+      "total_timeout_bounded": true
+    },
+    "rejected_identity_sources": [
+      "environment variables",
+      "CLI arguments",
+      "config files",
+      "manifest strings used as observed identity"
+    ],
+    "required_header": {
+      "Metadata-Flavor": "Google"
+    },
+    "source": "compute_engine_metadata_server",
+    "user_asserted_values_allowed": false
+  },
+  "gcp_identity_measurement_source": "compute_engine_metadata_server",
+  "gcp_identity_user_asserted_values_allowed": false,
   "gcp_technical_validator_git_blob": "a76f91bd1e2466e0feae61efb72d844a0940944a",
   "gcp_technical_validator_path": "reports/rrv1/gcp-sif-gpu-receipt-20260818T191513Z.json",
   "gcp_technical_validator_sha256": "d78b3e9978b3ccd2e57b33623a4b89165498a490c2698d3771832aecc5ef9b9e",
@@ -80,10 +137,6 @@
     },
     {
       "expectation": "reject",
-      "id": "wrong_sif_sha256_fails"
-    },
-    {
-      "expectation": "reject",
       "id": "wrong_container_digest_fails"
     },
     {
@@ -95,7 +148,7 @@
       "id": "hpc_venue_without_scheduler_identity_fails"
     },
     {
-      "expectation": "reject",
+      "expectation": "pass",
       "id": "local_venue_cannot_stand_in_for_gcp"
     },
     {
@@ -117,6 +170,150 @@
     {
       "expectation": "pass_unchanged",
       "id": "historical_v2_artifacts_are_not_rewritten"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_server_unavailable_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_server_timeout_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_server_redirect_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_response_without_google_flavor_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_project_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_zone_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_instance_id_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_instance_name_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_machine_type_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "metadata_boot_image_mismatch_fails"
+    },
+    {
+      "expectation": "pass",
+      "id": "environment_variable_spoofing_cannot_satisfy_gcp_identity"
+    },
+    {
+      "expectation": "pass",
+      "id": "cli_identity_spoofing_cannot_satisfy_gcp_identity"
+    },
+    {
+      "expectation": "pass",
+      "id": "non_gcp_host_cannot_emit_gcp_receipt"
+    },
+    {
+      "expectation": "pass",
+      "id": "execution_contract_environment_hash_matches"
+    },
+    {
+      "expectation": "reject",
+      "id": "execution_contract_environment_hash_mismatch_fails"
+    },
+    {
+      "expectation": "pass",
+      "id": "container_digest_has_one_authoritative_owner"
+    },
+    {
+      "expectation": "pass",
+      "id": "sif_sha256_has_one_authoritative_owner"
+    },
+    {
+      "expectation": "pass",
+      "id": "duplicate_software_identity_fields_rejected"
+    },
+    {
+      "expectation": "reject",
+      "id": "technical_validator_hash_mismatch_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "technical_validator_contract_binding_mismatch_fails"
+    },
+    {
+      "expectation": "pass_unchanged",
+      "id": "v2_manifest_reads_unchanged"
+    },
+    {
+      "expectation": "pass_unchanged",
+      "id": "v2_receipt_reads_unchanged"
+    },
+    {
+      "expectation": "pass",
+      "id": "v2_receipt_cannot_emit_gcp"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_manifest_requires_execution_contract"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_manifest_requires_execution_contract_hash"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_receipt_requires_explicit_venue"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_gcp_requires_measured_cloud_identity"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_local_rejects_cloud_identity"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_hpc_requires_scheduler_identity"
+    },
+    {
+      "expectation": "pass",
+      "id": "v3_gcp_rejects_slurm_identity"
+    },
+    {
+      "expectation": "pass_unchanged",
+      "id": "schema_version_two_semantics_remain_frozen"
+    },
+    {
+      "expectation": "pass",
+      "id": "venue_is_selected_by_manifest_not_environment"
+    },
+    {
+      "expectation": "reject",
+      "id": "unexpected_slurm_environment_for_gcp_fails"
+    },
+    {
+      "expectation": "reject",
+      "id": "missing_slurm_environment_for_hpc_fails"
+    },
+    {
+      "expectation": "pass",
+      "id": "local_venue_requires_explicit_local_contract"
+    },
+    {
+      "expectation": "reject",
+      "id": "gcp_metadata_on_local_contract_fails"
     }
   ],
   "implementation_required": true,
@@ -152,7 +349,8 @@
     "The original completion receipt recorded a disk license in its boot-image field; the merged validator records the actual source image.",
     "The redundant in-image /tmp verifier is mode 0700 and failed under the LPS setuid Singularity execution model; it is not an acceptance gate.",
     "SLURM job 17590 FAILED with ExitCode 1:0 and produced no completion receipt. That result is immutable historical evidence and is not reinterpreted as success.",
-    "A single bounded L4 smoke proves compiled-kernel execution only. It does not prove dataset capacity, full-cell memory feasibility, runtime duration, storage capacity, HPO feasibility, convergence, metric equivalence, performance, or cost acceptability."
+    "A single bounded L4 smoke proves compiled-kernel execution only. It does not prove dataset capacity, full-cell memory feasibility, runtime duration, storage capacity, HPO feasibility, convergence, metric equivalence, performance, or cost acceptability.",
+    "The GCP identity measurement model is specified but not implemented. Until the v3 emitter exists, no receipt measures cloud identity and a GCP run would still be misclassified as local by the active v2 emitter."
   ],
   "m4_authorized": false,
   "merged_evidence_pr": 25,
@@ -172,34 +370,28 @@
   "proposed_execution_contract": {
     "accelerator_count": 1,
     "accelerator_type": "nvidia-l4",
-    "attestation_manifest_digest": "sha256:9fbc2611c4f0d70c62e2717a7f9ada58872310eca28775772156a2d12b0b3c2b",
     "boot_image": "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818",
     "boot_image_id": "2812062039724899457",
     "compute_capability": "8.9",
-    "container_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
     "container_runtime": "apptainer",
     "container_runtime_package_sha256": "sha256:82b0bdddf459087d202383360b8318d526ad6826c748a2f669913cc6aef9ee40",
     "container_runtime_version": "1.5.3",
     "driver_version": "580.173.02",
+    "environment_contract_sha256": "sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f",
     "execution_contract_schema_version": 1,
-    "gpu_lock_sha256": "sha256:7c7447533063168134bf99316c219ad43ec82cccf40ea160e6f2797e717c294e",
-    "image_config_digest": "sha256:ec3c7df8c74e739d3b0cfa2301f2958e8cb392d9dc0c59db1d6851252ee27e52",
     "instance_id": "7443716177155138345",
     "instance_name": "vps-offshoredl",
     "machine_type": "g2-standard-8",
-    "platform_manifest_digest": "sha256:8f850bf6db995b2d5cfbe4ffa6f1df30df656d6b4d275c4db4040a6ef33c2d99",
     "project_id": "plexiform-notch-505916-n0",
     "provider": "google-cloud",
-    "runtime_source_commit": "e1abd6d1ad5c4b99e80775637ba372ab0e911f70",
-    "runtime_source_tree": "9c6ab030b1a6010def471701e387fbad6b1f2bef",
-    "sif_sha256": "sha256:58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b",
-    "sif_size_bytes": 5987848192,
     "technical_validator_path": "reports/rrv1/gcp-sif-gpu-receipt-20260818T191513Z.json",
     "technical_validator_sha256": "sha256:d78b3e9978b3ccd2e57b33623a4b89165498a490c2698d3771832aecc5ef9b9e",
     "venue": "gcp",
     "zone": "us-central1-a"
   },
-  "proposed_execution_contract_sha256": "sha256:8f03c850a5c93b87a57d6e2b8e44d212607c9958d608d0cd48488e647a409fa2",
+  "proposed_execution_contract_sha256": "sha256:9205bbe2a31f2ccc5185f9a40868b1f92b23cbdd76bac432c44d3d2325e5b9b2",
+  "proposed_manifest_schema_version": 3,
+  "proposed_receipt_schema_version": 3,
   "proposed_venue": "gcp",
   "ratification_prerequisites": [
     "owner review and merge of this proposal",
@@ -208,6 +400,56 @@
     "dataset identity validation for the new revision (#14)",
     "independent technical and scientific governance disposition (#17)"
   ],
+  "referenced_environment_contract": {
+    "container_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
+    "pip_freeze_sha256": "sha256:d58ddbae11bfb2467e71e66ad38f64776b3d448ae98fc03a8efdcb2bce71668d",
+    "sif_sha256": "sha256:58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b"
+  },
+  "referenced_environment_contract_sha256": "sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f",
+  "schema_decision": {
+    "execution_contract_schema_version": 1,
+    "historical_manifest_schema_version": 2,
+    "historical_receipt_schema_version": 2,
+    "policy": [
+      "existing v2 manifests remain readable byte-for-byte",
+      "existing v2 receipts remain readable byte-for-byte",
+      "historical v2 artifacts are never rewritten",
+      "new GCP campaigns require manifest schema v3",
+      "new GCP execution receipts require receipt schema v3",
+      "v3 receipt emission requires an explicit manifest-driven venue",
+      "no new v2 receipt may be emitted with changed venue semantics",
+      "v2 cannot represent venue=gcp",
+      "optional GCP fields must not be added under schema version 2",
+      "schema version 2 semantics remain frozen"
+    ],
+    "proposed_manifest_schema_version": 3,
+    "proposed_receipt_schema_version": 3
+  },
   "schema_version": 1,
-  "status": "proposed"
+  "software_identity_duplication_allowed": false,
+  "software_identity_ownership": {
+    "binding_mechanism": "execution_contract.environment_contract_sha256",
+    "container_digest": "environment_contract",
+    "container_runtime_identity": "execution_contract",
+    "gpu_lock_sha256": "technical validator evidence",
+    "machine_identity": "execution_contract",
+    "oci_hierarchy_detail": "technical validator evidence",
+    "pip_freeze_sha256": "environment_contract",
+    "runtime_source_commit": "technical validator evidence",
+    "sif_sha256": "environment_contract"
+  },
+  "status": "proposed",
+  "venue_selection": {
+    "inferred_from_environment": false,
+    "sequence": [
+      "load immutable manifest",
+      "read manifest execution_contract.venue",
+      "measure venue-specific runtime identity",
+      "compare expected and observed identity",
+      "emit receipt only when they match"
+    ],
+    "slurm_environment_role": "observations for venue=hpc only; their presence must not select the venue and their absence must not select local",
+    "source": "manifest"
+  },
+  "venue_selection_source": "manifest"
 }
