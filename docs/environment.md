@@ -200,3 +200,89 @@ PYTHONPATH=src .venv/bin/python scripts/ci/emit_receipt.py \
 The start phase sets `started_utc` and leaves `finished_utc` and `exit_code` as `null`. The finish phase atomically replaces the same receipt with those two completion fields populated. Receipt JSON is canonical (`sort_keys=True`, compact stable separators, and `allow_nan=False`) so its SHA-256 can be referenced without serialization ambiguity by campaign evidence.
 
 A prior campaign lacked a start-of-campaign receipt, and that provenance is permanently unrecoverable. No baseline was fabricated. Receipt creation is therefore a submit-preflight hard gate for new campaign jobs.
+
+---
+
+## Proposed GCP execution venue — not yet effective
+
+> **This section is a proposal, not an authorization.** Nothing in it is in force.
+
+A reviewed GCP NVIDIA L4 technical receipt was merged in
+[#25](https://github.com/samaronejr/offshore-dl/pull/25)
+(`reports/rrv1/gcp-sif-gpu-receipt-20260818T191513Z.json`, verdict
+`GCP_SIF_GPU_PASS`, 22/22 checks). A separate proposal would allow that evidence to
+replace the SLURM-specific GPU-readiness requirement for a **future, explicitly
+revised** RRV1 campaign:
+
+- `reports/rrv1/gcp-authoritative-execution-contract-proposal.json`
+- `reports/rrv1/gcp-authoritative-execution-contract-proposal.md`
+
+### The problem being fixed
+
+`emit_receipt.py` accepts only `local` and `hpc`, and derives the venue as
+`"hpc" if any SLURM env var else "local"`. **A GCP execution is therefore not rejected
+— it is silently recorded as `local`.** That produces a well-formed receipt asserting
+the wrong venue, which is worse than having no GCP support at all.
+
+### The proposed model
+
+- **Mandatory signed instance identity.** For `venue=gcp` a full-format Compute Engine
+  instance identity token is **required**, with a campaign/attempt/manifest-specific
+  audience, and verified signature, issuer, audience, expiry, project, zone, instance
+  ID and instance name. Plain metadata fields can be emulated by a non-GCP host, so
+  they are *additional measured attributes*, read only after the signed identity
+  verifies — never the proof. The raw token is never persisted; only its SHA256,
+  audience, verified issuer, verified claims, timestamp and status are recorded.
+- **Every contract field has exactly one observed source.** A measurement matrix maps
+  all 21 execution-contract fields to a live or authenticated source: signed-token
+  claims for core identity, metadata for machine type and boot image, live
+  `nvidia-smi`/CUDA queries for accelerator, capability and driver, and resolved
+  executable identity for the container runtime.
+- **The installed binary is measured, not just the package.** The installer archive
+  hash proves what was downloaded, not what ran. `container_runtime_binary_path` and
+  `container_runtime_binary_sha256` are therefore contract fields — currently **`null`
+  and blocking activation**, because the prior evidence never retained them and
+  measuring them requires starting the VM. They were not replaced with a manifest
+  value.
+- **`boot_image_id` removed** from the execution contract, since the mandatory in-guest
+  metadata set does not measure the numeric image resource ID; it is retained only in
+  the technical validator evidence.
+- **v3 measures the actual SIF and Python environment.** The active v2 emitter accepts
+  container digest and SIF SHA256 as command-line values; v3 must not. The emitter
+  computes `observed_sif_sha256` from the real `SIF_IMAGE` file and
+  `observed_pip_freeze_sha256` from the executing environment. **CLI strings may name
+  the SIF path but can never attest software identity.** Expected and observed
+  environment contracts are separate receipt fields and must match before execution.
+- **Two-phase stability.** Execution identity is measured at receipt start and verified
+  again at finish; drift during an attempt fails the receipt. Not retroactive to v2.
+- **Manifest-driven venue selection.** The venue is read from the manifest, never
+  inferred from environment variables. SLURM variables remain observations for
+  `venue=hpc`; their presence must not select the venue and their absence must not
+  select `local`.
+- **One authoritative owner for software identity.** `container_digest`, `sif_sha256`
+  and `pip_freeze_sha256` stay in `environment_contract`; `execution_contract` carries
+  machine and container-runtime identity only and binds via
+  `environment_contract_sha256`.
+- **Schema v3.** New GCP campaigns would require manifest schema **3** and receipt
+  schema **3**, with a nested execution-contract schema **1**.
+
+### State of play while unratified
+
+- **The active schema still supports `local` and `hpc` only**, and remains at
+  manifest **2** / receipt **2**. Those semantics are frozen; `v2` cannot represent
+  `venue=gcp`, and optional GCP fields must not be back-fitted into v2.
+- Existing v2 manifests and receipts remain readable **byte-for-byte** and are never
+  rewritten.
+- **GCP is not yet a valid campaign receipt venue.** No manifest may select it.
+- **This proposal is not an execution authorization**, and no implementation exists.
+  Until the v3 emitter is built, no receipt measures cloud identity.
+- SLURM job 17590 `FAILED` (`1:0`) with no completion receipt; unchanged and not
+  reinterpreted.
+- **`SIF_SLURM_HOLD` remains** under the current contract.
+- **`M4_HOLD` remains.**
+- **`promotion_allowed=false`.**
+
+Ratification requires owner review and merge of the proposal, a separate
+implementation PR delivering the schema and validation surfaces, a new or revised
+campaign manifest that explicitly selects the GCP execution contract, dataset identity
+validation, and independent governance disposition.
