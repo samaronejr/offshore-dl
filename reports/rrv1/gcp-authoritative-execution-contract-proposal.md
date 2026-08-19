@@ -55,31 +55,85 @@ object flowing through the existing one.
 `reports/rrv1/preflight.md` is a historical report measured 2026-08-14 and is **not**
 rewritten here.
 
-## Proposed execution contract
+## Proposed execution contract — machine identity only
 
-Distinct from `environment_contract` — deliberately **not** overloaded onto the
-package contract, because the two answer different questions (*what software* vs
-*what machine*).
+Software identity has **exactly one authoritative owner**. The earlier draft
+duplicated `container_digest` and `sif_sha256` into the execution contract while also
+declaring `environment_contract` authoritative for them — two owners for one fact, with
+no rule for disagreement. Both are now removed from the execution contract, which
+instead **references** the environment contract by hash:
 
 ```
-proposed_execution_contract_sha256 =
-sha256:8f03c850a5c93b87a57d6e2b8e44d212607c9958d608d0cd48488e647a409fa2
+referenced environment_contract  = {container_digest, sif_sha256, pip_freeze_sha256}
+environment_contract_sha256      = sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f
+
+proposed_execution_contract_sha256
+                                 = sha256:9205bbe2a31f2ccc5185f9a40868b1f92b23cbdd76bac432c44d3d2325e5b9b2
 ```
 
-Computed with the repository's own `_canonical_json` + `_sha256_text`, so a future
-implementation will derive the identical value. Full object in the JSON sidecar.
+| fact | authoritative owner |
+|---|---|
+| `container_digest`, `sif_sha256`, `pip_freeze_sha256` | `environment_contract` |
+| OCI hierarchy detail, GPU lock, runtime source commit | technical validator evidence |
+| machine + container-runtime identity | `execution_contract` |
+| binding between them | `execution_contract.environment_contract_sha256` |
 
-### Binding decision: exact instance ID
+Both hashes are computed with the repository's own `_canonical_json` + `_sha256_text`
+and verified against those functions, so a future implementation derives identical
+values.
 
-The first GCP revision binds to instance `7443716177155138345`, **not** to a machine
-profile. Any replacement instance, machine type, GPU, boot image, driver, runtime,
-SIF, or lock change requires a **new campaign revision**.
+**Binding remains the exact instance ID** `7443716177155138345`. Any change of
+instance, machine type, accelerator, boot image, driver, runtime, or referenced
+environment contract requires a **new campaign revision**.
 
-The looser alternative — binding to an approved profile such as "any `g2-standard-8`
-with one L4" — was considered and rejected for the first revision. A profile binding
-cannot distinguish two instances with different boot images or drivers, and the
-evidence here is from exactly one machine. Profile binding may become reasonable once
-several instances have been validated; it is not justified by a single smoke.
+## GCP identity must be measured, not asserted
+
+The earlier draft required "cloud identity" without saying how it is obtained — which
+would have allowed a receipt to assert its own venue. Corrected:
+
+- **Observed** identity comes only from the Compute Engine metadata server at
+  `http://metadata.google.internal/computeMetadata/v1/` with header
+  `Metadata-Flavor: Google`.
+- **Expected** identity comes only from the immutable manifest.
+- The emitter compares them and emits only on exact match, recording
+  `expected_venue_identity`, `observed_venue_identity`, `venue_identity_matches` as
+  **separate** fields.
+
+Observed fields: `project_id`, `zone`, `instance_id`, `instance_name`, `machine_type`,
+`boot_image`. Query properties: redirects disabled, bounded connect and total timeouts,
+response-size limits, strict UTF-8 parsing, and **fail closed** on any unavailable,
+malformed, or unexpected response.
+
+**Environment variables, CLI arguments, config files, and manifest strings are never
+accepted as observed identity.** A non-GCP host must not be able to emit a GCP receipt.
+
+Optionally, a full-format Compute Engine instance identity token with a
+campaign/attempt-specific audience may be used as **supplemental** attestation: verify
+signature and issuer, record verified claims, token SHA256 and audience, and never
+store the raw token or treat it as a mutable contract field.
+
+## Venue is selected by the manifest, never by the environment
+
+1. load immutable manifest → 2. read `execution_contract.venue` → 3. measure
+venue-specific runtime identity → 4. compare expected vs observed → 5. emit only on
+match.
+
+SLURM variables remain *observations* for `venue=hpc`. Their **presence must not select
+the venue**, and their **absence must not select `local`** — that inference is exactly
+the defect that makes a GCP run masquerade as `local` today.
+
+## Schema decision — explicit target versions
+
+| | current | proposed |
+|---|---|---|
+| manifest schema | **2** | **3** |
+| receipt schema | **2** | **3** |
+| nested execution contract | — | **1** |
+
+v2 manifests and receipts remain readable **byte-for-byte** and are never rewritten;
+v2 semantics are **frozen**. `v2` cannot represent `venue=gcp`, and optional GCP fields
+must **not** be back-fitted into v2. New GCP campaigns require manifest v3; new GCP
+execution receipts require receipt v3, with an explicit manifest-driven venue.
 
 ## Implementation is required and is not done here
 
@@ -91,16 +145,16 @@ several instances have been validated; it is not justified by a single smoke.
 | `tests/test_emit_receipt.py` | venue acceptance/rejection matrix | — |
 | `tests/test_campaign_manifest.py` | execution-contract validation, hashing, revision gating | — |
 
-### Acceptance matrix for the implementation PR
+### Acceptance matrix for the implementation PR — 55 checks
 
-Valid exact GCP contract passes. Each of these **must reject**: missing `project_id`;
-missing `zone`; missing `instance_id`; wrong machine type; wrong accelerator type;
-wrong accelerator count; wrong boot image; wrong runtime version; wrong runtime package
-SHA256; wrong SIF hash; wrong container digest; GCP venue with non-null SLURM fields;
-HPC venue without scheduler identity; `local` standing in for GCP. Additionally: any
-contract-field change **must** change the contract hash and **must** require a new
-campaign revision; existing schema-v2 manifests and receipts **must** remain readable
-and unmodified.
+Grouped by the gap each closes:
+
+- **Contract validity** — valid exact contract passes; missing `project_id`/`zone`/`instance_id`, wrong machine type / accelerator type / accelerator count / boot image / runtime version / runtime package hash / container digest all reject.
+- **Measured identity (fail-closed)** — `metadata_server_unavailable_fails`, `metadata_server_timeout_fails`, `metadata_server_redirect_fails`, `metadata_response_without_google_flavor_fails`, and per-field mismatch failures for project, zone, instance id, instance name, machine type, boot image; plus `environment_variable_spoofing_cannot_satisfy_gcp_identity`, `cli_identity_spoofing_cannot_satisfy_gcp_identity`, `non_gcp_host_cannot_emit_gcp_receipt`.
+- **Single-owner software identity** — `execution_contract_environment_hash_matches`, `execution_contract_environment_hash_mismatch_fails`, `container_digest_has_one_authoritative_owner`, `sif_sha256_has_one_authoritative_owner`, `duplicate_software_identity_fields_rejected`, `technical_validator_hash_mismatch_fails`, `technical_validator_contract_binding_mismatch_fails`.
+- **Schema v3** — `v2_manifest_reads_unchanged`, `v2_receipt_reads_unchanged`, `v2_receipt_cannot_emit_gcp`, `v3_manifest_requires_execution_contract`, `v3_manifest_requires_execution_contract_hash`, `v3_receipt_requires_explicit_venue`, `v3_gcp_requires_measured_cloud_identity`, `v3_local_rejects_cloud_identity`, `v3_hpc_requires_scheduler_identity`, `v3_gcp_rejects_slurm_identity`, `schema_version_two_semantics_remain_frozen`.
+- **Venue selection** — `venue_is_selected_by_manifest_not_environment`, `unexpected_slurm_environment_for_gcp_fails`, `missing_slurm_environment_for_hpc_fails`, `local_venue_requires_explicit_local_contract`, `gcp_metadata_on_local_contract_fails`.
+- **Revision + compatibility** — any contract-field change changes the hash and requires a new campaign revision; v2 artifacts remain readable and unrewritten.
 
 ## Policy scope — deliberately narrow
 

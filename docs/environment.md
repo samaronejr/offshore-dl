@@ -217,19 +217,44 @@ revised** RRV1 campaign:
 - `reports/rrv1/gcp-authoritative-execution-contract-proposal.json`
 - `reports/rrv1/gcp-authoritative-execution-contract-proposal.md`
 
-State of play while that proposal is unratified:
+### The problem being fixed
 
-- **The active schema still supports `local` and `hpc` only.** `emit_receipt.py`
-  derives the venue from SLURM environment variables, so a GCP execution would today be
-  misclassified as `local`.
+`emit_receipt.py` accepts only `local` and `hpc`, and derives the venue as
+`"hpc" if any SLURM env var else "local"`. **A GCP execution is therefore not rejected
+— it is silently recorded as `local`.** That produces a well-formed receipt asserting
+the wrong venue, which is worse than having no GCP support at all.
+
+### The proposed model
+
+- **Measured, fail-closed identity.** Observed cloud identity would come only from the
+  Compute Engine metadata server (`Metadata-Flavor: Google`, redirects disabled,
+  bounded timeouts, size limits, fail closed). Expected identity comes only from the
+  immutable manifest. The emitter compares them and emits only on exact match.
+  Environment variables, CLI values, config files and manifest strings are **never**
+  accepted as observed identity.
+- **Manifest-driven venue selection.** The venue is read from the manifest, never
+  inferred from environment variables. SLURM variables remain observations for
+  `venue=hpc`; their presence must not select the venue and their absence must not
+  select `local`.
+- **One authoritative owner for software identity.** `container_digest`, `sif_sha256`
+  and `pip_freeze_sha256` stay in `environment_contract`. The proposed
+  `execution_contract` carries machine and container-runtime identity only, and binds
+  to the software contract through `environment_contract_sha256`.
+- **Schema v3.** New GCP campaigns would require manifest schema **3** and receipt
+  schema **3**, with a nested execution-contract schema **1**.
+
+### State of play while unratified
+
+- **The active schema still supports `local` and `hpc` only**, and remains at
+  manifest **2** / receipt **2**. Those semantics are frozen; `v2` cannot represent
+  `venue=gcp`, and optional GCP fields must not be back-fitted into v2.
+- Existing v2 manifests and receipts remain readable **byte-for-byte** and are never
+  rewritten.
 - **GCP is not yet a valid campaign receipt venue.** No manifest may select it.
-- The active `environment_contract` is exactly `container_digest`, `sif_sha256`,
-  `pip_freeze_sha256`, and rejects additional fields. GCP identity is not representable
-  without a schema revision.
-- **This proposal is not an execution authorization.** It authorizes no campaign, no
-  canary, and no M4 work.
-- SLURM job 17590 `FAILED` (`1:0`) with no completion receipt; that is unchanged and is
-  not reinterpreted.
+- **This proposal is not an execution authorization**, and no implementation exists.
+  Until the v3 emitter is built, no receipt measures cloud identity.
+- SLURM job 17590 `FAILED` (`1:0`) with no completion receipt; unchanged and not
+  reinterpreted.
 - **`SIF_SLURM_HOLD` remains** under the current contract.
 - **`M4_HOLD` remains.**
 - **`promotion_allowed=false`.**
