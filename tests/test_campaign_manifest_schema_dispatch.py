@@ -19,6 +19,7 @@ from offshore_dl.campaigns import (
     MANIFEST_SCHEMA_VERSION_V3,
     SUPPORTED_MANIFEST_SCHEMA_VERSIONS,
     CampaignManifest,
+    CampaignManifestError,
     ManifestIntegrityError,
     ManifestSchemaNotActiveError,
     SchemaValidationError,
@@ -485,14 +486,16 @@ def test_create_with_v3_header_writes_no_authority_files(tmp_path: Path) -> None
     assert not campaign.exists() or list(campaign.iterdir()) == []
 
 
-def _write_canonical_v3_manifest(tmp_path: Path) -> Path:
+def _write_canonical_v3_manifest(
+    tmp_path: Path, header: dict[str, object] | None = None
+) -> Path:
     """Build a canonical schema-v3 manifest document from the v2 golden plan."""
     campaign = tmp_path / "v2source"
     authority = CampaignManifest.create(
         campaign, golden_v2_header(), golden_v2_jobs()
     )
     payload = json.loads(authority.manifest_path.read_text(encoding="utf-8"))
-    payload["header"] = synthetic_v3_header()
+    payload["header"] = synthetic_v3_header() if header is None else header
     plan = {"header": payload["header"], "cells": payload["cells"]}
     payload["content_hash"] = _sha256_text(_canonical(plan))
 
@@ -528,6 +531,66 @@ def test_not_active_error_is_not_a_schema_validation_error() -> None:
     """The activation block must not be swallowed by schema error handling."""
     assert not issubclass(ManifestSchemaNotActiveError, SchemaValidationError)
     assert not issubclass(ManifestSchemaNotActiveError, ManifestIntegrityError)
+
+
+# --------------------------------------------------------------------------
+# error hierarchy
+#
+# typing.final is not enforced at runtime, so a @final base with a subclass
+# still passes every behavioural test. These declaration-level assertions are
+# the only thing that catches it.
+# --------------------------------------------------------------------------
+
+
+def test_schema_validation_error_base_is_extensible() -> None:
+    assert getattr(SchemaValidationError, "__final__", False) is False
+
+
+def test_unsupported_venue_error_remains_a_schema_validation_subtype() -> None:
+    assert issubclass(
+        UnsupportedManifestVenueError,
+        SchemaValidationError,
+    )
+
+
+def test_unsupported_venue_error_remains_a_final_leaf() -> None:
+    assert (
+        getattr(
+            UnsupportedManifestVenueError,
+            "__final__",
+            False,
+        )
+        is True
+    )
+
+
+def test_not_active_error_remains_outside_schema_validation_hierarchy() -> None:
+    assert not issubclass(ManifestSchemaNotActiveError, SchemaValidationError)
+    assert ManifestSchemaNotActiveError.__mro__[1] is CampaignManifestError
+
+
+@pytest.mark.parametrize("venue", ["local", "hpc"])
+def test_pure_validation_of_non_gcp_venue_raises_exactly_the_venue_error(
+    venue: str,
+) -> None:
+    with pytest.raises(UnsupportedManifestVenueError) as info:
+        validate_manifest_header(_v3_header_with_contract(venue=venue))
+    assert type(info.value) is UnsupportedManifestVenueError
+
+
+def test_load_of_non_gcp_v3_manifest_wraps_the_venue_error_as_cause(
+    tmp_path: Path,
+) -> None:
+    """Wrapping only works because the venue error is a SchemaValidationError."""
+    header = _v3_header_with_contract(venue="hpc")
+    target = _write_canonical_v3_manifest(tmp_path, header)
+
+    with pytest.raises(ManifestIntegrityError) as info:
+        CampaignManifest.load(target)
+
+    assert type(info.value) is ManifestIntegrityError
+    assert type(info.value.__cause__) is UnsupportedManifestVenueError
+    assert "venue must be gcp" in str(info.value.__cause__)
 
 
 # --------------------------------------------------------------------------

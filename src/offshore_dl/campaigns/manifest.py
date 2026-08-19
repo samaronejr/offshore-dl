@@ -202,7 +202,6 @@ class CampaignManifestError(Exception):
     pass
 
 
-@final
 class SchemaValidationError(CampaignManifestError):
     pass
 
