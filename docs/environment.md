@@ -226,20 +226,43 @@ the wrong venue, which is worse than having no GCP support at all.
 
 ### The proposed model
 
-- **Measured, fail-closed identity.** Observed cloud identity would come only from the
-  Compute Engine metadata server (`Metadata-Flavor: Google`, redirects disabled,
-  bounded timeouts, size limits, fail closed). Expected identity comes only from the
-  immutable manifest. The emitter compares them and emits only on exact match.
-  Environment variables, CLI values, config files and manifest strings are **never**
-  accepted as observed identity.
+- **Mandatory signed instance identity.** For `venue=gcp` a full-format Compute Engine
+  instance identity token is **required**, with a campaign/attempt/manifest-specific
+  audience, and verified signature, issuer, audience, expiry, project, zone, instance
+  ID and instance name. Plain metadata fields can be emulated by a non-GCP host, so
+  they are *additional measured attributes*, read only after the signed identity
+  verifies — never the proof. The raw token is never persisted; only its SHA256,
+  audience, verified issuer, verified claims, timestamp and status are recorded.
+- **Every contract field has exactly one observed source.** A measurement matrix maps
+  all 21 execution-contract fields to a live or authenticated source: signed-token
+  claims for core identity, metadata for machine type and boot image, live
+  `nvidia-smi`/CUDA queries for accelerator, capability and driver, and resolved
+  executable identity for the container runtime.
+- **The installed binary is measured, not just the package.** The installer archive
+  hash proves what was downloaded, not what ran. `container_runtime_binary_path` and
+  `container_runtime_binary_sha256` are therefore contract fields — currently **`null`
+  and blocking activation**, because the prior evidence never retained them and
+  measuring them requires starting the VM. They were not replaced with a manifest
+  value.
+- **`boot_image_id` removed** from the execution contract, since the mandatory in-guest
+  metadata set does not measure the numeric image resource ID; it is retained only in
+  the technical validator evidence.
+- **v3 measures the actual SIF and Python environment.** The active v2 emitter accepts
+  container digest and SIF SHA256 as command-line values; v3 must not. The emitter
+  computes `observed_sif_sha256` from the real `SIF_IMAGE` file and
+  `observed_pip_freeze_sha256` from the executing environment. **CLI strings may name
+  the SIF path but can never attest software identity.** Expected and observed
+  environment contracts are separate receipt fields and must match before execution.
+- **Two-phase stability.** Execution identity is measured at receipt start and verified
+  again at finish; drift during an attempt fails the receipt. Not retroactive to v2.
 - **Manifest-driven venue selection.** The venue is read from the manifest, never
   inferred from environment variables. SLURM variables remain observations for
   `venue=hpc`; their presence must not select the venue and their absence must not
   select `local`.
 - **One authoritative owner for software identity.** `container_digest`, `sif_sha256`
-  and `pip_freeze_sha256` stay in `environment_contract`. The proposed
-  `execution_contract` carries machine and container-runtime identity only, and binds
-  to the software contract through `environment_contract_sha256`.
+  and `pip_freeze_sha256` stay in `environment_contract`; `execution_contract` carries
+  machine and container-runtime identity only and binds via
+  `environment_contract_sha256`.
 - **Schema v3.** New GCP campaigns would require manifest schema **3** and receipt
   schema **3**, with a nested execution-contract schema **1**.
 
