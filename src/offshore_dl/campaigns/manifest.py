@@ -641,6 +641,24 @@ def _validate_header(header: Mapping[str, object]) -> JsonObject:
     return _validate_header_v2(payload)
 
 
+def _schema_v3_integration_available() -> bool:
+    """Schema 3 activates only when the full receipt-v3 integration is present."""
+    try:
+        from offshore_dl.campaigns import receipt_v3
+    except ImportError:
+        return False
+    return all(
+        hasattr(receipt_v3, name)
+        for name in (
+            "validate_v3_sections",
+            "build_v3_identity_sections",
+            "apply_finish_identity",
+            "measure_environment_contract",
+            "RECEIPT_SCHEMA_VERSION_V3",
+        )
+    )
+
+
 def _assert_manifest_schema_active(header: Mapping[str, object]) -> None:
     """Fail closed when a structurally valid schema has no execution integration.
 
@@ -649,7 +667,7 @@ def _assert_manifest_schema_active(header: Mapping[str, object]) -> None:
     rules, transition contract checks and two-phase execution stability.
     """
     version = header.get("manifest_schema_version")
-    if version == MANIFEST_SCHEMA_VERSION_V3:
+    if version == MANIFEST_SCHEMA_VERSION_V3 and not _schema_v3_integration_available():
         raise ManifestSchemaNotActiveError(
             "manifest schema 3 is structurally supported but execution "
             "integration is not active; campaign execution remains schema 2"
@@ -1002,6 +1020,12 @@ class AttemptWriter:
             raise ValidationReceiptError(
                 "execution receipt identity does not match artifact authority"
             )
+        header = self._authority.manifest().get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        if header.get("manifest_schema_version") == MANIFEST_SCHEMA_VERSION_V3:
+            self._verify_v3_execution_receipt(payload, header)
+            return
         contract = {
             field: payload.get(field)
             for field in ("container_digest", "sif_sha256", "pip_freeze_sha256")
@@ -1014,6 +1038,50 @@ class AttemptWriter:
         ):
             raise CampaignRevisionRequired(
                 "execution receipt environment changed; create a new campaign revision"
+            )
+
+    def _verify_v3_execution_receipt(
+        self, payload: Mapping[str, object], header: Mapping[str, object]
+    ) -> None:
+        from offshore_dl.campaigns.receipt_v3 import (
+            RECEIPT_SCHEMA_VERSION_V3,
+            ReceiptV3Error,
+            validate_v3_sections,
+        )
+
+        if payload.get("receipt_schema_version") != RECEIPT_SCHEMA_VERSION_V3:
+            raise ValidationReceiptError(
+                "a schema-3 campaign requires a schema-3 execution receipt"
+            )
+        try:
+            validate_v3_sections(payload)
+        except ReceiptV3Error as error:
+            raise ValidationReceiptError(
+                f"schema-3 execution receipt invalid: {error}"
+            ) from error
+        expected_environment = header.get("environment_contract")
+        observed = payload.get("observed_environment_contract")
+        if observed != expected_environment:
+            raise CampaignRevisionRequired(
+                "execution receipt environment changed; create a new campaign revision"
+            )
+        contract = header.get("execution_contract")
+        if not isinstance(contract, dict):
+            raise ManifestIntegrityError("schema-3 manifest lost its execution contract")
+        expected_identity = payload.get("expected_execution_identity")
+        if not isinstance(expected_identity, dict):
+            raise ValidationReceiptError("expected_execution_identity must be an object")
+        for field, value in expected_identity.items():
+            if contract.get(field) != value:
+                raise CampaignRevisionRequired(
+                    "execution contract changed; create a new campaign revision"
+                )
+        if payload.get("finished_utc") is not None and (
+            payload.get("execution_identity_stable") is not True
+            or payload.get("environment_identity_stable") is not True
+        ):
+            raise ValidationReceiptError(
+                "finished schema-3 receipt must prove stable start and finish identity"
             )
 
     def write_attempt_text(self, target: str | Path, text: str) -> Path:
