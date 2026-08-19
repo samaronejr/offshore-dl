@@ -65,6 +65,7 @@ def test_every_mapped_node_id_exists() -> None:
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
+        check=False,
     )
     if result.returncode != 0:
         pytest.fail(f"collection failed:\n{result.stdout[-2000:]}")
