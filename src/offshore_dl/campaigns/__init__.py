@@ -1,4 +1,7 @@
 from offshore_dl.campaigns.manifest import (
+    MANIFEST_SCHEMA_VERSION_V2,
+    MANIFEST_SCHEMA_VERSION_V3,
+    SUPPORTED_MANIFEST_SCHEMA_VERSIONS,
     AttemptWriter,
     CampaignManifest,
     CampaignManifestError,
@@ -11,14 +14,20 @@ from offshore_dl.campaigns.manifest import (
     LedgerIntegrityError,
     ManifestImmutableError,
     ManifestIntegrityError,
+    ManifestSchemaNotActiveError,
     SchemaValidationError,
     UnknownJobError,
+    UnsupportedManifestVenueError,
     ValidationReceiptError,
     WorkerPathError,
     load_validator_receipt,
+    validate_manifest_header,
 )
 
 __all__ = [
+    "MANIFEST_SCHEMA_VERSION_V2",
+    "MANIFEST_SCHEMA_VERSION_V3",
+    "SUPPORTED_MANIFEST_SCHEMA_VERSIONS",
     "AttemptWriter",
     "CampaignManifest",
     "CampaignManifestError",
@@ -31,9 +40,12 @@ __all__ = [
     "LedgerIntegrityError",
     "ManifestImmutableError",
     "ManifestIntegrityError",
+    "ManifestSchemaNotActiveError",
     "SchemaValidationError",
     "UnknownJobError",
+    "UnsupportedManifestVenueError",
     "ValidationReceiptError",
     "WorkerPathError",
     "load_validator_receipt",
+    "validate_manifest_header",
 ]

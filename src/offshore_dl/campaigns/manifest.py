@@ -19,6 +19,14 @@ from offshore_dl.utils.serialization import JsonValue, make_serializable
 JsonObject: TypeAlias = dict[str, JsonValue]
 
 MANIFEST_SCHEMA_VERSION: Final = 2
+MANIFEST_SCHEMA_VERSION_V2: Final = 2
+MANIFEST_SCHEMA_VERSION_V3: Final = 3
+SUPPORTED_MANIFEST_SCHEMA_VERSIONS: Final = frozenset(
+    {MANIFEST_SCHEMA_VERSION_V2, MANIFEST_SCHEMA_VERSION_V3}
+)
+EXECUTION_CONTRACT_SCHEMA_VERSION: Final = 1
+EXECUTION_CONTRACT_VENUE: Final = "gcp"
+EXECUTION_CONTRACT_PROVIDER: Final = "google-cloud"
 FAMILIES: Final = frozenset(
     {
         "3w_stage1",
@@ -106,6 +114,54 @@ _HEADER_FIELDS: Final = frozenset(
 _ENVIRONMENT_FIELDS: Final = frozenset(
     {"container_digest", "sif_sha256", "pip_freeze_sha256"}
 )
+_V3_HEADER_EXTRA_FIELDS: Final = frozenset(
+    {"execution_contract", "execution_contract_sha256"}
+)
+_HEADER_FIELDS_V3: Final = _HEADER_FIELDS | _V3_HEADER_EXTRA_FIELDS
+_EXECUTION_CONTRACT_FIELDS: Final = frozenset(
+    {
+        "execution_contract_schema_version",
+        "venue",
+        "provider",
+        "project_id",
+        "zone",
+        "instance_name",
+        "instance_id",
+        "machine_type",
+        "accelerator_type",
+        "accelerator_count",
+        "compute_capability",
+        "boot_image",
+        "driver_version",
+        "container_runtime",
+        "container_runtime_version",
+        "container_runtime_binary_path",
+        "container_runtime_binary_sha256",
+        "container_runtime_package_sha256",
+        "environment_contract_sha256",
+        "technical_validator_path",
+        "technical_validator_sha256",
+    }
+)
+_EXECUTION_CONTRACT_REQUIRED_STRINGS: Final = (
+    "project_id",
+    "zone",
+    "instance_name",
+    "instance_id",
+    "machine_type",
+    "accelerator_type",
+    "compute_capability",
+    "boot_image",
+    "driver_version",
+    "container_runtime",
+    "container_runtime_version",
+)
+_EXECUTION_CONTRACT_SHA256_FIELDS: Final = (
+    "container_runtime_binary_sha256",
+    "container_runtime_package_sha256",
+    "environment_contract_sha256",
+    "technical_validator_sha256",
+)
 _CELL_INPUT_FIELDS: Final = frozenset(
     {
         "source_commit",
@@ -149,6 +205,25 @@ class CampaignManifestError(Exception):
 @final
 class SchemaValidationError(CampaignManifestError):
     pass
+
+
+@final
+class UnsupportedManifestVenueError(SchemaValidationError):
+    """A schema-v3 execution contract declared a venue other than gcp.
+
+    Subclasses SchemaValidationError so existing load/create error boundaries,
+    which wrap schema failures into ManifestIntegrityError, keep working.
+    """
+
+
+@final
+class ManifestSchemaNotActiveError(CampaignManifestError):
+    """A structurally valid manifest schema is not yet wired for execution.
+
+    Schema 3 validates but cannot yield an execution authority until receipt
+    schema v3, expected/observed identities, worker receipt rules, transition
+    contract checks and two-phase execution stability are integrated.
+    """
 
 
 @final
@@ -320,6 +395,32 @@ def _validate_relative_path(value: JsonValue, field: str) -> str:
     return text
 
 
+def _validate_repository_relative_path(value: JsonValue, field: str) -> str:
+    """Stricter relative-path rule used only by manifest schema v3.
+
+    PurePosixPath silently collapses "." components, so "./x" and "a/./b" pass
+    _validate_relative_path. Schema v3 requires literally no "." or ".." segment.
+    The schema-v2 helper is deliberately left untouched so historical
+    artifact_relpath normalization and error boundaries do not change.
+    """
+    text = _validate_relative_path(value, field)
+    if any(part in {".", ""} or part == ".." for part in text.split("/")):
+        raise SchemaValidationError(f"{field} must be a traversal-free relative path")
+    return text
+
+
+def _validate_absolute_posix_path(value: JsonValue, field: str) -> str:
+    text = _require_string(value, field)
+    if "\\" in text or "\x00" in text or text.startswith("~"):
+        raise SchemaValidationError(f"{field} must be a safe absolute POSIX path")
+    path = PurePosixPath(text)
+    if not path.is_absolute() or ".." in path.parts or "." in path.parts:
+        raise SchemaValidationError(f"{field} must be a safe absolute POSIX path")
+    if str(path) != text:
+        raise SchemaValidationError(f"{field} must be a normalized absolute POSIX path")
+    return text
+
+
 def _validate_results_root(value: JsonValue) -> str:
     text = _require_string(value, "results_root")
     try:
@@ -451,18 +552,160 @@ def _create_events_file(path: Path) -> None:
         os.close(descriptor)
 
 
+def _validate_execution_contract(
+    value: object,
+    *,
+    environment_contract: Mapping[str, object],
+    environment_contract_sha256: object,
+) -> JsonObject:
+    contract = _as_object(value, "execution_contract")
+    if contract.keys() != _EXECUTION_CONTRACT_FIELDS:
+        missing = _EXECUTION_CONTRACT_FIELDS - contract.keys()
+        additional = contract.keys() - _EXECUTION_CONTRACT_FIELDS
+        if missing:
+            raise SchemaValidationError(
+                f"execution_contract missing fields: {','.join(sorted(missing))}"
+            )
+        raise SchemaValidationError(
+            "execution_contract has additional fields: " + ",".join(sorted(additional))
+        )
+    schema_version = contract["execution_contract_schema_version"]
+    if (
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != EXECUTION_CONTRACT_SCHEMA_VERSION
+    ):
+        raise SchemaValidationError("execution_contract_schema_version must be 1")
+    venue = contract["venue"]
+    if venue != EXECUTION_CONTRACT_VENUE:
+        raise UnsupportedManifestVenueError(
+            "execution_contract.venue must be gcp for manifest schema 3; "
+            f"got {venue!r}"
+        )
+    if contract["provider"] != EXECUTION_CONTRACT_PROVIDER:
+        raise SchemaValidationError("execution_contract.provider must be google-cloud")
+    accelerator_count = contract["accelerator_count"]
+    if (
+        isinstance(accelerator_count, bool)
+        or not isinstance(accelerator_count, int)
+        or accelerator_count < 1
+    ):
+        raise SchemaValidationError(
+            "execution_contract.accelerator_count must be a positive integer"
+        )
+    for field in _EXECUTION_CONTRACT_REQUIRED_STRINGS:
+        _require_string(contract[field], f"execution_contract.{field}")
+    for field in _EXECUTION_CONTRACT_SHA256_FIELDS:
+        if not _is_sha256(contract[field]):
+            raise SchemaValidationError(
+                f"execution_contract.{field} must be sha256:<64-hex>"
+            )
+    _validate_absolute_posix_path(
+        contract["container_runtime_binary_path"],
+        "execution_contract.container_runtime_binary_path",
+    )
+    _validate_repository_relative_path(
+        contract["technical_validator_path"],
+        "execution_contract.technical_validator_path",
+    )
+    if contract["environment_contract_sha256"] != environment_contract_sha256:
+        raise SchemaValidationError(
+            "execution_contract.environment_contract_sha256 does not match the header"
+        )
+    if contract["environment_contract_sha256"] != _environment_contract_hash(
+        environment_contract
+    ):
+        raise SchemaValidationError(
+            "execution_contract.environment_contract_sha256 does not match contract"
+        )
+    return contract
+
+
 def _validate_header(header: Mapping[str, object]) -> JsonObject:
+    """Dispatch header validation on the declared manifest schema version.
+
+    A header without manifest_schema_version falls through to the schema-v2
+    validator so the historical missing-field error is preserved exactly.
+    """
     payload = _as_object(header, "header")
-    missing = _HEADER_FIELDS - payload.keys()
-    additional = payload.keys() - _HEADER_FIELDS
+    if "manifest_schema_version" in payload:
+        version = payload["manifest_schema_version"]
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise SchemaValidationError("manifest_schema_version must be an integer")
+        if version not in SUPPORTED_MANIFEST_SCHEMA_VERSIONS:
+            raise SchemaValidationError(
+                "manifest_schema_version must be one of "
+                + ",".join(str(item) for item in sorted(SUPPORTED_MANIFEST_SCHEMA_VERSIONS))
+            )
+        if version == MANIFEST_SCHEMA_VERSION_V3:
+            return _validate_header_v3(payload)
+    return _validate_header_v2(payload)
+
+
+def _assert_manifest_schema_active(header: Mapping[str, object]) -> None:
+    """Fail closed when a structurally valid schema has no execution integration.
+
+    Schema 3 validates but must not yield an execution authority until PR D2
+    integrates receipt schema v3, expected/observed identities, worker receipt
+    rules, transition contract checks and two-phase execution stability.
+    """
+    version = header.get("manifest_schema_version")
+    if version == MANIFEST_SCHEMA_VERSION_V3:
+        raise ManifestSchemaNotActiveError(
+            "manifest schema 3 is structurally supported but execution "
+            "integration is not active; campaign execution remains schema 2"
+        )
+
+
+def validate_manifest_header(header: Mapping[str, object]) -> JsonObject:
+    """Validate a manifest header without constructing an execution authority.
+
+    This is the pure validation entrypoint. It never creates, loads, writes or
+    activates a campaign, so it cannot be used to bypass the schema-3
+    activation block enforced by CampaignManifest.create and .load.
+    """
+    return _validate_header(header)
+
+
+def _validate_header_field_set(payload: JsonObject, fields: frozenset[str]) -> None:
+    missing = fields - payload.keys()
+    additional = payload.keys() - fields
     if missing:
         raise SchemaValidationError(f"header missing fields: {','.join(sorted(missing))}")
     if additional:
         raise SchemaValidationError(
             f"header has additional fields: {','.join(sorted(additional))}"
         )
-    if payload["manifest_schema_version"] != MANIFEST_SCHEMA_VERSION:
+
+
+def _validate_header_v2(payload: JsonObject) -> JsonObject:
+    _validate_header_field_set(payload, _HEADER_FIELDS)
+    if payload["manifest_schema_version"] != MANIFEST_SCHEMA_VERSION_V2:
         raise SchemaValidationError("manifest_schema_version must be 2")
+    return _validate_common_header_fields(payload)
+
+
+def _validate_header_v3(payload: JsonObject) -> JsonObject:
+    _validate_header_field_set(payload, _HEADER_FIELDS_V3)
+    if payload["manifest_schema_version"] != MANIFEST_SCHEMA_VERSION_V3:
+        raise SchemaValidationError("manifest_schema_version must be 3")
+    payload = _validate_common_header_fields(payload)
+    contract = _validate_execution_contract(
+        payload["execution_contract"],
+        environment_contract=_as_object(
+            payload["environment_contract"], "environment_contract"
+        ),
+        environment_contract_sha256=payload["environment_contract_sha256"],
+    )
+    if payload["execution_contract_sha256"] != _sha256_text(_canonical_json(contract)):
+        raise SchemaValidationError(
+            "execution_contract_sha256 does not match execution_contract"
+        )
+    payload["execution_contract"] = contract
+    return payload
+
+
+def _validate_common_header_fields(payload: JsonObject) -> JsonObject:
     campaign_id = _require_string(payload["campaign_id"], "campaign_id")
     if not _CAMPAIGN_ID.fullmatch(campaign_id):
         raise SchemaValidationError("campaign_id must match rrv1-<family>-<UTCstamp>")
@@ -860,6 +1103,7 @@ class CampaignManifest:
                 f"manifest already exists: {authority.manifest_path}"
             )
         header_payload = _validate_header(header)
+        _assert_manifest_schema_active(header_payload)
         cell_table = sorted(
             (_build_cell(header_payload, cell) for cell in jobs),
             key=lambda row: str(row["cell_id"]),
@@ -941,6 +1185,7 @@ class CampaignManifest:
             _validate_manifest_cells(validated_header, payload.get("cells"))
         except SchemaValidationError as error:
             raise ManifestIntegrityError(f"manifest schema invalid: {error}") from error
+        _assert_manifest_schema_active(validated_header)
         return payload
 
     @property
