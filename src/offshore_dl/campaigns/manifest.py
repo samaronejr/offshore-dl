@@ -641,20 +641,57 @@ def _validate_header(header: Mapping[str, object]) -> JsonObject:
     return _validate_header_v2(payload)
 
 
+SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION: Final = 1
+
+
 def _schema_v3_integration_available() -> bool:
-    """Schema 3 activates only when the full receipt-v3 integration is present."""
+    """Schema 3 activates only for an exact, complete production execution core.
+
+    Helper functions merely existing is not enough: the core version must match
+    exactly, the concrete adapters must be importable, and the public start and
+    finish emitters must be present.
+    """
     try:
-        from offshore_dl.campaigns import receipt_v3
+        from offshore_dl.campaigns import execution_identity, execution_provenance
+        from offshore_dl.campaigns.receipt_v3 import (
+            SCHEMA_V3_EXECUTION_CORE_VERSION,
+            validate_v3_sections,
+        )
+    except ImportError:
+        return False
+    if SCHEMA_V3_EXECUTION_CORE_VERSION != SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION:
+        return False
+    if not callable(validate_v3_sections):
+        return False
+    for module, names in (
+        (
+            execution_identity,
+            (
+                "HttpMetadataTransport",
+                "GoogleTokenVerifier",
+                "SubprocessCommandRunner",
+                "SystemClock",
+                "StrictMetadataClient",
+                "measure_execution_identity",
+            ),
+        ),
+        (execution_provenance, ("load_verified_provenance",)),
+    ):
+        if not all(callable(getattr(module, name, None)) for name in names):
+            return False
+    try:
+        from scripts.ci import emit_receipt
     except ImportError:
         return False
     return all(
-        hasattr(receipt_v3, name)
+        callable(getattr(emit_receipt, name, None))
         for name in (
-            "validate_v3_sections",
-            "build_v3_identity_sections",
-            "apply_finish_identity",
-            "measure_environment_contract",
-            "RECEIPT_SCHEMA_VERSION_V3",
+            "start_receipt_v3",
+            "finish_receipt_v3",
+            "metadata_transport_factory",
+            "token_verifier_factory",
+            "command_runner_factory",
+            "clock_factory",
         )
     )
 
@@ -1728,8 +1765,9 @@ class CampaignManifest:
             for cell_id in cells_by_id
             if cell_id not in latest_by_cell or not self._is_terminal(latest_by_cell[cell_id])
         )
+        header_version = header.get("manifest_schema_version", MANIFEST_SCHEMA_VERSION)
         state: JsonObject = {
-            "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
+            "manifest_schema_version": header_version,
             "campaign_id": header["campaign_id"],
             "campaign_revision": header["campaign_revision"],
             "manifest_hash": manifest["content_hash"],
@@ -1742,6 +1780,8 @@ class CampaignManifest:
             "frozen": not offending_cells,
             "campaign_status": "complete" if not offending_cells else "active",
         }
+        if header_version == MANIFEST_SCHEMA_VERSION_V3:
+            state["execution_contract_sha256"] = header["execution_contract_sha256"]
         return state
 
     @staticmethod
