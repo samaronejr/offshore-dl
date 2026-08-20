@@ -242,3 +242,18 @@ failed SLURM job 17590. All remain disclosed and none is resolved by this propos
 Owner review and merge of this proposal → implementation PR → new/revised manifest
 selecting the GCP contract → dataset identity validation (#14) → independent governance
 disposition (#17). Until all of these, `SIF_SLURM_HOLD` stands.
+
+## Publication pip-freeze evidence correction
+
+The proposed environment identity `pip_freeze_sha256` was corrected from
+`sha256:d58ddbae…1668d` to `sha256:f0613068…c9d5`. The original value is not
+reproducible from the immutable OCI image; the corrected value was measured
+independently from both the image and the SIF, whose raw pip-freeze outputs are
+byte-identical (161 entries each, no drift). The exact original failure
+mechanism is unknown because the retained publication artifact does not include
+the freeze listing. See
+`reports/rrv1/publication-pip-freeze-correction-32075597637.json`.
+
+Corrected `environment_contract_sha256` = `sha256:157525bb…5f07`; corrected
+proposal `execution_contract_sha256` = `sha256:ed267e1b…ce98`. Activation
+remains blocked and `effective=false`.
