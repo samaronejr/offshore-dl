@@ -124,6 +124,7 @@ def _payload(**over: Any) -> dict[str, Any]:
     sections = _sections()
     payload = {
         **_environment(),
+        "worktree_status_clean": True,
         "venue": "gcp",
         "slurm_job_id": None,
         "slurm_partition": None,
@@ -513,3 +514,19 @@ def test_receipt_dispatch_routes_by_version() -> None:
     assert emit.RECEIPT_SCHEMA_VERSION_V3 == 3
     with pytest.raises(emit.ReceiptError, match="receipt missing fields"):
         emit.validate_receipt_payload({"receipt_schema_version": 3})
+
+
+def test_v3_requires_a_clean_worktree() -> None:
+    with pytest.raises(ReceiptV3Error, match="clean orchestration worktree"):
+        validate_v3_sections(_payload(worktree_status_clean=False))
+
+
+def test_promotion_requires_a_clean_worktree() -> None:
+    payload = _payload()
+    apply_finish_identity(payload, observed_identity=_identity(),
+                          observed_environment=_environment(),
+                          signed_identity=_finish_signed())
+    payload["finished_utc"] = "2026-08-19T01:00:00Z"
+    payload["exit_code"] = 0
+    assert promotion_acceptable(payload) is True
+    assert promotion_acceptable(dict(payload, worktree_status_clean=False)) is False

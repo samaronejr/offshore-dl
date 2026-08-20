@@ -32,6 +32,12 @@ from offshore_dl.campaigns.receipt_v3 import (
     raw_token_absent,
     validate_v3_sections,
 )
+from offshore_dl.campaigns.sif_runtime_probe import (
+    PROBE_FIELDS,
+    SIF_INTERPRETER,
+    canonical_pip_freeze_sha256,
+    probe_command_is_hermetic,
+)
 from tests.test_campaign_manifest_v2_golden import golden_v2_header, golden_v2_jobs
 
 TOKEN_START = "synthetic.start.not-a-real-credential"
@@ -73,9 +79,17 @@ class _Transport:
 class _Runner:
     def __init__(self, host: dict[str, Any]) -> None:
         self.host = host
+        self.calls: list[list[str]] = []
 
     def run(self, argv) -> CommandResult:
+        self.calls.append([str(a) for a in argv])
         joined = " ".join(str(a) for a in argv)
+        if SIF_INTERPRETER in joined:
+            if str(self.host["binary"].resolve()) != str(argv[0]):
+                return CommandResult(1, "", "wrong runtime for the SIF probe")
+            if str(self.host["sif"]) not in joined:
+                return CommandResult(1, "", "wrong SIF for the probe")
+            return CommandResult(0, json.dumps(self.host["surface"], sort_keys=True), "")
         if "--query-gpu=name" in joined:
             return CommandResult(0, f"NVIDIA L4, {self.host['driver']}", "")
         if "--query-gpu=compute_cap" in joined:
@@ -140,6 +154,16 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "machine_type": "g2-standard-8", "boot_image": BOOT_IMAGE,
         "driver": "580.173.02", "pip_freeze": PIP_FREEZE,
         "tokens": [TOKEN_START, TOKEN_FINISH],
+        "surface": {
+            "python_version": "3.11.9",
+            "pip_freeze_sha256": canonical_pip_freeze_sha256(PIP_FREEZE),
+            "torch_version": "2.5.1+cu121",
+            "torch_cuda_version": "12.1",
+            "cuda_available": True,
+            "gpu_name": "NVIDIA L4",
+            "gpu_count": 1,
+            "compute_capability": "8.9",
+        },
         "claims": {
             "project_id": "synthetic-project", "zone": "synthetic-zone-a",
             "instance_id": "1234567890123456789",
@@ -148,8 +172,13 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     }
     monkeypatch.setattr(emit, "metadata_transport_factory", lambda: _Transport(state))
     monkeypatch.setattr(emit, "token_verifier_factory", lambda: _verifier_for(state))
-    monkeypatch.setattr(emit, "command_runner_factory", lambda: _Runner(state))
+    runner = _Runner(state)
+    state["runner"] = runner
+    monkeypatch.setattr(emit, "command_runner_factory", lambda: runner)
     monkeypatch.setattr(emit, "clock_factory", lambda: _Clock())
+    commit, tree, _ = emit._git_provenance()
+    state["commit"], state["tree"] = commit, tree
+    monkeypatch.setattr(emit, "_git_provenance", lambda: (commit, tree, True))
     return state
 
 
@@ -157,7 +186,7 @@ def _environment(host: dict[str, Any]) -> dict[str, Any]:
     return {
         "container_digest": host["container_digest"],
         "sif_sha256": _sha_file(host["sif"]),
-        "pip_freeze_sha256": _sha_text(host["pip_freeze"]),
+        "pip_freeze_sha256": canonical_pip_freeze_sha256(host["pip_freeze"]),
     }
 
 
@@ -183,7 +212,7 @@ def _contract(host: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
 def _campaign(tmp_path: Path, host: dict[str, Any]) -> tuple[CampaignManifest, str]:
     env = _environment(host)
     header = golden_v2_header()
-    commit, tree, _ = emit._git_provenance()
+    commit, tree = host["commit"], host["tree"]
     header["source_commit"] = commit
     header["repository_tree_hash"] = tree
     header["manifest_schema_version"] = 3
@@ -557,3 +586,193 @@ def test_finish_claim_mismatch_is_rejected_by_campaign_authority(
     writer = authority.worker(attempt_id, results_root=str(authority.results_root))
     with pytest.raises((ValidationReceiptError, CampaignRevisionRequired)):
         writer.write_artifact_text("payload")
+
+
+# ------------------------------------------------- in-SIF runtime surface (F1)
+
+
+def test_receipt_runtime_facts_come_from_the_sif_not_the_host(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    """Host sentinels must differ from SIF values, and the receipt uses the SIF."""
+    import platform
+    import sys
+
+    host["surface"]["python_version"] = "9.9.9"
+    host["surface"]["torch_version"] = "0.0.0+sif"
+    host["surface"]["torch_cuda_version"] = "99.9"
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = _start(authority, attempt_id, host)
+    assert payload["python_version"] == "9.9.9"
+    assert payload["python_version"] != platform.python_version()
+    assert payload["python_version"] != ".".join(map(str, sys.version_info[:3]))
+    assert payload["torch_version"] == "0.0.0+sif"
+    assert payload["torch_cuda_version"] == "99.9"
+    assert payload["cuda_runtime"] == "99.9"
+    assert payload["gpu_model"] == "nvidia-l4"
+
+
+def test_probe_uses_the_exact_runtime_sif_and_interpreter(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    probe = [c for c in host["runner"].calls if SIF_INTERPRETER in " ".join(c)][-1]
+    assert probe[0] == str(host["binary"].resolve())
+    assert probe[1] == "exec"
+    assert str(host["sif"]) in probe
+    assert SIF_INTERPRETER in probe
+    assert probe_command_is_hermetic(probe)
+    for option in ("--nv", "--no-home", "--cleanenv", "--pwd"):
+        assert option in probe, option
+    assert probe[probe.index("--pwd") + 1] == "/app"
+    assert "-s" in probe
+
+
+def test_probe_schema_is_exactly_the_declared_fields(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    assert set(host["surface"]) == set(PROBE_FIELDS)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda s: s.__setitem__("cuda_available", False),
+    lambda s: s.__setitem__("gpu_count", 2),
+    lambda s: s.__setitem__("compute_capability", "7.5"),
+    lambda s: s.__setitem__("gpu_name", "NVIDIA A100"),
+    lambda s: s.__setitem__("python_version", ""),
+    lambda s: s.__setitem__("torch_version", ""),
+    lambda s: s.pop("gpu_name"),
+    lambda s: s.__setitem__("unexpected_field", 1),
+])
+def test_probe_failures_fail_closed(
+    tmp_path: Path, host: dict[str, Any], mutate
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    mutate(host["surface"])
+    with pytest.raises(emit.ReceiptError):
+        _start(authority, attempt_id, host)
+
+
+def test_malformed_probe_json_fails(tmp_path: Path, host: dict[str, Any]) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    host["surface"] = "not-json"
+    with pytest.raises(emit.ReceiptError):
+        _start(authority, attempt_id, host)
+
+
+def test_runtime_surface_drift_between_start_and_finish_fails(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    host["surface"]["torch_version"] = "9.9.9+drift"
+    with pytest.raises(emit.ReceiptError, match="runtime surface drifted"):
+        _finish(authority, attempt_id, host)
+
+
+def test_pip_freeze_ordering_normalizes_to_one_hash() -> None:
+    a = canonical_pip_freeze_sha256("numpy==2.3.5\ntorch==2.5.1\n")
+    b = canonical_pip_freeze_sha256("torch==2.5.1\n\n  numpy==2.3.5  \n")
+    assert a == b
+    c = canonical_pip_freeze_sha256("numpy==2.3.6\ntorch==2.5.1\n")
+    assert c != a
+
+
+# ------------------------------------------------- git provenance (F2)
+
+
+def _dirty(host: dict[str, Any]):
+    return lambda: (host["commit"], host["tree"], False)
+
+
+def test_dirty_start_fails_before_any_external_adapter_is_called(
+    tmp_path: Path, host: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    calls: list[str] = []
+    monkeypatch.setattr(emit, "metadata_transport_factory",
+                        lambda: calls.append("metadata"))
+    monkeypatch.setattr(emit, "command_runner_factory",
+                        lambda: calls.append("runner"))
+    monkeypatch.setattr(emit, "_git_provenance", _dirty(host))
+    with pytest.raises(emit.ReceiptError, match="clean orchestration worktree"):
+        _start(authority, attempt_id, host)
+    assert calls == []
+    assert not _written(authority, attempt_id).exists()
+
+
+def test_dirty_finish_fails_and_preserves_the_start_receipt(
+    tmp_path: Path, host: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    path = _written(authority, attempt_id)
+    before = path.read_bytes()
+    monkeypatch.setattr(emit, "_git_provenance", _dirty(host))
+    with pytest.raises(emit.ReceiptError, match="clean orchestration worktree"):
+        _finish(authority, attempt_id, host)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_finish_commit_or_tree_drift_fails_and_preserves_the_receipt(
+    tmp_path: Path, host: dict[str, Any], monkeypatch: pytest.MonkeyPatch, index: int
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    path = _written(authority, attempt_id)
+    before = path.read_bytes()
+    drifted = [host["commit"], host["tree"]]
+    drifted[index] = "0" * 40
+    monkeypatch.setattr(emit, "_git_provenance",
+                        lambda: (drifted[0], drifted[1], True))
+    with pytest.raises(emit.ReceiptError):
+        _finish(authority, attempt_id, host)
+    assert path.read_bytes() == before
+
+
+def test_v3_validation_rejects_a_dirty_worktree_flag(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    payload = json.loads(_written(authority, attempt_id).read_text(encoding="utf-8"))
+    payload["worktree_status_clean"] = False
+    with pytest.raises(ReceiptV3Error, match="clean orchestration worktree"):
+        validate_v3_sections(payload)
+
+
+def test_campaign_authority_rejects_a_dirty_worktree_receipt(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    path = _written(authority, attempt_id)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["worktree_status_clean"] = False
+    path.write_text(_canonical(payload) + "\n", encoding="utf-8")
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    with pytest.raises((ValidationReceiptError, CampaignRevisionRequired)):
+        writer.write_artifact_text("payload")
+
+
+def test_promotion_requires_a_clean_worktree(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    finished = _finish(authority, attempt_id, host)
+    assert promotion_acceptable(finished) is True
+    assert promotion_acceptable(dict(finished, worktree_status_clean=False)) is False
+
+
+def test_clean_and_stable_start_finish_succeeds(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    finished = _finish(authority, attempt_id, host)
+    assert finished["worktree_status_clean"] is True
+    assert promotion_acceptable(finished) is True
