@@ -647,12 +647,13 @@ SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION: Final = 1
 def _schema_v3_integration_available() -> bool:
     """Schema 3 activates only for an exact, complete production execution core.
 
-    Helper functions merely existing is not enough: the core version must match
-    exactly, the concrete adapters must be importable, and the public start and
-    finish emitters must be present.
+    Only package modules under offshore_dl.campaigns are inspected, so the
+    capability is reachable from an installed package and from a standalone
+    script alike. scripts.ci is never imported here.
     """
     try:
         from offshore_dl.campaigns import execution_identity, execution_provenance
+        from offshore_dl.campaigns import receipt_emitter_v3 as emitter
         from offshore_dl.campaigns.receipt_v3 import (
             SCHEMA_V3_EXECUTION_CORE_VERSION,
             validate_v3_sections,
@@ -660,6 +661,11 @@ def _schema_v3_integration_available() -> bool:
     except ImportError:
         return False
     if SCHEMA_V3_EXECUTION_CORE_VERSION != SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION:
+        return False
+    capability = getattr(emitter, "SCHEMA_V3_CAPABILITY", None)
+    if capability is None or capability.core_version != (
+        SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION
+    ):
         return False
     if not callable(validate_v3_sections):
         return False
@@ -675,25 +681,15 @@ def _schema_v3_integration_available() -> bool:
                 "measure_execution_identity",
             ),
         ),
-        (execution_provenance, ("load_verified_provenance",)),
+        (execution_provenance, ("load_verified_provenance", "strict_json_loads")),
+        (
+            emitter,
+            (capability.start, capability.finish, *capability.adapters, "self_check"),
+        ),
     ):
         if not all(callable(getattr(module, name, None)) for name in names):
             return False
-    try:
-        from scripts.ci import emit_receipt
-    except ImportError:
-        return False
-    return all(
-        callable(getattr(emit_receipt, name, None))
-        for name in (
-            "start_receipt_v3",
-            "finish_receipt_v3",
-            "metadata_transport_factory",
-            "token_verifier_factory",
-            "command_runner_factory",
-            "clock_factory",
-        )
-    )
+    return True
 
 
 def _assert_manifest_schema_active(header: Mapping[str, object]) -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.metadata
+import json
 import os
 import platform
 import re
@@ -23,15 +24,6 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from offshore_dl.campaigns.execution_identity import (
-    GoogleTokenVerifier,
-    HttpMetadataTransport,
-    StrictMetadataClient,
-    SubprocessCommandRunner,
-    SystemClock,
-    canonical_audience,
-    measure_execution_identity,
-)
 from offshore_dl.campaigns.manifest import (
     CampaignManifest,
     CampaignManifestError,
@@ -47,10 +39,6 @@ from offshore_dl.campaigns.receipt_v3 import (
 from offshore_dl.campaigns.receipt_v3 import (
     V3_EXTRA_KEYS,
     ReceiptV3Error,
-    RuntimeSifEnvironmentProbe,
-    apply_finish_identity,
-    build_v3_identity_sections,
-    measure_environment_contract,
     validate_v3_sections,
 )
 from offshore_dl.utils.atomic_output import atomic_write_text
@@ -683,74 +671,33 @@ def finish_receipt(
     return payload
 
 
+from offshore_dl.campaigns import receipt_emitter_v3 as _core
+
+SCHEMA_V3_CAPABILITY = _core.SCHEMA_V3_CAPABILITY
+
+
 def metadata_transport_factory() -> object:
-    return HttpMetadataTransport()
+    return _core.metadata_transport_factory()
 
 
 def token_verifier_factory() -> object:
-    return GoogleTokenVerifier()
+    return _core.token_verifier_factory()
 
 
 def command_runner_factory() -> object:
-    return SubprocessCommandRunner()
+    return _core.command_runner_factory()
 
 
 def clock_factory() -> object:
-    return SystemClock()
+    return _core.clock_factory()
 
 
-def _v3_audience(authority: CampaignManifest, attempt_id: str) -> str:
-    header = authority.manifest()["header"]
-    return canonical_audience(
-        campaign_id=str(header["campaign_id"]),
-        attempt_id=attempt_id,
-        manifest_sha256=authority.content_hash,
-    )
-
-
-def _v3_measure(
-    authority: CampaignManifest,
-    attempt_id: str,
-    *,
-    sif_path: Path,
-    container_runtime_path: Path,
-    repository_root: Path,
-) -> tuple[dict[str, JsonValue], dict[str, JsonValue], dict[str, JsonValue]]:
-    """Measure identity and environment through the real production adapters."""
-    header = authority.manifest()["header"]
-    contract = header.get("execution_contract")
-    if not isinstance(contract, dict):
-        raise ReceiptError("schema-3 manifest is missing its execution contract")
-    if contract.get("venue") != "gcp":
-        raise ReceiptError("receipt schema 3 supports venue gcp only")
-    runner = command_runner_factory()
-    client = StrictMetadataClient(metadata_transport_factory())
-    audience = _v3_audience(authority, attempt_id)
-    try:
-        observed_identity, signed = measure_execution_identity(
-            contract=contract,
-            metadata_client=client,
-            runner=runner,
-            verifier=token_verifier_factory(),
-            clock=clock_factory(),
-            repository_root=repository_root,
-            audience=audience,
-        )
-        observed_environment = measure_environment_contract(
-            sif_path=sif_path,
-            runtime_binary=container_runtime_path,
-            probe=RuntimeSifEnvironmentProbe(runner),
-            repository_root=repository_root,
-            technical_validator_path=str(contract["technical_validator_path"]),
-            technical_validator_sha256=str(contract["technical_validator_sha256"]),
-        )
-    except ReceiptV3Error as error:
-        raise ReceiptError(f"schema-3 environment measurement failed: {error}") from error
-    except Exception as error:
-        raise ReceiptError(
-            f"schema-3 identity measurement failed: {type(error).__name__}: {error}"
-        ) from error
-    return observed_identity, signed, observed_environment
+def _bind_adapters() -> None:
+    """Route the package core through this module's (test-patchable) factories."""
+    _core.metadata_transport_factory = metadata_transport_factory
+    _core.token_verifier_factory = token_verifier_factory
+    _core.command_runner_factory = command_runner_factory
+    _core.clock_factory = clock_factory
 
 
 def start_receipt_v3(
@@ -759,87 +706,34 @@ def start_receipt_v3(
     attempt_id: str,
     results_root: str | Path,
     sif_path: Path,
-    container_runtime_path: Path,
     repository_root: Path,
     dataset_fingerprints: dict[str, JsonValue],
     config_hashes: dict[str, JsonValue],
     seed: int,
     strict_determinism: bool,
+    container_runtime_path: Path | None = None,
 ) -> dict[str, JsonValue]:
-    authority = CampaignManifest.load(campaign_dir)
-    attempt = authority.attempt(attempt_id)
-    writer = authority.worker(attempt_id, results_root=results_root)
-    path = writer.execution_receipt_path
-    if path.exists():
-        raise ReceiptError(f"receipt already exists: {path}")
-    header = authority.manifest()["header"]
-    source_commit, repository_tree_hash, worktree_status_clean = _git_provenance()
-    if (
-        source_commit != attempt["source_commit"]
-        or repository_tree_hash != attempt["repository_tree_hash"]
-    ):
-        raise ReceiptError("git provenance does not match the immutable campaign plan")
-
-    observed_identity, signed, observed_environment = _v3_measure(
-        authority, attempt_id, sif_path=sif_path,
-        container_runtime_path=container_runtime_path,
-        repository_root=repository_root,
-    )
+    _bind_adapters()
     try:
-        sections = build_v3_identity_sections(
-            execution_contract=header["execution_contract"],
-            observed_identity=observed_identity,
-            signed_identity=signed,
-            expected_environment=header["environment_contract"],
-            observed_environment=observed_environment,
+        return _core.start_receipt_v3(
+            campaign_dir=campaign_dir, attempt_id=attempt_id,
+            results_root=results_root, sif_path=sif_path,
+            repository_root=repository_root,
+            dataset_fingerprints=dataset_fingerprints, config_hashes=config_hashes,
+            seed=seed, strict_determinism=strict_determinism,
+            env_var_names=ENV_VAR_NAMES, git_provenance=_git_provenance,
+            torch_probe=_probe_torch, cuda_probe=_probe_cuda_runtime,
+            utc_now=_utc_now, validate_payload=validate_receipt_payload,
+            container_runtime_path=container_runtime_path,
         )
-    except ReceiptV3Error as error:
-        raise ReceiptError(f"schema-3 start measurement rejected: {error}") from error
-
-    torch_version, torch_cuda_version = _probe_torch()
-    payload: dict[str, JsonValue] = {
-        "receipt_schema_version": RECEIPT_SCHEMA_VERSION_V3,
-        "campaign_id": header["campaign_id"],
-        "manifest_hash": authority.content_hash,
-        "cell_id": attempt["cell_id"],
-        "attempt_id": attempt["attempt_id"],
-        "attempt_number": attempt["attempt_number"],
-        "results_root": str(writer.results_root),
-        "artifact_path": str(writer.artifact_path),
-        "artifact_sha256": None,
-        "selected_well": attempt["selected_well"],
-        "selected_well_token": attempt["selected_well_token"],
-        "source_commit": source_commit,
-        "repository_tree_hash": repository_tree_hash,
-        "worktree_status_clean": worktree_status_clean,
-        "container_digest": observed_environment["container_digest"],
-        "sif_sha256": observed_environment["sif_sha256"],
-        "python_version": platform.python_version(),
-        "pip_freeze_sha256": observed_environment["pip_freeze_sha256"],
-        "environment_contract_sha256": header["environment_contract_sha256"],
-        "torch_version": torch_version,
-        "torch_cuda_version": torch_cuda_version,
-        "cuda_runtime": _probe_cuda_runtime(),
-        "gpu_model": observed_identity["accelerator_type"],
-        "driver_version": observed_identity["driver_version"],
-        "hostname": socket.gethostname(),
-        "venue": "gcp",
-        "slurm_job_id": None,
-        "slurm_partition": None,
-        "slurm_array_task_id": None,
-        "dataset_fingerprints": dataset_fingerprints,
-        "config_hashes": config_hashes,
-        "env_vars": {name: os.environ.get(name) or None for name in ENV_VAR_NAMES},
-        "seed": seed,
-        "strict_determinism": strict_determinism,
-        "started_utc": _utc_now(),
-        "finished_utc": None,
-        "exit_code": None,
-        **sections,
-    }
-    validated = validate_receipt_payload(payload)
-    writer.write_execution_receipt(validated)
-    return payload
+    except _core.EmitterError as error:
+        raise ReceiptError(str(error)) from error
+    except (ReceiptV3Error, CampaignManifestError):
+        raise
+    except Exception as error:
+        raise ReceiptError(
+            f"schema-3 start failed: {type(error).__name__}: {error}"
+        ) from error
 
 
 def finish_receipt_v3(
@@ -849,55 +743,30 @@ def finish_receipt_v3(
     results_root: str | Path,
     exit_code: int,
     sif_path: Path,
-    container_runtime_path: Path,
     repository_root: Path,
+    container_runtime_path: Path | None = None,
 ) -> dict[str, JsonValue]:
-    authority = CampaignManifest.load(campaign_dir)
-    writer = authority.worker(attempt_id, results_root=results_root)
-    payload = load_receipt(writer.execution_receipt_path)
-    if payload["finished_utc"] is not None or payload["exit_code"] is not None:
-        raise ReceiptError("receipt is already finished")
-    if payload["receipt_schema_version"] != RECEIPT_SCHEMA_VERSION_V3:
-        raise ReceiptError("finish schema mismatch: start receipt is not schema 3")
-    if payload["manifest_hash"] != authority.content_hash:
-        raise ReceiptError("finish manifest hash differs from the start receipt")
-    if payload["attempt_id"] != attempt_id:
-        raise ReceiptError("finish attempt differs from the start receipt")
-
-    observed_identity, signed, observed_environment = _v3_measure(
-        authority, attempt_id, sif_path=sif_path,
-        container_runtime_path=container_runtime_path,
-        repository_root=repository_root,
-    )
-    start_signed = payload["signed_instance_identity"]
-    if not isinstance(start_signed, dict):
-        raise ReceiptError("start receipt lost its signed identity")
-    if signed["identity_token_audience"] != start_signed["identity_token_audience"]:
-        raise ReceiptError("finish audience differs from the start audience")
+    _bind_adapters()
     try:
-        apply_finish_identity(
-            payload,
-            observed_identity=observed_identity,
-            observed_environment=observed_environment,
-            signed_identity=signed,
+        return _core.finish_receipt_v3(
+            campaign_dir=campaign_dir, attempt_id=attempt_id,
+            results_root=results_root, exit_code=exit_code, sif_path=sif_path,
+            repository_root=repository_root, load_receipt=load_receipt,
+            utc_now=_utc_now, validate_payload=validate_receipt_payload,
+            container_runtime_path=container_runtime_path,
         )
-    except ReceiptV3Error as error:
-        raise ReceiptError(f"schema-3 finish rejected: {error}") from error
-
-    payload["finished_utc"] = _utc_now()
-    payload["exit_code"] = exit_code
-    if writer.artifact_path.is_file():
-        payload["artifact_sha256"] = "sha256:" + hashlib.sha256(
-            writer.artifact_path.read_bytes()
-        ).hexdigest()
-    validated = validate_receipt_payload(payload)
-    writer.write_execution_receipt(validated)
-    return payload
+    except _core.EmitterError as error:
+        raise ReceiptError(str(error)) from error
+    except (ReceiptV3Error, CampaignManifestError):
+        raise
+    except Exception as error:
+        raise ReceiptError(
+            f"schema-3 finish failed: {type(error).__name__}: {error}"
+        ) from error
 
 
 def manifest_schema_version(campaign_dir: Path) -> int:
-    header = CampaignManifest.load(campaign_dir).manifest()["header"]
-    return int(header.get("manifest_schema_version", RECEIPT_SCHEMA_VERSION_V2))
+    return _core.manifest_schema_version(campaign_dir)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -906,6 +775,10 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--start", action="store_true", help="write the start-phase receipt")
     mode.add_argument("--finish", action="store_true", help="complete an existing receipt")
     mode.add_argument("--validate", type=Path, metavar="PATH", help="validate a receipt")
+    mode.add_argument(
+        "--schema-v3-self-check", action="store_true",
+        help="report schema-v3 core capability; performs no network call",
+    )
     parser.add_argument("--campaign-dir", type=Path, help="campaign authority directory")
     parser.add_argument("--attempt-id", help="attempt identity from the campaign ledger")
     parser.add_argument("--results-root", type=Path, help="explicit manifest results root")
@@ -920,9 +793,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
     )
     parser.add_argument("--sif-path", type=Path, help="actual SIF image (schema 3)")
-    parser.add_argument(
-        "--container-runtime-path", type=Path, help="runtime executable (schema 3)"
-    )
     parser.add_argument(
         "--repository-root", type=Path, help="repository root for the validator (schema 3)"
     )
@@ -941,7 +811,6 @@ def _require_v3_inputs(parser: argparse.ArgumentParser, args: argparse.Namespace
         name
         for name, value in (
             ("--sif-path", args.sif_path),
-            ("--container-runtime-path", args.container_runtime_path),
             ("--repository-root", args.repository_root),
         )
         if value is None
@@ -954,6 +823,9 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     try:
+        if args.schema_v3_self_check:
+            print(json.dumps(_core.self_check(), sort_keys=True))
+            return 0
         if args.validate is not None:
             load_receipt(args.validate)
             print(f"valid receipt: {args.validate}")
@@ -975,7 +847,6 @@ def main() -> int:
                     attempt_id=args.attempt_id,
                     results_root=args.results_root,
                     sif_path=args.sif_path,
-                    container_runtime_path=args.container_runtime_path,
                     repository_root=args.repository_root,
                     dataset_fingerprints=_parse_json_object(
                         args.dataset_fingerprints, "dataset_fingerprints"
@@ -1008,7 +879,6 @@ def main() -> int:
                 results_root=args.results_root,
                 exit_code=args.exit_code,
                 sif_path=args.sif_path,
-                container_runtime_path=args.container_runtime_path,
                 repository_root=args.repository_root,
             )
             return 0
