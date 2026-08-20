@@ -38,7 +38,6 @@ from offshore_dl.campaigns.execution_identity import (
     probe_compute_capability,
     probe_container_runtime,
     probe_gpu_inventory,
-    probe_technical_validator,
     sha256_text,
     verify_instance_identity,
 )
@@ -70,6 +69,10 @@ class FakeTransport:
             raise self.error
         for key, response in self.responses.items():
             if key in path:
+                if response.final_url == "ECHO":
+                    return MetadataResponse(
+                        response.status, response.headers, response.body, path
+                    )
                 return response
         return MetadataResponse(200, {"Metadata-Flavor": "Google"}, "ok", path)
 
@@ -133,7 +136,7 @@ def _contract(binary: Path, validator_rel: str, **over: Any) -> dict[str, Any]:
         "instance_id": "1234567890123456789",
         "instance_name": "synthetic-instance",
         "machine_type": "g2-standard-8",
-        "boot_image": "synthetic-boot-image",
+        "boot_image": "projects/p/global/images/synthetic-boot-image",
         "accelerator_type": "nvidia-l4",
         "accelerator_count": 1,
         "compute_capability": "8.9",
@@ -165,6 +168,11 @@ def runtime_tree(tmp_path: Path) -> tuple[Path, Path, str]:
 
 
 # ---------------------------------------------------------------- audience
+
+
+def test_audience_is_a_compact_urn_over_a_canonical_object() -> None:
+    assert AUDIENCE.startswith("urn:offshore-dl:rrv1:")
+    assert len(AUDIENCE.rsplit(":", 1)[1]) == 64
 
 
 def test_audience_is_deterministic_and_bound_to_all_three_inputs() -> None:
@@ -240,16 +248,19 @@ def test_metadata_path_traversal_is_refused(path: str) -> None:
         StrictMetadataClient(FakeTransport()).get(path)
 
 
-def test_metadata_identity_is_normalized_to_bare_names() -> None:
+def test_machine_type_is_short_name_and_boot_image_keeps_full_resource_path() -> None:
+    """Finding 7: boot_image must compare as the full reviewed resource path."""
+    reviewed = (
+        "projects/ml-images/global/images/"
+        "common-cu129-ubuntu-2204-nvidia-580-v20260818"
+    )
     transport = FakeTransport({
         "machine-type": _ok("projects/123/machineTypes/g2-standard-8",
                             f"{METADATA_ROOT}instance/machine-type"),
-        "instance/image": _ok("projects/p/global/images/synthetic-boot-image",
-                              f"{METADATA_ROOT}instance/image"),
+        "instance/image": _ok(reviewed, f"{METADATA_ROOT}instance/image"),
     })
     observed = observe_metadata_identity(StrictMetadataClient(transport))
-    assert observed == {"machine_type": "g2-standard-8",
-                        "boot_image": "synthetic-boot-image"}
+    assert observed == {"machine_type": "g2-standard-8", "boot_image": reviewed}
 
 
 # ----------------------------------------------------------- signed identity
@@ -432,32 +443,6 @@ def test_runtime_package_hash_does_not_substitute_for_binary_hash(
         "container_runtime_binary_sha256"]
 
 
-def test_technical_validator_identity_is_hashed(
-    runtime_tree: tuple[Path, Path, str]
-) -> None:
-    _, repo, rel = runtime_tree
-    observed = probe_technical_validator(repository_root=repo, relative_path=rel)
-    assert observed["technical_validator_path"] == rel
-    assert observed["technical_validator_sha256"] == _file_sha(repo / rel)
-
-
-@pytest.mark.parametrize("rel", ["/abs/v.py", "../v.py", "./v.py", "a/../v.py"])
-def test_technical_validator_unsafe_path_fails(
-    runtime_tree: tuple[Path, Path, str], rel: str
-) -> None:
-    _, repo, _ = runtime_tree
-    with pytest.raises(RuntimeProbeError):
-        probe_technical_validator(repository_root=repo, relative_path=rel)
-
-
-def test_technical_validator_missing_file_fails(
-    runtime_tree: tuple[Path, Path, str]
-) -> None:
-    _, repo, _ = runtime_tree
-    with pytest.raises(RuntimeProbeError, match="missing"):
-        probe_technical_validator(repository_root=repo, relative_path="scripts/ci/absent.py")
-
-
 # --------------------------------------------------------- identity compare
 
 
@@ -488,15 +473,13 @@ def test_expected_identity_requires_all_contract_fields() -> None:
 # -------------------------------------------------------- end-to-end measure
 
 
-def _metadata_for(machine: str = "g2-standard-8", image: str = "synthetic-boot-image"):
+def _metadata_for(machine: str = "g2-standard-8",
+                  image: str = "projects/p/global/images/synthetic-boot-image"):
     return FakeTransport({
-        "identity": _ok(SYNTHETIC_TOKEN,
-                        f"{METADATA_ROOT}instance/service-accounts/default/identity"
-                        f"?audience={AUDIENCE}&format=full"),
+        "identity": _ok(SYNTHETIC_TOKEN, "ECHO"),
         "machine-type": _ok(f"projects/1/machineTypes/{machine}",
                             f"{METADATA_ROOT}instance/machine-type"),
-        "instance/image": _ok(f"projects/p/global/images/{image}",
-                              f"{METADATA_ROOT}instance/image"),
+        "instance/image": _ok(image, f"{METADATA_ROOT}instance/image"),
     })
 
 
@@ -517,8 +500,8 @@ def test_measure_execution_identity_matches_a_consistent_host(
 
 
 @pytest.mark.parametrize(("machine", "image"), [
-    ("wrong-machine-type", "synthetic-boot-image"),
-    ("g2-standard-8", "wrong-boot-image"),
+    ("wrong-machine-type", "projects/p/global/images/synthetic-boot-image"),
+    ("g2-standard-8", "projects/p/global/images/wrong-boot-image"),
 ])
 def test_metadata_mismatch_is_reported_as_identity_difference(
     runtime_tree: tuple[Path, Path, str], machine: str, image: str
