@@ -1092,6 +1092,7 @@ class AttemptWriter:
             raise ValidationReceiptError(
                 f"schema-3 execution receipt invalid: {error}"
             ) from error
+        self._assert_v3_source_identity(payload)
         expected_environment = header.get("environment_contract")
         observed = payload.get("observed_environment_contract")
         if observed != expected_environment:
@@ -1160,9 +1161,29 @@ class AttemptWriter:
                 raise WorkerPathError(
                     f"execution receipt {field} does not match attempt authority"
                 )
+        if payload.get("receipt_schema_version") == MANIFEST_SCHEMA_VERSION_V3:
+            self._assert_v3_source_identity(payload)
         path = self._require_contained(self.execution_receipt_path)
         atomic_write_text(path, f"{_canonical_json(payload)}\n")
         return path
+
+    def _assert_v3_source_identity(self, payload: Mapping[str, object]) -> None:
+        """Schema-v3 receipts are bound to the immutable git source identity."""
+        header = self._authority.manifest().get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        for field in ("source_commit", "repository_tree_hash"):
+            attempt_value = self._attempt.get(field)
+            header_value = header.get(field)
+            if payload.get(field) != attempt_value or attempt_value != header_value:
+                raise ValidationReceiptError(
+                    f"schema-3 receipt {field} does not match the immutable "
+                    "campaign source identity"
+                )
+        if payload.get("worktree_status_clean") is not True:
+            raise ValidationReceiptError(
+                "schema-3 receipt requires a clean orchestration worktree"
+            )
 
     def write_validator_receipt(self, payload: Mapping[str, object]) -> Path:
         self._assert_manifest()
