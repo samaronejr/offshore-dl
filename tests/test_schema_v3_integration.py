@@ -900,3 +900,101 @@ def test_unmodified_finished_receipt_remains_accepted(
     authority, attempt_id = _finished(tmp_path, host)
     writer = authority.worker(attempt_id, results_root=str(authority.results_root))
     assert writer.write_artifact_text("payload").is_file()
+
+
+# --------------- pip-freeze identity == publication semantics
+
+
+def _publication_digest(text: str) -> str:
+    """The exact GHCR publication procedure, reimplemented independently."""
+    import hashlib as _h
+    lines = sorted(line.strip() for line in text.splitlines() if line.strip())
+    return "sha256:" + _h.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def test_probe_invokes_pip_freeze_with_all() -> None:
+    from offshore_dl.campaigns.sif_runtime_probe import PROBE_SOURCE
+
+    assert "'freeze','--all'" in PROBE_SOURCE.replace(" ", "")
+
+
+def test_schema_v3_does_not_use_bare_pip_freeze() -> None:
+    from offshore_dl.campaigns.sif_runtime_probe import PROBE_SOURCE
+
+    compact = PROBE_SOURCE.replace(" ", "")
+    assert "'pip','freeze']" not in compact
+    assert "'pip','freeze','--all']" in compact
+
+
+def test_probe_command_still_uses_the_isolated_interpreter(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    from offshore_dl.campaigns.sif_runtime_probe import build_probe_argv
+
+    argv = build_probe_argv(runtime=host["binary"], sif_path=host["sif"])
+    assert "/opt/venv/bin/python" in argv
+    assert "-s" in argv
+    assert probe_command_is_hermetic(argv)
+
+
+def test_canonicalization_has_no_terminal_newline() -> None:
+    import hashlib as _h
+
+    text = "b==2\nA==1\n"
+    body = "\n".join(sorted(["A==1", "b==2"])).encode("utf-8")
+    assert canonical_pip_freeze_sha256(text) == (
+        "sha256:" + _h.sha256(body).hexdigest()
+    )
+    with_newline = "sha256:" + _h.sha256(body + b"\n").hexdigest()
+    assert canonical_pip_freeze_sha256(text) != with_newline
+
+
+def test_canonicalization_matches_the_publication_procedure() -> None:
+    listing = "wheel==0.45.1\npip==24.2\nnumpy==2.3.5\nsetuptools==75.1.0\n"
+    assert canonical_pip_freeze_sha256(listing) == _publication_digest(listing)
+
+
+def test_digest_is_order_and_blank_line_invariant() -> None:
+    a = canonical_pip_freeze_sha256("A==1\nb==2\nc==3\n")
+    b = canonical_pip_freeze_sha256("c==3\n\n  b==2  \n\nA==1")
+    assert a == b
+
+
+@pytest.mark.parametrize("pkg", ["pip==24.2", "setuptools==75.1.0", "wheel==0.45.1"])
+def test_adding_or_removing_a_bootstrap_package_changes_the_digest(pkg: str) -> None:
+    base = "numpy==2.3.5\ntorch==2.5.1\n"
+    assert canonical_pip_freeze_sha256(base) != canonical_pip_freeze_sha256(
+        base + pkg + "\n"
+    )
+
+
+def test_former_terminal_newline_algorithm_yields_a_different_digest() -> None:
+    import hashlib as _h
+
+    text = "numpy==2.3.5\ntorch==2.5.1\n"
+    lines = sorted(line.strip() for line in text.splitlines() if line.strip())
+    former = "sha256:" + _h.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+    assert canonical_pip_freeze_sha256(text) != former
+
+
+def test_algorithm_identifier_is_explicit_and_single() -> None:
+    from offshore_dl.campaigns import sif_runtime_probe as probe
+
+    assert probe.PIP_FREEZE_IDENTITY_ALGORITHM == (
+        "pip-freeze-all-sorted-nonempty-no-terminal-newline-v1"
+    )
+    source = Path(probe.__file__).read_text(encoding="utf-8")
+    assert source.count("def canonical_pip_freeze_sha256") == 1
+
+
+def test_start_and_finish_share_one_digest_and_algorithm(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    start = _start(authority, attempt_id, host)
+    finished = _finish(authority, attempt_id, host)
+    digest = canonical_pip_freeze_sha256(host["pip_freeze"])
+    for payload in (start, finished):
+        assert payload["pip_freeze_sha256"] == digest
+        assert payload["observed_environment_contract"]["pip_freeze_sha256"] == digest
+        assert payload["expected_environment_contract"]["pip_freeze_sha256"] == digest
