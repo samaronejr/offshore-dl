@@ -19,6 +19,9 @@ SIF_INTERPRETER: Final = "/opt/venv/bin/python"
 SIF_WORKDIR: Final = "/app"
 RUNTIME_EXEC_OPTIONS: Final = ("--nv", "--no-home", "--cleanenv", "--pwd", SIF_WORKDIR)
 INTERPRETER_OPTIONS: Final = ("-s",)
+PIP_FREEZE_IDENTITY_ALGORITHM: Final = (
+    "pip-freeze-all-sorted-nonempty-no-terminal-newline-v1"
+)
 PROBE_FIELDS: Final = (
     "python_version",
     "pip_freeze_sha256",
@@ -34,11 +37,11 @@ _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 PROBE_SOURCE: Final = (
     "import hashlib,json,subprocess,sys\n"
-    "f=subprocess.run([sys.executable,'-s','-m','pip','freeze'],"
+    "f=subprocess.run([sys.executable,'-s','-m','pip','freeze','--all'],"
     "capture_output=True,text=True,check=False)\n"
     "if f.returncode!=0: raise SystemExit('pip freeze failed')\n"
     "lines=sorted(l.strip() for l in f.stdout.splitlines() if l.strip())\n"
-    "body=('\\n'.join(lines)+'\\n').encode('utf-8')\n"
+    "body='\\n'.join(lines).encode('utf-8')\n"
     "import torch\n"
     "cc=None;name=None;n=torch.cuda.device_count() if torch.cuda.is_available() else 0\n"
     "if n:\n"
@@ -73,9 +76,15 @@ class SifRuntimeSurface:
 
 
 def canonical_pip_freeze_sha256(text: str) -> str:
-    """Documented canonicalization: strict UTF-8, no blanks, sorted, one newline."""
+    """Publication-equivalent pip-freeze identity.
+
+    Algorithm PIP_FREEZE_IDENTITY_ALGORITHM: strict UTF-8, lines split, each
+    stripped, empties removed, sorted lexicographically, joined with a newline,
+    hashed with NO terminal newline. This reproduces the digest recorded by the
+    GHCR publication workflow, which used "pip freeze --all".
+    """
     lines = sorted(line.strip() for line in text.splitlines() if line.strip())
-    body = ("\n".join(lines) + "\n").encode("utf-8")
+    body = "\n".join(lines).encode("utf-8")
     return f"sha256:{hashlib.sha256(body).hexdigest()}"
 
 

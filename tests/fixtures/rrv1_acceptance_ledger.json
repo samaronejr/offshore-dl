@@ -655,7 +655,7 @@
     }
   ],
   "gate": "rrv1-schema-v3-acceptance-ledger",
-  "mapped_checks": 119,
+  "mapped_checks": 120,
   "schema_version": 1,
   "source_proposal": "reports/rrv1/gcp-authoritative-execution-contract-proposal.json",
   "supplementary_checks": [
@@ -770,6 +770,16 @@
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_no_v3_command_matches_the_legacy_nonhermetic_pip_freeze",
         "tests/test_receipt_v3.py::test_legacy_nonhermetic_probe_is_gone"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "pip_freeze_identity_matches_publication_semantics",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_canonicalization_matches_the_publication_procedure",
+        "tests/test_schema_v3_integration.py::test_probe_invokes_pip_freeze_with_all",
+        "tests/test_schema_v3_integration.py::test_canonicalization_has_no_terminal_newline",
+        "tests/test_schema_v3_integration.py::test_former_terminal_newline_algorithm_yields_a_different_digest"
       ]
     },
     {

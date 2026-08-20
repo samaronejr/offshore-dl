@@ -86,6 +86,7 @@ def test_supplementary_checks_cover_the_correction_findings() -> None:
         "legacy_nonhermetic_pip_freeze_is_not_used",
         "campaign_authority_binds_source_commit",
         "campaign_authority_binds_repository_tree",
+        "pip_freeze_identity_matches_publication_semantics",
     ):
         assert required in supplementary, required
 
