@@ -1,9 +1,9 @@
 """Fail-closed GCP execution identity for campaign manifest schema v3.
 
-Every external interaction is injected: metadata transport, token verifier,
-subprocess runner, filesystem and clock. Nothing in this module reaches the
-network, a GPU or a container runtime by itself, so tests never touch
-metadata.google.internal, 169.254.169.254 or any Google endpoint.
+Every external interaction is injected. Concrete adapters exist for production
+use, but tests always substitute fakes, so nothing here reaches
+metadata.google.internal, 169.254.169.254, a Google certificate endpoint, a GPU
+or a container runtime during testing.
 
 The raw instance identity token is never returned, logged, stored or embedded
 in an exception. Only its sha256 and verified claims leave this module.
@@ -14,37 +14,72 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol, final
+from urllib.parse import quote
 
-METADATA_ROOT: Final = "http://metadata.google.internal/computeMetadata/v1/"
+METADATA_HOST: Final = "metadata.google.internal"
+METADATA_ROOT: Final = f"http://{METADATA_HOST}/computeMetadata/v1/"
 METADATA_FLAVOR_HEADER: Final = "Metadata-Flavor"
 METADATA_FLAVOR_VALUE: Final = "Google"
 IDENTITY_TOKEN_FORMAT: Final = "full"
+IDENTITY_TOKEN_LICENSES: Final = "FALSE"
+METADATA_CONNECT_TIMEOUT: Final = 3.0
+METADATA_TOTAL_TIMEOUT: Final = 10.0
+METADATA_MAX_BYTES: Final = 64 * 1024
+TOKEN_CLOCK_SKEW_SECONDS: Final = 30
 GOOGLE_ISSUERS: Final = frozenset(
     {"https://accounts.google.com", "accounts.google.com"}
 )
-IDENTITY_CLAIM_FIELDS: Final = ("project_id", "zone", "instance_id", "instance_name")
-METADATA_IDENTITY_FIELDS: Final = ("machine_type", "boot_image")
-RUNTIME_IDENTITY_FIELDS: Final = (
+
+SIGNED_CLAIM_FIELDS: Final = ("project_id", "zone", "instance_id", "instance_name")
+METADATA_MEASURED_FIELDS: Final = ("machine_type", "boot_image")
+GPU_MEASURED_FIELDS: Final = (
     "accelerator_type",
     "accelerator_count",
     "compute_capability",
     "driver_version",
+)
+RUNTIME_MEASURED_FIELDS: Final = (
     "container_runtime",
     "container_runtime_version",
     "container_runtime_binary_path",
     "container_runtime_binary_sha256",
 )
-EXECUTION_IDENTITY_FIELDS: Final = (
-    *IDENTITY_CLAIM_FIELDS,
-    *METADATA_IDENTITY_FIELDS,
-    *RUNTIME_IDENTITY_FIELDS,
-    "technical_validator_path",
-    "technical_validator_sha256",
+VALIDATOR_MEASURED_FIELDS: Final = ("technical_validator_sha256",)
+
+MEASURED_LIVE_FIELDS: Final = (
+    *SIGNED_CLAIM_FIELDS,
+    *METADATA_MEASURED_FIELDS,
+    *GPU_MEASURED_FIELDS,
+    *RUNTIME_MEASURED_FIELDS,
+    *VALIDATOR_MEASURED_FIELDS,
 )
+MANIFEST_BOUND_FIELDS: Final = (
+    "execution_contract_schema_version",
+    "venue",
+    "provider",
+    "environment_contract_sha256",
+    "technical_validator_path",
+)
+VALIDATOR_PROVENANCE_BOUND_FIELDS: Final = ("container_runtime_package_sha256",)
+
+EXECUTION_CONTRACT_FIELDS: Final = tuple(
+    sorted({*MEASURED_LIVE_FIELDS, *MANIFEST_BOUND_FIELDS,
+            *VALIDATOR_PROVENANCE_BOUND_FIELDS})
+)
+EXECUTION_IDENTITY_FIELDS: Final = tuple(sorted(MEASURED_LIVE_FIELDS))
+
+FIELD_GOVERNANCE: Final = {
+    **{field: "measured_live" for field in MEASURED_LIVE_FIELDS},
+    **{field: "manifest_bound" for field in MANIFEST_BOUND_FIELDS},
+    **{field: "validator_provenance_bound"
+       for field in VALIDATOR_PROVENANCE_BOUND_FIELDS},
+}
 MEASUREMENT_SOURCES: Final = {
     "project_id": "verified_signed_identity_token_claim",
     "zone": "verified_signed_identity_token_claim",
@@ -60,7 +95,6 @@ MEASUREMENT_SOURCES: Final = {
     "container_runtime_version": "resolved_runtime_executable_version",
     "container_runtime_binary_path": "resolved_runtime_executable_path",
     "container_runtime_binary_sha256": "sha256_of_resolved_runtime_executable",
-    "technical_validator_path": "tracked_repository_path",
     "technical_validator_sha256": "sha256_of_tracked_repository_file",
 }
 
@@ -97,6 +131,23 @@ class RuntimeProbeError(ExecutionIdentityError):
     pass
 
 
+@final
+@dataclass(frozen=True)
+class MetadataResponse:
+    status: int
+    headers: Mapping[str, str]
+    body: str
+    final_url: str
+
+
+@final
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
 class MetadataTransport(Protocol):
     def fetch(
         self, path: str, *, headers: Mapping[str, str], timeout: float
@@ -113,23 +164,6 @@ class Clock(Protocol):
 
 class TokenVerifier(Protocol):
     def __call__(self, token: str, *, audience: str) -> Mapping[str, Any]: ...
-
-
-@final
-@dataclass(frozen=True)
-class MetadataResponse:
-    status: int
-    headers: Mapping[str, str]
-    body: str
-    final_url: str
-
-
-@final
-@dataclass(frozen=True)
-class CommandResult:
-    returncode: int
-    stdout: str
-    stderr: str
 
 
 def _canonical_json(value: object) -> str:
@@ -154,7 +188,7 @@ def sha256_file(path: Path) -> str:
 def canonical_audience(
     *, campaign_id: str, attempt_id: str, manifest_sha256: str
 ) -> str:
-    """Deterministic audience: campaign_id + attempt_id + manifest_sha256."""
+    """Compact deterministic audience over a canonical identity object."""
     for name, value in (
         ("campaign_id", campaign_id),
         ("attempt_id", attempt_id),
@@ -164,7 +198,101 @@ def canonical_audience(
             raise ExecutionIdentityError(f"{name} must be a non-empty string")
     if not _SHA256.fullmatch(manifest_sha256):
         raise ExecutionIdentityError("manifest_sha256 must be sha256:<64-hex>")
-    return f"rrv1-campaign-execution:{campaign_id}:{attempt_id}:{manifest_sha256}"
+    canonical = _canonical_json(
+        {
+            "campaign_id": campaign_id,
+            "attempt_id": attempt_id,
+            "manifest_sha256": manifest_sha256,
+        }
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return f"urn:offshore-dl:rrv1:{digest}"
+
+
+# --------------------------------------------------------------- adapters
+
+
+@final
+class HttpMetadataTransport:
+    """Concrete metadata transport: no proxies, no redirects, bounded reads."""
+
+    def fetch(
+        self, path: str, *, headers: Mapping[str, str], timeout: float
+    ) -> MetadataResponse:
+        import urllib.error
+        import urllib.request
+
+        if not path.startswith(METADATA_ROOT):
+            raise MetadataContractError("metadata URL must target the fixed endpoint")
+        request = urllib.request.Request(path, headers=dict(headers), method="GET")
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_: object, **__: object) -> None:
+                return None
+
+        opener = urllib.request.build_opener(
+            _NoRedirect, urllib.request.ProxyHandler({})
+        )
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read(METADATA_MAX_BYTES + 1)
+            if len(raw) > METADATA_MAX_BYTES:
+                raise MetadataContractError("metadata response exceeded the size limit")
+            return MetadataResponse(
+                status=response.status,
+                headers=dict(response.headers),
+                body=raw.decode("utf-8", errors="strict"),
+                final_url=response.geturl(),
+            )
+
+
+@final
+class GoogleTokenVerifier:
+    """Concrete verifier: google-auth verify_token with explicit audience/skew."""
+
+    def __init__(self, request: object | None = None) -> None:
+        self._request = request
+
+    def __call__(self, token: str, *, audience: str) -> Mapping[str, Any]:
+        from google.auth.transport import requests as google_requests
+        from google.oauth2 import id_token
+
+        request = self._request or google_requests.Request()
+        return id_token.verify_token(
+            token,
+            request,
+            audience=audience,
+            clock_skew_in_seconds=TOKEN_CLOCK_SKEW_SECONDS,
+        )
+
+
+@final
+class SubprocessCommandRunner:
+    """Concrete subprocess runner with a bounded timeout and no shell."""
+
+    def __init__(self, timeout: float = 60.0) -> None:
+        self._timeout = timeout
+
+    def run(self, argv: Sequence[str]) -> CommandResult:
+        try:
+            completed = subprocess.run(
+                list(argv),
+                capture_output=True,
+                text=True,
+                timeout=self._timeout,
+                check=False,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            return CommandResult(127, "", f"{type(error).__name__}")
+        return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+
+
+@final
+class SystemClock:
+    def utc_now(self) -> str:
+        from datetime import datetime
+
+        return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @final
@@ -172,7 +300,7 @@ class StrictMetadataClient:
     """Compute Engine metadata client that fails closed on anything unusual."""
 
     def __init__(
-        self, transport: MetadataTransport, *, timeout: float = 5.0
+        self, transport: MetadataTransport, *, timeout: float = METADATA_TOTAL_TIMEOUT
     ) -> None:
         self._transport = transport
         self._timeout = timeout
@@ -196,9 +324,11 @@ class StrictMetadataClient:
                 headers={METADATA_FLAVOR_HEADER: METADATA_FLAVOR_VALUE},
                 timeout=self._timeout,
             )
+        except MetadataContractError:
+            raise
         except Exception as error:  # noqa: BLE001 - fail closed on any transport failure
             raise MetadataUnavailableError(
-                f"metadata server unavailable for {relative_path}: {type(error).__name__}"
+                f"metadata server unavailable for {head}: {type(error).__name__}"
             ) from None
         if response.final_url != url:
             raise MetadataContractError(
@@ -206,7 +336,7 @@ class StrictMetadataClient:
             )
         if response.status != 200:
             raise MetadataUnavailableError(
-                f"metadata server returned status {response.status} for {relative_path}"
+                f"metadata server returned status {response.status} for {head}"
             )
         flavor = {k.lower(): v for k, v in response.headers.items()}.get(
             METADATA_FLAVOR_HEADER.lower()
@@ -215,12 +345,16 @@ class StrictMetadataClient:
             raise MetadataContractError(
                 "metadata response is missing the Metadata-Flavor: Google header"
             )
+        if len(response.body.encode("utf-8")) > METADATA_MAX_BYTES:
+            raise MetadataContractError("metadata response exceeded the size limit")
         return response.body
 
     def identity_token(self, audience: str) -> str:
         return self.get(
             "instance/service-accounts/default/identity"
-            f"?audience={audience}&format={IDENTITY_TOKEN_FORMAT}"
+            f"?audience={quote(audience, safe='')}"
+            f"&format={IDENTITY_TOKEN_FORMAT}"
+            f"&licenses={IDENTITY_TOKEN_LICENSES}"
         )
 
 
@@ -232,10 +366,7 @@ def verify_instance_identity(
     clock: Clock,
     expected: Mapping[str, object],
 ) -> dict[str, object]:
-    """Verify a full-format instance identity token and return safe evidence.
-
-    The raw token never leaves this function. Failures never quote it.
-    """
+    """Verify a full-format instance identity token and return safe evidence."""
     if not isinstance(token, str) or not token:
         raise IdentityTokenError("identity token unavailable")
     token_sha256 = sha256_text(token)
@@ -262,7 +393,7 @@ def verify_instance_identity(
         )
 
     verified: dict[str, object] = {}
-    for field in IDENTITY_CLAIM_FIELDS:
+    for field in SIGNED_CLAIM_FIELDS:
         value = engine.get(field)
         if value is None:
             raise IdentityTokenError(
@@ -284,24 +415,20 @@ def verify_instance_identity(
 
 
 def observe_metadata_identity(client: StrictMetadataClient) -> dict[str, object]:
-    """Machine-type and boot-image, read only after signed identity verified."""
+    """machine_type is the short name; boot_image keeps its full resource path."""
     machine_type = client.get("instance/machine-type").strip()
     boot_image = client.get("instance/image").strip()
     if not machine_type or not boot_image:
         raise MetadataContractError("metadata machine-type or image is empty")
     return {
         "machine_type": machine_type.rsplit("/", 1)[-1],
-        "boot_image": boot_image.rsplit("/", 1)[-1],
+        "boot_image": boot_image,
     }
 
 
 def probe_gpu_inventory(runner: CommandRunner) -> dict[str, object]:
     result = runner.run(
-        [
-            "nvidia-smi",
-            "--query-gpu=name,driver_version",
-            "--format=csv,noheader",
-        ]
+        ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"]
     )
     if result.returncode != 0:
         raise RuntimeProbeError("nvidia-smi inventory failed")
@@ -348,15 +475,24 @@ def probe_compute_capability(runner: CommandRunner) -> str:
     return capability
 
 
+def resolve_runtime_executable(executable_path: Path) -> Path:
+    """Absolute, normalized, symlink-resolved, regular executable file."""
+    if not executable_path.is_absolute():
+        raise RuntimeProbeError("container runtime path must be absolute")
+    if str(executable_path) != str(PurePosixPath(str(executable_path))):
+        raise RuntimeProbeError("container runtime path must be normalized")
+    resolved = executable_path.resolve(strict=False)
+    if not resolved.is_file():
+        raise RuntimeProbeError("container runtime executable is missing")
+    return resolved
+
+
 def probe_container_runtime(
     runner: CommandRunner, *, executable_path: Path
 ) -> dict[str, object]:
     """Measure the actual runtime executable: path, version and binary sha256."""
-    if not executable_path.is_absolute():
-        raise RuntimeProbeError("container runtime path must be absolute")
-    if not executable_path.is_file():
-        raise RuntimeProbeError("container runtime executable is missing")
-    result = runner.run([str(executable_path), "--version"])
+    resolved = resolve_runtime_executable(executable_path)
+    result = runner.run([str(resolved), "--version"])
     if result.returncode != 0:
         raise RuntimeProbeError("container runtime version query failed")
     text = result.stdout.strip() or result.stderr.strip()
@@ -370,28 +506,12 @@ def probe_container_runtime(
     return {
         "container_runtime": runtime,
         "container_runtime_version": version,
-        "container_runtime_binary_path": str(executable_path),
-        "container_runtime_binary_sha256": sha256_file(executable_path),
-    }
-
-
-def probe_technical_validator(
-    *, repository_root: Path, relative_path: str
-) -> dict[str, object]:
-    path = PurePosixPath(relative_path)
-    if path.is_absolute() or ".." in path.parts or "." in path.parts:
-        raise RuntimeProbeError("technical validator path must be repository relative")
-    resolved = repository_root / relative_path
-    if not resolved.is_file():
-        raise RuntimeProbeError("technical validator file is missing")
-    return {
-        "technical_validator_path": relative_path,
-        "technical_validator_sha256": sha256_file(resolved),
+        "container_runtime_binary_path": str(resolved),
+        "container_runtime_binary_sha256": sha256_file(resolved),
     }
 
 
 def expected_execution_identity(contract: Mapping[str, object]) -> dict[str, object]:
-    """Project the immutable execution contract onto the identity field set."""
     missing = [field for field in EXECUTION_IDENTITY_FIELDS if field not in contract]
     if missing:
         raise ExecutionIdentityError(
@@ -407,12 +527,11 @@ def execution_identity_sha256(identity: Mapping[str, object]) -> str:
 def compare_execution_identity(
     expected: Mapping[str, object], observed: Mapping[str, object]
 ) -> list[str]:
-    """Return the sorted names of every field that differs."""
-    differences: list[str] = []
-    for field in EXECUTION_IDENTITY_FIELDS:
-        if expected.get(field) != observed.get(field):
-            differences.append(field)
-    return sorted(differences)
+    return sorted(
+        field
+        for field in EXECUTION_IDENTITY_FIELDS
+        if expected.get(field) != observed.get(field)
+    )
 
 
 def measure_execution_identity(
@@ -425,17 +544,18 @@ def measure_execution_identity(
     repository_root: Path,
     audience: str,
 ) -> tuple[dict[str, object], dict[str, object]]:
-    """Measure observed identity, failing closed at the first inconsistency.
+    """Measure observed identity, failing closed at the first inconsistency."""
+    from offshore_dl.campaigns.execution_provenance import (
+        resolve_tracked_file,
+    )
+    from offshore_dl.campaigns.execution_provenance import (
+        sha256_file as provenance_sha256_file,
+    )
 
-    Returns (observed_identity, signed_instance_identity_evidence).
-    """
     expected = expected_execution_identity(contract)
     token = metadata_client.identity_token(audience)
     signed = verify_instance_identity(
-        token=token,
-        audience=audience,
-        verifier=verifier,
-        clock=clock,
+        token=token, audience=audience, verifier=verifier, clock=clock,
         expected=expected,
     )
     del token
@@ -453,10 +573,9 @@ def measure_execution_identity(
             executable_path=Path(str(contract["container_runtime_binary_path"])),
         )
     )
-    observed.update(
-        probe_technical_validator(
-            repository_root=repository_root,
-            relative_path=str(contract["technical_validator_path"]),
-        )
+    validator = resolve_tracked_file(
+        repository_root=repository_root,
+        relative_path=str(contract["technical_validator_path"]),
     )
+    observed["technical_validator_sha256"] = provenance_sha256_file(validator)
     return observed, signed
