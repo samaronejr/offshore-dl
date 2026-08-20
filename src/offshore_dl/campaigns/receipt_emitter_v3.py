@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import platform
 import socket
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -39,6 +38,10 @@ from offshore_dl.campaigns.receipt_v3 import (
     apply_finish_identity,
     build_v3_identity_sections,
     measure_environment_contract,
+)
+from offshore_dl.campaigns.sif_runtime_probe import (
+    envelope_fields,
+    probe_sif_runtime_surface,
 )
 
 __all__ = [
@@ -132,6 +135,24 @@ def assert_runtime_matches_contract(
     return resolved
 
 
+def _require_clean_provenance(
+    git_provenance: Callable[[], tuple[str, str, bool]],
+    attempt: Mapping[str, object],
+) -> tuple[str, str, bool]:
+    """Fail closed on a dirty or drifted orchestration worktree."""
+    source_commit, repository_tree_hash, worktree_status_clean = git_provenance()
+    if worktree_status_clean is not True:
+        raise EmitterError(
+            "schema 3 requires a clean orchestration worktree; refusing to measure"
+        )
+    if (
+        source_commit != attempt["source_commit"]
+        or repository_tree_hash != attempt["repository_tree_hash"]
+    ):
+        raise EmitterError("git provenance does not match the immutable campaign plan")
+    return source_commit, repository_tree_hash, worktree_status_clean
+
+
 def _audience(authority: CampaignManifest, attempt_id: str) -> str:
     header = authority.manifest()["header"]
     return canonical_audience(
@@ -208,14 +229,11 @@ def start_receipt_v3(
     if writer.execution_receipt_path.exists():
         raise EmitterError(f"receipt already exists: {writer.execution_receipt_path}")
     header = authority.manifest()["header"]
-    source_commit, repository_tree_hash, worktree_status_clean = git_provenance()
-    if (
-        source_commit != attempt["source_commit"]
-        or repository_tree_hash != attempt["repository_tree_hash"]
-    ):
-        raise EmitterError("git provenance does not match the immutable campaign plan")
+    source_commit, repository_tree_hash, worktree_status_clean = _require_clean_provenance(
+        git_provenance, attempt
+    )
 
-    observed_identity, signed, observed_environment, _ = _measure(
+    observed_identity, signed, observed_environment, runtime = _measure(
         authority, attempt_id, sif_path=sif_path,
         repository_root=repository_root, runtime_path=container_runtime_path,
     )
@@ -230,7 +248,15 @@ def start_receipt_v3(
     except ReceiptV3Error as error:
         raise EmitterError(f"schema-3 start measurement rejected: {error}") from error
 
-    torch_version, torch_cuda_version = torch_probe()
+    surface = probe_sif_runtime_surface(
+        command_runner_factory(), runtime=runtime, sif_path=sif_path,
+        expected_identity=header["execution_contract"],
+    )
+    runtime_facts = envelope_fields(surface.as_dict())
+    if runtime_facts["pip_freeze_sha256"] != observed_environment["pip_freeze_sha256"]:
+        raise EmitterError(
+            "in-SIF probe pip freeze differs from the measured environment contract"
+        )
     payload: dict[str, Any] = {
         "receipt_schema_version": RECEIPT_SCHEMA_VERSION_V3,
         "campaign_id": header["campaign_id"],
@@ -248,13 +274,13 @@ def start_receipt_v3(
         "worktree_status_clean": worktree_status_clean,
         "container_digest": observed_environment["container_digest"],
         "sif_sha256": observed_environment["sif_sha256"],
-        "python_version": platform.python_version(),
-        "pip_freeze_sha256": observed_environment["pip_freeze_sha256"],
+        "python_version": runtime_facts["python_version"],
+        "pip_freeze_sha256": runtime_facts["pip_freeze_sha256"],
         "environment_contract_sha256": header["environment_contract_sha256"],
-        "torch_version": torch_version,
-        "torch_cuda_version": torch_cuda_version,
-        "cuda_runtime": cuda_probe(),
-        "gpu_model": observed_identity["accelerator_type"],
+        "torch_version": runtime_facts["torch_version"],
+        "torch_cuda_version": runtime_facts["torch_cuda_version"],
+        "cuda_runtime": runtime_facts["cuda_runtime"],
+        "gpu_model": runtime_facts["gpu_model"],
         "driver_version": observed_identity["driver_version"],
         "hostname": socket.gethostname(),
         "venue": "gcp",
@@ -284,6 +310,7 @@ def finish_receipt_v3(
     sif_path: Path,
     repository_root: Path,
     load_receipt: Callable[[Path], dict[str, Any]],
+    git_provenance: Callable[[], tuple[str, str, bool]],
     utc_now: Callable[[], str],
     validate_payload: Callable[[object], dict[str, Any]],
     container_runtime_path: Path | None = None,
@@ -299,6 +326,14 @@ def finish_receipt_v3(
         raise EmitterError("finish manifest hash differs from the start receipt")
     if payload["attempt_id"] != attempt_id:
         raise EmitterError("finish attempt differs from the start receipt")
+    attempt = authority.attempt(attempt_id)
+    source_commit, repository_tree_hash, _ = _require_clean_provenance(
+        git_provenance, attempt
+    )
+    if source_commit != payload["source_commit"]:
+        raise EmitterError("source commit drifted since the start receipt")
+    if repository_tree_hash != payload["repository_tree_hash"]:
+        raise EmitterError("repository tree drifted since the start receipt")
 
     observed_identity, signed, observed_environment, runtime = _measure(
         authority, attempt_id, sif_path=sif_path,
@@ -312,6 +347,19 @@ def finish_receipt_v3(
     start_runtime = payload["observed_execution_identity"]["container_runtime_binary_path"]
     if start_runtime != str(runtime):
         raise EmitterError("runtime executable changed between start and finish")
+    surface = probe_sif_runtime_surface(
+        command_runner_factory(), runtime=runtime, sif_path=sif_path,
+        expected_identity=authority.manifest()["header"]["execution_contract"],
+    )
+    facts = envelope_fields(surface.as_dict())
+    drift = [
+        field for field, value in facts.items() if payload.get(field) != value
+    ]
+    if drift:
+        raise EmitterError(
+            "in-SIF runtime surface drifted between start and finish: "
+            + ",".join(sorted(drift))
+        )
     try:
         apply_finish_identity(
             payload,
