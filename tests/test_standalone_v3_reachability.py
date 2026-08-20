@@ -124,3 +124,54 @@ def test_campaign_ctl_v2_to_v3_capability_probe_without_pythonpath() -> None:
 def test_scripts_are_executable_standalone(script: Path) -> None:
     result = _run([sys.executable, str(script), "--help"])
     assert result.returncode == 0, result.stderr
+
+
+# ---------------- production factories must not recurse
+
+
+def test_unpatched_production_factories_return_concrete_adapters() -> None:
+    """Regression: the adapters must not delegate back into the package core.
+
+    _bind_adapters() rebinds the core's factories to the CLI module's
+    factories. When those delegated back to the core they formed an infinite
+    cycle that every test masked by monkeypatching them. Real execution hit
+    RecursionError, so this exercises the UNPATCHED path.
+    """
+    import scripts.ci.emit_receipt as emit
+    from offshore_dl.campaigns.execution_identity import (
+        GoogleTokenVerifier,
+        HttpMetadataTransport,
+        SubprocessCommandRunner,
+        SystemClock,
+    )
+
+    emit._bind_adapters()
+    assert isinstance(emit.metadata_transport_factory(), HttpMetadataTransport)
+    assert isinstance(emit.token_verifier_factory(), GoogleTokenVerifier)
+    assert isinstance(emit.command_runner_factory(), SubprocessCommandRunner)
+    assert isinstance(emit.clock_factory(), SystemClock)
+
+
+def test_core_factories_are_callable_after_binding_without_recursion() -> None:
+    import scripts.ci.emit_receipt as emit
+    from offshore_dl.campaigns import receipt_emitter_v3 as core
+
+    emit._bind_adapters()
+    for name in core.SCHEMA_V3_CAPABILITY.adapters:
+        factory = getattr(core, name)
+        assert factory() is not None, name
+
+
+def test_cli_factories_do_not_delegate_back_to_the_core() -> None:
+    source = Path(
+        __import__("scripts.ci.emit_receipt", fromlist=["x"]).__file__
+    ).read_text(encoding="utf-8")
+    start = source.index("def metadata_transport_factory")
+    end = source.index("def _bind_adapters")
+    block = source[start:end]
+    for name in ("metadata_transport_factory", "token_verifier_factory",
+                 "command_runner_factory", "clock_factory"):
+        assert f"_core.{name}()" not in block, name
+    for cls in ("HttpMetadataTransport", "GoogleTokenVerifier",
+                "SubprocessCommandRunner", "SystemClock"):
+        assert f"_core.{cls}()" in block, cls
