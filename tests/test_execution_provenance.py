@@ -192,3 +192,102 @@ def test_the_real_reviewed_validator_satisfies_the_binding_rules() -> None:
     for check in REQUIRED_LOCK_CHECKS:
         assert check in ids, check
     assert payload["boot_disk_source_image"] == REVIEWED_BOOT_IMAGE
+
+
+# ------------------------------------------------- strict parsing (Finding 3)
+
+
+def _contract(**over: Any) -> dict[str, Any]:
+    contract = {
+        "container_runtime_package_sha256": f"sha256:{'d' * 64}",
+        "container_runtime": "apptainer",
+        "container_runtime_version": "1.5.3",
+        "boot_image": REVIEWED_BOOT_IMAGE,
+    }
+    contract.update(over)
+    return contract
+
+
+def _load_with_contract(tree, contract, **over: Any):
+    rel, sha = _write(tree, **over)
+    return load_verified_provenance(
+        repository_root=tree["repo"], technical_validator_path=rel,
+        technical_validator_sha256=sha,
+        observed_sif_sha256=f"sha256:{tree['bare']}",
+        execution_contract=contract)
+
+
+def test_matching_contract_cross_binding_passes(tree) -> None:
+    provenance = _load_with_contract(tree, _contract())
+    assert provenance.container_digest == CONTAINER_DIGEST
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("container_runtime_package_sha256", f"sha256:{'0' * 64}"),
+    ("container_runtime", "singularity"),
+    ("container_runtime_version", "9.9.9"),
+    ("boot_image", "projects/other/global/images/wrong"),
+])
+def test_contract_cross_binding_mismatch_fails(tree, field: str, value: Any) -> None:
+    with pytest.raises(ProvenanceBindingError, match="does not match"):
+        _load_with_contract(tree, _contract(**{field: value}))
+
+
+@pytest.mark.parametrize("value", ["false", "true", 1, 0, None, []])
+def test_acceptance_passed_must_be_a_real_boolean(tree, value: Any) -> None:
+    checks = [{"id": c, "passed": True} for c in REQUIRED_LOCK_CHECKS]
+    checks[0]["passed"] = value
+    with pytest.raises(ProvenanceBindingError, match="must be a boolean"):
+        _load(tree, *_write(tree, acceptance_checks=checks))
+
+
+def test_duplicate_acceptance_check_id_fails(tree) -> None:
+    checks = [{"id": c, "passed": True} for c in REQUIRED_LOCK_CHECKS]
+    checks.append({"id": REQUIRED_LOCK_CHECKS[0], "passed": True})
+    with pytest.raises(ProvenanceBindingError, match="duplicate acceptance check id"):
+        _load(tree, *_write(tree, acceptance_checks=checks))
+
+
+@pytest.mark.parametrize("row", [["not", "an", "object"], "string", 7, None])
+def test_acceptance_row_must_be_an_object(tree, row: Any) -> None:
+    checks = [{"id": c, "passed": True} for c in REQUIRED_LOCK_CHECKS] + [row]
+    with pytest.raises(ProvenanceBindingError, match="must be an object"):
+        _load(tree, *_write(tree, acceptance_checks=checks))
+
+
+@pytest.mark.parametrize("identifier", ["", None, 7])
+def test_acceptance_id_must_be_a_non_empty_string(tree, identifier: Any) -> None:
+    checks = [{"id": c, "passed": True} for c in REQUIRED_LOCK_CHECKS]
+    checks.append({"id": identifier, "passed": True})
+    with pytest.raises(ProvenanceBindingError, match="non-empty string"):
+        _load(tree, *_write(tree, acceptance_checks=checks))
+
+
+def test_strict_json_rejects_duplicate_keys(tree) -> None:
+    path = tree["repo"] / tree["rel"]
+    path.write_text('{"gate": "a", "gate": "b"}', encoding="utf-8")
+    with pytest.raises(ProvenanceBindingError, match="duplicate JSON key"):
+        _load(tree, tree["rel"], sha256_file(path))
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_strict_json_rejects_nonfinite_constants(tree, literal: str) -> None:
+    path = tree["repo"] / tree["rel"]
+    path.write_text('{"gate": ' + literal + "}", encoding="utf-8")
+    with pytest.raises(ProvenanceBindingError, match="non-finite JSON constant"):
+        _load(tree, tree["rel"], sha256_file(path))
+
+
+@pytest.mark.parametrize("body", ["[1,2,3]", '"a string"', "42", "null"])
+def test_strict_json_rejects_non_object_roots(tree, body: str) -> None:
+    path = tree["repo"] / tree["rel"]
+    path.write_text(body, encoding="utf-8")
+    with pytest.raises(ProvenanceBindingError, match="must be a JSON object"):
+        _load(tree, tree["rel"], sha256_file(path))
+
+
+def test_strict_json_rejects_malformed_utf8(tree) -> None:
+    path = tree["repo"] / tree["rel"]
+    path.write_bytes(b'{"gate": "\xff\xfe"}')
+    with pytest.raises(ProvenanceBindingError, match="strict UTF-8"):
+        _load(tree, tree["rel"], sha256_file(path))
