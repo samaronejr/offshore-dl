@@ -74,6 +74,14 @@ def test_supplementary_checks_cover_the_correction_findings() -> None:
         "duplicate_validator_check_id_fails",
         "strict_validator_json_fails_on_duplicate_or_nan",
         "finish_signed_claim_mismatch_fails",
+        "sif_runtime_surface_is_measured_inside_container",
+        "host_runtime_facts_cannot_satisfy_v3_receipt",
+        "sif_probe_is_hermetic",
+        "sif_runtime_surface_drift_fails",
+        "dirty_worktree_start_fails",
+        "dirty_worktree_finish_fails",
+        "git_commit_or_tree_drift_fails",
+        "promotion_requires_clean_worktree",
     ):
         assert required in supplementary, required
 
