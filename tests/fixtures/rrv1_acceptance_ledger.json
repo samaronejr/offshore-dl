@@ -655,7 +655,7 @@
     }
   ],
   "gate": "rrv1-schema-v3-acceptance-ledger",
-  "mapped_checks": 107,
+  "mapped_checks": 115,
   "schema_version": 1,
   "source_proposal": "reports/rrv1/gcp-authoritative-execution-contract-proposal.json",
   "supplementary_checks": [
@@ -680,6 +680,20 @@
       "id": "capability_gated_activation",
       "test_node_ids": [
         "tests/test_campaign_manifest_schema_dispatch.py::test_activation_block_still_fires_when_integration_is_absent"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "dirty_worktree_finish_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_dirty_finish_fails_and_preserves_the_start_receipt"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "dirty_worktree_start_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_dirty_start_fails_before_any_external_adapter_is_called"
       ]
     },
     {
@@ -722,10 +736,32 @@
     },
     {
       "expectation": "pass",
+      "id": "git_commit_or_tree_drift_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_finish_commit_or_tree_drift_fails_and_preserves_the_receipt"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "host_runtime_facts_cannot_satisfy_v3_receipt",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_receipt_runtime_facts_come_from_the_sif_not_the_host"
+      ]
+    },
+    {
+      "expectation": "pass",
       "id": "production_v3_emitter_reachable",
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt",
         "tests/test_schema_v3_integration.py::test_production_finish_remeasures_with_a_fresh_token"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "promotion_requires_clean_worktree",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_promotion_requires_a_clean_worktree",
+        "tests/test_receipt_v3.py::test_promotion_requires_a_clean_worktree"
       ]
     },
     {
@@ -756,6 +792,29 @@
       "id": "schema_v3_state_version_correct",
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_v3_state_records_schema_three_and_binds_the_execution_contract"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "sif_probe_is_hermetic",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_probe_uses_the_exact_runtime_sif_and_interpreter"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "sif_runtime_surface_drift_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_runtime_surface_drift_between_start_and_finish_fails",
+        "tests/test_schema_v3_integration.py::test_probe_failures_fail_closed"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "sif_runtime_surface_is_measured_inside_container",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_receipt_runtime_facts_come_from_the_sif_not_the_host",
+        "tests/test_schema_v3_integration.py::test_probe_uses_the_exact_runtime_sif_and_interpreter"
       ]
     },
     {
