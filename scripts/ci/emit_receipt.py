@@ -722,7 +722,6 @@ def start_receipt_v3(
             dataset_fingerprints=dataset_fingerprints, config_hashes=config_hashes,
             seed=seed, strict_determinism=strict_determinism,
             env_var_names=ENV_VAR_NAMES, git_provenance=_git_provenance,
-            torch_probe=_probe_torch, cuda_probe=_probe_cuda_runtime,
             utc_now=_utc_now, validate_payload=validate_receipt_payload,
             container_runtime_path=container_runtime_path,
         )

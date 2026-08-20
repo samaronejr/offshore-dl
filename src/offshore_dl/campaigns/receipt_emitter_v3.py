@@ -34,7 +34,6 @@ from offshore_dl.campaigns.receipt_v3 import (
     RECEIPT_SCHEMA_VERSION_V3,
     SCHEMA_V3_EXECUTION_CORE_VERSION,
     ReceiptV3Error,
-    RuntimeSifEnvironmentProbe,
     apply_finish_identity,
     build_v3_identity_sections,
     measure_environment_contract,
@@ -169,7 +168,7 @@ def _measure(
     sif_path: Path,
     repository_root: Path,
     runtime_path: Path | None,
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], Path]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], Path, Any]:
     header = authority.manifest()["header"]
     contract = header.get("execution_contract")
     if not isinstance(contract, dict):
@@ -192,16 +191,18 @@ def _measure(
         raise EmitterError(
             "identity runtime differs from the resolved contract runtime"
         )
+    surface = probe_sif_runtime_surface(
+        runner, runtime=runtime, sif_path=sif_path, expected_identity=contract
+    )
     observed_environment = measure_environment_contract(
         sif_path=sif_path,
-        runtime_binary=runtime,
-        probe=RuntimeSifEnvironmentProbe(runner),
         repository_root=repository_root,
         technical_validator_path=str(contract["technical_validator_path"]),
         technical_validator_sha256=str(contract["technical_validator_sha256"]),
+        pip_freeze_sha256=surface["pip_freeze_sha256"],
         execution_contract=contract,
     )
-    return observed_identity, signed, observed_environment, runtime
+    return observed_identity, signed, observed_environment, runtime, surface
 
 
 def start_receipt_v3(
@@ -217,8 +218,6 @@ def start_receipt_v3(
     strict_determinism: bool,
     env_var_names: tuple[str, ...],
     git_provenance: Callable[[], tuple[str, str, bool]],
-    torch_probe: Callable[[], tuple[str | None, str | None]],
-    cuda_probe: Callable[[], str | None],
     utc_now: Callable[[], str],
     validate_payload: Callable[[object], dict[str, Any]],
     container_runtime_path: Path | None = None,
@@ -233,10 +232,11 @@ def start_receipt_v3(
         git_provenance, attempt
     )
 
-    observed_identity, signed, observed_environment, runtime = _measure(
+    observed_identity, signed, observed_environment, _runtime, surface = _measure(
         authority, attempt_id, sif_path=sif_path,
         repository_root=repository_root, runtime_path=container_runtime_path,
     )
+    runtime_facts = envelope_fields(surface.as_dict())
     try:
         sections = build_v3_identity_sections(
             execution_contract=header["execution_contract"],
@@ -248,15 +248,6 @@ def start_receipt_v3(
     except ReceiptV3Error as error:
         raise EmitterError(f"schema-3 start measurement rejected: {error}") from error
 
-    surface = probe_sif_runtime_surface(
-        command_runner_factory(), runtime=runtime, sif_path=sif_path,
-        expected_identity=header["execution_contract"],
-    )
-    runtime_facts = envelope_fields(surface.as_dict())
-    if runtime_facts["pip_freeze_sha256"] != observed_environment["pip_freeze_sha256"]:
-        raise EmitterError(
-            "in-SIF probe pip freeze differs from the measured environment contract"
-        )
     payload: dict[str, Any] = {
         "receipt_schema_version": RECEIPT_SCHEMA_VERSION_V3,
         "campaign_id": header["campaign_id"],
@@ -335,7 +326,7 @@ def finish_receipt_v3(
     if repository_tree_hash != payload["repository_tree_hash"]:
         raise EmitterError("repository tree drifted since the start receipt")
 
-    observed_identity, signed, observed_environment, runtime = _measure(
+    observed_identity, signed, observed_environment, runtime, surface = _measure(
         authority, attempt_id, sif_path=sif_path,
         repository_root=repository_root, runtime_path=container_runtime_path,
     )
@@ -347,10 +338,6 @@ def finish_receipt_v3(
     start_runtime = payload["observed_execution_identity"]["container_runtime_binary_path"]
     if start_runtime != str(runtime):
         raise EmitterError("runtime executable changed between start and finish")
-    surface = probe_sif_runtime_surface(
-        command_runner_factory(), runtime=runtime, sif_path=sif_path,
-        expected_identity=authority.manifest()["header"]["execution_contract"],
-    )
     facts = envelope_fields(surface.as_dict())
     drift = [
         field for field, value in facts.items() if payload.get(field) != value
