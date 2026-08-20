@@ -27,7 +27,6 @@ from offshore_dl.campaigns.receipt_v3 import (
     EnvironmentDriftError,
     IdentityDriftError,
     ReceiptV3Error,
-    RuntimeSifEnvironmentProbe,
     apply_finish_identity,
     build_v3_identity_sections,
     compare_environment_contract,
@@ -262,15 +261,18 @@ def _write_validator(tmp_path: Path, sif: Path, **over: Any) -> tuple[Path, str,
     return repo, rel, sha
 
 
-def _measure_env(tmp_path: Path, sif: Path, runner: FakeRunner, **over: Any):
+PIP_SHA = "sha256:" + hashlib.sha256(b"numpy==2.3.5\n").hexdigest()
+
+
+def _measure_env(tmp_path: Path, sif: Path, runner: FakeRunner | None = None,
+                 pip_freeze_sha256: str = PIP_SHA, **over: Any):
     repo, rel, sha = _write_validator(tmp_path, sif, **over)
     return measure_environment_contract(
         sif_path=sif,
-        runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-        probe=RuntimeSifEnvironmentProbe(runner),
         repository_root=repo,
         technical_validator_path=rel,
         technical_validator_sha256=sha,
+        pip_freeze_sha256=pip_freeze_sha256,
     )
 
 
@@ -295,7 +297,7 @@ def test_container_digest_is_derived_from_the_validator_not_a_caller(
     tmp_path: Path,
 ) -> None:
     sif = _sif(tmp_path)
-    observed = _measure_env(tmp_path, sif, FakeRunner(CommandResult(0, "x\n", "")))
+    observed = _measure_env(tmp_path, sif)
     assert observed["container_digest"] == CONTAINER_DIGEST
 
 
@@ -312,10 +314,8 @@ def test_missing_sif_path_fails(tmp_path: Path) -> None:
     with pytest.raises(ReceiptV3Error, match="SIF image is missing"):
         measure_environment_contract(
             sif_path=tmp_path / "absent.sif",
-            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x", ""))),
             repository_root=repo, technical_validator_path=rel,
-            technical_validator_sha256=sha)
+            technical_validator_sha256=sha, pip_freeze_sha256=PIP_SHA)
 
 
 def test_missing_container_to_sif_provenance_fails(tmp_path: Path) -> None:
@@ -327,29 +327,32 @@ def test_missing_container_to_sif_provenance_fails(tmp_path: Path) -> None:
     sha = "sha256:" + hashlib.sha256((repo / rel).read_bytes()).hexdigest()
     with pytest.raises(ProvenanceError, match="missing required bindings"):
         measure_environment_contract(
-            sif_path=sif, runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x\n", ""))),
-            repository_root=repo, technical_validator_path=rel,
-            technical_validator_sha256=sha)
+            sif_path=sif, repository_root=repo, technical_validator_path=rel,
+            technical_validator_sha256=sha, pip_freeze_sha256=PIP_SHA)
 
 
-def test_pip_freeze_is_measured_through_the_runtime_and_actual_sif(
+def test_environment_contract_uses_the_supplied_hermetic_digest(
     tmp_path: Path,
 ) -> None:
     sif = _sif(tmp_path)
-    runner = FakeRunner(CommandResult(0, "numpy==2.3.5\ntorch==2.5.1\n", ""))
-    observed = _measure_env(tmp_path, sif, runner)
-    argv = runner.calls[0]
-    assert argv[0] == "/opt/synthetic/bin/apptainer"
-    assert "exec" in argv and str(sif) in argv and "freeze" in argv
-    assert observed["pip_freeze_sha256"] == "sha256:" + hashlib.sha256(
-        b"numpy==2.3.5\ntorch==2.5.1\n").hexdigest()
+    observed = _measure_env(tmp_path, sif)
+    assert observed["pip_freeze_sha256"] == PIP_SHA
 
 
-def test_pip_freeze_failure_fails_closed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bad", ["", "not-a-hash", f"sha256:{'A' * 64}", None])
+def test_environment_contract_rejects_a_malformed_pip_digest(
+    tmp_path: Path, bad: Any
+) -> None:
     sif = _sif(tmp_path)
-    with pytest.raises(ReceiptV3Error, match="pip freeze failed"):
-        _measure_env(tmp_path, sif, FakeRunner(CommandResult(1, "", "boom")))
+    with pytest.raises(ReceiptV3Error, match="pip_freeze_sha256"):
+        _measure_env(tmp_path, sif, pip_freeze_sha256=bad)
+
+
+def test_legacy_nonhermetic_probe_is_gone() -> None:
+    import offshore_dl.campaigns.receipt_v3 as module
+
+    assert not hasattr(module, "RuntimeSifEnvironmentProbe")
+    assert not hasattr(module, "SifEnvironmentProbe")
 
 
 # ------------------------------------------------------------ signed identity

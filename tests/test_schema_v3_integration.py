@@ -776,3 +776,127 @@ def test_clean_and_stable_start_finish_succeeds(
     finished = _finish(authority, attempt_id, host)
     assert finished["worktree_status_clean"] is True
     assert promotion_acceptable(finished) is True
+
+
+# ------------------------------- one hermetic SIF probe per phase (F1)
+
+
+def _sif_commands(host: dict[str, Any]) -> list[list[str]]:
+    return [c for c in host["runner"].calls if str(host["sif"]) in " ".join(c)]
+
+
+LEGACY_PIP_FREEZE_TAIL = ["exec", "python", "-m", "pip", "freeze"]
+
+
+def test_start_runs_exactly_one_command_touching_the_sif(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    commands = _sif_commands(host)
+    assert len(commands) == 1
+    assert probe_command_is_hermetic(commands[0])
+
+
+def test_finish_runs_exactly_one_additional_sif_command(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    after_start = len(_sif_commands(host))
+    _finish(authority, attempt_id, host)
+    commands = _sif_commands(host)
+    assert after_start == 1
+    assert len(commands) == 2
+    assert all(probe_command_is_hermetic(c) for c in commands)
+
+
+def test_no_v3_command_matches_the_legacy_nonhermetic_pip_freeze(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    for command in host["runner"].calls:
+        assert command[1:] != [
+            "exec", str(host["sif"]), "python", "-m", "pip", "freeze"
+        ], command
+        if str(host["sif"]) in " ".join(command):
+            assert "/opt/venv/bin/python" in command, command
+            assert not all(part in command for part in LEGACY_PIP_FREEZE_TAIL[1:])
+
+
+def test_environment_and_envelope_share_the_hermetic_pip_digest(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = _start(authority, attempt_id, host)
+    digest = host["surface"]["pip_freeze_sha256"]
+    assert payload["observed_environment_contract"]["pip_freeze_sha256"] == digest
+    assert payload["pip_freeze_sha256"] == digest
+    assert payload["expected_environment_contract"]["pip_freeze_sha256"] == digest
+
+
+def test_failed_hermetic_probe_writes_no_receipt(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    host["surface"] = "not-json"
+    with pytest.raises(emit.ReceiptError):
+        _start(authority, attempt_id, host)
+    assert not _written(authority, attempt_id).exists()
+
+
+# ------------------------------- campaign authority git binding (F2)
+
+
+def _finished(tmp_path: Path, host: dict[str, Any]):
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    return authority, attempt_id
+
+
+@pytest.mark.parametrize("field", ["source_commit", "repository_tree_hash"])
+def test_campaign_authority_rejects_drifted_source_identity(
+    tmp_path: Path, host: dict[str, Any], field: str
+) -> None:
+    authority, attempt_id = _finished(tmp_path, host)
+    path = _written(authority, attempt_id)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload[field] = "b" * 40
+    path.write_text(_canonical(payload) + "\n", encoding="utf-8")
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    with pytest.raises(ValidationReceiptError, match="source identity"):
+        writer.write_artifact_text("payload")
+
+
+@pytest.mark.parametrize("field", ["source_commit", "repository_tree_hash"])
+def test_write_execution_receipt_rejects_drifted_source_identity(
+    tmp_path: Path, host: dict[str, Any], field: str
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = _start(authority, attempt_id, host)
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    forged = dict(payload)
+    forged[field] = "c" * 40
+    with pytest.raises(ValidationReceiptError, match="source identity"):
+        writer.write_execution_receipt(forged)
+
+
+def test_write_execution_receipt_rejects_a_dirty_worktree_payload(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = _start(authority, attempt_id, host)
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    with pytest.raises(ValidationReceiptError, match="clean orchestration worktree"):
+        writer.write_execution_receipt(dict(payload, worktree_status_clean=False))
+
+
+def test_unmodified_finished_receipt_remains_accepted(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _finished(tmp_path, host)
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    assert writer.write_artifact_text("payload").is_file()

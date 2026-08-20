@@ -583,7 +583,7 @@
       "expectation": "pass",
       "id": "pip_freeze_is_measured",
       "test_node_ids": [
-        "tests/test_receipt_v3.py::test_pip_freeze_is_measured_through_the_runtime_and_actual_sif",
+        "tests/test_schema_v3_integration.py::test_environment_and_envelope_share_the_hermetic_pip_digest",
         "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt"
       ]
     },
@@ -655,7 +655,7 @@
     }
   ],
   "gate": "rrv1-schema-v3-acceptance-ledger",
-  "mapped_checks": 115,
+  "mapped_checks": 119,
   "schema_version": 1,
   "source_proposal": "reports/rrv1/gcp-authoritative-execution-contract-proposal.json",
   "supplementary_checks": [
@@ -665,6 +665,22 @@
       "test_node_ids": [
         "tests/test_execution_identity.py::test_machine_type_is_short_name_and_boot_image_keeps_full_resource_path",
         "tests/test_execution_provenance.py::test_the_real_reviewed_validator_satisfies_the_binding_rules"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "campaign_authority_binds_repository_tree",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_campaign_authority_rejects_drifted_source_identity",
+        "tests/test_schema_v3_integration.py::test_write_execution_receipt_rejects_drifted_source_identity"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "campaign_authority_binds_source_commit",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_campaign_authority_rejects_drifted_source_identity",
+        "tests/test_schema_v3_integration.py::test_write_execution_receipt_rejects_drifted_source_identity"
       ]
     },
     {
@@ -750,6 +766,14 @@
     },
     {
       "expectation": "pass",
+      "id": "legacy_nonhermetic_pip_freeze_is_not_used",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_no_v3_command_matches_the_legacy_nonhermetic_pip_freeze",
+        "tests/test_receipt_v3.py::test_legacy_nonhermetic_probe_is_gone"
+      ]
+    },
+    {
+      "expectation": "pass",
       "id": "production_v3_emitter_reachable",
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt",
@@ -815,6 +839,14 @@
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_receipt_runtime_facts_come_from_the_sif_not_the_host",
         "tests/test_schema_v3_integration.py::test_probe_uses_the_exact_runtime_sif_and_interpreter"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "single_hermetic_sif_runtime_probe",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_start_runs_exactly_one_command_touching_the_sif",
+        "tests/test_schema_v3_integration.py::test_finish_runs_exactly_one_additional_sif_command"
       ]
     },
     {

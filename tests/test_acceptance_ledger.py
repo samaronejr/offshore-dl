@@ -82,6 +82,10 @@ def test_supplementary_checks_cover_the_correction_findings() -> None:
         "dirty_worktree_finish_fails",
         "git_commit_or_tree_drift_fails",
         "promotion_requires_clean_worktree",
+        "single_hermetic_sif_runtime_probe",
+        "legacy_nonhermetic_pip_freeze_is_not_used",
+        "campaign_authority_binds_source_commit",
+        "campaign_authority_binds_repository_tree",
     ):
         assert required in supplementary, required
 
