@@ -752,7 +752,7 @@ def finish_receipt_v3(
             campaign_dir=campaign_dir, attempt_id=attempt_id,
             results_root=results_root, exit_code=exit_code, sif_path=sif_path,
             repository_root=repository_root, load_receipt=load_receipt,
-            utc_now=_utc_now, validate_payload=validate_receipt_payload,
+            git_provenance=_git_provenance, utc_now=_utc_now, validate_payload=validate_receipt_payload,
             container_runtime_path=container_runtime_path,
         )
     except _core.EmitterError as error:

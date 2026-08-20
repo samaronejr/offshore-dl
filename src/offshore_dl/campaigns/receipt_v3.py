@@ -107,7 +107,11 @@ class RuntimeSifEnvironmentProbe:
             raise ReceiptV3Error("in-SIF pip freeze failed")
         if not result.stdout.strip():
             raise ReceiptV3Error("in-SIF pip freeze produced no output")
-        return sha256_text(result.stdout)
+        from offshore_dl.campaigns.sif_runtime_probe import (
+            canonical_pip_freeze_sha256,
+        )
+
+        return canonical_pip_freeze_sha256(result.stdout)
 
 
 def measure_environment_contract(
@@ -279,6 +283,10 @@ def validate_v3_sections(payload: Mapping[str, object]) -> None:
     for field in ("slurm_job_id", "slurm_partition", "slurm_array_task_id"):
         if payload.get(field) is not None:
             raise ReceiptV3Error("gcp venue requires all SLURM fields to be null")
+    if payload.get("worktree_status_clean") is not True:
+        raise ReceiptV3Error(
+            "receipt schema 3 requires a clean orchestration worktree"
+        )
 
     expected_env = _require_object(payload, "expected_environment_contract",
                                    ENVIRONMENT_FIELDS)
@@ -419,7 +427,8 @@ def raw_token_absent(payload: object, token: str) -> bool:
 
 def promotion_acceptable(payload: Mapping[str, object]) -> bool:
     return (
-        payload.get("exit_code") == 0
+        payload.get("worktree_status_clean") is True
+        and payload.get("exit_code") == 0
         and payload.get("execution_identity_stable") is True
         and payload.get("environment_identity_stable") is True
         and payload.get("execution_identity_matches") is True
