@@ -66,6 +66,14 @@ def test_supplementary_checks_cover_the_correction_findings() -> None:
         "environment_finish_hash_mismatch_fails",
         "schema_v3_state_version_correct",
         "capability_gated_activation",
+        "standalone_script_v3_core_reachable",
+        "campaign_ctl_direct_mode_core_reachable",
+        "runtime_cli_contract_path_mismatch_fails",
+        "runtime_package_hash_mismatch_fails",
+        "validator_passed_must_be_boolean",
+        "duplicate_validator_check_id_fails",
+        "strict_validator_json_fails_on_duplicate_or_nan",
+        "finish_signed_claim_mismatch_fails",
     ):
         assert required in supplementary, required
 

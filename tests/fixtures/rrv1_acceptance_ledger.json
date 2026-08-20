@@ -655,7 +655,7 @@
     }
   ],
   "gate": "rrv1-schema-v3-acceptance-ledger",
-  "mapped_checks": 98,
+  "mapped_checks": 107,
   "schema_version": 1,
   "source_proposal": "reports/rrv1/gcp-authoritative-execution-contract-proposal.json",
   "supplementary_checks": [
@@ -669,9 +669,24 @@
     },
     {
       "expectation": "pass",
+      "id": "campaign_ctl_direct_mode_core_reachable",
+      "test_node_ids": [
+        "tests/test_standalone_v3_reachability.py::test_campaign_ctl_direct_mode_reaches_the_same_core",
+        "tests/test_standalone_v3_reachability.py::test_campaign_ctl_v2_to_v3_capability_probe_without_pythonpath"
+      ]
+    },
+    {
+      "expectation": "pass",
       "id": "capability_gated_activation",
       "test_node_ids": [
         "tests/test_campaign_manifest_schema_dispatch.py::test_activation_block_still_fires_when_integration_is_absent"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "duplicate_validator_check_id_fails",
+      "test_node_ids": [
+        "tests/test_execution_provenance.py::test_duplicate_acceptance_check_id_fails"
       ]
     },
     {
@@ -687,6 +702,14 @@
       "id": "expected_observed_identity_mismatch_fails",
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_forged_start_receipts_are_rejected"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "finish_signed_claim_mismatch_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_finish_signed_claim_mismatch_is_rejected",
+        "tests/test_schema_v3_integration.py::test_finish_claim_mismatch_is_rejected_by_campaign_authority"
       ]
     },
     {
@@ -715,9 +738,57 @@
     },
     {
       "expectation": "pass",
+      "id": "runtime_cli_contract_path_mismatch_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_supplied_runtime_path_must_equal_the_contract_runtime",
+        "tests/test_schema_v3_integration.py::test_cli_no_longer_accepts_a_runtime_path_for_schema_three"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "runtime_package_hash_mismatch_fails",
+      "test_node_ids": [
+        "tests/test_execution_provenance.py::test_contract_cross_binding_mismatch_fails"
+      ]
+    },
+    {
+      "expectation": "pass",
       "id": "schema_v3_state_version_correct",
       "test_node_ids": [
         "tests/test_schema_v3_integration.py::test_v3_state_records_schema_three_and_binds_the_execution_contract"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "single_measured_runtime_executable",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_runtime_is_derived_from_the_contract_not_the_cli",
+        "tests/test_schema_v3_integration.py::test_runtime_change_between_start_and_finish_fails"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "standalone_script_v3_core_reachable",
+      "test_node_ids": [
+        "tests/test_standalone_v3_reachability.py::test_emitter_script_reaches_the_schema_v3_core_without_pythonpath",
+        "tests/test_standalone_v3_reachability.py::test_manifest_capability_resolves_without_scripts_on_the_path",
+        "tests/test_standalone_v3_reachability.py::test_package_never_imports_scripts"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "strict_validator_json_fails_on_duplicate_or_nan",
+      "test_node_ids": [
+        "tests/test_execution_provenance.py::test_strict_json_rejects_duplicate_keys",
+        "tests/test_execution_provenance.py::test_strict_json_rejects_nonfinite_constants",
+        "tests/test_execution_provenance.py::test_strict_json_rejects_non_object_roots"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "validator_passed_must_be_boolean",
+      "test_node_ids": [
+        "tests/test_execution_provenance.py::test_acceptance_passed_must_be_a_real_boolean"
       ]
     }
   ],
