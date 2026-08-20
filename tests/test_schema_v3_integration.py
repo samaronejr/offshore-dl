@@ -203,7 +203,7 @@ def _start(authority: CampaignManifest, attempt_id: str, host: dict[str, Any]):
     return emit.start_receipt_v3(
         campaign_dir=authority.campaign_dir, attempt_id=attempt_id,
         results_root=str(authority.results_root), sif_path=host["sif"],
-        container_runtime_path=host["binary"], repository_root=host["repo"],
+        repository_root=host["repo"],
         dataset_fingerprints={}, config_hashes={}, seed=42, strict_determinism=True)
 
 
@@ -212,8 +212,7 @@ def _finish(authority: CampaignManifest, attempt_id: str, host: dict[str, Any],
     return emit.finish_receipt_v3(
         campaign_dir=authority.campaign_dir, attempt_id=attempt_id,
         results_root=str(authority.results_root), exit_code=exit_code,
-        sif_path=host["sif"], container_runtime_path=host["binary"],
-        repository_root=host["repo"])
+        sif_path=host["sif"], repository_root=host["repo"])
 
 
 # ------------------------------------------------- production path (F1, F11)
@@ -476,3 +475,85 @@ def test_v2_campaign_artifacts_are_not_rewritten_by_v3_support(
     after = {p.name: p.read_bytes() for p in authority.campaign_dir.iterdir()
              if p.is_file()}
     assert before == after
+
+
+# ------------------------------------------------- single runtime (F2)
+
+
+def test_runtime_is_derived_from_the_contract_not_the_cli(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    """Identity and in-SIF execution use the same resolved contract runtime."""
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = _start(authority, attempt_id, host)
+    resolved = str(host["binary"].resolve())
+    assert payload["observed_execution_identity"][
+        "container_runtime_binary_path"] == resolved
+
+
+def test_cli_no_longer_accepts_a_runtime_path_for_schema_three() -> None:
+    parser = emit.build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--start", "--container-runtime-path", "/x"])
+
+
+def test_supplied_runtime_path_must_equal_the_contract_runtime(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    other = tmp_path / "other" / "apptainer"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"a different runtime binary")
+    with pytest.raises(emit.ReceiptError, match="not the immutable contract runtime"):
+        emit.start_receipt_v3(
+            campaign_dir=authority.campaign_dir, attempt_id=attempt_id,
+            results_root=str(authority.results_root), sif_path=host["sif"],
+            repository_root=host["repo"], dataset_fingerprints={}, config_hashes={},
+            seed=42, strict_determinism=True, container_runtime_path=other)
+
+
+def test_runtime_change_between_start_and_finish_fails(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    host["binary"].write_bytes(b"tampered runtime binary")
+    with pytest.raises(emit.ReceiptError):
+        _finish(authority, attempt_id, host)
+
+
+# ------------------------------------------------- finish claim binding (F4)
+
+
+@pytest.mark.parametrize("field",
+                        ["project_id", "zone", "instance_id", "instance_name"])
+def test_finish_signed_claim_mismatch_is_rejected(
+    tmp_path: Path, host: dict[str, Any], field: str
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    path = _written(authority, attempt_id)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["signed_instance_identity_at_finish"][
+        "identity_token_verified_claims"][field] = "drifted"
+    with pytest.raises(ReceiptV3Error, match="does not bind"):
+        validate_v3_sections(payload)
+
+
+@pytest.mark.parametrize("field",
+                        ["project_id", "zone", "instance_id", "instance_name"])
+def test_finish_claim_mismatch_is_rejected_by_campaign_authority(
+    tmp_path: Path, host: dict[str, Any], field: str
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    path = _written(authority, attempt_id)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["signed_instance_identity_at_finish"][
+        "identity_token_verified_claims"][field] = "drifted"
+    path.write_text(_canonical(payload) + "\n", encoding="utf-8")
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    with pytest.raises((ValidationReceiptError, CampaignRevisionRequired)):
+        writer.write_artifact_text("payload")
