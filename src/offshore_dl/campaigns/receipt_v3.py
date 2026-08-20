@@ -118,6 +118,7 @@ def measure_environment_contract(
     repository_root: Path,
     technical_validator_path: str,
     technical_validator_sha256: str,
+    execution_contract: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Measure the observed environment contract from the real SIF.
 
@@ -134,6 +135,7 @@ def measure_environment_contract(
         technical_validator_path=technical_validator_path,
         technical_validator_sha256=technical_validator_sha256,
         observed_sif_sha256=observed_sif,
+        execution_contract=execution_contract,
     )
     return {
         "container_digest": provenance.container_digest,
@@ -375,6 +377,24 @@ def _validate_finish_phase(payload: Mapping[str, object], start_signed: Mapping)
         raise ReceiptV3Error(
             "finish signed identity must come from a freshly acquired token"
         )
+    start_claims = start_signed.get("identity_token_verified_claims")
+    finish_claims = finish_signed.get("identity_token_verified_claims")
+    expected_identity = payload.get("expected_execution_identity")
+    observed_identity = payload.get("observed_execution_identity")
+    assert isinstance(start_claims, dict) and isinstance(finish_claims, dict)
+    assert isinstance(expected_identity, dict) and isinstance(observed_identity, dict)
+    for field in SIGNED_CLAIM_FIELDS:
+        values = {
+            "finish": str(finish_claims.get(field)),
+            "start": str(start_claims.get(field)),
+            "expected": str(expected_identity.get(field)),
+            "observed": str(observed_identity.get(field)),
+        }
+        if len(set(values.values())) != 1:
+            raise IdentityDriftError(
+                f"finish signed claim {field} does not bind to start, expected and "
+                f"observed identity: {values}"
+            )
     if payload.get("execution_identity_stable") is not True:
         raise ReceiptV3Error("a finished receipt requires execution_identity_stable")
     if payload.get("environment_identity_stable") is not True:

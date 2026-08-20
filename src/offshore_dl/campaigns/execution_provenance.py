@@ -47,6 +47,12 @@ REQUIRED_LOCK_CHECKS: Final = (
     "in_image_verifier_lock_match",
     "source_bound_verifier_lock_match",
 )
+CONTRACT_CROSS_BINDINGS: Final = (
+    ("container_runtime_package_sha256", "runtime_package_sha256"),
+    ("container_runtime", "runtime_name"),
+    ("container_runtime_version", "runtime_version"),
+    ("boot_image", "boot_disk_source_image"),
+)
 _SHA256_PREFIXED: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SHA256_BARE: Final = re.compile(r"^[0-9a-f]{64}$")
 
@@ -78,6 +84,64 @@ class VerifiedProvenance:
     boot_image: str
     validator_path: str
     validator_sha256: str
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise ProvenanceBindingError(f"non-finite JSON constant: {value}")
+
+
+def _object_without_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    payload: dict[str, object] = {}
+    for key, value in pairs:
+        if key in payload:
+            raise ProvenanceBindingError(f"duplicate JSON key: {key}")
+        payload[key] = value
+    return payload
+
+
+def strict_json_loads(text: str) -> object:
+    """Reject duplicate keys, NaN/Infinity and non-object roots."""
+    try:
+        value = json.loads(
+            text,
+            parse_constant=_reject_nonfinite,
+            object_pairs_hook=_object_without_duplicates,
+        )
+    except ProvenanceBindingError:
+        raise
+    except (json.JSONDecodeError, ValueError) as error:
+        raise ProvenanceBindingError(
+            f"technical validator is not strict JSON: {error}"
+        ) from None
+    if not isinstance(value, dict):
+        raise ProvenanceBindingError("technical validator must be a JSON object")
+    return value
+
+
+def _normalize_runtime_version(value: str) -> str:
+    text = value.strip().lower()
+    return text.rsplit(" ", 1)[-1] if " " in text else text
+
+
+def _validate_acceptance_checks(checks: object) -> dict[str, bool]:
+    if not isinstance(checks, list) or not checks:
+        raise ProvenanceBindingError("technical validator acceptance_checks must be a list")
+    passed: dict[str, bool] = {}
+    for row in checks:
+        if not isinstance(row, dict):
+            raise ProvenanceBindingError("each acceptance check must be an object")
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or not identifier:
+            raise ProvenanceBindingError("acceptance check id must be a non-empty string")
+        if identifier in passed:
+            raise ProvenanceBindingError(f"duplicate acceptance check id: {identifier}")
+        outcome = row.get("passed")
+        if not isinstance(outcome, bool):
+            raise ProvenanceBindingError(
+                f"acceptance check {identifier}.passed must be a boolean"
+            )
+        passed[identifier] = outcome
+    return passed
 
 
 def _normalize_digest(value: object, field: str) -> str:
@@ -127,6 +191,7 @@ def load_verified_provenance(
     technical_validator_path: str,
     technical_validator_sha256: str,
     observed_sif_sha256: str,
+    execution_contract: Mapping[str, object] | None = None,
 ) -> VerifiedProvenance:
     """Load, hash-bind and semantically validate the reviewed validator receipt."""
     resolved = resolve_tracked_file(
@@ -138,13 +203,13 @@ def load_verified_provenance(
             "technical validator file sha256 does not match the execution contract"
         )
     try:
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+        text = resolved.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
         raise ProvenanceBindingError(
-            f"technical validator is not strict JSON: {error}"
+            f"technical validator is not readable strict UTF-8: {type(error).__name__}"
         ) from None
-    if not isinstance(payload, Mapping):
-        raise ProvenanceBindingError("technical validator must be a JSON object")
+    payload = strict_json_loads(text)
+    assert isinstance(payload, Mapping)
 
     missing = [field for field in REQUIRED_VALIDATOR_FIELDS if field not in payload]
     if missing:
@@ -179,14 +244,7 @@ def load_verified_provenance(
             "observed SIF sha256 does not match the reviewed technical validator"
         )
 
-    checks = payload["acceptance_checks"]
-    if not isinstance(checks, list) or not checks:
-        raise ProvenanceBindingError("technical validator acceptance_checks must be a list")
-    passed = {
-        str(check.get("id")): bool(check.get("passed"))
-        for check in checks
-        if isinstance(check, Mapping)
-    }
+    passed = _validate_acceptance_checks(payload["acceptance_checks"])
     for required in REQUIRED_LOCK_CHECKS:
         if required not in passed:
             raise ProvenanceMissingFieldError(
@@ -201,6 +259,30 @@ def load_verified_provenance(
         raise ProvenanceBindingError(
             "technical validator has failing acceptance checks: " + ",".join(failed)
         )
+
+    if execution_contract is not None:
+        for contract_field, validator_field in CONTRACT_CROSS_BINDINGS:
+            expected = execution_contract.get(contract_field)
+            actual = payload[validator_field]
+            if contract_field == "container_runtime_package_sha256":
+                if _normalize_digest(actual, validator_field) != str(expected):
+                    raise ProvenanceBindingError(
+                        "execution contract container_runtime_package_sha256 does not "
+                        "match the technical validator runtime_package_sha256"
+                    )
+                continue
+            if contract_field == "container_runtime_version":
+                if _normalize_runtime_version(str(actual)) != str(expected).strip().lower():
+                    raise ProvenanceBindingError(
+                        "execution contract container_runtime_version does not match "
+                        "the technical validator runtime_version"
+                    )
+                continue
+            if str(actual).strip() != str(expected).strip():
+                raise ProvenanceBindingError(
+                    f"execution contract {contract_field} does not match the "
+                    f"technical validator {validator_field}"
+                )
 
     return VerifiedProvenance(
         container_digest=_normalize_digest(
