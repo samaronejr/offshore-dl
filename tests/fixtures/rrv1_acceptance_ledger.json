@@ -5,7 +5,7 @@
       "id": "valid_exact_gcp_contract_passes",
       "test_node_ids": [
         "tests/test_campaign_manifest_schema_dispatch.py::test_valid_v3_header_passes_pure_validation",
-        "tests/test_schema_v3_integration.py::test_full_v3_flow_manifest_identity_start_finish"
+        "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt"
       ]
     },
     {
@@ -33,7 +33,7 @@
       "expectation": "reject",
       "id": "wrong_machine_type_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_metadata_drift_blocks_receipt_emission",
+        "tests/test_schema_v3_integration.py::test_metadata_drift_blocks_the_production_start",
         "tests/test_receipt_v3.py::test_identity_mismatch_fails_closed"
       ]
     },
@@ -57,7 +57,8 @@
       "expectation": "reject",
       "id": "wrong_boot_image_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_metadata_drift_blocks_receipt_emission"
+        "tests/test_execution_identity.py::test_machine_type_is_short_name_and_boot_image_keeps_full_resource_path",
+        "tests/test_receipt_v3.py::test_identity_mismatch_fails_closed"
       ]
     },
     {
@@ -78,6 +79,7 @@
       "expectation": "reject",
       "id": "wrong_container_digest_fails",
       "test_node_ids": [
+        "tests/test_execution_provenance.py::test_container_digest_is_derived_from_the_reviewed_index_digest",
         "tests/test_receipt_v3.py::test_environment_mismatch_fails_before_execution"
       ]
     },
@@ -107,15 +109,14 @@
       "expectation": "hash_changes",
       "id": "any_contract_field_change_changes_contract_hash",
       "test_node_ids": [
-        "tests/test_campaign_manifest_schema_dispatch.py::test_semantic_contract_change_changes_hash",
-        "tests/test_schema_v3_integration.py::test_contract_change_changes_the_execution_contract_hash"
+        "tests/test_campaign_manifest_schema_dispatch.py::test_semantic_contract_change_changes_hash"
       ]
     },
     {
       "expectation": "reject_without_revision",
       "id": "any_contract_field_change_requires_new_campaign_revision",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_any_contract_field_change_requires_a_new_campaign_revision"
+        "tests/test_schema_v3_integration.py::test_forged_receipt_is_also_rejected_by_the_campaign_authority"
       ]
     },
     {
@@ -200,7 +201,7 @@
       "expectation": "reject",
       "id": "metadata_machine_type_mismatch_fails",
       "test_node_ids": [
-        "tests/test_execution_identity.py::test_metadata_mismatch_is_reported_as_identity_difference"
+        "tests/test_schema_v3_integration.py::test_metadata_drift_blocks_the_production_start"
       ]
     },
     {
@@ -221,7 +222,7 @@
       "expectation": "pass",
       "id": "cli_identity_spoofing_cannot_satisfy_gcp_identity",
       "test_node_ids": [
-        "tests/test_receipt_v3.py::test_sif_hash_cannot_be_supplied_by_a_caller",
+        "tests/test_schema_v3_integration.py::test_cli_rejects_supplied_digests_for_schema_three",
         "tests/test_execution_identity.py::test_runtime_package_hash_does_not_substitute_for_binary_hash"
       ]
     },
@@ -272,14 +273,15 @@
       "expectation": "reject",
       "id": "technical_validator_hash_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_technical_validator_hash_mismatch_fails"
+        "tests/test_execution_provenance.py::test_validator_file_hash_must_match_the_execution_contract"
       ]
     },
     {
       "expectation": "reject",
       "id": "technical_validator_contract_binding_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_technical_validator_environment_binding_mismatch_fails"
+        "tests/test_schema_v3_integration.py::test_validator_content_mutation_is_rejected",
+        "tests/test_execution_provenance.py::test_validator_semantics_are_enforced"
       ]
     },
     {
@@ -329,7 +331,7 @@
       "id": "v3_gcp_requires_measured_cloud_identity",
       "test_node_ids": [
         "tests/test_receipt_v3.py::test_signed_instance_identity_is_mandatory",
-        "tests/test_schema_v3_integration.py::test_full_v3_flow_manifest_identity_start_finish"
+        "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt"
       ]
     },
     {
@@ -538,7 +540,7 @@
       "expectation": "reject",
       "id": "technical_validator_file_hash_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_technical_validator_hash_mismatch_fails"
+        "tests/test_execution_provenance.py::test_validator_file_hash_must_match_the_execution_contract"
       ]
     },
     {
@@ -552,8 +554,7 @@
       "expectation": "pass",
       "id": "every_contract_field_has_exactly_one_measurement_rule",
       "test_node_ids": [
-        "tests/test_execution_identity.py::test_every_identity_field_has_exactly_one_measurement_rule",
-        "tests/test_receipt_v3.py::test_measurement_sources_cover_every_identity_field"
+        "tests/test_schema_v3_integration.py::test_identity_field_set_covers_every_measured_contract_field"
       ]
     },
     {
@@ -567,21 +568,23 @@
       "expectation": "reject",
       "id": "sif_hash_cli_spoofing_fails",
       "test_node_ids": [
-        "tests/test_receipt_v3.py::test_sif_hash_cannot_be_supplied_by_a_caller"
+        "tests/test_schema_v3_integration.py::test_cli_rejects_supplied_digests_for_schema_three"
       ]
     },
     {
       "expectation": "reject",
       "id": "actual_sif_hash_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_environment_drift_blocks_receipt_emission"
+        "tests/test_schema_v3_integration.py::test_environment_drift_blocks_the_production_start",
+        "tests/test_receipt_v3.py::test_sif_hash_mismatch_against_the_validator_fails"
       ]
     },
     {
       "expectation": "pass",
       "id": "pip_freeze_is_measured",
       "test_node_ids": [
-        "tests/test_receipt_v3.py::test_pip_freeze_is_measured_through_the_runtime_and_actual_sif"
+        "tests/test_receipt_v3.py::test_pip_freeze_is_measured_through_the_runtime_and_actual_sif",
+        "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt"
       ]
     },
     {
@@ -602,27 +605,28 @@
       "expectation": "reject",
       "id": "technical_validator_sif_binding_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_technical_validator_sif_binding_mismatch_fails"
+        "tests/test_execution_provenance.py::test_observed_sif_must_match_the_validator"
       ]
     },
     {
       "expectation": "reject",
       "id": "technical_validator_container_binding_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_technical_validator_container_binding_mismatch_fails"
+        "tests/test_execution_provenance.py::test_every_required_binding_must_be_present"
       ]
     },
     {
       "expectation": "reject",
       "id": "technical_validator_environment_binding_mismatch_fails",
       "test_node_ids": [
-        "tests/test_schema_v3_integration.py::test_technical_validator_environment_binding_mismatch_fails"
+        "tests/test_execution_provenance.py::test_validator_semantics_are_enforced"
       ]
     },
     {
       "expectation": "reject",
       "id": "missing_container_to_sif_provenance_fails",
       "test_node_ids": [
+        "tests/test_execution_provenance.py::test_every_required_binding_must_be_present",
         "tests/test_receipt_v3.py::test_missing_container_to_sif_provenance_fails"
       ]
     },
@@ -630,8 +634,7 @@
       "expectation": "pass",
       "id": "expected_and_observed_environment_are_separate",
       "test_node_ids": [
-        "tests/test_receipt_v3.py::test_expected_and_observed_environment_are_separate_fields",
-        "tests/test_schema_v3_integration.py::test_expected_and_observed_identity_are_separate_and_equal_on_a_clean_host"
+        "tests/test_receipt_v3.py::test_expected_and_observed_environment_are_separate_fields"
       ]
     },
     {
@@ -639,21 +642,85 @@
       "id": "environment_contract_match_is_required_before_execution",
       "test_node_ids": [
         "tests/test_receipt_v3.py::test_environment_mismatch_fails_before_execution",
-        "tests/test_schema_v3_integration.py::test_v3_worker_rejects_receipt_with_drifted_environment"
+        "tests/test_schema_v3_integration.py::test_forged_receipt_is_also_rejected_by_the_campaign_authority"
       ]
     },
     {
       "expectation": "reject",
       "id": "execution_identity_drift_during_attempt_fails",
       "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_identity_drift_between_start_and_finish_fails",
         "tests/test_receipt_v3.py::test_execution_identity_drift_during_attempt_fails"
       ]
     }
   ],
   "gate": "rrv1-schema-v3-acceptance-ledger",
-  "mapped_checks": 90,
+  "mapped_checks": 98,
   "schema_version": 1,
   "source_proposal": "reports/rrv1/gcp-authoritative-execution-contract-proposal.json",
+  "supplementary_checks": [
+    {
+      "expectation": "pass",
+      "id": "boot_image_full_resource_identity",
+      "test_node_ids": [
+        "tests/test_execution_identity.py::test_machine_type_is_short_name_and_boot_image_keeps_full_resource_path",
+        "tests/test_execution_provenance.py::test_the_real_reviewed_validator_satisfies_the_binding_rules"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "capability_gated_activation",
+      "test_node_ids": [
+        "tests/test_campaign_manifest_schema_dispatch.py::test_activation_block_still_fires_when_integration_is_absent"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "environment_finish_hash_mismatch_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_forged_finish_receipts_are_rejected",
+        "tests/test_schema_v3_integration.py::test_environment_start_and_finish_hashes_are_recorded_and_equal"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "expected_observed_identity_mismatch_fails",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_forged_start_receipts_are_rejected"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "fresh_finish_signed_identity_required",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_production_finish_remeasures_with_a_fresh_token",
+        "tests/test_schema_v3_integration.py::test_forged_finish_receipts_are_rejected"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "production_v3_emitter_reachable",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_production_emitter_writes_a_canonical_v3_start_receipt",
+        "tests/test_schema_v3_integration.py::test_production_finish_remeasures_with_a_fresh_token"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "runtime_and_validator_path_hardening",
+      "test_node_ids": [
+        "tests/test_execution_identity.py::test_runtime_executable_must_be_absolute",
+        "tests/test_execution_provenance.py::test_symlink_escape_is_refused"
+      ]
+    },
+    {
+      "expectation": "pass",
+      "id": "schema_v3_state_version_correct",
+      "test_node_ids": [
+        "tests/test_schema_v3_integration.py::test_v3_state_records_schema_three_and_binds_the_execution_contract"
+      ]
+    }
+  ],
   "total_checks": 90,
   "unmapped_checks": []
 }

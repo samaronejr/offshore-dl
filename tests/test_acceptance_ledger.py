@@ -56,9 +56,40 @@ def test_ledger_preserves_each_declared_expectation() -> None:
         assert check["expectation"] == expectations[check["id"]]
 
 
+def test_supplementary_checks_cover_the_correction_findings() -> None:
+    ledger = _ledger()
+    supplementary = {c["id"] for c in ledger["supplementary_checks"]}
+    for required in (
+        "production_v3_emitter_reachable",
+        "expected_observed_identity_mismatch_fails",
+        "fresh_finish_signed_identity_required",
+        "environment_finish_hash_mismatch_fails",
+        "schema_v3_state_version_correct",
+        "capability_gated_activation",
+    ):
+        assert required in supplementary, required
+
+
+def test_validator_semantic_check_is_not_mapped_to_a_manifest_hash_test() -> None:
+    """Finding 12: this check must exercise real validator content."""
+    checks = {c["id"]: c["test_node_ids"] for c in _ledger()["checks"]}
+    nodes = checks["technical_validator_contract_binding_mismatch_fails"]
+    assert any(
+        "validator_content_mutation" in n or "validator_semantics" in n for n in nodes
+    ), nodes
+
+
+def test_measurement_rule_check_compares_against_the_manifest_contract() -> None:
+    checks = {c["id"]: c["test_node_ids"] for c in _ledger()["checks"]}
+    nodes = checks["every_contract_field_has_exactly_one_measurement_rule"]
+    assert any("covers_every_measured_contract_field" in n for n in nodes), nodes
+
+
 def test_every_mapped_node_id_exists() -> None:
     """Collect the referenced suites and prove every mapped node id is real."""
-    nodes = {n for c in _ledger()["checks"] for n in c["test_node_ids"]}
+    ledger = _ledger()
+    nodes = {n for c in ledger["checks"] for n in c["test_node_ids"]}
+    nodes |= {n for c in ledger["supplementary_checks"] for n in c["test_node_ids"]}
     files = sorted({n.split("::", 1)[0] for n in nodes})
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-o", "addopts=", *files],
