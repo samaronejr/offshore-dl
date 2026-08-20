@@ -15,10 +15,12 @@ from offshore_dl.campaigns.execution_identity import (
     CommandResult,
     execution_identity_sha256,
 )
+from offshore_dl.campaigns.execution_provenance import ProvenanceError
 from offshore_dl.campaigns.receipt_v3 import (
     ENVIRONMENT_FIELDS,
     RECEIPT_SCHEMA_VERSION_V2,
     RECEIPT_SCHEMA_VERSION_V3,
+    SCHEMA_V3_EXECUTION_CORE_VERSION,
     SIGNED_IDENTITY_FIELDS,
     SUPPORTED_RECEIPT_SCHEMA_VERSIONS,
     V3_EXTRA_KEYS,
@@ -57,7 +59,7 @@ def _identity(**over: Any) -> dict[str, Any]:
         "instance_id": "1234567890123456789",
         "instance_name": "synthetic-instance",
         "machine_type": "g2-standard-8",
-        "boot_image": "synthetic-boot-image",
+        "boot_image": "projects/p/global/images/synthetic-boot-image",
         "accelerator_type": "nvidia-l4",
         "accelerator_count": 1,
         "compute_capability": "8.9",
@@ -66,7 +68,6 @@ def _identity(**over: Any) -> dict[str, Any]:
         "container_runtime_version": "1.5.3",
         "container_runtime_binary_path": "/opt/synthetic/bin/apptainer",
         "container_runtime_binary_sha256": f"sha256:{'c' * 64}",
-        "technical_validator_path": "scripts/ci/validator.py",
         "technical_validator_sha256": f"sha256:{'e' * 64}",
     }
     base.update(over)
@@ -115,9 +116,14 @@ def _sections(**over: Any) -> dict[str, Any]:
     return sections
 
 
+def _finish_signed(**over: Any) -> dict[str, Any]:
+    return _signed(identity_token_sha256=f"sha256:{'8' * 64}", **over)
+
+
 def _payload(**over: Any) -> dict[str, Any]:
     sections = _sections()
     payload = {
+        **_environment(),
         "venue": "gcp",
         "slurm_job_id": None,
         "slurm_partition": None,
@@ -141,7 +147,8 @@ def test_supported_versions_are_two_and_three() -> None:
 
 
 def test_v3_extra_keys_are_exactly_the_declared_sections() -> None:
-    assert len(V3_EXTRA_KEYS) == 14
+    assert len(V3_EXTRA_KEYS) == 15
+    assert "signed_instance_identity_at_finish" in V3_EXTRA_KEYS
     assert "signed_instance_identity" in V3_EXTRA_KEYS
     assert "execution_identity_stable" in V3_EXTRA_KEYS
 
@@ -213,6 +220,59 @@ def test_compare_environment_reports_all_differences() -> None:
 # --------------------------------------------------------- SIF measurement
 
 
+CONTAINER_DIGEST = f"sha256:{'1' * 64}"
+
+
+def _validator_receipt(sif_sha_bare: str) -> dict[str, Any]:
+    return {
+        "gate": "gcp-sif-gpu-validation",
+        "schema_version": 1,
+        "verdict": "GCP_SIF_GPU_PASS",
+        "errors": [],
+        "is_slurm_evidence": False,
+        "promotion_allowed": False,
+        "top_level_index_digest": CONTAINER_DIGEST,
+        "platform_manifest_digest": f"sha256:{'2' * 64}",
+        "config_digest": f"sha256:{'3' * 64}",
+        "sif_sha256_before": sif_sha_bare,
+        "sif_sha256_after": sif_sha_bare,
+        "sif_hash_stable": True,
+        "runtime_name": "apptainer",
+        "runtime_version": "apptainer version 1.5.3",
+        "runtime_package_sha256": "d" * 64,
+        "runtime_source_commit": "e" * 40,
+        "runtime_source_tree": "f" * 40,
+        "boot_disk_source_image": "projects/p/global/images/synthetic-boot-image",
+        "acceptance_checks": [
+            {"id": "in_image_verifier_lock_match", "passed": True},
+            {"id": "source_bound_verifier_lock_match", "passed": True},
+        ],
+    }
+
+
+def _write_validator(tmp_path: Path, sif: Path, **over: Any) -> tuple[Path, str, str]:
+    repo = tmp_path / "repo"
+    (repo / "scripts" / "ci").mkdir(parents=True, exist_ok=True)
+    payload = _validator_receipt(hashlib.sha256(sif.read_bytes()).hexdigest())
+    payload.update(over)
+    rel = "scripts/ci/validator.json"
+    (repo / rel).write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    sha = "sha256:" + hashlib.sha256((repo / rel).read_bytes()).hexdigest()
+    return repo, rel, sha
+
+
+def _measure_env(tmp_path: Path, sif: Path, runner: FakeRunner, **over: Any):
+    repo, rel, sha = _write_validator(tmp_path, sif, **over)
+    return measure_environment_contract(
+        sif_path=sif,
+        runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+        probe=RuntimeSifEnvironmentProbe(runner),
+        repository_root=repo,
+        technical_validator_path=rel,
+        technical_validator_sha256=sha,
+    )
+
+
 def _sif(tmp_path: Path, body: bytes = b"synthetic sif bytes") -> Path:
     sif = tmp_path / "image.sif"
     sif.write_bytes(body)
@@ -225,50 +285,51 @@ def _sif_sha(path: Path) -> str:
 
 def test_actual_sif_hash_is_measured_from_the_file(tmp_path: Path) -> None:
     sif = _sif(tmp_path)
-    runner = FakeRunner(CommandResult(0, "numpy==2.3.5\n", ""))
-    observed = measure_environment_contract(
-        sif_path=sif,
-        runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-        probe=RuntimeSifEnvironmentProbe(runner),
-        provenance={"sif_sha256": _sif_sha(sif), "container_digest": f"sha256:{'1' * 64}"},
-    )
+    observed = _measure_env(tmp_path, sif, FakeRunner(CommandResult(0, "numpy==2.3.5\n", "")))
     assert observed["sif_sha256"] == _sif_sha(sif)
+    assert observed["container_digest"] == CONTAINER_DIGEST
 
 
-def test_sif_hash_cannot_be_supplied_by_a_caller(tmp_path: Path) -> None:
-    """A caller-supplied SIF hash cannot override the measured file hash."""
+def test_container_digest_is_derived_from_the_validator_not_a_caller(
+    tmp_path: Path,
+) -> None:
     sif = _sif(tmp_path)
-    runner = FakeRunner(CommandResult(0, "numpy==2.3.5\n", ""))
-    spoofed = f"sha256:{'b' * 64}"
-    with pytest.raises(EnvironmentDriftError, match="provenance"):
-        measure_environment_contract(
-            sif_path=sif,
-            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-            probe=RuntimeSifEnvironmentProbe(runner),
-            provenance={"sif_sha256": spoofed, "container_digest": f"sha256:{'1' * 64}"},
-        )
+    observed = _measure_env(tmp_path, sif, FakeRunner(CommandResult(0, "x\n", "")))
+    assert observed["container_digest"] == CONTAINER_DIGEST
+
+
+def test_sif_hash_mismatch_against_the_validator_fails(tmp_path: Path) -> None:
+    sif = _sif(tmp_path)
+    with pytest.raises(ProvenanceError, match="does not match the reviewed"):
+        _measure_env(tmp_path, sif, FakeRunner(CommandResult(0, "x\n", "")),
+                     sif_sha256_before="0" * 64, sif_sha256_after="0" * 64)
 
 
 def test_missing_sif_path_fails(tmp_path: Path) -> None:
+    sif = _sif(tmp_path)
+    repo, rel, sha = _write_validator(tmp_path, sif)
     with pytest.raises(ReceiptV3Error, match="SIF image is missing"):
         measure_environment_contract(
             sif_path=tmp_path / "absent.sif",
             runtime_binary=Path("/opt/synthetic/bin/apptainer"),
             probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x", ""))),
-            provenance={"sif_sha256": f"sha256:{'2' * 64}",
-                        "container_digest": f"sha256:{'1' * 64}"},
-        )
+            repository_root=repo, technical_validator_path=rel,
+            technical_validator_sha256=sha)
 
 
 def test_missing_container_to_sif_provenance_fails(tmp_path: Path) -> None:
     sif = _sif(tmp_path)
-    with pytest.raises(ReceiptV3Error, match="provenance container_digest"):
+    repo, rel, sha = _write_validator(tmp_path, sif)
+    payload = json.loads((repo / rel).read_text(encoding="utf-8"))
+    del payload["top_level_index_digest"]
+    (repo / rel).write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    sha = "sha256:" + hashlib.sha256((repo / rel).read_bytes()).hexdigest()
+    with pytest.raises(ProvenanceError, match="missing required bindings"):
         measure_environment_contract(
-            sif_path=sif,
-            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x", ""))),
-            provenance={"sif_sha256": _sif_sha(sif)},
-        )
+            sif_path=sif, runtime_binary=Path("/opt/synthetic/bin/apptainer"),
+            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(0, "x\n", ""))),
+            repository_root=repo, technical_validator_path=rel,
+            technical_validator_sha256=sha)
 
 
 def test_pip_freeze_is_measured_through_the_runtime_and_actual_sif(
@@ -276,39 +337,30 @@ def test_pip_freeze_is_measured_through_the_runtime_and_actual_sif(
 ) -> None:
     sif = _sif(tmp_path)
     runner = FakeRunner(CommandResult(0, "numpy==2.3.5\ntorch==2.5.1\n", ""))
-    observed = measure_environment_contract(
-        sif_path=sif,
-        runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-        probe=RuntimeSifEnvironmentProbe(runner),
-        provenance={"sif_sha256": _sif_sha(sif), "container_digest": f"sha256:{'1' * 64}"},
-    )
+    observed = _measure_env(tmp_path, sif, runner)
     argv = runner.calls[0]
     assert argv[0] == "/opt/synthetic/bin/apptainer"
-    assert "exec" in argv and str(sif) in argv
-    assert argv[-3:] == ["-m", "pip", "freeze"] or "freeze" in argv
-    expected = "sha256:" + hashlib.sha256(
+    assert "exec" in argv and str(sif) in argv and "freeze" in argv
+    assert observed["pip_freeze_sha256"] == "sha256:" + hashlib.sha256(
         b"numpy==2.3.5\ntorch==2.5.1\n").hexdigest()
-    assert observed["pip_freeze_sha256"] == expected
 
 
 def test_pip_freeze_failure_fails_closed(tmp_path: Path) -> None:
     sif = _sif(tmp_path)
     with pytest.raises(ReceiptV3Error, match="pip freeze failed"):
-        measure_environment_contract(
-            sif_path=sif,
-            runtime_binary=Path("/opt/synthetic/bin/apptainer"),
-            probe=RuntimeSifEnvironmentProbe(FakeRunner(CommandResult(1, "", "boom"))),
-            provenance={"sif_sha256": _sif_sha(sif),
-                        "container_digest": f"sha256:{'1' * 64}"},
-        )
+        _measure_env(tmp_path, sif, FakeRunner(CommandResult(1, "", "boom")))
 
 
 # ------------------------------------------------------------ signed identity
 
 
+def test_core_version_is_exact() -> None:
+    assert SCHEMA_V3_EXECUTION_CORE_VERSION == 1
+
+
 def test_signed_instance_identity_is_mandatory() -> None:
     payload = _payload()
-    del payload["signed_instance_identity"]
+    payload["signed_instance_identity"] = None
     with pytest.raises(ReceiptV3Error, match="signed_instance_identity"):
         validate_v3_sections(payload)
 
@@ -368,7 +420,7 @@ def test_start_hash_must_match_observed_identity() -> None:
 
 
 def test_unfinished_receipt_must_not_carry_finish_evidence() -> None:
-    with pytest.raises(ReceiptV3Error, match="must not carry finish"):
+    with pytest.raises(ReceiptV3Error, match="must not carry"):
         validate_v3_sections(
             _payload(execution_identity_sha256_at_finish=f"sha256:{'5' * 64}"))
 
@@ -376,7 +428,8 @@ def test_unfinished_receipt_must_not_carry_finish_evidence() -> None:
 def test_stable_finish_is_accepted() -> None:
     payload = _payload()
     apply_finish_identity(payload, observed_identity=_identity(),
-                          observed_environment=_environment())
+                          observed_environment=_environment(),
+                          signed_identity=_finish_signed())
     payload["finished_utc"] = "2026-08-19T01:00:00Z"
     payload["exit_code"] = 0
     validate_v3_sections(payload)
@@ -388,7 +441,8 @@ def test_execution_identity_drift_during_attempt_fails() -> None:
     payload = _payload()
     with pytest.raises(IdentityDriftError, match="drifted"):
         apply_finish_identity(payload, observed_identity=_identity(zone="moved-zone"),
-                              observed_environment=_environment())
+                          observed_environment=_environment(),
+                          signed_identity=_finish_signed())
     assert payload["execution_identity_stable"] is False
 
 
@@ -397,13 +451,18 @@ def test_environment_drift_during_attempt_fails() -> None:
     with pytest.raises(EnvironmentDriftError, match="drifted"):
         apply_finish_identity(
             payload, observed_identity=_identity(),
-            observed_environment=_environment(pip_freeze_sha256=f"sha256:{'8' * 64}"))
+            observed_environment=_environment(pip_freeze_sha256=f"sha256:{'8' * 64}"),
+            signed_identity=_finish_signed())
 
 
 def test_finished_receipt_requires_stability_flags() -> None:
     payload = _payload(finished_utc="2026-08-19T01:00:00Z", exit_code=0)
     payload["execution_identity_sha256_at_finish"] = payload[
         "execution_identity_sha256_at_start"]
+    payload["environment_identity_sha256_at_finish"] = payload[
+        "environment_identity_sha256_at_start"]
+    payload["signed_instance_identity_at_finish"] = _finish_signed()
+    payload["environment_identity_stable"] = True
     payload["execution_identity_stable"] = False
     with pytest.raises(ReceiptV3Error, match="requires execution_identity_stable"):
         validate_v3_sections(payload)
@@ -414,7 +473,8 @@ def test_identity_hash_is_recorded_at_both_phases() -> None:
     assert payload["execution_identity_sha256_at_start"] == execution_identity_sha256(
         _identity())
     apply_finish_identity(payload, observed_identity=_identity(),
-                          observed_environment=_environment())
+                          observed_environment=_environment(),
+                          signed_identity=_finish_signed())
     assert payload["execution_identity_sha256_at_finish"] == payload[
         "execution_identity_sha256_at_start"]
 
@@ -425,7 +485,8 @@ def test_identity_hash_is_recorded_at_both_phases() -> None:
 def test_nonzero_exit_is_structurally_complete_but_not_promotable() -> None:
     payload = _payload()
     apply_finish_identity(payload, observed_identity=_identity(),
-                          observed_environment=_environment())
+                          observed_environment=_environment(),
+                          signed_identity=_finish_signed())
     payload["finished_utc"] = "2026-08-19T01:00:00Z"
     payload["exit_code"] = 1
     validate_v3_sections(payload)

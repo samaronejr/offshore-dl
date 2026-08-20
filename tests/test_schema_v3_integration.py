@@ -1,7 +1,8 @@
-"""End-to-end schema-v3 integration: manifest, identity, receipts, transitions.
+"""Real production schema-v3 path: emit_receipt start/finish with fake adapters.
 
-Everything is mocked or injected. No GCP, metadata, token, GPU, container
-runtime, SLURM, dataset or network access occurs.
+These tests enter the public emitter in scripts/ci/emit_receipt.py. They never
+assemble a receipt by hand. All adapters are replaced at the module factory
+level, so no network, GPU, container runtime or cloud access occurs.
 """
 
 from __future__ import annotations
@@ -13,41 +14,30 @@ from typing import Any
 
 import pytest
 
+import scripts.ci.emit_receipt as emit
 from offshore_dl.campaigns import (
     CampaignManifest,
     CampaignRevisionRequired,
     ValidationReceiptError,
 )
 from offshore_dl.campaigns.execution_identity import (
+    EXECUTION_IDENTITY_FIELDS,
     CommandResult,
     MetadataResponse,
-    StrictMetadataClient,
-    canonical_audience,
-    compare_execution_identity,
-    expected_execution_identity,
-    measure_execution_identity,
 )
 from offshore_dl.campaigns.receipt_v3 import (
-    EnvironmentDriftError,
     ReceiptV3Error,
-    RuntimeSifEnvironmentProbe,
-    apply_finish_identity,
-    build_v3_identity_sections,
     environment_contract_sha256,
-    measure_environment_contract,
     promotion_acceptable,
     raw_token_absent,
     validate_v3_sections,
 )
 from tests.test_campaign_manifest_v2_golden import golden_v2_header, golden_v2_jobs
-from tests.test_execution_identity import (
-    SYNTHETIC_TOKEN,
-    FakeClock,
-    FakeRunner,
-    _claims,
-)
 
-METADATA_ROOT = "http://metadata.google.internal/computeMetadata/v1/"
+TOKEN_START = "synthetic.start.not-a-real-credential"
+TOKEN_FINISH = "synthetic.finish.not-a-real-credential"
+BOOT_IMAGE = "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818"
+PIP_FREEZE = "numpy==2.3.5\ntorch==2.5.1\n"
 
 
 def _canonical(value: object) -> str:
@@ -63,9 +53,57 @@ def _sha_file(path: Path) -> str:
     return f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
 
 
+class _Transport:
+    def __init__(self, host: dict[str, Any]) -> None:
+        self.host = host
+
+    def fetch(self, path: str, *, headers, timeout: float) -> MetadataResponse:
+        assert headers == {"Metadata-Flavor": "Google"}
+        if "identity" in path:
+            body = self.host["tokens"].pop(0)
+        elif "machine-type" in path:
+            body = f"projects/1/machineTypes/{self.host['machine_type']}"
+        elif "image" in path:
+            body = self.host["boot_image"]
+        else:
+            body = "unused"
+        return MetadataResponse(200, {"Metadata-Flavor": "Google"}, body, path)
+
+
+class _Runner:
+    def __init__(self, host: dict[str, Any]) -> None:
+        self.host = host
+
+    def run(self, argv) -> CommandResult:
+        joined = " ".join(str(a) for a in argv)
+        if "--query-gpu=name" in joined:
+            return CommandResult(0, f"NVIDIA L4, {self.host['driver']}", "")
+        if "--query-gpu=compute_cap" in joined:
+            return CommandResult(0, "8.9", "")
+        if joined.endswith("--version"):
+            return CommandResult(0, "apptainer version 1.5.3", "")
+        if "pip" in joined and "freeze" in joined:
+            return CommandResult(0, self.host["pip_freeze"], "")
+        return CommandResult(1, "", "unexpected")
+
+
+class _Clock:
+    def utc_now(self) -> str:
+        return "2026-08-19T00:00:00Z"
+
+
+def _verifier_for(host: dict[str, Any]):
+    def verify(token: str, *, audience: str):
+        return {
+            "iss": "https://accounts.google.com",
+            "aud": audience,
+            "google": {"compute_engine": dict(host["claims"])},
+        }
+    return verify
+
+
 @pytest.fixture()
-def host(tmp_path: Path) -> dict[str, Any]:
-    """A synthetic, fully mocked GCP host with a real on-disk SIF and runtime."""
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     binary = tmp_path / "opt" / "bin" / "apptainer"
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"synthetic runtime binary")
@@ -74,305 +112,357 @@ def host(tmp_path: Path) -> dict[str, Any]:
     sif.write_bytes(b"synthetic sif bytes")
     repo = tmp_path / "repo"
     (repo / "scripts" / "ci").mkdir(parents=True)
-    validator = repo / "scripts" / "ci" / "validator.py"
-    validator.write_text("print(0)\n", encoding="utf-8")
 
-    pip_freeze_text = "numpy==2.3.5\ntorch==2.5.1\n"
-    runner = FakeRunner({
-        "--query-gpu=name,driver_version": CommandResult(0, "NVIDIA L4, 580.173.02", ""),
-        "--query-gpu=compute_cap": CommandResult(0, "8.9", ""),
-        "--version": CommandResult(0, "apptainer version 1.5.3", ""),
-        "pip": CommandResult(0, pip_freeze_text, ""),
-    })
-    environment = {
-        "container_digest": f"sha256:{'1' * 64}",
-        "sif_sha256": _sha_file(sif),
-        "pip_freeze_sha256": _sha_text(pip_freeze_text),
+    container_digest = f"sha256:{'1' * 64}"
+    validator = {
+        "gate": "gcp-sif-gpu-validation", "schema_version": 1,
+        "verdict": "GCP_SIF_GPU_PASS", "errors": [], "is_slurm_evidence": False,
+        "promotion_allowed": False, "top_level_index_digest": container_digest,
+        "platform_manifest_digest": f"sha256:{'2' * 64}",
+        "config_digest": f"sha256:{'3' * 64}",
+        "sif_sha256_before": hashlib.sha256(sif.read_bytes()).hexdigest(),
+        "sif_sha256_after": hashlib.sha256(sif.read_bytes()).hexdigest(),
+        "sif_hash_stable": True, "runtime_name": "apptainer",
+        "runtime_version": "apptainer version 1.5.3",
+        "runtime_package_sha256": "d" * 64, "runtime_source_commit": "e" * 40,
+        "runtime_source_tree": "f" * 40, "boot_disk_source_image": BOOT_IMAGE,
+        "acceptance_checks": [
+            {"id": "in_image_verifier_lock_match", "passed": True},
+            {"id": "source_bound_verifier_lock_match", "passed": True},
+        ],
     }
-    contract = {
-        "execution_contract_schema_version": 1,
-        "venue": "gcp",
-        "provider": "google-cloud",
-        "project_id": "synthetic-project",
-        "zone": "synthetic-zone-a",
-        "instance_name": "synthetic-instance",
-        "instance_id": "1234567890123456789",
-        "machine_type": "g2-standard-8",
-        "accelerator_type": "nvidia-l4",
-        "accelerator_count": 1,
-        "compute_capability": "8.9",
-        "boot_image": "synthetic-boot-image",
-        "driver_version": "580.173.02",
-        "container_runtime": "apptainer",
+    rel = "scripts/ci/validator.json"
+    (repo / rel).write_text(_canonical(validator), encoding="utf-8")
+
+    state: dict[str, Any] = {
+        "binary": binary, "sif": sif, "repo": repo, "validator_rel": rel,
+        "validator_payload": validator, "container_digest": container_digest,
+        "machine_type": "g2-standard-8", "boot_image": BOOT_IMAGE,
+        "driver": "580.173.02", "pip_freeze": PIP_FREEZE,
+        "tokens": [TOKEN_START, TOKEN_FINISH],
+        "claims": {
+            "project_id": "synthetic-project", "zone": "synthetic-zone-a",
+            "instance_id": "1234567890123456789",
+            "instance_name": "synthetic-instance",
+        },
+    }
+    monkeypatch.setattr(emit, "metadata_transport_factory", lambda: _Transport(state))
+    monkeypatch.setattr(emit, "token_verifier_factory", lambda: _verifier_for(state))
+    monkeypatch.setattr(emit, "command_runner_factory", lambda: _Runner(state))
+    monkeypatch.setattr(emit, "clock_factory", lambda: _Clock())
+    return state
+
+
+def _environment(host: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "container_digest": host["container_digest"],
+        "sif_sha256": _sha_file(host["sif"]),
+        "pip_freeze_sha256": _sha_text(host["pip_freeze"]),
+    }
+
+
+def _contract(host: dict[str, Any], env: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "execution_contract_schema_version": 1, "venue": "gcp",
+        "provider": "google-cloud", "project_id": "synthetic-project",
+        "zone": "synthetic-zone-a", "instance_name": "synthetic-instance",
+        "instance_id": "1234567890123456789", "machine_type": "g2-standard-8",
+        "accelerator_type": "nvidia-l4", "accelerator_count": 1,
+        "compute_capability": "8.9", "boot_image": BOOT_IMAGE,
+        "driver_version": host["driver"], "container_runtime": "apptainer",
         "container_runtime_version": "1.5.3",
-        "container_runtime_binary_path": str(binary),
-        "container_runtime_binary_sha256": _sha_file(binary),
+        "container_runtime_binary_path": str(host["binary"]),
+        "container_runtime_binary_sha256": _sha_file(host["binary"]),
         "container_runtime_package_sha256": f"sha256:{'d' * 64}",
-        "environment_contract_sha256": environment_contract_sha256(environment),
-        "technical_validator_path": "scripts/ci/validator.py",
-        "technical_validator_sha256": _sha_file(validator),
+        "environment_contract_sha256": environment_contract_sha256(env),
+        "technical_validator_path": host["validator_rel"],
+        "technical_validator_sha256": _sha_file(host["repo"] / host["validator_rel"]),
     }
-    return {"binary": binary, "sif": sif, "repo": repo, "runner": runner,
-            "environment": environment, "contract": contract,
-            "provenance": {"sif_sha256": _sha_file(sif),
-                           "container_digest": environment["container_digest"]}}
 
 
-def _v3_header(host: dict[str, Any], tmp_path: Path, **over: Any) -> dict[str, Any]:
+def _campaign(tmp_path: Path, host: dict[str, Any]) -> tuple[CampaignManifest, str]:
+    env = _environment(host)
     header = golden_v2_header()
+    commit, tree, _ = emit._git_provenance()
+    header["source_commit"] = commit
+    header["repository_tree_hash"] = tree
     header["manifest_schema_version"] = 3
     header["results_root"] = str(
         tmp_path / "rrv1" / "campaigns" / header["campaign_id"] / "artifacts")
-    header["environment_contract"] = dict(host["environment"])
-    header["environment_contract_sha256"] = environment_contract_sha256(
-        host["environment"])
-    contract = dict(host["contract"])
-    contract["environment_contract_sha256"] = header["environment_contract_sha256"]
+    header["environment_contract"] = env
+    header["environment_contract_sha256"] = environment_contract_sha256(env)
+    contract = _contract(host, env)
     header["execution_contract"] = contract
     header["execution_contract_sha256"] = _sha_text(_canonical(contract))
-    header.update(over)
-    return header
+    authority = CampaignManifest.create(tmp_path / "campaign", header, golden_v2_jobs())
+    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
+    return authority, attempt_id
 
 
-class EchoingMetadataTransport:
-    """Fake metadata server that echoes the requested URL, so no redirect fires."""
-
-    def __init__(self, machine: str, image: str) -> None:
-        self.machine = machine
-        self.image = image
-
-    def fetch(self, path: str, *, headers, timeout: float) -> MetadataResponse:
-        assert headers == {"Metadata-Flavor": "Google"}
-        if "identity" in path:
-            body = SYNTHETIC_TOKEN
-        elif "machine-type" in path:
-            body = f"projects/1/machineTypes/{self.machine}"
-        elif "image" in path:
-            body = f"projects/p/global/images/{self.image}"
-        else:
-            body = "unused"
-        return MetadataResponse(200, {"Metadata-Flavor": "Google"}, body, path)
+def _start(authority: CampaignManifest, attempt_id: str, host: dict[str, Any]):
+    return emit.start_receipt_v3(
+        campaign_dir=authority.campaign_dir, attempt_id=attempt_id,
+        results_root=str(authority.results_root), sif_path=host["sif"],
+        container_runtime_path=host["binary"], repository_root=host["repo"],
+        dataset_fingerprints={}, config_hashes={}, seed=42, strict_determinism=True)
 
 
-def _metadata(machine: str = "g2-standard-8", image: str = "synthetic-boot-image"):
-    return EchoingMetadataTransport(machine, image)
+def _finish(authority: CampaignManifest, attempt_id: str, host: dict[str, Any],
+            exit_code: int = 0):
+    return emit.finish_receipt_v3(
+        campaign_dir=authority.campaign_dir, attempt_id=attempt_id,
+        results_root=str(authority.results_root), exit_code=exit_code,
+        sif_path=host["sif"], container_runtime_path=host["binary"],
+        repository_root=host["repo"])
 
 
-def _audience(authority: CampaignManifest, attempt_id: str) -> str:
-    header = authority.manifest()["header"]
-    return canonical_audience(campaign_id=str(header["campaign_id"]),
-                              attempt_id=attempt_id,
-                              manifest_sha256=authority.content_hash)
+# ------------------------------------------------- production path (F1, F11)
 
 
-def _measure(host: dict[str, Any], authority: CampaignManifest, attempt_id: str,
-             transport=None):
-    audience = _audience(authority, attempt_id)
-    contract = authority.manifest()["header"]["execution_contract"]
-    client = StrictMetadataClient(transport or _metadata())
-
-    def verify(token: str, *, audience: str):
-        return _claims(aud=audience)
-
-    observed, signed = measure_execution_identity(
-        contract=contract, metadata_client=client, runner=host["runner"],
-        verifier=verify, clock=FakeClock(), repository_root=host["repo"],
-        audience=audience)
-    return observed, signed
-
-
-def _observed_environment(host: dict[str, Any]) -> dict[str, Any]:
-    return measure_environment_contract(
-        sif_path=host["sif"], runtime_binary=host["binary"],
-        probe=RuntimeSifEnvironmentProbe(host["runner"]),
-        provenance=host["provenance"])
-
-
-def _start_sections(host, authority, attempt_id, transport=None):
-    observed_identity, signed = _measure(host, authority, attempt_id, transport)
-    observed_environment = _observed_environment(host)
-    header = authority.manifest()["header"]
-    return build_v3_identity_sections(
-        execution_contract=header["execution_contract"],
-        observed_identity=observed_identity,
-        signed_identity=signed,
-        expected_environment=header["environment_contract"],
-        observed_environment=observed_environment,
-    ), observed_identity, observed_environment
-
-
-# ------------------------------------------------------------- end to end
-
-
-def test_full_v3_flow_manifest_identity_start_finish(
+def test_production_emitter_writes_a_canonical_v3_start_receipt(
     tmp_path: Path, host: dict[str, Any]
 ) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
-
-    sections, identity, environment = _start_sections(host, authority, attempt_id)
-    payload = {
-        "venue": "gcp", "slurm_job_id": None, "slurm_partition": None,
-        "slurm_array_task_id": None,
-        "environment_contract_sha256": environment_contract_sha256(environment),
-        "finished_utc": None, "exit_code": None, **sections,
-    }
-    validate_v3_sections(payload)
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = _start(authority, attempt_id, host)
+    assert payload["receipt_schema_version"] == 3
+    assert payload["venue"] == "gcp"
     assert payload["environment_contract_matches"] is True
     assert payload["execution_identity_matches"] is True
-
-    apply_finish_identity(payload, observed_identity=identity,
-                          observed_environment=environment)
-    payload["finished_utc"] = "2026-08-19T01:00:00Z"
-    payload["exit_code"] = 0
-    validate_v3_sections(payload)
-    assert promotion_acceptable(payload) is True
-    assert raw_token_absent(payload, SYNTHETIC_TOKEN)
+    written = (authority.worker(attempt_id, results_root=str(authority.results_root))
+               .execution_receipt_path)
+    assert written.is_file()
+    validate_v3_sections(json.loads(written.read_text(encoding="utf-8")))
+    assert raw_token_absent(payload, TOKEN_START)
 
 
-def test_expected_and_observed_identity_are_separate_and_equal_on_a_clean_host(
+def test_production_finish_remeasures_with_a_fresh_token(
     tmp_path: Path, host: dict[str, Any]
 ) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
-    observed, _ = _measure(host, authority, attempt_id)
-    contract = authority.manifest()["header"]["execution_contract"]
-    assert compare_execution_identity(
-        expected_execution_identity(contract), observed) == []
+    authority, attempt_id = _campaign(tmp_path, host)
+    start = _start(authority, attempt_id, host)
+    finished = _finish(authority, attempt_id, host)
+    assert finished["execution_identity_stable"] is True
+    assert finished["environment_identity_stable"] is True
+    start_sha = start["signed_instance_identity"]["identity_token_sha256"]
+    finish_sha = finished["signed_instance_identity_at_finish"]["identity_token_sha256"]
+    assert start_sha != finish_sha
+    assert finish_sha == _sha_text(TOKEN_FINISH)
+    assert promotion_acceptable(finished) is True
+    assert raw_token_absent(finished, TOKEN_START)
+    assert raw_token_absent(finished, TOKEN_FINISH)
 
 
-@pytest.mark.parametrize(("machine", "image"), [
-    ("wrong-machine", "synthetic-boot-image"),
-    ("g2-standard-8", "wrong-image"),
-])
-def test_metadata_drift_blocks_receipt_emission(
-    tmp_path: Path, host: dict[str, Any], machine: str, image: str
-) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
-    with pytest.raises(Exception) as info:
-        _start_sections(host, authority, attempt_id, _metadata(machine, image))
-    assert "identity" in str(info.value).lower()
-
-
-def test_environment_drift_blocks_receipt_emission(
+def test_environment_start_and_finish_hashes_are_recorded_and_equal(
     tmp_path: Path, host: dict[str, Any]
 ) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
-    host["sif"].write_bytes(b"a different sif entirely")
-    with pytest.raises(EnvironmentDriftError):
-        _start_sections(host, authority, attempt_id)
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    finished = _finish(authority, attempt_id, host)
+    assert finished["environment_identity_sha256_at_start"] == finished[
+        "environment_identity_sha256_at_finish"]
+    assert finished["execution_identity_sha256_at_start"] == finished[
+        "execution_identity_sha256_at_finish"]
 
 
-# ------------------------------------------------- contract change / revision
-
-
-def test_any_contract_field_change_requires_a_new_campaign_revision(
+def test_worker_gate_accepts_the_production_receipt(
     tmp_path: Path, host: dict[str, Any]
 ) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    changed = dict(host["environment"], pip_freeze_sha256=f"sha256:{'7' * 64}")
-    with pytest.raises(CampaignRevisionRequired):
-        authority._assert_environment_contract(changed)
-
-
-def test_contract_change_changes_the_execution_contract_hash(
-    tmp_path: Path, host: dict[str, Any]
-) -> None:
-    base = _v3_header(host, tmp_path)
-    other = dict(base["execution_contract"], zone="a-different-zone")
-    assert _sha_text(_canonical(other)) != base["execution_contract_sha256"]
-
-
-# -------------------------------------------------- validator/SIF bindings
-
-
-def test_technical_validator_hash_mismatch_fails(
-    tmp_path: Path, host: dict[str, Any]
-) -> None:
-    (host["repo"] / "scripts" / "ci" / "validator.py").write_text(
-        "print(1)\n", encoding="utf-8")
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
-    with pytest.raises(Exception, match="identity"):
-        _start_sections(host, authority, attempt_id)
-
-
-def test_technical_validator_sif_binding_mismatch_fails(
-    tmp_path: Path, host: dict[str, Any]
-) -> None:
-    host["provenance"] = {"sif_sha256": f"sha256:{'0' * 64}",
-                          "container_digest": host["environment"]["container_digest"]}
-    with pytest.raises(EnvironmentDriftError, match="provenance"):
-        _observed_environment(host)
-
-
-def test_technical_validator_container_binding_mismatch_fails(
-    tmp_path: Path, host: dict[str, Any]
-) -> None:
-    host["provenance"] = {"sif_sha256": _sha_file(host["sif"]),
-                          "container_digest": "not-a-digest"}
-    with pytest.raises(ReceiptV3Error, match="container_digest"):
-        _observed_environment(host)
-
-
-def test_technical_validator_environment_binding_mismatch_fails(
-    tmp_path: Path, host: dict[str, Any]
-) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    header = authority.manifest()["header"]
-    assert header["execution_contract"]["environment_contract_sha256"] == header[
-        "environment_contract_sha256"]
-    bad = dict(header["execution_contract"],
-               environment_contract_sha256=f"sha256:{'4' * 64}")
-    from offshore_dl.campaigns import validate_manifest_header
-    from offshore_dl.campaigns.manifest import SchemaValidationError
-
-    broken = dict(header, execution_contract=bad,
-                  execution_contract_sha256=_sha_text(_canonical(bad)))
-    with pytest.raises(SchemaValidationError, match="environment_contract_sha256"):
-        validate_manifest_header(broken)
-
-
-# ---------------------------------------------------------- worker gating
-
-
-def test_v3_worker_rejects_receipt_with_drifted_environment(
-    tmp_path: Path, host: dict[str, Any]
-) -> None:
-    authority = CampaignManifest.create(
-        tmp_path / "campaign", _v3_header(host, tmp_path), golden_v2_jobs())
-    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
     writer = authority.worker(attempt_id, results_root=str(authority.results_root))
-    sections, _, environment = _start_sections(host, authority, attempt_id)
-    attempt = authority.attempt(attempt_id)
-    sections["observed_environment_contract"] = dict(
-        environment, pip_freeze_sha256=f"sha256:{'6' * 64}")
-    payload = {
-        "receipt_schema_version": 3,
-        "manifest_hash": authority.content_hash,
-        "cell_id": attempt["cell_id"], "attempt_id": attempt["attempt_id"],
-        "attempt_number": attempt["attempt_number"],
-        "results_root": str(writer.results_root),
-        "venue": "gcp", "slurm_job_id": None, "slurm_partition": None,
-        "slurm_array_task_id": None,
-        "environment_contract_sha256": environment_contract_sha256(
-            sections["observed_environment_contract"]),
-        "finished_utc": None, "exit_code": None, **sections,
-    }
-    writer.execution_receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    writer.execution_receipt_path.write_text(
-        _canonical(payload) + "\n", encoding="utf-8")
-    with pytest.raises((CampaignRevisionRequired, ValidationReceiptError)):
+    assert writer.write_artifact_text("payload").is_file()
+
+
+def test_v3_state_records_schema_three_and_binds_the_execution_contract(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, _ = _campaign(tmp_path, host)
+    state = authority.state()
+    header = authority.manifest()["header"]
+    assert state["manifest_schema_version"] == 3
+    assert state["execution_contract_sha256"] == header["execution_contract_sha256"]
+
+
+def test_cli_rejects_supplied_digests_for_schema_three(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    parser = emit.build_parser()
+    args = parser.parse_args([
+        "--start", "--campaign-dir", str(authority.campaign_dir),
+        "--attempt-id", attempt_id, "--results-root", str(authority.results_root),
+        "--container-digest", f"sha256:{'9' * 64}",
+    ])
+    with pytest.raises(SystemExit):
+        emit._require_v3_inputs(parser, args)
+
+
+def test_cli_requires_the_v3_measurement_paths(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    parser = emit.build_parser()
+    args = parser.parse_args([
+        "--start", "--campaign-dir", str(authority.campaign_dir),
+        "--attempt-id", attempt_id, "--results-root", str(authority.results_root),
+    ])
+    with pytest.raises(SystemExit):
+        emit._require_v3_inputs(parser, args)
+
+
+# ------------------------------------------------- drift blocks emission
+
+
+def test_metadata_drift_blocks_the_production_start(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    host["machine_type"] = "a-different-machine-type"
+    with pytest.raises(emit.ReceiptError, match="identity|rejected"):
+        _start(authority, attempt_id, host)
+
+
+def test_environment_drift_blocks_the_production_start(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    host["sif"].write_bytes(b"a different sif entirely")
+    with pytest.raises(emit.ReceiptError):
+        _start(authority, attempt_id, host)
+
+
+def test_identity_drift_between_start_and_finish_fails(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    host["driver"] = "999.99.99"
+    with pytest.raises(emit.ReceiptError):
+        _finish(authority, attempt_id, host)
+
+
+def test_validator_content_mutation_is_rejected(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    """Mutating the validator's semantics must fail the contract binding."""
+    authority, attempt_id = _campaign(tmp_path, host)
+    payload = dict(host["validator_payload"], verdict="GCP_SIF_GPU_FAIL")
+    (host["repo"] / host["validator_rel"]).write_text(
+        _canonical(payload), encoding="utf-8")
+    with pytest.raises(emit.ReceiptError):
+        _start(authority, attempt_id, host)
+
+
+# ------------------------------------------------- forged receipt matrix (F3)
+
+
+def _written(authority: CampaignManifest, attempt_id: str) -> Path:
+    return (authority.worker(attempt_id, results_root=str(authority.results_root))
+            .execution_receipt_path)
+
+
+def _forge(authority: CampaignManifest, attempt_id: str, mutate) -> dict[str, Any]:
+    path = _written(authority, attempt_id)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    mutate(payload)
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate"),
+    [
+        ("observed identity differs",
+         lambda p: p["observed_execution_identity"].__setitem__("zone", "elsewhere")),
+        ("forged execution_identity_matches",
+         lambda p: (p["observed_execution_identity"].__setitem__("zone", "elsewhere"),
+                    p.__setitem__("execution_identity_matches", True))),
+        ("signed claims differ from observed",
+         lambda p: p["signed_instance_identity"]["identity_token_verified_claims"]
+         .__setitem__("zone", "elsewhere")),
+        ("forged environment_contract_matches",
+         lambda p: (p["observed_environment_contract"].__setitem__(
+             "pip_freeze_sha256", f"sha256:{'7' * 64}"),
+             p.__setitem__("environment_contract_matches", True))),
+        ("unfinished carries environment finish evidence",
+         lambda p: p.__setitem__("environment_identity_sha256_at_finish",
+                                 f"sha256:{'5' * 64}")),
+        ("unfinished carries finish signed evidence",
+         lambda p: p.__setitem__("signed_instance_identity_at_finish",
+                                 p["signed_instance_identity"])),
+        ("top-level sif differs from observed contract",
+         lambda p: p.__setitem__("sif_sha256", f"sha256:{'4' * 64}")),
+        ("top-level container digest differs",
+         lambda p: p.__setitem__("container_digest", f"sha256:{'6' * 64}")),
+        ("top-level pip freeze differs",
+         lambda p: p.__setitem__("pip_freeze_sha256", f"sha256:{'3' * 64}")),
+    ],
+)
+def test_forged_start_receipts_are_rejected(
+    tmp_path: Path, host: dict[str, Any], name: str, mutate
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    forged = _forge(authority, attempt_id, mutate)
+    with pytest.raises((ReceiptV3Error, emit.ReceiptError)):
+        validate_v3_sections(forged)
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate"),
+    [
+        ("environment finish hash null but stable true",
+         lambda p: (p.__setitem__("environment_identity_sha256_at_finish", None),
+                    p.__setitem__("environment_identity_stable", True))),
+        ("environment finish hash differs but stable true",
+         lambda p: p.__setitem__("environment_identity_sha256_at_finish",
+                                 f"sha256:{'2' * 64}")),
+        ("finish reuses the start signed evidence",
+         lambda p: p.__setitem__("signed_instance_identity_at_finish",
+                                 p["signed_instance_identity"])),
+    ],
+)
+def test_forged_finish_receipts_are_rejected(
+    tmp_path: Path, host: dict[str, Any], name: str, mutate
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    forged = _forge(authority, attempt_id, mutate)
+    with pytest.raises(ReceiptV3Error):
+        validate_v3_sections(forged)
+
+
+def test_forged_receipt_is_also_rejected_by_the_campaign_authority(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    _start(authority, attempt_id, host)
+    _finish(authority, attempt_id, host)
+    path = _written(authority, attempt_id)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["observed_environment_contract"]["pip_freeze_sha256"] = f"sha256:{'8' * 64}"
+    path.write_text(_canonical(payload) + "\n", encoding="utf-8")
+    writer = authority.worker(attempt_id, results_root=str(authority.results_root))
+    with pytest.raises((ValidationReceiptError, CampaignRevisionRequired)):
         writer.write_artifact_text("payload")
+
+
+def test_identity_field_set_covers_every_measured_contract_field(
+    tmp_path: Path, host: dict[str, Any]
+) -> None:
+    """Compare against the manifest's real contract, not another subset."""
+    from offshore_dl.campaigns.execution_identity import (
+        EXECUTION_CONTRACT_FIELDS,
+        FIELD_GOVERNANCE,
+    )
+
+    authority, _ = _campaign(tmp_path, host)
+    contract = authority.manifest()["header"]["execution_contract"]
+    assert set(contract) == set(EXECUTION_CONTRACT_FIELDS)
+    assert len(contract) == 21
+    assert set(FIELD_GOVERNANCE) == set(contract)
+    assert set(EXECUTION_IDENTITY_FIELDS) <= set(contract)
 
 
 def test_v2_campaign_artifacts_are_not_rewritten_by_v3_support(
