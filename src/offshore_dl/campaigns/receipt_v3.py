@@ -14,13 +14,12 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final, Protocol, final
+from typing import Final, final
 
 from offshore_dl.campaigns.execution_identity import (
     EXECUTION_IDENTITY_FIELDS,
     MEASUREMENT_SOURCES,
     SIGNED_CLAIM_FIELDS,
-    CommandRunner,
     compare_execution_identity,
     execution_identity_sha256,
     sha256_file,
@@ -81,10 +80,6 @@ class IdentityDriftError(ReceiptV3Error):
     pass
 
 
-class SifEnvironmentProbe(Protocol):
-    def pip_freeze(self, *, runtime_binary: Path, sif_path: Path) -> str: ...
-
-
 def _canonical_json(value: object) -> str:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
@@ -92,42 +87,22 @@ def _canonical_json(value: object) -> str:
     )
 
 
-@final
-class RuntimeSifEnvironmentProbe:
-    """Measure the Python environment *inside* the actual SIF via the runtime."""
-
-    def __init__(self, runner: CommandRunner) -> None:
-        self._runner = runner
-
-    def pip_freeze(self, *, runtime_binary: Path, sif_path: Path) -> str:
-        result = self._runner.run(
-            [str(runtime_binary), "exec", str(sif_path), "python", "-m", "pip", "freeze"]
-        )
-        if result.returncode != 0:
-            raise ReceiptV3Error("in-SIF pip freeze failed")
-        if not result.stdout.strip():
-            raise ReceiptV3Error("in-SIF pip freeze produced no output")
-        from offshore_dl.campaigns.sif_runtime_probe import (
-            canonical_pip_freeze_sha256,
-        )
-
-        return canonical_pip_freeze_sha256(result.stdout)
-
-
 def measure_environment_contract(
     *,
     sif_path: Path,
-    runtime_binary: Path,
-    probe: SifEnvironmentProbe,
     repository_root: Path,
     technical_validator_path: str,
     technical_validator_sha256: str,
+    pip_freeze_sha256: str,
     execution_contract: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Measure the observed environment contract from the real SIF.
+    """Build the observed environment contract from measured inputs only.
 
-    container_digest is derived from the reviewed technical validator, never
-    from a CLI flag, environment variable or caller-supplied mapping.
+    container_digest comes from the reviewed technical validator, sif_sha256
+    from the actual image file, and pip_freeze_sha256 from the single hermetic
+    in-SIF runtime-surface probe. No caller may supply a digest directly: the
+    pip_freeze_sha256 argument is only ever the probe's own return value, and
+    it is re-checked against the canonical sha256 format here.
     """
     from offshore_dl.campaigns.execution_provenance import load_verified_provenance
 
@@ -141,12 +116,12 @@ def measure_environment_contract(
         observed_sif_sha256=observed_sif,
         execution_contract=execution_contract,
     )
+    if not _SHA256.fullmatch(str(pip_freeze_sha256)):
+        raise ReceiptV3Error("pip_freeze_sha256 must be sha256:<64-hex>")
     return {
         "container_digest": provenance.container_digest,
         "sif_sha256": observed_sif,
-        "pip_freeze_sha256": probe.pip_freeze(
-            runtime_binary=runtime_binary, sif_path=sif_path
-        ),
+        "pip_freeze_sha256": pip_freeze_sha256,
     }
 
 
