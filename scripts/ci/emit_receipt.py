@@ -677,19 +677,25 @@ SCHEMA_V3_CAPABILITY = _core.SCHEMA_V3_CAPABILITY
 
 
 def metadata_transport_factory() -> object:
-    return _core.metadata_transport_factory()
+    """Construct the concrete adapter directly.
+
+    These must NOT delegate to the package core: _bind_adapters() rebinds the
+    core's factories to these functions, so delegating back would recurse
+    infinitely. Tests patch these names, which is why the cycle stayed hidden.
+    """
+    return _core.HttpMetadataTransport()
 
 
 def token_verifier_factory() -> object:
-    return _core.token_verifier_factory()
+    return _core.GoogleTokenVerifier()
 
 
 def command_runner_factory() -> object:
-    return _core.command_runner_factory()
+    return _core.SubprocessCommandRunner()
 
 
 def clock_factory() -> object:
-    return _core.clock_factory()
+    return _core.SystemClock()
 
 
 def _bind_adapters() -> None:
