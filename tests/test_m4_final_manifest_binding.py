@@ -117,7 +117,7 @@ def test_manifest_reconstructs_to_the_same_content_hash(family: str) -> None:
 
 def test_six_cells_have_exact_non_null_artifact_paths(plan: dict) -> None:
     seen = {}
-    for family, path in MANIFESTS.items():
+    for path in MANIFESTS.values():
         for cell in load(path)["cells"]:
             assert cell["artifact_relpath"], cell["cell_id"]
             seen[cell["cell_id"]] = cell["artifact_relpath"]
