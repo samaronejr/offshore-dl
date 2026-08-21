@@ -257,3 +257,21 @@ the freeze listing. See
 Corrected `environment_contract_sha256` = `sha256:157525bb…5f07`; corrected
 proposal `execution_contract_sha256` = `sha256:ed267e1b…ce98`. Activation
 remains blocked and `effective=false`.
+
+## Task F measurement closure
+
+Task F passed against tested implementation commit `a2f2a3cc…` on the real GCP
+L4 host. The two previously unmeasured fields are now measured
+(`container_runtime_binary_path` = `/usr/bin/apptainer`,
+`container_runtime_binary_sha256` = `sha256:2cbfdcbc…b673`), so
+`all_execution_contract_fields_measured` is true,
+`unmeasured_execution_contract_fields` is empty and
+`activation_blocked_by_unmeasured_fields` is false. The complete
+`execution_contract_sha256` is `sha256:da92e506…1520` over environment contract
+`sha256:157525bb…5f07`.
+
+The measurement blocker is closed. `effective` remains false pending governance
+review and the later dataset/campaign gates; `M4_HOLD`, `m4_authorized=false`
+and `promotion_allowed=false` are unchanged. The `completed_unvalidated`
+transition was not exercised, so the full campaign lifecycle is not proven.
+See `reports/rrv1/schema-v3-task-f-measurement-closure-20260820T235023Z.json`.
