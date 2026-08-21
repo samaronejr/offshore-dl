@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.metadata
+import json
 import os
 import platform
 import re
@@ -29,10 +30,23 @@ from offshore_dl.campaigns.manifest import (
     _canonical_json,
     _strict_json_loads,
 )
+from offshore_dl.campaigns.receipt_v3 import (
+    RECEIPT_SCHEMA_VERSION_V2 as RECEIPT_SCHEMA_VERSION_V2_ALIAS,
+)
+from offshore_dl.campaigns.receipt_v3 import (
+    RECEIPT_SCHEMA_VERSION_V3 as RECEIPT_SCHEMA_VERSION_V3_ALIAS,
+)
+from offshore_dl.campaigns.receipt_v3 import (
+    V3_EXTRA_KEYS,
+    ReceiptV3Error,
+    validate_v3_sections,
+)
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import JsonValue
 
 RECEIPT_SCHEMA_VERSION: Final = 2
+RECEIPT_SCHEMA_VERSION_V2: Final = RECEIPT_SCHEMA_VERSION_V2_ALIAS
+RECEIPT_SCHEMA_VERSION_V3: Final = RECEIPT_SCHEMA_VERSION_V3_ALIAS
 ENV_VAR_NAMES: Final = (
     "PYTHONPATH",
     "CUBLAS_WORKSPACE_CONFIG",
@@ -87,6 +101,7 @@ REQUIRED_KEYS: Final = frozenset(
         "exit_code",
     }
 )
+REQUIRED_KEYS_V3: Final = REQUIRED_KEYS | V3_EXTRA_KEYS
 _GIT_HASH: Final = re.compile(r"^[0-9a-f]{40}$")
 _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _UTC_TIMESTAMP: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -263,6 +278,12 @@ def _validate_string_map(value: object, field: str) -> None:
 def validate_receipt_payload(payload: object) -> dict[str, JsonValue]:
     if not isinstance(payload, dict):
         raise ReceiptError("receipt root must be a JSON object")
+    if payload.get("receipt_schema_version") == RECEIPT_SCHEMA_VERSION_V3:
+        return _validate_receipt_v3(payload)
+    return _validate_receipt_v2(payload)
+
+
+def _validate_receipt_v2(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
     missing = REQUIRED_KEYS - payload.keys()
     additional = payload.keys() - REQUIRED_KEYS
     if missing:
@@ -375,6 +396,130 @@ def validate_receipt_payload(payload: object) -> dict[str, JsonValue]:
         "slurm_array_task_id",
     )):
         raise ReceiptError("local venue requires all SLURM fields to be null")
+    _validate_string_map(payload["dataset_fingerprints"], "dataset_fingerprints")
+    _validate_string_map(payload["config_hashes"], "config_hashes")
+    env_vars = payload["env_vars"]
+    if not isinstance(env_vars, dict):
+        raise ReceiptError("env_vars must be a JSON object")
+    if env_vars.keys() != set(ENV_VAR_NAMES):
+        raise ReceiptError("env_vars must contain exactly the governed environment keys")
+    for name in ENV_VAR_NAMES:
+        _require_nullable_string(env_vars[name], f"env_vars.{name}")
+    started_utc = _require_nonempty_string(payload["started_utc"], "started_utc")
+    if _UTC_TIMESTAMP.fullmatch(started_utc) is None:
+        raise ReceiptError("started_utc must be a second-precision UTC timestamp")
+    finished_utc = payload["finished_utc"]
+    exit_code = payload["exit_code"]
+    if finished_utc is None and exit_code is None:
+        return payload
+    if not isinstance(finished_utc, str) or _UTC_TIMESTAMP.fullmatch(finished_utc) is None:
+        raise ReceiptError("finished_utc must be null or a second-precision UTC timestamp")
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        raise ReceiptError("exit_code must be null or an integer")
+    return payload
+
+
+
+
+def _validate_receipt_v3(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    fields = REQUIRED_KEYS_V3
+    missing = fields - payload.keys()
+    additional = payload.keys() - fields
+    if missing:
+        raise ReceiptError(f"receipt missing fields: {','.join(sorted(missing))}")
+    if additional:
+        raise ReceiptError(f"receipt has additional fields: {','.join(sorted(additional))}")
+    if payload["receipt_schema_version"] != RECEIPT_SCHEMA_VERSION_V3:
+        raise ReceiptError("receipt_schema_version must be 3")
+    for field in (
+        "campaign_id",
+        "manifest_hash",
+        "cell_id",
+        "attempt_id",
+        "results_root",
+        "artifact_path",
+        "environment_contract_sha256",
+        "python_version",
+        "hostname",
+    ):
+        _require_nonempty_string(payload[field], field)
+    for field in ("manifest_hash", "environment_contract_sha256"):
+        if not _SHA256.fullmatch(str(payload[field])):
+            raise ReceiptError(f"{field} must be sha256:<64-hex>")
+    for field in ("source_commit", "repository_tree_hash"):
+        value = _require_nonempty_string(payload[field], field)
+        if _GIT_HASH.fullmatch(value) is None:
+            raise ReceiptError(f"{field} must be a 40-hex git object id")
+    attempt_number = payload["attempt_number"]
+    if (
+        isinstance(attempt_number, bool)
+        or not isinstance(attempt_number, int)
+        or attempt_number < 1
+    ):
+        raise ReceiptError("attempt_number must be a positive integer")
+    if payload["attempt_id"] != f"{payload['cell_id']}/attempt-{attempt_number}":
+        raise ReceiptError("attempt_id must match cell_id and attempt_number")
+    seed = payload["seed"]
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ReceiptError("seed must be an integer")
+    if not isinstance(payload["worktree_status_clean"], bool):
+        raise ReceiptError("worktree_status_clean must be a boolean")
+    if not isinstance(payload["strict_determinism"], bool):
+        raise ReceiptError("strict_determinism must be a boolean")
+    for field in (
+        "container_digest",
+        "sif_sha256",
+        "pip_freeze_sha256",
+        "torch_version",
+        "torch_cuda_version",
+        "cuda_runtime",
+        "gpu_model",
+        "driver_version",
+        "slurm_job_id",
+        "slurm_partition",
+        "slurm_array_task_id",
+        "artifact_sha256",
+        "selected_well",
+        "selected_well_token",
+    ):
+        _require_nullable_string(payload[field], field)
+    selected_well = payload["selected_well"]
+    selected_well_token = payload["selected_well_token"]
+    if selected_well is None:
+        if selected_well_token is not None:
+            raise ReceiptError("selected_well_token requires selected_well")
+    elif selected_well_token != quote(str(selected_well), safe=""):
+        raise ReceiptError(
+            "selected_well_token must canonically encode selected_well"
+        )
+    pip_freeze_sha256 = payload["pip_freeze_sha256"]
+    if pip_freeze_sha256 is not None and (
+        not isinstance(pip_freeze_sha256, str)
+        or _SHA256.fullmatch(pip_freeze_sha256) is None
+    ):
+        raise ReceiptError("pip_freeze_sha256 must be null or sha256:<64-hex>")
+    artifact_sha256 = payload["artifact_sha256"]
+    if artifact_sha256 is not None and (
+        not isinstance(artifact_sha256, str)
+        or _SHA256.fullmatch(artifact_sha256) is None
+    ):
+        raise ReceiptError("artifact_sha256 must be null or sha256:<64-hex>")
+    results_root = Path(str(payload["results_root"]))
+    artifact_path = Path(str(payload["artifact_path"]))
+    if (
+        not results_root.is_absolute()
+        or str(results_root.resolve(strict=False)) != str(results_root)
+    ):
+        raise ReceiptError("results_root must be a normalized absolute path")
+    if (
+        not artifact_path.is_absolute()
+        or not artifact_path.resolve(strict=False).is_relative_to(results_root)
+    ):
+        raise ReceiptError("artifact_path must be contained by results_root")
+    try:
+        validate_v3_sections(payload)
+    except ReceiptV3Error as error:
+        raise ReceiptError(f"receipt schema 3 invalid: {error}") from error
     _validate_string_map(payload["dataset_fingerprints"], "dataset_fingerprints")
     _validate_string_map(payload["config_hashes"], "config_hashes")
     env_vars = payload["env_vars"]
@@ -526,12 +671,119 @@ def finish_receipt(
     return payload
 
 
+from offshore_dl.campaigns import receipt_emitter_v3 as _core
+
+SCHEMA_V3_CAPABILITY = _core.SCHEMA_V3_CAPABILITY
+
+
+def metadata_transport_factory() -> object:
+    """Construct the concrete adapter directly.
+
+    These must NOT delegate to the package core: _bind_adapters() rebinds the
+    core's factories to these functions, so delegating back would recurse
+    infinitely. Tests patch these names, which is why the cycle stayed hidden.
+    """
+    return _core.HttpMetadataTransport()
+
+
+def token_verifier_factory() -> object:
+    return _core.GoogleTokenVerifier()
+
+
+def command_runner_factory() -> object:
+    return _core.SubprocessCommandRunner()
+
+
+def clock_factory() -> object:
+    return _core.SystemClock()
+
+
+def _bind_adapters() -> None:
+    """Route the package core through this module's (test-patchable) factories."""
+    _core.metadata_transport_factory = metadata_transport_factory
+    _core.token_verifier_factory = token_verifier_factory
+    _core.command_runner_factory = command_runner_factory
+    _core.clock_factory = clock_factory
+
+
+def start_receipt_v3(
+    *,
+    campaign_dir: Path,
+    attempt_id: str,
+    results_root: str | Path,
+    sif_path: Path,
+    repository_root: Path,
+    dataset_fingerprints: dict[str, JsonValue],
+    config_hashes: dict[str, JsonValue],
+    seed: int,
+    strict_determinism: bool,
+    container_runtime_path: Path | None = None,
+) -> dict[str, JsonValue]:
+    _bind_adapters()
+    try:
+        return _core.start_receipt_v3(
+            campaign_dir=campaign_dir, attempt_id=attempt_id,
+            results_root=results_root, sif_path=sif_path,
+            repository_root=repository_root,
+            dataset_fingerprints=dataset_fingerprints, config_hashes=config_hashes,
+            seed=seed, strict_determinism=strict_determinism,
+            env_var_names=ENV_VAR_NAMES, git_provenance=_git_provenance,
+            utc_now=_utc_now, validate_payload=validate_receipt_payload,
+            container_runtime_path=container_runtime_path,
+        )
+    except _core.EmitterError as error:
+        raise ReceiptError(str(error)) from error
+    except (ReceiptV3Error, CampaignManifestError):
+        raise
+    except Exception as error:
+        raise ReceiptError(
+            f"schema-3 start failed: {type(error).__name__}: {error}"
+        ) from error
+
+
+def finish_receipt_v3(
+    *,
+    campaign_dir: Path,
+    attempt_id: str,
+    results_root: str | Path,
+    exit_code: int,
+    sif_path: Path,
+    repository_root: Path,
+    container_runtime_path: Path | None = None,
+) -> dict[str, JsonValue]:
+    _bind_adapters()
+    try:
+        return _core.finish_receipt_v3(
+            campaign_dir=campaign_dir, attempt_id=attempt_id,
+            results_root=results_root, exit_code=exit_code, sif_path=sif_path,
+            repository_root=repository_root, load_receipt=load_receipt,
+            git_provenance=_git_provenance, utc_now=_utc_now, validate_payload=validate_receipt_payload,
+            container_runtime_path=container_runtime_path,
+        )
+    except _core.EmitterError as error:
+        raise ReceiptError(str(error)) from error
+    except (ReceiptV3Error, CampaignManifestError):
+        raise
+    except Exception as error:
+        raise ReceiptError(
+            f"schema-3 finish failed: {type(error).__name__}: {error}"
+        ) from error
+
+
+def manifest_schema_version(campaign_dir: Path) -> int:
+    return _core.manifest_schema_version(campaign_dir)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--start", action="store_true", help="write the start-phase receipt")
     mode.add_argument("--finish", action="store_true", help="complete an existing receipt")
     mode.add_argument("--validate", type=Path, metavar="PATH", help="validate a receipt")
+    mode.add_argument(
+        "--schema-v3-self-check", action="store_true",
+        help="report schema-v3 core capability; performs no network call",
+    )
     parser.add_argument("--campaign-dir", type=Path, help="campaign authority directory")
     parser.add_argument("--attempt-id", help="attempt identity from the campaign ledger")
     parser.add_argument("--results-root", type=Path, help="explicit manifest results root")
@@ -545,14 +797,40 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
     )
+    parser.add_argument("--sif-path", type=Path, help="actual SIF image (schema 3)")
+    parser.add_argument(
+        "--repository-root", type=Path, help="repository root for the validator (schema 3)"
+    )
     parser.add_argument("--exit-code", type=int, help="job exit code for --finish")
     return parser
+
+
+def _require_v3_inputs(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Schema 3 accepts paths only; observed digests are always measured."""
+    if args.container_digest is not None or args.sif_sha256 is not None:
+        parser.error(
+            "--container-digest and --sif-sha256 are rejected for manifest schema 3; "
+            "observed values are measured, never supplied"
+        )
+    missing = [
+        name
+        for name, value in (
+            ("--sif-path", args.sif_path),
+            ("--repository-root", args.repository_root),
+        )
+        if value is None
+    ]
+    if missing:
+        parser.error("manifest schema 3 requires " + ", ".join(missing))
 
 
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     try:
+        if args.schema_v3_self_check:
+            print(json.dumps(_core.self_check(), sort_keys=True))
+            return 0
         if args.validate is not None:
             load_receipt(args.validate)
             print(f"valid receipt: {args.validate}")
@@ -562,9 +840,27 @@ def main() -> int:
                 "--campaign-dir, --attempt-id, and --results-root are required "
                 "with --start or --finish"
             )
+        schema = manifest_schema_version(args.campaign_dir)
+        if schema == RECEIPT_SCHEMA_VERSION_V3:
+            _require_v3_inputs(parser, args)
         if args.start:
             if args.exit_code is not None:
                 parser.error("--exit-code is only valid with --finish")
+            if schema == RECEIPT_SCHEMA_VERSION_V3:
+                start_receipt_v3(
+                    campaign_dir=args.campaign_dir,
+                    attempt_id=args.attempt_id,
+                    results_root=args.results_root,
+                    sif_path=args.sif_path,
+                    repository_root=args.repository_root,
+                    dataset_fingerprints=_parse_json_object(
+                        args.dataset_fingerprints, "dataset_fingerprints"
+                    ),
+                    config_hashes=_parse_json_object(args.config_hashes, "config_hashes"),
+                    seed=args.seed,
+                    strict_determinism=args.strict_determinism,
+                )
+                return 0
             start_receipt(
                 campaign_dir=args.campaign_dir,
                 attempt_id=args.attempt_id,
@@ -581,6 +877,16 @@ def main() -> int:
             return 0
         if args.exit_code is None:
             parser.error("--exit-code N is required with --finish")
+        if schema == RECEIPT_SCHEMA_VERSION_V3:
+            finish_receipt_v3(
+                campaign_dir=args.campaign_dir,
+                attempt_id=args.attempt_id,
+                results_root=args.results_root,
+                exit_code=args.exit_code,
+                sif_path=args.sif_path,
+                repository_root=args.repository_root,
+            )
+            return 0
         finish_receipt(
             campaign_dir=args.campaign_dir,
             attempt_id=args.attempt_id,

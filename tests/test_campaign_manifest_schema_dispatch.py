@@ -472,20 +472,6 @@ def test_pure_v3_validation_succeeds_without_creating_anything(tmp_path: Path) -
     assert list(tmp_path.iterdir()) == []
 
 
-def test_create_with_v3_header_raises_not_active(tmp_path: Path) -> None:
-    campaign = tmp_path / "campaign"
-    with pytest.raises(ManifestSchemaNotActiveError, match="not active"):
-        CampaignManifest.create(campaign, synthetic_v3_header(), golden_v2_jobs())
-    assert not (campaign / "manifest.json").exists()
-
-
-def test_create_with_v3_header_writes_no_authority_files(tmp_path: Path) -> None:
-    campaign = tmp_path / "campaign"
-    with pytest.raises(ManifestSchemaNotActiveError):
-        CampaignManifest.create(campaign, synthetic_v3_header(), golden_v2_jobs())
-    assert not campaign.exists() or list(campaign.iterdir()) == []
-
-
 def _write_canonical_v3_manifest(
     tmp_path: Path, header: dict[str, object] | None = None
 ) -> Path:
@@ -507,24 +493,67 @@ def _write_canonical_v3_manifest(
     return target
 
 
-def test_load_of_canonical_v3_document_raises_not_active(tmp_path: Path) -> None:
+def test_create_with_v3_header_is_available_once_integration_is_present(
+    tmp_path: Path,
+) -> None:
+    """PR D2 activates schema 3; PR B deliberately blocked it."""
+    authority = CampaignManifest.create(
+        tmp_path / "campaign", synthetic_v3_header(), golden_v2_jobs()
+    )
+    header = authority.manifest()["header"]
+    assert header["manifest_schema_version"] == 3
+    assert isinstance(header["execution_contract"], dict)
+
+
+def test_load_of_canonical_v3_document_is_available(tmp_path: Path) -> None:
     target = _write_canonical_v3_manifest(tmp_path)
+    authority = CampaignManifest.load(target)
+    assert authority.manifest()["header"]["manifest_schema_version"] == 3
+
+
+def test_activation_block_still_fires_when_integration_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fail-closed gate remains, keyed on real receipt-v3 integration."""
+    from offshore_dl.campaigns import manifest as manifest_module
+
+    monkeypatch.setattr(
+        manifest_module, "_schema_v3_integration_available", lambda: False
+    )
+    campaign = tmp_path / "campaign"
     with pytest.raises(ManifestSchemaNotActiveError, match="not active"):
-        CampaignManifest.load(target)
+        CampaignManifest.create(campaign, synthetic_v3_header(), golden_v2_jobs())
+    assert not (campaign / "manifest.json").exists()
 
 
-def test_v3_document_cannot_yield_worker_or_ledger_transition(tmp_path: Path) -> None:
-    target = _write_canonical_v3_manifest(tmp_path)
-    authority = CampaignManifest(target)
-    for call in (
-        lambda: authority.manifest(),
-        lambda: authority.state(),
-        lambda: authority.summary(),
-        lambda: authority.content_hash,
-        lambda: authority.results_root,
-    ):
-        with pytest.raises(ManifestSchemaNotActiveError):
-            call()
+def test_v3_authority_rejects_a_schema_two_execution_receipt(tmp_path: Path) -> None:
+    authority = CampaignManifest.create(
+        tmp_path / "campaign", synthetic_v3_header(), golden_v2_jobs()
+    )
+    attempt_id = str(authority.manifest()["cells"][0]["cell_id"]) + "/attempt-1"
+    writer = authority.worker(
+        attempt_id, results_root=str(authority.results_root)
+    )
+    writer.execution_receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    attempt = authority.attempt(attempt_id)
+    writer.execution_receipt_path.write_text(
+        _canonical(
+            {
+                "receipt_schema_version": 2,
+                "manifest_hash": authority.content_hash,
+                "cell_id": attempt["cell_id"],
+                "attempt_id": attempt["attempt_id"],
+                "attempt_number": attempt["attempt_number"],
+                "results_root": str(writer.results_root),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    from offshore_dl.campaigns import ValidationReceiptError
+
+    with pytest.raises(ValidationReceiptError, match="schema-3 execution receipt"):
+        writer.write_artifact_text("payload")
 
 
 def test_not_active_error_is_not_a_schema_validation_error() -> None:
