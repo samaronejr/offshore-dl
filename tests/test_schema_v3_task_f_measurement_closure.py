@@ -138,9 +138,47 @@ def test_every_measurement_matrix_row_is_measured() -> None:
 
 
 def test_no_matrix_row_still_blocks_activation() -> None:
+    """`x not in row` tests KEYS, so a stale *value* must be checked explicitly."""
     for row in _proposal()["execution_identity_measurement_matrix"]:
         assert "blocks_activation" not in row, row["field"]
-        assert "unavailable_pending_measurement" not in row, row["field"]
+        assert "status" not in row, row["field"]
+        assert row.get("status") != "unavailable_pending_measurement", row["field"]
+        assert "unavailable_pending_measurement" not in json.dumps(row), row["field"]
+
+
+def test_proposal_current_state_has_no_pending_measurement_marker() -> None:
+    payload = _proposal()
+    payload.pop("historical_pre_task_f_limitations", None)
+    assert "unavailable_pending_measurement" not in json.dumps(payload, sort_keys=True)
+
+
+@pytest.mark.parametrize("doc", [
+    "reports/rrv1/gcp-authoritative-execution-contract-proposal.md",
+    "docs/environment.md",
+])
+def test_documentation_has_no_pre_task_f_statements(doc: str) -> None:
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    current = "\n".join(
+        line for line in text.splitlines()
+        if not line.lstrip().startswith("<!-- superseded")
+    )
+    for stale in (
+        "Implementation is required and is not done here",
+        "Until the v3 emitter is built",
+        "both null",
+        "unavailable, blocks activation",
+        "activation_blocked_by_unmeasured_fields=true",
+    ):
+        assert stale not in current, f"{doc}: stale {stale!r}"
+
+
+def test_current_limitations_describe_the_post_task_f_reality() -> None:
+    joined = " ".join(_proposal()["limitations"]).lower()
+    assert "completed_unvalidated" in joined
+    assert "full campaign lifecycle is not proven" in joined
+    assert "dataset capacity" in joined
+    for stale in ("until the v3 emitter exists", "are specified but not implemented"):
+        assert stale not in joined, stale
 
 
 def test_referenced_environment_contract_hash_is_current() -> None:
