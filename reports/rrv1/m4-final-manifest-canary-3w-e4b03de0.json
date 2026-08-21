@@ -1,0 +1,91 @@
+{
+  "cells": [
+    {
+      "artifact_relpath": "convtimenet/3w.json",
+      "cell_id": "rrv1-canary_3w-20260821T203000Z/3w/convtimenet/classification/na/na/na/42",
+      "config_hash": "sha256:64a0639129ab5a783b8829074cde7ae233e618c73f10967435ca36765add3160",
+      "dataset": "3w",
+      "dataset_fingerprint": "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+      "horizon": null,
+      "model": "convtimenet",
+      "param_identity": "sha256:0f21cfe7fc2433c442205e48e4be5e2863a5af404e86ace714e5e5ea45f0d9c2",
+      "preprocessing_profile": "A0_current_baseline",
+      "repository_tree_hash": "fea0cf1b31fb1d63e5591df2ef23e859df75d060",
+      "seed": 42,
+      "selected_well": null,
+      "selected_well_token": null,
+      "source_commit": "e4b03de0a16030eae57e5417e198e860b69341ec",
+      "task": "classification",
+      "validator": "offshore_dl.evaluation.m4_canary_validation:validate_three_w_canary_artifact",
+      "well_mode": "na"
+    },
+    {
+      "artifact_relpath": "random_forest/3w.json",
+      "cell_id": "rrv1-canary_3w-20260821T203000Z/3w/random_forest/classification/na/na/na/42",
+      "config_hash": "sha256:8599be0e49b0f30acf9313a686cd263f2ce8104bb72a3cb3a758a2b027590c88",
+      "dataset": "3w",
+      "dataset_fingerprint": "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+      "horizon": null,
+      "model": "random_forest",
+      "param_identity": "sha256:9a6b4543ce360853917bf5dc9266dbd41a8eb0eab63f7c0a535c3c0634cf734a",
+      "preprocessing_profile": "A0_current_baseline",
+      "repository_tree_hash": "fea0cf1b31fb1d63e5591df2ef23e859df75d060",
+      "seed": 42,
+      "selected_well": null,
+      "selected_well_token": null,
+      "source_commit": "e4b03de0a16030eae57e5417e198e860b69341ec",
+      "task": "classification",
+      "validator": "offshore_dl.evaluation.m4_canary_validation:validate_three_w_canary_artifact",
+      "well_mode": "na"
+    }
+  ],
+  "content_hash": "sha256:d6e7ab2de9bdbee476a48c97578cbc2e953c2672df81c9ed92ce1ab8696bea1e",
+  "header": {
+    "campaign_id": "rrv1-canary_3w-20260821T203000Z",
+    "campaign_revision": 1,
+    "controller_id": "rrv1-readiness-canary_3w",
+    "created_by": "rrv1-m4-readiness-dry-run",
+    "created_utc": "2026-08-21T14:00:00Z",
+    "dataset_fingerprints": {
+      "3w": "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3"
+    },
+    "environment_contract": {
+      "container_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
+      "pip_freeze_sha256": "sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5",
+      "sif_sha256": "sha256:58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b"
+    },
+    "environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
+    "execution_contract": {
+      "accelerator_count": 1,
+      "accelerator_type": "nvidia-l4",
+      "boot_image": "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818",
+      "compute_capability": "8.9",
+      "container_runtime": "apptainer",
+      "container_runtime_binary_path": "/usr/bin/apptainer",
+      "container_runtime_binary_sha256": "sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673",
+      "container_runtime_package_sha256": "sha256:82b0bdddf459087d202383360b8318d526ad6826c748a2f669913cc6aef9ee40",
+      "container_runtime_version": "1.5.3",
+      "driver_version": "580.173.02",
+      "environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
+      "execution_contract_schema_version": 1,
+      "instance_id": "7443716177155138345",
+      "instance_name": "vps-offshoredl",
+      "machine_type": "g2-standard-8",
+      "project_id": "plexiform-notch-505916-n0",
+      "provider": "google-cloud",
+      "technical_validator_path": "reports/rrv1/gcp-sif-gpu-receipt-20260818T191513Z.json",
+      "technical_validator_sha256": "sha256:d78b3e9978b3ccd2e57b33623a4b89165498a490c2698d3771832aecc5ef9b9e",
+      "venue": "gcp",
+      "zone": "us-central1-a"
+    },
+    "execution_contract_sha256": "sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520",
+    "family": "canary_3w",
+    "manifest_schema_version": 3,
+    "notes": "candidate dry-run only; not an authorized M4 campaign",
+    "repository_tree_hash": "fea0cf1b31fb1d63e5591df2ef23e859df75d060",
+    "results_root": "/home/samarone.lima/rrv1/campaigns/rrv1-canary_3w-20260821T203000Z/artifacts",
+    "revision_reason": null,
+    "source_commit": "e4b03de0a16030eae57e5417e198e860b69341ec",
+    "supersedes_campaign_id": null
+  }
+}
