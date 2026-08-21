@@ -641,6 +641,57 @@ def _validate_header(header: Mapping[str, object]) -> JsonObject:
     return _validate_header_v2(payload)
 
 
+SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION: Final = 1
+
+
+def _schema_v3_integration_available() -> bool:
+    """Schema 3 activates only for an exact, complete production execution core.
+
+    Only package modules under offshore_dl.campaigns are inspected, so the
+    capability is reachable from an installed package and from a standalone
+    script alike. scripts.ci is never imported here.
+    """
+    try:
+        from offshore_dl.campaigns import execution_identity, execution_provenance
+        from offshore_dl.campaigns import receipt_emitter_v3 as emitter
+        from offshore_dl.campaigns.receipt_v3 import (
+            SCHEMA_V3_EXECUTION_CORE_VERSION,
+            validate_v3_sections,
+        )
+    except ImportError:
+        return False
+    if SCHEMA_V3_EXECUTION_CORE_VERSION != SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION:
+        return False
+    capability = getattr(emitter, "SCHEMA_V3_CAPABILITY", None)
+    if capability is None or capability.core_version != (
+        SUPPORTED_SCHEMA_V3_EXECUTION_CORE_VERSION
+    ):
+        return False
+    if not callable(validate_v3_sections):
+        return False
+    for module, names in (
+        (
+            execution_identity,
+            (
+                "HttpMetadataTransport",
+                "GoogleTokenVerifier",
+                "SubprocessCommandRunner",
+                "SystemClock",
+                "StrictMetadataClient",
+                "measure_execution_identity",
+            ),
+        ),
+        (execution_provenance, ("load_verified_provenance", "strict_json_loads")),
+        (
+            emitter,
+            (capability.start, capability.finish, *capability.adapters, "self_check"),
+        ),
+    ):
+        if not all(callable(getattr(module, name, None)) for name in names):
+            return False
+    return True
+
+
 def _assert_manifest_schema_active(header: Mapping[str, object]) -> None:
     """Fail closed when a structurally valid schema has no execution integration.
 
@@ -649,7 +700,7 @@ def _assert_manifest_schema_active(header: Mapping[str, object]) -> None:
     rules, transition contract checks and two-phase execution stability.
     """
     version = header.get("manifest_schema_version")
-    if version == MANIFEST_SCHEMA_VERSION_V3:
+    if version == MANIFEST_SCHEMA_VERSION_V3 and not _schema_v3_integration_available():
         raise ManifestSchemaNotActiveError(
             "manifest schema 3 is structurally supported but execution "
             "integration is not active; campaign execution remains schema 2"
@@ -1002,6 +1053,12 @@ class AttemptWriter:
             raise ValidationReceiptError(
                 "execution receipt identity does not match artifact authority"
             )
+        header = self._authority.manifest().get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        if header.get("manifest_schema_version") == MANIFEST_SCHEMA_VERSION_V3:
+            self._verify_v3_execution_receipt(payload, header)
+            return
         contract = {
             field: payload.get(field)
             for field in ("container_digest", "sif_sha256", "pip_freeze_sha256")
@@ -1014,6 +1071,51 @@ class AttemptWriter:
         ):
             raise CampaignRevisionRequired(
                 "execution receipt environment changed; create a new campaign revision"
+            )
+
+    def _verify_v3_execution_receipt(
+        self, payload: Mapping[str, object], header: Mapping[str, object]
+    ) -> None:
+        from offshore_dl.campaigns.receipt_v3 import (
+            RECEIPT_SCHEMA_VERSION_V3,
+            ReceiptV3Error,
+            validate_v3_sections,
+        )
+
+        if payload.get("receipt_schema_version") != RECEIPT_SCHEMA_VERSION_V3:
+            raise ValidationReceiptError(
+                "a schema-3 campaign requires a schema-3 execution receipt"
+            )
+        try:
+            validate_v3_sections(payload)
+        except ReceiptV3Error as error:
+            raise ValidationReceiptError(
+                f"schema-3 execution receipt invalid: {error}"
+            ) from error
+        self._assert_v3_source_identity(payload)
+        expected_environment = header.get("environment_contract")
+        observed = payload.get("observed_environment_contract")
+        if observed != expected_environment:
+            raise CampaignRevisionRequired(
+                "execution receipt environment changed; create a new campaign revision"
+            )
+        contract = header.get("execution_contract")
+        if not isinstance(contract, dict):
+            raise ManifestIntegrityError("schema-3 manifest lost its execution contract")
+        expected_identity = payload.get("expected_execution_identity")
+        if not isinstance(expected_identity, dict):
+            raise ValidationReceiptError("expected_execution_identity must be an object")
+        for field, value in expected_identity.items():
+            if contract.get(field) != value:
+                raise CampaignRevisionRequired(
+                    "execution contract changed; create a new campaign revision"
+                )
+        if payload.get("finished_utc") is not None and (
+            payload.get("execution_identity_stable") is not True
+            or payload.get("environment_identity_stable") is not True
+        ):
+            raise ValidationReceiptError(
+                "finished schema-3 receipt must prove stable start and finish identity"
             )
 
     def write_attempt_text(self, target: str | Path, text: str) -> Path:
@@ -1059,9 +1161,29 @@ class AttemptWriter:
                 raise WorkerPathError(
                     f"execution receipt {field} does not match attempt authority"
                 )
+        if payload.get("receipt_schema_version") == MANIFEST_SCHEMA_VERSION_V3:
+            self._assert_v3_source_identity(payload)
         path = self._require_contained(self.execution_receipt_path)
         atomic_write_text(path, f"{_canonical_json(payload)}\n")
         return path
+
+    def _assert_v3_source_identity(self, payload: Mapping[str, object]) -> None:
+        """Schema-v3 receipts are bound to the immutable git source identity."""
+        header = self._authority.manifest().get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
+        for field in ("source_commit", "repository_tree_hash"):
+            attempt_value = self._attempt.get(field)
+            header_value = header.get(field)
+            if payload.get(field) != attempt_value or attempt_value != header_value:
+                raise ValidationReceiptError(
+                    f"schema-3 receipt {field} does not match the immutable "
+                    "campaign source identity"
+                )
+        if payload.get("worktree_status_clean") is not True:
+            raise ValidationReceiptError(
+                "schema-3 receipt requires a clean orchestration worktree"
+            )
 
     def write_validator_receipt(self, payload: Mapping[str, object]) -> Path:
         self._assert_manifest()
@@ -1660,8 +1782,9 @@ class CampaignManifest:
             for cell_id in cells_by_id
             if cell_id not in latest_by_cell or not self._is_terminal(latest_by_cell[cell_id])
         )
+        header_version = header.get("manifest_schema_version", MANIFEST_SCHEMA_VERSION)
         state: JsonObject = {
-            "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
+            "manifest_schema_version": header_version,
             "campaign_id": header["campaign_id"],
             "campaign_revision": header["campaign_revision"],
             "manifest_hash": manifest["content_hash"],
@@ -1674,6 +1797,8 @@ class CampaignManifest:
             "frozen": not offending_cells,
             "campaign_status": "complete" if not offending_cells else "active",
         }
+        if header_version == MANIFEST_SCHEMA_VERSION_V3:
+            state["execution_contract_sha256"] = header["execution_contract_sha256"]
         return state
 
     @staticmethod
