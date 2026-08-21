@@ -1,0 +1,325 @@
+{
+  "authoritative_source_ledger": "reports/rrv1_canary_evidence_20260814.md",
+  "base_post_schema_v3_commit": "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+  "campaign_decomposition": [
+    {
+      "campaign": "A",
+      "campaign_id_pattern": "rrv1-canary_fc-<UTC>",
+      "cells": [
+        "FC-1",
+        "FC-2",
+        "FC-3"
+      ],
+      "datasets": [
+        "ganymede",
+        "volve"
+      ],
+      "family": "canary_fc"
+    },
+    {
+      "campaign": "B",
+      "campaign_id_pattern": "rrv1-canary_3w-<UTC>",
+      "cells": [
+        "3W-1",
+        "3W-2"
+      ],
+      "datasets": [
+        "3w"
+      ],
+      "family": "canary_3w"
+    },
+    {
+      "campaign": "C",
+      "campaign_id_pattern": "rrv1-canary_cdf-<UTC>",
+      "cells": [
+        "CDF-1"
+      ],
+      "datasets": [
+        "cdf"
+      ],
+      "family": "canary_cdf"
+    }
+  ],
+  "candidate_readiness_source_commit": "c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4",
+  "candidate_readiness_source_tree": "fb0934dc57a96e4a0520fc992ba0e48ff3166042",
+  "cells": [
+    {
+      "artifact_relpath": null,
+      "budget": "max_epochs=3",
+      "cell_id": "FC-1",
+      "config_hash": "sha256:ef3ab42f7003b20d15af774faadbf7f25a56ed1a123afd5ac8bff0ba0562809b",
+      "dataset": "ganymede",
+      "device": "cuda",
+      "family": "canary_fc",
+      "horizon": 7,
+      "launcher_arguments": [
+        "--models",
+        "lstm",
+        "--horizons",
+        "7",
+        "--modes",
+        "multi_well",
+        "--max-epochs",
+        "3",
+        "--device",
+        "cuda",
+        "--no-mlflow",
+        "--preprocessing-profile",
+        "A0_current_baseline",
+        "--evaluation-track",
+        "all_period"
+      ],
+      "mlflow": false,
+      "model": "lstm",
+      "order": 1,
+      "param_identity": "sha256:24386810989f33bf0c2b2f258a4b1a94e3d7cae7dfcf1f4f43b5921c275fb32f",
+      "seed": 42,
+      "seed_source": "config_seed_via_build_experiment",
+      "selected_well": null,
+      "selected_well_token": null,
+      "task": "forecasting",
+      "validator": "offshore_dl.data.forecasting_artifact_validation:validate_successful_result_payload",
+      "well_mode": "multi_well"
+    },
+    {
+      "artifact_relpath": null,
+      "budget": "max_epochs=3",
+      "cell_id": "FC-2",
+      "config_hash": "sha256:d8ffb975e54d44d99a6589d1655c8697d99f7b13d51de7af04258ea1fd5df3da",
+      "dataset": "ganymede",
+      "device": "cuda",
+      "family": "canary_fc",
+      "horizon": 7,
+      "launcher_arguments": [
+        "--models",
+        "lstm",
+        "--horizons",
+        "7",
+        "--modes",
+        "per_well",
+        "--wells",
+        "49/22-Z01Z",
+        "--max-epochs",
+        "3",
+        "--device",
+        "cuda",
+        "--no-mlflow",
+        "--preprocessing-profile",
+        "A0_current_baseline",
+        "--evaluation-track",
+        "all_period"
+      ],
+      "mlflow": false,
+      "model": "lstm",
+      "order": 2,
+      "param_identity": "sha256:23e5be0949458d40d8a31018024364eabcad0fb04addfdaa04da6ad0307e6b6a",
+      "seed": 42,
+      "seed_source": "config_seed_via_build_experiment",
+      "selected_well": "49/22-Z01Z",
+      "selected_well_token": "49%2F22-Z01Z",
+      "task": "forecasting",
+      "validator": "offshore_dl.data.forecasting_artifact_validation:validate_successful_result_payload",
+      "well_mode": "per_well"
+    },
+    {
+      "artifact_relpath": null,
+      "budget": "max_epochs=3",
+      "cell_id": "FC-3",
+      "config_hash": "sha256:ace717c71c2a8bb8d4a1b1daed420ffe2d53e17ec2ceb829e14d00224baf2cb9",
+      "dataset": "volve",
+      "device": "cuda",
+      "family": "canary_fc",
+      "horizon": 7,
+      "launcher_arguments": [
+        "--models",
+        "lstm",
+        "--horizons",
+        "7",
+        "--modes",
+        "multi_well",
+        "--max-epochs",
+        "3",
+        "--device",
+        "cuda",
+        "--no-mlflow",
+        "--preprocessing-profile",
+        "A0_current_baseline",
+        "--evaluation-track",
+        "all_period"
+      ],
+      "mlflow": false,
+      "model": "lstm",
+      "order": 3,
+      "param_identity": "sha256:95d45bd99363252b114c46449b86210b32efb2b1833feedd01dff7b9abc45b39",
+      "seed": 42,
+      "seed_source": "config_seed_via_build_experiment",
+      "selected_well": null,
+      "selected_well_token": null,
+      "task": "forecasting",
+      "validator": "offshore_dl.data.forecasting_artifact_validation:validate_successful_result_payload",
+      "well_mode": "multi_well"
+    },
+    {
+      "artifact_relpath": null,
+      "budget": "full frozen dataset, sklearn canary path",
+      "cell_id": "3W-1",
+      "config_hash": "sha256:01fd7a8564c0915b324c6de91ecb34a4237619bdb37d98c103e3ae1b7c47d5b7",
+      "dataset": "3w",
+      "family": "canary_3w",
+      "horizon": null,
+      "hpo": false,
+      "launcher_arguments": [
+        "--models",
+        "random_forest",
+        "--device",
+        "cpu",
+        "--no-mlflow"
+      ],
+      "model": "random_forest",
+      "order": 4,
+      "param_identity": "sha256:1b84d5164176d62338d596b42f3f35792399d86dd04f559ba4ba3cc1ea614818",
+      "seed": 42,
+      "seed_source": "internal_set_global_seed",
+      "selected_well": null,
+      "selected_well_token": null,
+      "task": "classification",
+      "validator": "offshore_dl.evaluation.m4_canary_validation:validate_three_w_canary_artifact",
+      "well_mode": "na"
+    },
+    {
+      "artifact_relpath": null,
+      "budget": "max_epochs=3",
+      "cell_id": "3W-2",
+      "config_hash": "sha256:a936751e5fc8689343dab07a9a4d124b710e631cf2999df886a437b1889ddd78",
+      "dataset": "3w",
+      "device": "cuda",
+      "family": "canary_3w",
+      "horizon": null,
+      "launcher_arguments": [
+        "--models",
+        "convtimenet",
+        "--max-epochs",
+        "3",
+        "--batch-size",
+        "256",
+        "--device",
+        "cuda",
+        "--no-mlflow"
+      ],
+      "mlflow": false,
+      "model": "convtimenet",
+      "order": 5,
+      "param_identity": "sha256:f81bc11f1e26c4c8c837bf65f04a7afdc489990590615e834f0434cc3cbab34d",
+      "seed": 42,
+      "seed_source": "internal_set_global_seed",
+      "selected_well": null,
+      "selected_well_token": null,
+      "task": "classification",
+      "validator": "offshore_dl.evaluation.m4_canary_validation:validate_three_w_canary_artifact",
+      "well_mode": "na"
+    },
+    {
+      "artifact_relpath": null,
+      "budget": "max_epochs=3",
+      "cell_id": "CDF-1",
+      "config_hash": "sha256:9d9618e903c1f1d2ed8e5310a3a225a13c4c0825777196da145bb977e6142439",
+      "dataset": "cdf",
+      "device": "cuda",
+      "family": "canary_cdf",
+      "horizon": null,
+      "launcher_arguments": [
+        "--models",
+        "lstm",
+        "--max-epochs",
+        "3",
+        "--device",
+        "cuda",
+        "--no-mlflow"
+      ],
+      "mlflow": false,
+      "model": "lstm",
+      "order": 6,
+      "param_identity": "sha256:c57f19a1fac7c4f720a4e9c8a7ba9ae0adb1c385c040906da79d55eb95454a87",
+      "seed": 42,
+      "seed_source": "internal_set_global_seed",
+      "selected_well": null,
+      "selected_well_token": null,
+      "task": "anomaly",
+      "validator": "offshore_dl.evaluation.m4_canary_validation:validate_cdf_canary_artifact",
+      "well_mode": "na"
+    }
+  ],
+  "dataset_fingerprints": {
+    "3w": "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+    "cdf": "7fa2433888051a6461421ccf9a8270d06fb86281033461b17c80d078d5343028",
+    "ganymede": "1dbea9c4ff779354f2382e52a46ee0ab7e04549e67857e5a56aa73843d440de0",
+    "volve": "d510bada6d4c36720821af61d76ec3142c9a4631ecb6829f8f92722ab2c58416"
+  },
+  "effective": false,
+  "environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
+  "execution_contract_sha256": "sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520",
+  "execution_gate_order": [
+    "FC-1",
+    "FC-2",
+    "FC-3",
+    "3W-1",
+    "3W-2",
+    "CDF-1"
+  ],
+  "execution_gate_rule": "a later cell may begin only after the preceding cell reaches execution_state=completed_unvalidated and validation_state=complete",
+  "explicit_exclusions": [
+    "3w_stage1 HPO",
+    "3w_ensemble or any alleged Stage-2 cell",
+    "fkmad_confirm",
+    "Optuna HPO",
+    "forecasting aggregation",
+    "FK-MAD multi-seed confirmation",
+    "any promotion validator"
+  ],
+  "fail_fast_stop_conditions": [
+    "failed_environment",
+    "failed_execution",
+    "invalid validator verdict",
+    "missing expected artifact",
+    "receipt mismatch",
+    "source/tree drift",
+    "dataset-fingerprint mismatch"
+  ],
+  "final_binding_deferred_until_pr30_merge": true,
+  "launcher_contract_corrected": true,
+  "m4_authorized": false,
+  "m4_launch_authorized": false,
+  "order_is_operational_not_scientific_dependency": true,
+  "owner_authorized": true,
+  "promotion_allowed": false,
+  "repository_tree_hash": "9862b4207bde4988e0480a94d9e732396985ac81",
+  "schema": "offshore_dl.rrv1.m4_authoritative_six_cell_plan",
+  "schema_version": 1,
+  "source_commit": "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+  "validators": {
+    "offshore_dl.data.forecasting_artifact_validation:validate_successful_result_payload": {
+      "accepted_artifact_family": "forecasting_successful_result_payload",
+      "source_logical_path": "src/offshore_dl/data/forecasting_artifact_validation.py",
+      "source_sha256": "f2a3d5bba00136bfd067b5a84c98545f9b4a5fb24fcf46d55ac64ed0158aa5a4"
+    },
+    "offshore_dl.evaluation.m4_canary_validation:validate_cdf_canary_artifact": {
+      "accepted_artifact_family": "cdf_canary_trained_anomaly_result",
+      "source_logical_path": "src/offshore_dl/evaluation/m4_canary_validation.py",
+      "source_sha256": "774fd06a8e655b7e186cd9eb8382a4bdc8f9c307d2a2f1466f6017d29f683558"
+    },
+    "offshore_dl.evaluation.m4_canary_validation:validate_three_w_canary_artifact": {
+      "accepted_artifact_family": "three_w_canary_classification_result",
+      "source_logical_path": "src/offshore_dl/evaluation/m4_canary_validation.py",
+      "source_sha256": "774fd06a8e655b7e186cd9eb8382a4bdc8f9c307d2a2f1466f6017d29f683558"
+    }
+  },
+  "withdrawn_prior_order": [
+    "3W Stage-1",
+    "3W Stage-2",
+    "Ganymede",
+    "Volve",
+    "CDF",
+    "FK-MAD confirmation"
+  ],
+  "withdrawn_reason": "no 3w_stage2 family exists; Ganymede and Volve are cells inside canary_fc, not families; FK-MAD confirmation is not an M4 canary and remains separately gated"
+}

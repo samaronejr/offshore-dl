@@ -1,0 +1,33 @@
+{
+  "branch": "fkmad-improvement",
+  "current_dirty_count": 1113,
+  "current_modified_count": 1,
+  "current_operational_sentinel": {
+    "diff_binary_head_sha256": "f1a67341120f938c34a838476d3af45793925e097ff40a315885ac319f71fef4",
+    "dirty_count": 1113,
+    "status_porcelain_z_untracked_all_sha256": "6f936b15ea15c8f38deb287fdd6c7cad1ced222668aea2933ed6a3ab485cb417"
+  },
+  "current_untracked_count": 1112,
+  "diff_binary_head_byte_count": 1200,
+  "diff_binary_head_sha256": "f1a67341120f938c34a838476d3af45793925e097ff40a315885ac319f71fef4",
+  "effective": false,
+  "head": "d2c91de30d84187f102579fdb324f069702f0bec",
+  "head_tree": "5118270e293b776df57cf81aa7b611974a8e5d18",
+  "historical_dirty_count": 1114,
+  "historical_sentinel_retained": true,
+  "m4_authorized": false,
+  "not_a_source_or_dataset_input": true,
+  "note": "This protected worktree is not a source, raw-data or dataset-root input to the M4 readiness evidence. The historical count 1114 remains recorded; 1113 plus the recorded hashes is the current operational sentinel.",
+  "one_untracked_entry_disappeared_externally": true,
+  "promotion_allowed": false,
+  "protected_contents_inspected": false,
+  "rollover_authorized_by": "repository owner",
+  "schema": "offshore_dl.rrv1.protected_worktree_sentinel",
+  "schema_version": 1,
+  "status_porcelain_z_untracked_all_sha256": "6f936b15ea15c8f38deb287fdd6c7cad1ced222668aea2933ed6a3ab485cb417",
+  "task_write_occurred": false,
+  "tracked_committed_bytes_unchanged": true,
+  "vanished_path_knowable": false,
+  "vanished_path_unknowable_reason": "no prior path-level manifest was retained; only aggregate counts were recorded, so the specific entry cannot be identified without inspecting protected contents",
+  "worktree": "/home/samarone/Documents/final_msc_prh"
+}

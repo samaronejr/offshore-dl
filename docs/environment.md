@@ -301,7 +301,7 @@ the freeze listing. See
 `reports/rrv1/publication-pip-freeze-correction-32075597637.json`.
 
 Corrected `environment_contract_sha256` = `sha256:157525bb…5f07`; corrected
-proposal `execution_contract_sha256` = `sha256:ed267e1b…ce98`. Activation
+<!-- historical provenance (superseded): proposal `execution_contract_sha256` = `sha256:ed267e1b…ce98`. Activation -->
 remains blocked and `effective=false`.
 
 ## Schema-v3 GCP contract — current state
@@ -342,3 +342,11 @@ campaign lifecycle is not proven.
 The earlier `sha256:d58ddbae...` pip-freeze value is superseded and retained only
 as historical provenance; the measured identity is
 `sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5`.
+
+
+## Merged schema-v3 state
+
+The schema-v3 implementation is **merged into main**. That is a code fact, not a
+campaign policy change: `effective` remains **false**, dataset and campaign gates
+remain, independent governance remains outstanding, `M4_HOLD` and
+`promotion_allowed=false` stand, and `completed_unvalidated` was not exercised.
