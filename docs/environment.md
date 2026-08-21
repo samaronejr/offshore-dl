@@ -274,7 +274,9 @@ the wrong venue, which is worse than having no GCP support at all.
 - Existing v2 manifests and receipts remain readable **byte-for-byte** and are never
   rewritten.
 - **GCP is not yet a valid campaign receipt venue.** No manifest may select it.
-- **This proposal is not an execution authorization**, and no implementation exists.
+- **This proposal is not an execution authorization.** A schema-v3
+  implementation now exists in draft PR #29 and Task F has measured every
+  contract field, but `effective` remains false pending governance review.
   Until the v3 emitter is built, no receipt measures cloud identity.
 - SLURM job 17590 `FAILED` (`1:0`) with no completion receipt; unchanged and not
   reinterpreted.
@@ -320,3 +322,23 @@ dataset/campaign gates. Active `main` remains schema v2 until PR #29 is merged.
 `SIF_SLURM_HOLD` remains historical; `M4_HOLD` and `promotion_allowed=false`
 remain. This is **not** a statement of M4 readiness: the `completed_unvalidated`
 transition was not exercised.
+
+## Current state after Task F
+
+A schema-v3 implementation exists in **draft PR #29**. Task F passed against
+tested implementation commit `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c`.
+
+**All 21 execution-contract fields are measured**, including
+`container_runtime_binary_path` = `/usr/bin/apptainer` and
+`container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`.
+The referenced environment contract is `sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07` and the complete execution-contract
+hash is `sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`.
+
+The **measurement gate is closed**. `effective` remains **false**: governance,
+dataset and campaign gates remain, `M4_HOLD` stands and `promotion_allowed` is
+false. The `completed_unvalidated` transition was **not** exercised, so the full
+campaign lifecycle is not proven.
+
+The earlier `sha256:d58ddbae...` pip-freeze value is superseded and retained only
+as historical provenance; the measured identity is
+`sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5`.

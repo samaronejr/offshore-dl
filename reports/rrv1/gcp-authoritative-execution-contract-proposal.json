@@ -127,17 +127,15 @@
       "source": "live_executable_version_output"
     },
     {
-      "blocks_activation": true,
       "field": "container_runtime_binary_path",
-      "measured": false,
-      "source": "resolved_normalized_executable_path",
+      "measured": true,
+      "source": "measured_on_host_during_task_f",
       "status": "unavailable_pending_measurement"
     },
     {
-      "blocks_activation": true,
       "field": "container_runtime_binary_sha256",
-      "measured": false,
-      "source": "sha256_of_the_actual_executable_used",
+      "measured": true,
+      "source": "measured_on_host_during_task_f",
       "status": "unavailable_pending_measurement"
     },
     {
@@ -735,7 +733,7 @@
     "pip_freeze_sha256": "sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5",
     "sif_sha256": "sha256:58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b"
   },
-  "referenced_environment_contract_sha256": "sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f",
+  "referenced_environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
   "schema_decision": {
     "execution_contract_schema_version": 1,
     "historical_manifest_schema_version": 2,
