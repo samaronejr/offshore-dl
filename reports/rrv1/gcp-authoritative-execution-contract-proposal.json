@@ -129,14 +129,12 @@
     {
       "field": "container_runtime_binary_path",
       "measured": true,
-      "source": "measured_on_host_during_task_f",
-      "status": "unavailable_pending_measurement"
+      "source": "measured_on_host_during_task_f"
     },
     {
       "field": "container_runtime_binary_sha256",
       "measured": true,
-      "source": "measured_on_host_during_task_f",
-      "status": "unavailable_pending_measurement"
+      "source": "measured_on_host_during_task_f"
     },
     {
       "field": "container_runtime_package_sha256",
@@ -264,6 +262,10 @@
   "gcp_technical_validator_sha256": "d78b3e9978b3ccd2e57b33623a4b89165498a490c2698d3771832aecc5ef9b9e",
   "gcp_technical_verdict": "GCP_SIF_GPU_PASS",
   "governance_gate_preserved": true,
+  "historical_pre_task_f_limitations": [
+    "The GCP identity and environment measurement models are specified but not implemented. Until the v3 emitter exists, no receipt measures cloud identity, and a GCP run would still be misclassified as local by the active v2 emitter.",
+    "container_runtime_binary_path and container_runtime_binary_sha256 were never retained by the prior GCP evidence and cannot be measured without starting the VM, which is out of scope. They are recorded null and explicitly block activation. They were not replaced with a manifest-supplied or reconstructed value, and measuring them will change the execution-contract hash and therefore require a new contract revision."
+  ],
   "historical_slurm_completion_receipt_present": false,
   "historical_slurm_exit_code": "1:0",
   "historical_slurm_job_id": "17590",
@@ -667,8 +669,8 @@
     "The redundant in-image /tmp verifier is mode 0700 and failed under the LPS setuid Singularity execution model; it is not an acceptance gate.",
     "SLURM job 17590 FAILED with ExitCode 1:0 and produced no completion receipt. That result is immutable historical evidence and is not reinterpreted as success.",
     "A single bounded L4 smoke proves compiled-kernel execution only. It does not prove dataset capacity, full-cell memory feasibility, runtime duration, storage capacity, HPO feasibility, convergence, metric equivalence, performance, or cost acceptability.",
-    "The GCP identity and environment measurement models are specified but not implemented. Until the v3 emitter exists, no receipt measures cloud identity, and a GCP run would still be misclassified as local by the active v2 emitter.",
-    "container_runtime_binary_path and container_runtime_binary_sha256 were never retained by the prior GCP evidence and cannot be measured without starting the VM, which is out of scope. They are recorded null and explicitly block activation. They were not replaced with a manifest-supplied or reconstructed value, and measuring them will change the execution-contract hash and therefore require a new contract revision."
+    "The completed_unvalidated transition was not exercised during Task F, so the full campaign lifecycle is not proven end to end.",
+    "Dataset capacity and full-cell feasibility are not proven. Governance and the later dataset and campaign gates remain: effective=false, M4_HOLD and promotion_allowed=false are unchanged."
   ],
   "m4_authorized": false,
   "measurement_gate_closed": true,

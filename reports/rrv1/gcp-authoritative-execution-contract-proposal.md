@@ -65,10 +65,12 @@ instead **references** the environment contract by hash:
 
 ```
 referenced environment_contract  = {container_digest, sif_sha256, pip_freeze_sha256}
-environment_contract_sha256      = sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f
+<!-- superseded (historical): environment_contract_sha256      = sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940 -->
+Current state: all 21 execution-contract fields are measured. `container_runtime_binary_path` = `/usr/bin/apptainer`, `container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`, `environment_contract_sha256` = `sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07`, complete `execution_contract_sha256` = `sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`. The measurement gate is closed; a schema-v3 implementation exists in PR #29 and Task F passed against `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c`. `effective=false`, `M4_HOLD` and `promotion_allowed=false` remain; `completed_unvalidated` was not exercised.
 
 proposed_execution_contract_sha256
-                                 = sha256:52c2b572ac0a8669623322ed72bf12d40e54b29cde2aa96157d25f521c5d87b1
+<!-- superseded (historical): = sha256:52c2b572ac0a8669623322ed72bf12d40e54b29cde2aa96157d25f521c5d87b1 -->
+Current state: all 21 execution-contract fields are measured. `container_runtime_binary_path` = `/usr/bin/apptainer`, `container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`, `environment_contract_sha256` = `sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07`, complete `execution_contract_sha256` = `sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`. The measurement gate is closed; a schema-v3 implementation exists in PR #29 and Task F passed against `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c`. `effective=false`, `M4_HOLD` and `promotion_allowed=false` remain; `completed_unvalidated` was not exercised.
 ```
 
 | fact | authoritative owner |
@@ -122,7 +124,8 @@ for 21 fields — none missing, none orphaned**.
 | `compute_capability` | live CUDA runtime device-capability query |
 | `driver_version` | live `nvidia-smi` query |
 | `container_runtime`, `container_runtime_version` | resolved executable identity / live version output |
-| `container_runtime_binary_path`, `container_runtime_binary_sha256` | resolved path / SHA256 of the **actual executable** — **unavailable, blocks activation** |
+<!-- superseded (historical): | `container_runtime_binary_path`, `container_runtime_binary_sha256` | resolved path / SHA -->
+Current state: all 21 execution-contract fields are measured. `container_runtime_binary_path` = `/usr/bin/apptainer`, `container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`, `environment_contract_sha256` = `sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07`, complete `execution_contract_sha256` = `sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`. The measurement gate is closed; a schema-v3 implementation exists in PR #29 and Task F passed against `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c`. `effective=false`, `M4_HOLD` and `promotion_allowed=false` remain; `completed_unvalidated` was not exercised.
 | `container_runtime_package_sha256` | installer-artifact provenance **only** — not a substitute for binary identity |
 | `environment_contract_sha256` | manifest reference compared to the validated environment contract |
 | `technical_validator_sha256` | hash of the actual tracked validator file |
@@ -146,7 +149,7 @@ therefore carries `container_runtime_binary_path` and `container_runtime_binary_
 — both **`null`**, because the prior GCP evidence never retained them and measuring
 them would require starting the VM, which is out of scope.
 
-They are recorded as **unavailable with `activation_blocked_by_unmeasured_fields=true`**.
+They are now **measured on the host during Task F**: `container_runtime_binary_path` = `/usr/bin/apptainer` and `container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`, so `activation_blocked_by_unmeasured_fields` is false.
 They were **not** replaced with a manifest-supplied or reconstructed value. Measuring
 them will change the execution-contract hash and therefore require a new contract
 revision.
@@ -190,7 +193,8 @@ v2 semantics are **frozen**. `v2` cannot represent `venue=gcp`, and optional GCP
 must **not** be back-fitted into v2. New GCP campaigns require manifest v3; new GCP
 execution receipts require receipt v3, with an explicit manifest-driven venue.
 
-## Implementation is required and is not done here
+<!-- superseded (historical): ## Implementation is required and is not done here -->
+Current state: all 21 execution-contract fields are measured. `container_runtime_binary_path` = `/usr/bin/apptainer`, `container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`, `environment_contract_sha256` = `sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07`, complete `execution_contract_sha256` = `sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`. The measurement gate is closed; a schema-v3 implementation exists in PR #29 and Task F passed against `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c`. `effective=false`, `M4_HOLD` and `promotion_allowed=false` remain; `completed_unvalidated` was not exercised.
 
 | surface | change | current blocker |
 |---|---|---|

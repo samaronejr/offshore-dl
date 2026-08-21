@@ -277,7 +277,7 @@ the wrong venue, which is worse than having no GCP support at all.
 - **This proposal is not an execution authorization.** A schema-v3
   implementation now exists in draft PR #29 and Task F has measured every
   contract field, but `effective` remains false pending governance review.
-  Until the v3 emitter is built, no receipt measures cloud identity.
+  PR #29 implements schema v3 and Task F validated the real signed identity and the measured runtime path on hardware; active main remains schema v2 until that PR merges.
 - SLURM job 17590 `FAILED` (`1:0`) with no completion receipt; unchanged and not
   reinterpreted.
 - **`SIF_SLURM_HOLD` remains** under the current contract.
