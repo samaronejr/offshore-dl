@@ -1,0 +1,72 @@
+{
+  "cells": [
+    {
+      "artifact_relpath": "lstm/cdf.json",
+      "cell_id": "rrv1-canary_cdf-20260821T203000Z/cdf/lstm/anomaly/na/na/na/42",
+      "config_hash": "sha256:879912f8185b2e9d9b0362a31081d9ec4a9c3ad934010291776588d9cb27b317",
+      "dataset": "cdf",
+      "dataset_fingerprint": "7fa2433888051a6461421ccf9a8270d06fb86281033461b17c80d078d5343028",
+      "horizon": null,
+      "model": "lstm",
+      "param_identity": "sha256:be03b86341e7ecfad4d24c3906ba7dc0ab61dc654eb6ca448ec55034d9f97920",
+      "preprocessing_profile": "A0_current_baseline",
+      "repository_tree_hash": "fea0cf1b31fb1d63e5591df2ef23e859df75d060",
+      "seed": 42,
+      "selected_well": null,
+      "selected_well_token": null,
+      "source_commit": "e4b03de0a16030eae57e5417e198e860b69341ec",
+      "task": "anomaly",
+      "validator": "offshore_dl.evaluation.m4_canary_validation:validate_cdf_canary_artifact",
+      "well_mode": "na"
+    }
+  ],
+  "content_hash": "sha256:4fca254f8ecae944e538f144a4c0b2d28edca67f43368d3a06f6b1775e52aeba",
+  "header": {
+    "campaign_id": "rrv1-canary_cdf-20260821T203000Z",
+    "campaign_revision": 1,
+    "controller_id": "rrv1-readiness-canary_cdf",
+    "created_by": "rrv1-m4-readiness-dry-run",
+    "created_utc": "2026-08-21T14:00:00Z",
+    "dataset_fingerprints": {
+      "cdf": "7fa2433888051a6461421ccf9a8270d06fb86281033461b17c80d078d5343028"
+    },
+    "environment_contract": {
+      "container_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
+      "pip_freeze_sha256": "sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5",
+      "sif_sha256": "sha256:58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b"
+    },
+    "environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
+    "execution_contract": {
+      "accelerator_count": 1,
+      "accelerator_type": "nvidia-l4",
+      "boot_image": "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818",
+      "compute_capability": "8.9",
+      "container_runtime": "apptainer",
+      "container_runtime_binary_path": "/usr/bin/apptainer",
+      "container_runtime_binary_sha256": "sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673",
+      "container_runtime_package_sha256": "sha256:82b0bdddf459087d202383360b8318d526ad6826c748a2f669913cc6aef9ee40",
+      "container_runtime_version": "1.5.3",
+      "driver_version": "580.173.02",
+      "environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
+      "execution_contract_schema_version": 1,
+      "instance_id": "7443716177155138345",
+      "instance_name": "vps-offshoredl",
+      "machine_type": "g2-standard-8",
+      "project_id": "plexiform-notch-505916-n0",
+      "provider": "google-cloud",
+      "technical_validator_path": "reports/rrv1/gcp-sif-gpu-receipt-20260818T191513Z.json",
+      "technical_validator_sha256": "sha256:d78b3e9978b3ccd2e57b33623a4b89165498a490c2698d3771832aecc5ef9b9e",
+      "venue": "gcp",
+      "zone": "us-central1-a"
+    },
+    "execution_contract_sha256": "sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520",
+    "family": "canary_cdf",
+    "manifest_schema_version": 3,
+    "notes": "candidate dry-run only; not an authorized M4 campaign",
+    "repository_tree_hash": "fea0cf1b31fb1d63e5591df2ef23e859df75d060",
+    "results_root": "/home/samarone.lima/rrv1/campaigns/rrv1-canary_cdf-20260821T203000Z/artifacts",
+    "revision_reason": null,
+    "source_commit": "e4b03de0a16030eae57e5417e198e860b69341ec",
+    "supersedes_campaign_id": null
+  }
+}
