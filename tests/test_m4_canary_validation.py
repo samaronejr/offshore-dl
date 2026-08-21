@@ -145,12 +145,15 @@ def test_module_qualified_callables_import() -> None:
 def test_evidence_is_deterministic_across_repeated_calls(tmp_path: Path) -> None:
     three_w = _write(tmp_path, three_w_artifact(), "a.json")
     cdf = _write(tmp_path, cdf_artifact(), "b.json")
-    assert [validate_three_w_canary_artifact(three_w) for _ in range(3)][0] == (
-        validate_three_w_canary_artifact(three_w)
-    )
-    assert [validate_cdf_canary_artifact(cdf) for _ in range(3)][0] == (
-        validate_cdf_canary_artifact(cdf)
-    )
+    for validator, path in (
+        (validate_three_w_canary_artifact, three_w),
+        (validate_cdf_canary_artifact, cdf),
+    ):
+        runs = [
+            json.dumps(validator(path), sort_keys=True, separators=(",", ":"))
+            for _ in range(3)
+        ]
+        assert len(set(runs)) == 1, runs
 
 
 def test_evidence_serializes_with_allow_nan_false(tmp_path: Path) -> None:
