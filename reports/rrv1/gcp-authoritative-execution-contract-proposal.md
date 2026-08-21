@@ -275,3 +275,23 @@ review and the later dataset/campaign gates; `M4_HOLD`, `m4_authorized=false`
 and `promotion_allowed=false` are unchanged. The `completed_unvalidated`
 transition was not exercised, so the full campaign lifecycle is not proven.
 See `reports/rrv1/schema-v3-task-f-measurement-closure-20260820T235023Z.json`.
+
+## Current state after Task F
+
+A schema-v3 implementation exists in **draft PR #29**. Task F passed against
+tested implementation commit `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c`.
+
+**All 21 execution-contract fields are measured**, including
+`container_runtime_binary_path` = `/usr/bin/apptainer` and
+`container_runtime_binary_sha256` = `sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`.
+The referenced environment contract is `sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07` and the complete execution-contract
+hash is `sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`.
+
+The **measurement gate is closed**. `effective` remains **false**: governance,
+dataset and campaign gates remain, `M4_HOLD` stands and `promotion_allowed` is
+false. The `completed_unvalidated` transition was **not** exercised, so the full
+campaign lifecycle is not proven.
+
+The earlier `sha256:d58ddbae...` pip-freeze value is superseded and retained only
+as historical provenance; the measured identity is
+`sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5`.

@@ -125,3 +125,72 @@ def test_no_scientific_execution_is_claimed() -> None:
         assert closure[field] is False, field
     assert closure["campaign_status"] == "M4_HOLD"
     assert closure["current_contractual_status"] == "SIF_SLURM_HOLD"
+
+
+# --------------- proposal / documentation consistency (no stale state)
+
+
+def test_every_measurement_matrix_row_is_measured() -> None:
+    matrix = _proposal()["execution_identity_measurement_matrix"]
+    assert len(matrix) == 21
+    unmeasured = [r["field"] for r in matrix if r.get("measured") is not True]
+    assert unmeasured == [], unmeasured
+
+
+def test_no_matrix_row_still_blocks_activation() -> None:
+    for row in _proposal()["execution_identity_measurement_matrix"]:
+        assert "blocks_activation" not in row, row["field"]
+        assert "unavailable_pending_measurement" not in row, row["field"]
+
+
+def test_referenced_environment_contract_hash_is_current() -> None:
+    proposal = _proposal()
+    assert proposal["referenced_environment_contract_sha256"] == ENV_HASH
+    assert environment_contract_sha256(
+        proposal["referenced_environment_contract"]) == ENV_HASH
+
+
+def test_superseded_pip_freeze_is_not_the_active_identity() -> None:
+    proposal = _proposal()
+    assert proposal["referenced_environment_contract"]["pip_freeze_sha256"] == (
+        "sha256:f0613068a56e7d6a408d2ce7c67ba39cf3926e177c428a0c61443537e621c9d5"
+    )
+    assert proposal["proposed_execution_contract"][
+        "environment_contract_sha256"] == ENV_HASH
+
+
+@pytest.mark.parametrize("doc", [
+    "reports/rrv1/gcp-authoritative-execution-contract-proposal.md",
+    "docs/environment.md",
+])
+def test_documentation_states_the_post_task_f_reality(doc: str) -> None:
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    for required in (
+        "draft PR #29",
+        "a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c",
+        "All 21 execution-contract fields are measured",
+        "da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520",
+        "measurement gate is closed",
+        "M4_HOLD",
+        "completed_unvalidated",
+    ):
+        assert required in text, f"{doc}: missing {required!r}"
+
+
+@pytest.mark.parametrize("doc", [
+    "reports/rrv1/gcp-authoritative-execution-contract-proposal.md",
+    "docs/environment.md",
+])
+def test_documentation_contains_no_contradictory_claim(doc: str) -> None:
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    lowered = text.lower()
+    for stale in (
+        "runtime binary fields are still null",
+        "no implementation exists",
+        "gcp has not been measured",
+        "measurement is still the activation blocker",
+        "m4 ready",
+        "m4-ready",
+    ):
+        assert stale not in lowered, f"{doc}: stale claim {stale!r}"
+    assert "effective=false" in lowered or "`effective` remains **false**" in text
