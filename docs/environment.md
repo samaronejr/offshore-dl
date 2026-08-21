@@ -301,3 +301,22 @@ the freeze listing. See
 Corrected `environment_contract_sha256` = `sha256:157525bb…5f07`; corrected
 proposal `execution_contract_sha256` = `sha256:ed267e1b…ce98`. Activation
 remains blocked and `effective=false`.
+
+## Schema-v3 GCP contract — current state
+
+A schema-v3 implementation exists in draft PR #29 and Task F passed against
+tested implementation commit `a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c` on the
+real GCP L4 host (`vps-offshoredl`, instance `7443716177155138345`).
+
+The runtime binary fields are **no longer null**: `container_runtime_binary_path`
+is `/usr/bin/apptainer` and `container_runtime_binary_sha256` is
+`sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673`. The
+complete `execution_contract_sha256` is
+`sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520`. GCP
+has been measured and the measurement blocker is closed.
+
+`effective` remains false pending governance review and the later
+dataset/campaign gates. Active `main` remains schema v2 until PR #29 is merged.
+`SIF_SLURM_HOLD` remains historical; `M4_HOLD` and `promotion_allowed=false`
+remain. This is **not** a statement of M4 readiness: the `completed_unvalidated`
+transition was not exercised.

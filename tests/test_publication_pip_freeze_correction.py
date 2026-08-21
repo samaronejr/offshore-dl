@@ -100,12 +100,42 @@ def test_corrected_proposal_execution_contract_hash_recomputes() -> None:
 
 
 @pytest.mark.parametrize("source", ["receipt", "proposal"])
-def test_activation_and_promotion_remain_blocked(source: str) -> None:
+def test_governance_gates_remain_closed(source: str) -> None:
+    """effective/m4/promotion stay false in both artifacts, before and after Task F."""
     payload = _receipt() if source == "receipt" else _proposal()
     assert payload["effective"] is False
     assert payload["m4_authorized"] is False
     assert payload["promotion_allowed"] is False
+
+
+def test_correction_receipt_records_the_pre_task_f_state() -> None:
+    """This receipt is an immutable snapshot from before Task F measured the host."""
+    payload = _receipt()
     assert payload["activation_blocked_by_unmeasured_fields"] is True
+    assert payload["all_execution_contract_fields_measured"] is False
+    assert payload["container_runtime_binary_path"] is None
+    assert payload["container_runtime_binary_sha256"] is None
+
+
+def test_proposal_records_the_post_task_f_measured_state() -> None:
+    """The proposal was reconciled after Task F measured the runtime binary."""
+    payload = _proposal()
+    assert payload["activation_blocked_by_unmeasured_fields"] is False
+    assert payload["all_execution_contract_fields_measured"] is True
+    assert payload["unmeasured_execution_contract_fields"] == []
+    contract = payload["proposed_execution_contract"]
+    assert contract["container_runtime_binary_path"] == "/usr/bin/apptainer"
+    assert contract["container_runtime_binary_sha256"] == (
+        "sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673"
+    )
+    assert payload["proposed_execution_contract_sha256"] == (
+        "sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520"
+    )
+
+
+def test_historical_superseded_hash_is_preserved() -> None:
+    """ed267e1b is the proposal hash from when the runtime fields were null."""
+    assert _proposal()["execution_contract_sha256_corrected"] == PROP_HASH
 
 
 def test_runtime_binary_fields_remain_unmeasured_in_the_proposal() -> None:

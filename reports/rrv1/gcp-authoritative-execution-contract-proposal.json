@@ -1,7 +1,7 @@
 {
-  "activation_blocked_by_unmeasured_fields": true,
+  "activation_blocked_by_unmeasured_fields": false,
   "all_execution_contract_fields_have_measurement_rules": true,
-  "all_execution_contract_fields_measured": false,
+  "all_execution_contract_fields_measured": true,
   "backward_compatibility": {
     "environment_contract_retained": true,
     "execution_contract_is_additive": true,
@@ -64,6 +64,7 @@
   "errors": [],
   "execution_contract_schema_version": 1,
   "execution_contract_sha256_corrected": "sha256:ed267e1b12ddb7aa6c663f0c2fcffe849312bb32746484a1c7ffe360d591ce98",
+  "execution_contract_sha256_corrected_note": "Historical: the proposal hash while container_runtime_binary_* were null. The complete measured contract hash is proposed_execution_contract_sha256.",
   "execution_identity_measurement_matrix": [
     {
       "field": "project_id",
@@ -672,6 +673,7 @@
     "container_runtime_binary_path and container_runtime_binary_sha256 were never retained by the prior GCP evidence and cannot be measured without starting the VM, which is out of scope. They are recorded null and explicitly block activation. They were not replaced with a manifest-supplied or reconstructed value, and measuring them will change the execution-contract hash and therefore require a new contract revision."
   ],
   "m4_authorized": false,
+  "measurement_gate_closed": true,
   "merged_evidence_pr": 25,
   "pip_freeze_evidence_correction": {
     "classification": "PUBLICATION_HASH_UNREPRODUCIBLE",
@@ -700,12 +702,12 @@
     "boot_image": "projects/ml-images/global/images/common-cu129-ubuntu-2204-nvidia-580-v20260818",
     "compute_capability": "8.9",
     "container_runtime": "apptainer",
-    "container_runtime_binary_path": null,
-    "container_runtime_binary_sha256": null,
+    "container_runtime_binary_path": "/usr/bin/apptainer",
+    "container_runtime_binary_sha256": "sha256:2cbfdcbc53a0a1eb56a1327cc42c4cfbdb48beaa03b9a26547df9e4556d3b673",
     "container_runtime_package_sha256": "sha256:82b0bdddf459087d202383360b8318d526ad6826c748a2f669913cc6aef9ee40",
     "container_runtime_version": "1.5.3",
     "driver_version": "580.173.02",
-    "environment_contract_sha256": "sha256:bd22a3bf7b0a3f9edf71e14316fb19afded95e0bf4b8b940d8402907dcdeb10f",
+    "environment_contract_sha256": "sha256:157525bb0b9dc8296ad348fa5c05fcf98f5d99598a8bf979957152cdd3d85f07",
     "execution_contract_schema_version": 1,
     "instance_id": "7443716177155138345",
     "instance_name": "vps-offshoredl",
@@ -717,7 +719,7 @@
     "venue": "gcp",
     "zone": "us-central1-a"
   },
-  "proposed_execution_contract_sha256": "sha256:52c2b572ac0a8669623322ed72bf12d40e54b29cde2aa96157d25f521c5d87b1",
+  "proposed_execution_contract_sha256": "sha256:da92e506959cb437d2159dfdf5c2632b01ba6f21c5bfa238e59bdfcaf07d1520",
   "proposed_manifest_schema_version": 3,
   "proposed_receipt_schema_version": 3,
   "proposed_venue": "gcp",
@@ -806,10 +808,15 @@
     "sif_sha256": "environment_contract"
   },
   "status": "proposed",
-  "unmeasured_execution_contract_fields": [
-    "container_runtime_binary_path",
-    "container_runtime_binary_sha256"
-  ],
+  "task_f_evidence": {
+    "campaign_manifest_hash": "sha256:c60452266e2e073016d9a6d8447fa15a3e35ea7263e16fa8a68002979db9e78d",
+    "closure": "reports/rrv1/schema-v3-task-f-measurement-closure-20260820T235023Z.json",
+    "completed_unvalidated_transition_exercised": false,
+    "receipt": "reports/rrv1/schema-v3-task-f-receipt-20260820T235023Z.json",
+    "status": "GCP_SCHEMA_V3_TASK_F_PASS",
+    "tested_implementation_commit": "a2f2a3cc5af1b45720518ea1e8b4e1af6b8f5a2c"
+  },
+  "unmeasured_execution_contract_fields": [],
   "venue_selection": {
     "inferred_from_environment": false,
     "sequence": [
