@@ -2249,6 +2249,14 @@ class CampaignManifest:
             raise SchemaValidationError("retry reason may contain only code and text")
         cells = self._cells_by_id()
         attempt_number = latest_number + 1
+        header = self.manifest()["header"]
+        if _is_smoke_family(header["family"]):
+            max_attempts = header["smoke_policy"]["max_attempts"]
+            if attempt_number > max_attempts:
+                raise IllegalTransitionError(
+                    f"retry attempt {attempt_number} exceeds "
+                    f"smoke_policy.max_attempts={max_attempts}"
+                )
         self._plan_attempt(
             cells[cell_id],
             attempt_number=attempt_number,
