@@ -14,7 +14,12 @@ from offshore_dl.data.forecasting_well_selection import (
 from offshore_dl.utils.config import load_merged_config
 
 
-def _write_result(path: Path, *, mae: float, campaign: dict | None = None) -> None:
+def _write_result(
+    path: Path,
+    *,
+    mae: float,
+    campaign: Mapping[str, object] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     match = aggregate.FILENAME_RE.fullmatch(path.name)
     assert match is not None
@@ -40,7 +45,7 @@ def _write_result(path: Path, *, mae: float, campaign: dict | None = None) -> No
         0,
         False,
     )
-    payload = {
+    payload: dict[str, object] = {
         **selection.metadata(),
         **split_identity.metadata(),
         "dataset": dataset_name,
@@ -78,7 +83,7 @@ def _write_result(path: Path, *, mae: float, campaign: dict | None = None) -> No
 
 
 def test_collect_rows_handles_mixed_legacy_and_campaign_roots(tmp_path: Path) -> None:
-    results = tmp_path / "results"
+    results = tmp_path / "results" / "post_fix"
     legacy = results / "lstm" / "ganymede_h7_multi_well.json"
     campaign = (
         results
@@ -98,9 +103,9 @@ def test_collect_rows_handles_mixed_legacy_and_campaign_roots(tmp_path: Path) ->
     assert len(audit_rows) == 2
     assert set(agg_rows["file_path"]) == set(audit_rows["file_path"])
     assert "mase_naive_mae" in agg_rows.columns
-    assert agg_rows["mase_denominator_source"].eq("grouped_train").all()
-    assert agg_rows["mase_naive_mae"].eq(10.0).all()
-    assert agg_rows["mase_uses_y_train"].eq(True).all()
+    assert cast(bool, agg_rows["mase_denominator_source"].eq("grouped_train").all())
+    assert cast(bool, agg_rows["mase_naive_mae"].eq(10.0).all())
+    assert cast(bool, agg_rows["mase_uses_y_train"].eq(True).all())
 
     legacy_row = agg_rows[agg_rows["model"].eq("lstm")].iloc[0]
     assert legacy_row["campaign_id"] == ""
@@ -118,7 +123,7 @@ def test_collect_rows_handles_mixed_legacy_and_campaign_roots(tmp_path: Path) ->
 
 
 def test_payload_campaign_metadata_overrides_path_inference(tmp_path: Path) -> None:
-    results = tmp_path / "campaign_root"
+    results = tmp_path / "results" / "post_fix" / "campaign_root"
     path = results / "A2_feature_bank" / "productive_filtered" / "lstm" / "ganymede_h30_multi_well.json"
     _write_result(
         path,
@@ -144,7 +149,7 @@ def test_payload_campaign_metadata_overrides_path_inference(tmp_path: Path) -> N
 
 
 def test_aggregate_main_writes_summaries_without_overwriting_results(tmp_path: Path) -> None:
-    results = tmp_path / "results"
+    results = tmp_path / "results" / "post_fix"
     result_path = results / "lstm" / "ganymede_h7_multi_well.json"
     _write_result(result_path, mae=1.0)
     before = result_path.read_text()
@@ -173,6 +178,7 @@ def test_explicit_results_root_still_prefers_post_fix_when_no_top_level_jsons(tm
 def test_consumers_decode_percent_encoded_well_using_result_metadata_authority(
     tmp_path: Path,
 ) -> None:
+    results = tmp_path / "results" / "post_fix"
     cfg = load_merged_config("configs/base.yaml", "configs/data/ganymede.yaml")
     selection = resolve_forecasting_well_selection(cfg, "per_well", "49/22-Z01Z")
     split_identity = ForecastingSplitIdentity(
@@ -181,8 +187,7 @@ def test_consumers_decode_percent_encoded_well_using_result_metadata_authority(
         (("49/22-Z01Z", "c" * 64),), 90, 7, 0, False,
     )
     path = (
-        tmp_path
-        / "results"
+        results
         / "lstm"
         / "ganymede_h7_per_well_49%2F22-Z01Z.json"
     )
@@ -216,11 +221,11 @@ def test_consumers_decode_percent_encoded_well_using_result_metadata_authority(
 
     aggregate_row = cast(
         Mapping[str, object],
-        cast(object, aggregate.collect_rows(tmp_path / "results").iloc[0]),
+        cast(object, aggregate.collect_rows(results).iloc[0]),
     )
     audit_row = cast(
         Mapping[str, object],
-        cast(object, audit.collect_result_rows(tmp_path / "results").iloc[0]),
+        cast(object, audit.collect_result_rows(results).iloc[0]),
     )
 
     assert aggregate_row["well"] == "49/22-Z01Z"
