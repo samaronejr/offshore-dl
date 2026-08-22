@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -28,6 +29,19 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run_m4_smoke.py"
 DATASET_FINGERPRINT = "7" * 64
 SLICE_FINGERPRINT = f"sha256:{'8' * 64}"
+
+
+def _canonical_bytes(value: object) -> bytes:
+    return (
+        json.dumps(
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
+    ).encode("utf-8")
 
 
 def _git(*arguments: str) -> str:
@@ -844,3 +858,233 @@ def test_entrypoint_ast_forbids_production_orchestration_imports() -> None:
     }
     assert "MODEL_REGISTRY" not in referenced
     assert "ExperimentRunner" not in referenced
+
+
+@pytest.mark.parametrize("_bundle_case", [None], ids=["bundle"])
+def test_core_manifest_hashes_final_receipt_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _bundle_case: None,
+) -> None:
+    module = _load_module()
+    attempt_root = tmp_path / "attempt-1"
+    bundle_files = {
+        "artifacts/lstm.json": _canonical_bytes({"result": "selected-cell"}),
+        "artifacts/model.pt": b"checkpoint-bytes",
+        "logs/execution.jsonl": _canonical_bytes({"event": "outputs_complete"}),
+        "metadata/environment.json": _canonical_bytes({"python": "3.11"}),
+    }
+    for relpath, content in bundle_files.items():
+        path = attempt_root / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    receipt_path = attempt_root / "receipts" / "execution.json"
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    pre_finish_bytes = _canonical_bytes(
+        {"receipt_schema_version": 3, "finished_utc": None, "exit_code": None}
+    )
+    final_receipt_bytes = _canonical_bytes(
+        {
+            "receipt_schema_version": 3,
+            "finished_utc": "2026-08-22T12:05:00Z",
+            "exit_code": 0,
+        }
+    )
+    receipt_path.write_bytes(pre_finish_bytes)
+
+    order: list[str] = []
+
+    def fake_finish_and_validate() -> None:
+        order.append("receipt_finish")
+        receipt_path.write_bytes(final_receipt_bytes)
+
+    real_manifest_writer = module.write_core_hash_manifest
+
+    def ordered_manifest_writer(*args: object, **kwargs: object) -> Path:
+        order.append("core_manifest")
+        return real_manifest_writer(*args, **kwargs)
+
+    monkeypatch.setattr(module, "write_core_hash_manifest", ordered_manifest_writer)
+    manifest_path = module.finalize_smoke_bundle(
+        attempt_root,
+        artifact_relpath="lstm.json",
+        checkpoint_name="model.pt",
+        finish_and_validate_receipt=fake_finish_and_validate,
+    )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    receipt_entry = manifest["files"]["receipts/execution.json"]
+    assert order == ["receipt_finish", "core_manifest"]
+    assert receipt_entry == {
+        "sha256": "sha256:" + hashlib.sha256(final_receipt_bytes).hexdigest(),
+        "byte_count": len(final_receipt_bytes),
+    }
+    assert receipt_entry["sha256"] != (
+        "sha256:" + hashlib.sha256(pre_finish_bytes).hexdigest()
+    )
+
+
+def test_bundle_entrypoint_writes_selected_outputs_and_canonical_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_module()
+    monkeypatch.setattr(module, "_slice_cell", lambda *_args, **_kwargs: _fake_slice())
+    attempt_root = tmp_path / "attempt-1"
+    artifact_relpath = "selected/lstm.json"
+    exit_code = module.main(
+        _test_args(
+            _write_test_spec(tmp_path, artifact_relpath=artifact_relpath),
+            attempt_root,
+            _dataset_root(tmp_path),
+        )
+    )
+
+    assert exit_code == 0
+    layout = module.smoke_bundle_layout(artifact_relpath, "model.pt")
+    assert layout == {
+        "result": "artifacts/selected/lstm.json",
+        "checkpoint": "artifacts/model.pt",
+        "execution_log": "logs/execution.jsonl",
+        "environment": "metadata/environment.json",
+        "execution_receipt": "receipts/execution.json",
+        "validator_receipt": "receipts/validator.json",
+        "attestation": "receipts/attestation.json",
+        "core_manifest": "core-hash-manifest.json",
+    }
+    assert (attempt_root / layout["result"]).is_file()
+    assert (attempt_root / layout["checkpoint"]).is_file()
+
+    log_path = attempt_root / layout["execution_log"]
+    environment_path = attempt_root / layout["environment"]
+    log_lines = log_path.read_bytes().splitlines(keepends=True)
+    assert log_lines
+    assert all(_canonical_bytes(json.loads(line)) == line for line in log_lines)
+    environment = json.loads(environment_path.read_text(encoding="utf-8"))
+    assert environment
+    assert environment_path.read_bytes() == _canonical_bytes(environment)
+    assert not (attempt_root / layout["validator_receipt"]).exists()
+    assert not (attempt_root / layout["attestation"]).exists()
+
+
+def test_bundle_core_manifest_exact_file_set_recomputes_all_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_module()
+    monkeypatch.setattr(module, "_slice_cell", lambda *_args, **_kwargs: _fake_slice())
+    attempt_root = tmp_path / "attempt-1"
+    artifact_relpath = "selected/lstm.json"
+    assert module.main(
+        _test_args(
+            _write_test_spec(tmp_path, artifact_relpath=artifact_relpath),
+            attempt_root,
+            _dataset_root(tmp_path),
+        )
+    ) == 0
+    layout = module.smoke_bundle_layout(artifact_relpath, "model.pt")
+    receipt_path = attempt_root / layout["execution_receipt"]
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_bytes(
+        _canonical_bytes(
+            {"receipt_schema_version": 3, "finished_utc": None, "exit_code": None}
+        )
+    )
+    for excluded_relpath in (
+        layout["validator_receipt"],
+        "receipts/smoke-validator-detail.json",
+        layout["attestation"],
+    ):
+        excluded_path = attempt_root / excluded_relpath
+        excluded_path.write_bytes(_canonical_bytes({"later_todo_fixture": True}))
+
+    final_receipt = _canonical_bytes(
+        {
+            "receipt_schema_version": 3,
+            "finished_utc": "2026-08-22T12:05:00Z",
+            "exit_code": 0,
+        }
+    )
+
+    def fake_finish_and_validate() -> None:
+        receipt_path.write_bytes(final_receipt)
+
+    manifest_path = module.finalize_smoke_bundle(
+        attempt_root,
+        artifact_relpath=artifact_relpath,
+        checkpoint_name="model.pt",
+        finish_and_validate_receipt=fake_finish_and_validate,
+    )
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    expected_core_paths = {
+        layout["result"],
+        layout["checkpoint"],
+        layout["execution_log"],
+        layout["environment"],
+        layout["execution_receipt"],
+    }
+
+    assert manifest_bytes == _canonical_bytes(manifest)
+    assert manifest == {
+        "schema": "offshore_dl.functional_smoke_core_hash_manifest",
+        "schema_version": 1,
+        "artifact_purpose": "functional_smoke_test_only",
+        "claim_eligible": False,
+        "claim_grade": False,
+        "files": manifest["files"],
+    }
+    assert set(manifest["files"]) == expected_core_paths
+    assert {
+        layout["core_manifest"],
+        layout["validator_receipt"],
+        "receipts/smoke-validator-detail.json",
+        layout["attestation"],
+    }.isdisjoint(manifest["files"])
+    for relpath, entry in manifest["files"].items():
+        content = (attempt_root / relpath).read_bytes()
+        assert entry == {
+            "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+            "byte_count": len(content),
+        }
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["absent", "empty", "non_contained", "duplicate", "unsupported"],
+)
+def test_bundle_core_paths_fail_closed(tmp_path: Path, defect: str) -> None:
+    module = _load_module()
+    attempt_root = tmp_path / "attempt-1"
+    layout = module.smoke_bundle_layout("lstm.json", "model.pt")
+    core_paths: list[object] = [
+        layout["result"],
+        layout["checkpoint"],
+        layout["execution_log"],
+        layout["environment"],
+        layout["execution_receipt"],
+    ]
+    for relpath in core_paths:
+        assert isinstance(relpath, str)
+        path = attempt_root / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"nonempty")
+
+    if defect == "absent":
+        (attempt_root / str(core_paths[0])).unlink()
+    elif defect == "empty":
+        (attempt_root / str(core_paths[0])).write_bytes(b"")
+    elif defect == "non_contained":
+        outside = tmp_path / "outside-receipt.json"
+        outside.write_bytes(b"outside")
+        receipt_path = attempt_root / str(core_paths[-1])
+        receipt_path.unlink()
+        receipt_path.symlink_to(outside)
+    elif defect == "duplicate":
+        core_paths.append(core_paths[0])
+    else:
+        core_paths[0] = "artifacts/unsupported.bin"
+
+    with pytest.raises(module.SmokeEntrypointError):
+        module.write_core_hash_manifest(attempt_root, core_paths)
