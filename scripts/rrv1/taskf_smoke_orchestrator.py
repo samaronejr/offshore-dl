@@ -378,7 +378,9 @@ def _run_subprocess(argv: list[str]) -> CommandResult:
 
 
 def _utc_now() -> str:
-    return datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(tz=timezone.utc).strftime(  # noqa: UP017 - Python 3.10 host compatibility
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
 
 def _measure_slice_fingerprint(checkout: Path) -> str:
