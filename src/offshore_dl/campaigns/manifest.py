@@ -37,8 +37,12 @@ FAMILIES: Final = frozenset(
         "canary_3w",
         "canary_fc",
         "canary_cdf",
+        "smoke_3w",
+        "smoke_fc",
+        "smoke_cdf",
     }
 )
+_SMOKE_FAMILIES: Final = frozenset({"smoke_3w", "smoke_fc", "smoke_cdf"})
 TASKS: Final = frozenset(
     {"classification", "forecasting", "anomaly", "hpo", "final_fit", "ensemble"}
 )
@@ -87,7 +91,8 @@ _RETRYABLE_EXECUTION_STATES: Final = frozenset(
 )
 _CAMPAIGN_ID = re.compile(
     r"^rrv1-(?:3w_stage1|fkmad_confirm|3w_ensemble|forecasting|cdf|"
-    r"canary_3w|canary_fc|canary_cdf)-\d{8}T\d{6}Z$"
+    r"canary_3w|canary_fc|canary_cdf|smoke_3w|smoke_fc|smoke_cdf)-"
+    r"\d{8}T\d{6}Z$"
 )
 _UTC_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -117,7 +122,30 @@ _ENVIRONMENT_FIELDS: Final = frozenset(
 _V3_HEADER_EXTRA_FIELDS: Final = frozenset(
     {"execution_contract", "execution_contract_sha256"}
 )
-_HEADER_FIELDS_V3: Final = _HEADER_FIELDS | _V3_HEADER_EXTRA_FIELDS
+_SMOKE_HEADER_FIELDS: Final = frozenset(
+    {"smoke_policy", "effective", "m4_authorized", "promotion_allowed"}
+)
+_SMOKE_POLICY_FIELDS: Final = frozenset(
+    {
+        "functional_smoke_test_only",
+        "claim_grade",
+        "timeout_seconds",
+        "max_attempts",
+    }
+)
+_SMOKE_BUDGET_COMMON_FIELDS: Final = frozenset(
+    {"sample_cap", "slice_fingerprint"}
+)
+_SMOKE_BUDGET_ESTIMATOR_FIELDS: Final = frozenset(
+    {"estimator_cap", "estimator_max_depth", "estimator_n_jobs"}
+)
+_SMOKE_BUDGET_NEURAL_FIELDS: Final = frozenset(
+    {"max_epochs", "max_batches_per_epoch"}
+)
+_SMOKE_CELL_COUNTS: Final = {"smoke_fc": 3, "smoke_3w": 2, "smoke_cdf": 1}
+_HEADER_FIELDS_V3: Final = (
+    _HEADER_FIELDS | _V3_HEADER_EXTRA_FIELDS | _SMOKE_HEADER_FIELDS
+)
 _EXECUTION_CONTRACT_FIELDS: Final = frozenset(
     {
         "execution_contract_schema_version",
@@ -180,12 +208,13 @@ _CELL_INPUT_FIELDS: Final = frozenset(
         "config_hash",
         "artifact_relpath",
         "validator",
+        "smoke_budget",
     }
 )
-_REQUIRED_CELL_INPUT_FIELDS: Final = _CELL_INPUT_FIELDS - {
-    "source_commit",
-    "repository_tree_hash",
-}
+_OPTIONAL_CELL_INPUT_FIELDS: Final = frozenset(
+    {"source_commit", "repository_tree_hash"}
+)
+_SMOKE_CELL_INPUT_FIELDS: Final = frozenset({"smoke_budget"})
 _PLAN_CELL_FIELDS: Final = frozenset({"cell_id", *_CELL_INPUT_FIELDS})
 _SHARED_AUTHORITY_NAMES: Final = frozenset(
     {
@@ -355,6 +384,10 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
+def _is_smoke_family(value: object) -> bool:
+    return isinstance(value, str) and value in _SMOKE_FAMILIES
+
+
 def _as_object(value: object, field: str) -> JsonObject:
     serializable = make_serializable(value)
     if not isinstance(serializable, dict):
@@ -365,6 +398,18 @@ def _as_object(value: object, field: str) -> JsonObject:
 def _require_string(value: JsonValue, field: str) -> str:
     if not isinstance(value, str) or not value:
         raise SchemaValidationError(f"{field} must be a non-empty string")
+    return value
+
+
+def _require_bounded_int(value: JsonValue, field: str, minimum: int, maximum: int) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not minimum <= value <= maximum
+    ):
+        raise SchemaValidationError(
+            f"{field} must be an integer from {minimum} through {maximum}"
+        )
     return value
 
 
@@ -728,18 +773,53 @@ def _validate_header_field_set(payload: JsonObject, fields: frozenset[str]) -> N
         )
 
 
+def _validate_smoke_policy(value: JsonValue) -> JsonObject:
+    policy = _as_object(value, "smoke_policy")
+    missing = _SMOKE_POLICY_FIELDS - policy.keys()
+    additional = policy.keys() - _SMOKE_POLICY_FIELDS
+    if missing:
+        raise SchemaValidationError(
+            f"smoke_policy missing fields: {','.join(sorted(missing))}"
+        )
+    if additional:
+        raise SchemaValidationError(
+            f"smoke_policy has additional fields: {','.join(sorted(additional))}"
+        )
+    if policy["functional_smoke_test_only"] is not True:
+        raise SchemaValidationError("smoke_policy.functional_smoke_test_only must be true")
+    if policy["claim_grade"] is not False:
+        raise SchemaValidationError("smoke_policy.claim_grade must be false")
+    _require_bounded_int(
+        policy["timeout_seconds"], "smoke_policy.timeout_seconds", 1, 300
+    )
+    _require_bounded_int(policy["max_attempts"], "smoke_policy.max_attempts", 1, 1)
+    return policy
+
+
 def _validate_header_v2(payload: JsonObject) -> JsonObject:
     _validate_header_field_set(payload, _HEADER_FIELDS)
     if payload["manifest_schema_version"] != MANIFEST_SCHEMA_VERSION_V2:
         raise SchemaValidationError("manifest_schema_version must be 2")
-    return _validate_common_header_fields(payload)
+    payload = _validate_common_header_fields(payload)
+    if _is_smoke_family(payload["family"]):
+        raise SchemaValidationError("smoke families require manifest schema 3")
+    return payload
 
 
 def _validate_header_v3(payload: JsonObject) -> JsonObject:
-    _validate_header_field_set(payload, _HEADER_FIELDS_V3)
+    if _is_smoke_family(payload.get("family")):
+        header_fields = _HEADER_FIELDS_V3
+    else:
+        header_fields = _HEADER_FIELDS_V3 - _SMOKE_HEADER_FIELDS
+    _validate_header_field_set(payload, header_fields)
     if payload["manifest_schema_version"] != MANIFEST_SCHEMA_VERSION_V3:
         raise SchemaValidationError("manifest_schema_version must be 3")
     payload = _validate_common_header_fields(payload)
+    if _is_smoke_family(payload["family"]):
+        payload["smoke_policy"] = _validate_smoke_policy(payload["smoke_policy"])
+        for field in ("effective", "m4_authorized", "promotion_allowed"):
+            if payload[field] is not False:
+                raise SchemaValidationError(f"{field} must be false for smoke families")
     contract = _validate_execution_contract(
         payload["execution_contract"],
         environment_contract=_as_object(
@@ -806,10 +886,80 @@ def _validate_common_header_fields(payload: JsonObject) -> JsonObject:
     return payload
 
 
+def _cell_input_fields(header: Mapping[str, object]) -> frozenset[str]:
+    if _is_smoke_family(header.get("family")):
+        return _CELL_INPUT_FIELDS
+    return _CELL_INPUT_FIELDS - _SMOKE_CELL_INPUT_FIELDS
+
+
+def _validate_smoke_budget(value: JsonValue, model: str) -> JsonObject:
+    budget = _as_object(value, "smoke_budget")
+    branch_fields = (
+        _SMOKE_BUDGET_ESTIMATOR_FIELDS
+        if model == "random_forest"
+        else _SMOKE_BUDGET_NEURAL_FIELDS
+    )
+    expected_fields = _SMOKE_BUDGET_COMMON_FIELDS | branch_fields
+    missing = expected_fields - budget.keys()
+    additional = budget.keys() - expected_fields
+    if missing:
+        raise SchemaValidationError(
+            f"smoke_budget missing fields: {','.join(sorted(missing))}"
+        )
+    if additional:
+        raise SchemaValidationError(
+            f"smoke_budget has additional fields: {','.join(sorted(additional))}"
+        )
+    _require_bounded_int(budget["sample_cap"], "smoke_budget.sample_cap", 1, 100)
+    if not _is_sha256(budget["slice_fingerprint"]):
+        raise SchemaValidationError(
+            "smoke_budget.slice_fingerprint must be sha256:<64-hex>"
+        )
+    if model == "random_forest":
+        _require_bounded_int(
+            budget["estimator_cap"], "smoke_budget.estimator_cap", 1, 20
+        )
+        _require_bounded_int(
+            budget["estimator_max_depth"],
+            "smoke_budget.estimator_max_depth",
+            1,
+            8,
+        )
+        _require_bounded_int(
+            budget["estimator_n_jobs"], "smoke_budget.estimator_n_jobs", 1, 1
+        )
+    else:
+        _require_bounded_int(
+            budget["max_epochs"], "smoke_budget.max_epochs", 1, 3
+        )
+        _require_bounded_int(
+            budget["max_batches_per_epoch"],
+            "smoke_budget.max_batches_per_epoch",
+            1,
+            2,
+        )
+    return budget
+
+
+def _validate_smoke_cell_count(
+    header: Mapping[str, object], cells: Sequence[object]
+) -> None:
+    family = header.get("family")
+    if not isinstance(family, str) or family not in _SMOKE_CELL_COUNTS:
+        return
+    expected = _SMOKE_CELL_COUNTS[family]
+    if len(cells) != expected:
+        raise SchemaValidationError(
+            f"{family} must contain exactly {expected} manifest cells"
+        )
+
+
 def _build_cell(header: JsonObject, raw_cell: Mapping[str, object]) -> JsonObject:
     cell = _as_object(raw_cell, "cell")
-    missing = _REQUIRED_CELL_INPUT_FIELDS - cell.keys()
-    additional = cell.keys() - _CELL_INPUT_FIELDS
+    input_fields = _cell_input_fields(header)
+    required_fields = input_fields - _OPTIONAL_CELL_INPUT_FIELDS
+    missing = required_fields - cell.keys()
+    additional = cell.keys() - input_fields
     if missing:
         raise SchemaValidationError(f"cell missing fields: {','.join(sorted(missing))}")
     if additional:
@@ -862,7 +1012,7 @@ def _build_cell(header: JsonObject, raw_cell: Mapping[str, object]) -> JsonObjec
             _optional_component(cell["seed"], "seed"),
         )
     )
-    return {
+    built: JsonObject = {
         "cell_id": cell_id,
         "source_commit": _require_string(source_commit, "source_commit"),
         "repository_tree_hash": _require_string(
@@ -887,24 +1037,33 @@ def _build_cell(header: JsonObject, raw_cell: Mapping[str, object]) -> JsonObjec
         ),
         "validator": _require_string(cell["validator"], "validator"),
     }
+    if _is_smoke_family(header["family"]):
+        built["smoke_budget"] = _validate_smoke_budget(cell["smoke_budget"], model)
+    return built
 
 
 def _validate_manifest_cells(header: JsonObject, cells: object) -> list[JsonObject]:
     if not isinstance(cells, list) or not cells:
         raise SchemaValidationError("manifest cells must be a non-empty list")
+    plan_cell_fields = (
+        _PLAN_CELL_FIELDS
+        if _is_smoke_family(header["family"])
+        else _PLAN_CELL_FIELDS - _SMOKE_CELL_INPUT_FIELDS
+    )
     validated: list[JsonObject] = []
     for index, row in enumerate(cells):
-        if not isinstance(row, dict) or row.keys() != _PLAN_CELL_FIELDS:
+        if not isinstance(row, dict) or row.keys() != plan_cell_fields:
             raise SchemaValidationError(f"manifest cell {index} has an invalid shape")
         rebuilt = _build_cell(
             header,
-            {field: row.get(field) for field in _CELL_INPUT_FIELDS},
+            {field: row.get(field) for field in _cell_input_fields(header)},
         )
         if row != rebuilt:
             raise SchemaValidationError(
                 f"manifest cell {index} does not match its deterministic plan row"
             )
         validated.append(row)
+    _validate_smoke_cell_count(header, validated)
     cell_ids = [str(row["cell_id"]) for row in validated]
     if cell_ids != sorted(cell_ids) or len(cell_ids) != len(set(cell_ids)):
         raise SchemaValidationError("manifest cells must be uniquely sorted by cell_id")
@@ -1229,6 +1388,7 @@ class CampaignManifest:
             (_build_cell(header_payload, cell) for cell in jobs),
             key=lambda row: str(row["cell_id"]),
         )
+        _validate_smoke_cell_count(header_payload, cell_table)
         cell_ids = [str(row["cell_id"]) for row in cell_table]
         if not cell_ids:
             raise SchemaValidationError("cell table must contain at least one row")
