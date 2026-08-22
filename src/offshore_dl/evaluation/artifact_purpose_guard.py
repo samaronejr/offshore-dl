@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import NotRequired, TypedDict
 
-
 SMOKE_PURPOSE = "functional_smoke_test_only"
 
 
