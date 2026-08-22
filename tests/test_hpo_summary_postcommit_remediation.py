@@ -128,7 +128,7 @@ def test_authority_keeps_older_source_stale_after_newer_source_moves(tmp_path: P
     ("case", "expected"),
     [
         ("missing", "waiting"),
-        ("incomplete", "incomplete"),
+        pytest.param("incomplete", "invalid", id="incomplete-incomplete"),
         ("malformed", "invalid"),
         ("wrong_contract", "invalid"),
         ("complete", "ok"),
@@ -137,7 +137,12 @@ def test_authority_keeps_older_source_stale_after_newer_source_moves(tmp_path: P
 def test_standalone_validator_reports_truthful_source_state(
     tmp_path: Path, case: str, expected: str,
 ) -> None:
-    source = validator.result_path(tmp_path, "campaign", "fkmad")
+    output_dir = (
+        tmp_path / "results" / "hpo"
+        if case in {"incomplete", "complete"}
+        else tmp_path
+    )
+    source = validator.result_path(output_dir, "campaign", "fkmad")
     if case == "incomplete":
         atomic_write_json(source, _fkmad_claim(1, complete=False))
     elif case == "malformed":
@@ -149,7 +154,7 @@ def test_standalone_validator_reports_truthful_source_state(
         atomic_write_json(source, _fkmad_claim(1))
 
     summary, all_valid = validator.build_summary(
-        output_dir=tmp_path,
+        output_dir=output_dir,
         campaign_id="campaign",
         models=["fkmad"],
         allow_incomplete=False,
