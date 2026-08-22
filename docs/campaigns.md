@@ -154,3 +154,53 @@ The CLI never invokes `sbatch`. Submission is an externally performed action who
 Aggregation code must not read `state.json` and filter ad hoc. It must load `CampaignManifest` and call `validated_jobs()`. This accessor requires both `execution_status=validated` and `validation_status=complete`, making accidental use of `completed_unvalidated` rows difficult.
 
 Canonical JSON uses `sort_keys=True`, separators `(',', ':')`, `ensure_ascii=False`, and `allow_nan=False`. Inputs pass through `make_serializable`; non-finite values cannot be published as `NaN` or `Infinity` tokens.
+
+## Functional smoke profile
+
+Manifest schema 3 defines three bounded mechanics-only families:
+`smoke_fc` for forecasting, `smoke_3w` for 3W classification, and `smoke_cdf`
+for CDF anomaly mechanics. A manifest contains exactly 3, 2, and 1 cells for
+those families, respectively. These families test that the execution path can
+load a verified data slice, run bounded model mechanics, and emit the required
+artifacts; they do not measure benchmark performance.
+
+Every smoke-family header has a closed `smoke_policy` object:
+
+| Field | Bound |
+| --- | --- |
+| `functional_smoke_test_only` | Literal `true` |
+| `claim_grade` | Literal `false` |
+| `timeout_seconds` | Integer `1..300`, inclusive |
+| `max_attempts` | Literal integer `1` |
+
+Every cell has a closed `smoke_budget` object with these common fields:
+
+| Field | Bound |
+| --- | --- |
+| `sample_cap` | Integer `1..100`, inclusive |
+| `slice_fingerprint` | Lowercase `sha256:<64hex>` |
+
+The budget contains exactly one model-keyed branch. A `random_forest` cell uses
+only the estimator branch:
+
+| Field | Bound |
+| --- | --- |
+| `estimator_cap` | Integer `1..20`, inclusive |
+| `estimator_max_depth` | Integer `1..8`, inclusive |
+| `estimator_n_jobs` | Literal `1` |
+
+Every other model is neural and uses only the neural branch:
+
+| Field | Bound |
+| --- | --- |
+| `max_epochs` | Integer `1..3`, inclusive |
+| `max_batches_per_epoch` | Integer `1..2`, inclusive |
+
+Smoke artifacts always have the non-claim semantics `claim_grade=false` and
+`claim_eligible=false`. They are not effective M4 authority and cannot support
+promotion, ranking, comparison, or any performance statement. Downstream consumers must reject
+smoke-family artifacts from claim-grade aggregations, tables, plots, and
+promotion paths, even when execution and mechanics validation succeed. Schema
+validation also rejects missing or extra smoke fields, an out-of-bound value, a
+malformed slice fingerprint, or a budget that mixes estimator and neural
+branches.

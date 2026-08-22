@@ -202,3 +202,92 @@ def test_supersession_human_readable_companion_exists() -> None:
 
     assert "bounded functional-smoke profile" in text
     assert "immutable historical evidence" in text
+
+
+BASELINE_FILE_SHA256 = {
+    "postmerge-hosted-baseline-c14939b5.json": (
+        "b4e9e47483078f5e71bdcd12a8a53114b1dc2e0e433df5dac3d0a4cba7003f2d"
+    ),
+    "postmerge-hosted-baseline-c14939b5.md": (
+        "0aebe24d466ab59b2c6ae8c1db1e7da37bd55098bc4c4f2216be48ded789b2f7"
+    ),
+}
+
+
+def _successor_path(pytestconfig: pytest.Config) -> Path:
+    configured = Path(str(pytestconfig.getoption("--successor")))
+    return configured if configured.is_absolute() else PROJECT_ROOT / configured
+
+
+def _documented_digest(text: str, filename: str) -> str:
+    matching_lines = [line for line in text.splitlines() if filename in line]
+    assert len(matching_lines) == 1, f"expected one successor pin row for {filename}"
+    digest_tokens = [
+        token.strip("`|")
+        for token in matching_lines[0].split()
+        if DIGEST_PATTERN.fullmatch(token.strip("`|"))
+    ]
+    assert len(digest_tokens) == 1, f"expected one full SHA-256 pin for {filename}"
+    return digest_tokens[0].removeprefix("sha256:")
+
+
+def test_baseline_successor_is_nomenclature_only(pytestconfig: pytest.Config) -> None:
+    text = _successor_path(pytestconfig).read_text(encoding="utf-8")
+
+    assert "hosted inherited-failure compatibility baseline" in text
+    assert "nomenclature-only" in text
+    assert "changes no measurement" in text
+    for filename, digest in BASELINE_FILE_SHA256.items():
+        assert filename in text
+        assert digest in text
+        assert DIGEST_PATTERN.fullmatch(digest)
+
+
+def test_baseline_pins_live(pytestconfig: pytest.Config) -> None:
+    text = _successor_path(pytestconfig).read_text(encoding="utf-8")
+
+    for filename in BASELINE_FILE_SHA256:
+        documented_digest = _documented_digest(text, filename)
+        recomputed_digest = _sha256(REPORTS_ROOT / filename)
+        assert documented_digest == recomputed_digest, (
+            f"file-byte SHA-256 recompute mismatch for {filename}: "
+            f"expected {documented_digest}, got {recomputed_digest}"
+        )
+
+
+def test_build_reproducibility_backlog_is_non_blocking() -> None:
+    backlog = REPORTS_ROOT / "m4-build-reproducibility-hardening-backlog.md"
+    text = backlog.read_text(encoding="utf-8")
+
+    assert "dependency hash-locking" in text
+    assert "apt snapshot" in text
+    assert "SBOM" in text
+    assert "non-blocking" in text
+    assert "do not gate this PR" in text
+
+
+def test_functional_smoke_profile_documented() -> None:
+    text = (PROJECT_ROOT / "docs" / "campaigns.md").read_text(encoding="utf-8")
+
+    assert "## Functional smoke profile" in text
+    for required_name in (
+        "smoke_fc",
+        "smoke_3w",
+        "smoke_cdf",
+        "smoke_policy",
+        "smoke_budget",
+    ):
+        assert required_name in text
+    for required_contract in (
+        "claim_grade=false",
+        "claim_eligible=false",
+        "timeout_seconds` | Integer `1..300",
+        "sample_cap` | Integer `1..100",
+        "estimator_cap` | Integer `1..20",
+        "estimator_max_depth` | Integer `1..8",
+        "estimator_n_jobs` | Literal `1",
+        "max_epochs` | Integer `1..3",
+        "max_batches_per_epoch` | Integer `1..2",
+    ):
+        assert required_contract in text
+    assert "Downstream consumers must reject" in text
