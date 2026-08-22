@@ -6,13 +6,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
+from offshore_dl.evaluation.artifact_purpose_guard import reject_non_claim_artifact
 from offshore_dl.evaluation.prediction_artifact_io import (
     load_benchmark_witness,
     load_prediction_artifact,
     prediction_artifact_receipt,
     resolve_relative,
 )
-from offshore_dl.evaluation.scalar_metric import JsonObject
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+    parse_json_value,
+)
 from offshore_dl.evaluation.three_w_campaign_registry import (
     executed_config_identity,
     member_spec,
@@ -166,6 +171,15 @@ def recompute_prediction_receipt(
     member_name: str,
     source_path: Path,
 ) -> PredictionArtifactReceipt:
+    source_payload = parse_json_value(source_path.read_text(encoding="utf-8"))
+    if not is_json_object(source_payload):
+        fail_contract("json_root", str(source_path), "expected HPO result object")
+    reject_non_claim_artifact(
+        source_payload,
+        "three_w_publication",
+        {"source_path": source_path, "campaign_id": None},
+        legacy_pre_smoke=True,
+    )
     summary_path = resolve_relative(result_root, protocol.receipt_path, "receipt_path")
     selection = build_selection_receipt(
         SummaryArtifact(member_name, "3w", summary_path, source_path)

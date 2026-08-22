@@ -6,26 +6,40 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TypeGuard
+from typing import ClassVar, TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from offshore_dl.evaluation.aggregation import format_metric, read_direct_metric
-from offshore_dl.evaluation.scalar_metric import (
-    JsonObject, JsonValue, is_json_object, parse_json_value,
+from offshore_dl.evaluation.artifact_purpose_guard import (
+    ArtifactPurposeError,
+    reject_non_claim_artifact,
 )
-from offshore_dl.training.hpo_artifact_writer import current_artifact_path, path_component, result_dir
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_json_value,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    current_artifact_path,
+    path_component,
+    result_dir,
+)
 from offshore_dl.training.hpo_result_schema import (
-    IncompleteHpoResult, ResultContractError, ValidationStatus, assess_hpo_model_result,
+    IncompleteHpoResult,
+    ResultContractError,
+    ValidationStatus,
+    assess_hpo_model_result,
 )
 from offshore_dl.training.hpo_source_state import assess_current_hpo_source
+from offshore_dl.training.hpo_summary_integrity import SummaryArtifact
 from offshore_dl.training.hpo_summary_publication import (
     SummaryPublication,
     complete_summary_row,
     diagnostic_summary_row,
     publish_summary,
 )
-from offshore_dl.training.hpo_summary_integrity import SummaryArtifact
 
 DEFAULT_OUTPUT_DIR = Path("results/hpo")
 DEFAULT_MANIFEST = Path("scripts/hpo_3w_models.txt")
@@ -37,7 +51,7 @@ class _Args(argparse.Namespace):
     manifest: str = str(DEFAULT_MANIFEST)
     models: list[str] | None = None
     preprocessing_profile: str | None = None
-    require_best_param: list[str] = []
+    require_best_param: ClassVar[list[str]] = []
     require_best_kwargs_model_shape: bool = False
     write_summary: bool = False
     allow_incomplete: bool = False
@@ -157,6 +171,17 @@ def build_summary(
         artifact = SummaryArtifact(model, "3w", destination, state.path)
         reasons = list(state.reasons)
         status = state.status
+        if state.payload is not None:
+            try:
+                reject_non_claim_artifact(
+                    state.payload,
+                    "hpo_summary",
+                    {"source_path": state.path, "campaign_id": campaign_id},
+                    legacy_pre_smoke=True,
+                )
+            except ArtifactPurposeError as error:
+                reasons.append(f"artifact_purpose:{error}")
+                status = ValidationStatus.INVALID
         if status is ValidationStatus.COMPLETE:
             valid, reasons = validate_result(
                 state.payload,
