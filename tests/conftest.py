@@ -12,6 +12,24 @@ SRC = PROJECT_ROOT / "src"
 sys.path.insert(0, str(SRC))
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--sidecar",
+        default="reports/rrv1/m4-canary-supersession-e4b03de0.json",
+    )
+    parser.addoption(
+        "--successor",
+        default=(
+            "reports/rrv1/"
+            "hosted-inherited-failure-compatibility-baseline-c14939b5.md"
+        ),
+    )
+    parser.addoption(
+        "--manifest",
+        default="reports/rrv1/m4-final-manifest-canary-fc-e4b03de0.json",
+    )
+
+
 @pytest.fixture
 def project_root() -> Path:
     """Return the project root directory."""
