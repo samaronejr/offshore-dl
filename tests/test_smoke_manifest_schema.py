@@ -8,12 +8,18 @@ import pytest
 
 from offshore_dl.campaigns import (
     CampaignManifest,
+    IllegalTransitionError,
     ManifestIntegrityError,
     SchemaValidationError,
     validate_manifest_header,
 )
+from offshore_dl.campaigns.execution_identity import EXECUTION_IDENTITY_FIELDS
+from offshore_dl.campaigns.receipt_v3 import (
+    build_v3_identity_sections,
+    environment_contract_sha256,
+)
 from tests.test_campaign_manifest_schema_dispatch import synthetic_v3_header
-from tests.test_campaign_manifest_v2_golden import golden_v2_job
+from tests.test_campaign_manifest_v2_golden import golden_v2_header, golden_v2_job
 
 _FAMILY_SPECS = {
     "smoke_fc": ("ganymede", "forecasting", 7, "multi_well", ("lstm", "patchtst", "deeponet")),
@@ -101,6 +107,158 @@ def _write_manifest(authority: CampaignManifest, payload: dict[str, object]) -> 
     plan = {key: value for key, value in payload.items() if key != "content_hash"}
     payload["content_hash"] = _identity(plan)
     authority.manifest_path.write_text(f"{_canonical(payload)}\n", encoding="utf-8")
+
+
+def _write_smoke_execution_receipt(
+    authority: CampaignManifest, attempt_id: str
+) -> None:
+    attempt = authority.attempt(attempt_id)
+    header = authority.manifest()["header"]
+    environment = header["environment_contract"]
+    execution_contract = header["execution_contract"]
+    observed_identity = {
+        field: execution_contract[field] for field in EXECUTION_IDENTITY_FIELDS
+    }
+    signed_identity = {
+        "identity_token_sha256": f"sha256:{'9' * 64}",
+        "identity_token_audience": "synthetic-smoke-retry-test",
+        "identity_token_verified_issuer": "https://accounts.google.com",
+        "identity_token_verified_claims": {
+            field: observed_identity[field]
+            for field in ("project_id", "zone", "instance_id", "instance_name")
+        },
+        "identity_token_verification_utc": "2026-08-22T12:00:00Z",
+        "identity_token_verification_status": "verified",
+    }
+    identity_sections = build_v3_identity_sections(
+        execution_contract=execution_contract,
+        observed_identity=observed_identity,
+        signed_identity=signed_identity,
+        expected_environment=environment,
+        observed_environment=environment,
+    )
+    authority.worker(
+        attempt_id, results_root=authority.results_root
+    ).write_execution_receipt(
+        {
+            "manifest_hash": authority.content_hash,
+            "cell_id": attempt["cell_id"],
+            "attempt_id": attempt["attempt_id"],
+            "attempt_number": attempt["attempt_number"],
+            "results_root": str(authority.results_root),
+            "receipt_schema_version": 3,
+            "source_commit": header["source_commit"],
+            "repository_tree_hash": header["repository_tree_hash"],
+            "worktree_status_clean": True,
+            "venue": "gcp",
+            "slurm_job_id": None,
+            "slurm_partition": None,
+            "slurm_array_task_id": None,
+            **environment,
+            "environment_contract_sha256": environment_contract_sha256(environment),
+            "finished_utc": None,
+            "exit_code": None,
+            **identity_sections,
+        }
+    )
+
+
+def _write_legacy_execution_receipt(
+    authority: CampaignManifest, attempt_id: str
+) -> None:
+    attempt = authority.attempt(attempt_id)
+    environment = authority.manifest()["header"]["environment_contract"]
+    authority.worker(
+        attempt_id, results_root=authority.results_root
+    ).write_execution_receipt(
+        {
+            "manifest_hash": authority.content_hash,
+            "cell_id": attempt["cell_id"],
+            "attempt_id": attempt["attempt_id"],
+            "attempt_number": attempt["attempt_number"],
+            "results_root": str(authority.results_root),
+            **environment,
+            "environment_contract_sha256": environment_contract_sha256(environment),
+        }
+    )
+
+
+def test_retry_above_max_attempts_rejected(tmp_path: Path) -> None:
+    header = _smoke_header("smoke_cdf")
+    header["results_root"] = str(tmp_path / "artifacts")
+    authority = CampaignManifest.create(
+        tmp_path / "campaign", header, _smoke_jobs("smoke_cdf")
+    )
+    cell_id = str(authority.manifest()["cells"][0]["cell_id"])
+    attempt_id = f"{cell_id}/attempt-1"
+    environment = authority.manifest()["header"]["environment_contract"]
+    _write_smoke_execution_receipt(authority, attempt_id)
+
+    with authority.acquire_controller("controller-a") as lease:
+        authority.transition(
+            attempt_id,
+            "submitted",
+            lease=lease,
+            reason={"code": "submitted", "text": "submit smoke attempt"},
+            environment_contract=environment,
+            ts="2026-08-22T12:01:00Z",
+        )
+        authority.transition(
+            attempt_id,
+            "failed_environment",
+            lease=lease,
+            reason={"code": "environment(cuda_probe)", "text": "retryable failure"},
+            ts="2026-08-22T12:02:00Z",
+        )
+
+        with pytest.raises(IllegalTransitionError, match="max_attempts"):
+            authority.retry(
+                attempt_id,
+                lease=lease,
+                reason={"code": "retry_authorized", "text": "second attempt"},
+                environment_contract=environment,
+                ts="2026-08-22T12:03:00Z",
+            )
+
+
+def test_legacy_retry_unchanged(tmp_path: Path) -> None:
+    header = golden_v2_header()
+    header["results_root"] = str(tmp_path / "artifacts")
+    authority = CampaignManifest.create(
+        tmp_path / "campaign", header, [golden_v2_job()]
+    )
+    cell_id = str(authority.manifest()["cells"][0]["cell_id"])
+    attempt_id = f"{cell_id}/attempt-1"
+    environment = authority.manifest()["header"]["environment_contract"]
+    _write_legacy_execution_receipt(authority, attempt_id)
+
+    with authority.acquire_controller("controller-a") as lease:
+        authority.transition(
+            attempt_id,
+            "submitted",
+            lease=lease,
+            reason={"code": "submitted", "text": "submit legacy attempt"},
+            environment_contract=environment,
+            ts="2026-08-22T12:01:00Z",
+        )
+        authority.transition(
+            attempt_id,
+            "failed_environment",
+            lease=lease,
+            reason={"code": "environment(cuda_probe)", "text": "retryable failure"},
+            ts="2026-08-22T12:02:00Z",
+        )
+        retried = authority.retry(
+            attempt_id,
+            lease=lease,
+            reason={"code": "retry_authorized", "text": "second attempt"},
+            environment_contract=environment,
+            ts="2026-08-22T12:03:00Z",
+        )
+
+    assert retried["attempt_id"] == f"{cell_id}/attempt-2"
+    assert retried["attempt_number"] == 2
+    assert retried["execution_state"] == "planned"
 
 
 def test_valid_smoke_header_schema() -> None:
