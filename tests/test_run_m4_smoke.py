@@ -860,6 +860,52 @@ def test_entrypoint_ast_forbids_production_orchestration_imports() -> None:
     assert "ExperimentRunner" not in referenced
 
 
+def test_bundle_helpers_are_one_dependency_light_shared_implementation() -> None:
+    source = """
+import builtins
+import sys
+
+blocked = {"joblib", "numpy", "torch"}
+real_import = builtins.__import__
+
+def reject_ml(name, *args, **kwargs):
+    if name.partition(".")[0] in blocked:
+        raise AssertionError(f"ML dependency imported: {name}")
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = reject_ml
+from offshore_dl.campaigns import m4_smoke_bundle
+
+assert callable(m4_smoke_bundle.finalize_smoke_bundle)
+assert blocked.isdisjoint(sys.modules)
+"""
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(ROOT / "src"), str(ROOT))),
+    }
+    completed = subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+    entrypoint = _load_module()
+    bundle = importlib.import_module("offshore_dl.campaigns.m4_smoke_bundle")
+    for name in (
+        "SmokeEntrypointError",
+        "smoke_bundle_layout",
+        "write_smoke_bundle_records",
+        "write_core_hash_manifest",
+        "finalize_smoke_bundle",
+    ):
+        assert getattr(entrypoint, name) is getattr(bundle, name)
+
+
 @pytest.mark.parametrize("_bundle_case", [None], ids=["bundle"])
 def test_core_manifest_hashes_final_receipt_bytes(
     tmp_path: Path,
@@ -899,13 +945,14 @@ def test_core_manifest_hashes_final_receipt_bytes(
         order.append("receipt_finish")
         receipt_path.write_bytes(final_receipt_bytes)
 
-    real_manifest_writer = module.write_core_hash_manifest
+    bundle = importlib.import_module("offshore_dl.campaigns.m4_smoke_bundle")
+    real_manifest_writer = bundle.write_core_hash_manifest
 
     def ordered_manifest_writer(*args: object, **kwargs: object) -> Path:
         order.append("core_manifest")
         return real_manifest_writer(*args, **kwargs)
 
-    monkeypatch.setattr(module, "write_core_hash_manifest", ordered_manifest_writer)
+    monkeypatch.setattr(bundle, "write_core_hash_manifest", ordered_manifest_writer)
     manifest_path = module.finalize_smoke_bundle(
         attempt_root,
         artifact_relpath="lstm.json",

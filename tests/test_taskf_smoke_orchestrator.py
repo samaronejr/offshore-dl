@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import scripts.rrv1.taskf_smoke_orchestrator as taskf_orchestrator
 from offshore_dl.campaigns import CampaignManifest
 from offshore_dl.campaigns.bundle_attestation import BundleAttestationError
 from scripts.rrv1.taskf_smoke_orchestrator import (
@@ -15,6 +19,7 @@ from scripts.rrv1.taskf_smoke_orchestrator import (
     build_manifest_inputs,
     build_parser,
     orchestrate,
+    production_dependencies,
     receipt_finish_argv,
     receipt_start_argv,
 )
@@ -42,6 +47,116 @@ CANARY_CORRESPONDENCE_FIELDS = (
     "preprocessing_profile",
     "config_hash",
 )
+
+
+def test_clean_host_import_and_manifest_creation_need_no_ml_dependencies() -> None:
+    source = f"""
+import builtins
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+blocked = {{"joblib", "numpy", "torch"}}
+real_import = builtins.__import__
+
+def reject_ml(name, *args, **kwargs):
+    if name.partition(".")[0] in blocked:
+        raise AssertionError(f"ML dependency imported: {{name}}")
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = reject_ml
+import scripts.rrv1.taskf_smoke_orchestrator as orchestrator
+
+root = Path({str(ROOT)!r})
+closure = json.loads((root / {str(CLOSURE_PATH.relative_to(ROOT))!r}).read_text())
+canary = json.loads((root / {str(CANARY_PATH.relative_to(ROOT))!r}).read_text())
+with tempfile.TemporaryDirectory() as directory:
+    temp = Path(directory)
+    header, jobs = orchestrator.build_manifest_inputs(
+        campaign_id="rrv1-smoke_cdf-20260822T120000Z",
+        source_commit="1" * 40,
+        repository_tree_hash="2" * 40,
+        created_utc="2026-08-22T12:00:00Z",
+        results_root=temp / "rrv1-results",
+        slice_fingerprint="sha256:" + "3" * 64,
+        closure=closure,
+        canary=canary,
+    )
+    authority = orchestrator.CampaignManifest.create(temp / "campaign", header, jobs)
+    assert len(authority.manifest()["cells"]) == 1
+
+assert "scripts.run_m4_smoke" not in sys.modules
+assert blocked.isdisjoint(sys.modules)
+"""
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(ROOT / "src"), str(ROOT))),
+    }
+
+    completed = subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_production_validator_reopens_neural_checkpoint_in_measured_sif(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    attempt_root = tmp_path / "attempt-1"
+    results_root = tmp_path / "results"
+    observed: dict[str, object] = {}
+
+    def fake_validate(
+        authority: object,
+        attempt_id: str,
+        *,
+        python_executable: str | Path,
+        neural_reopen_command_prefix: tuple[str, ...],
+    ) -> SimpleNamespace:
+        observed.update(
+            authority=authority,
+            attempt_id=attempt_id,
+            python_executable=python_executable,
+            prefix=neural_reopen_command_prefix,
+        )
+        return SimpleNamespace(verdict="complete")
+
+    class Authority:
+        def __init__(self) -> None:
+            self.results_root = results_root
+
+        def worker(self, attempt_id: str, *, results_root: Path) -> SimpleNamespace:
+            assert attempt_id == "cell/attempt-1"
+            assert results_root == self.results_root
+            return SimpleNamespace(attempt_root=attempt_root)
+
+    monkeypatch.setattr(taskf_orchestrator, "validate_smoke_bundle", fake_validate)
+    authority = Authority()
+
+    outcome = production_dependencies().validate_bundle(
+        authority,
+        "cell/attempt-1",
+        python_executable="/usr/bin/python3",
+    )
+
+    assert outcome.verdict == "complete"
+    assert observed["prefix"] == (
+        "/usr/bin/apptainer",
+        "exec",
+        "--bind",
+        f"{attempt_root}/artifacts/model.pt:{attempt_root}/artifacts/model.pt:ro",
+        "/opt/rrv1/sif/offshore-dl_train.sif",
+        "python",
+    )
 
 
 def _load_object(path: Path) -> dict[str, object]:

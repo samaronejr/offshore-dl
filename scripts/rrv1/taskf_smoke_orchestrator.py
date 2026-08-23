@@ -30,14 +30,14 @@ from offshore_dl.campaigns.execution_identity import (
     HttpMetadataTransport,
     StrictMetadataClient,
 )
+from offshore_dl.campaigns.m4_smoke_bundle import (
+    SmokeEntrypointError,
+    finalize_smoke_bundle,
+)
 from offshore_dl.campaigns.manifest import CampaignManifest, CampaignManifestError
 from offshore_dl.evaluation.m4_smoke_validation import (
     SmokeValidationError,
     validate_smoke_bundle,
-)
-from scripts.run_m4_smoke import (
-    SmokeEntrypointError,
-    finalize_smoke_bundle,
 )
 
 ENVIRONMENT_CONTRACT_SHA256: Final = (
@@ -505,13 +505,38 @@ def _write_bundle_attestation(attempt_root: Path, campaign_id: str) -> Path:
     return path
 
 
+def _validate_bundle_in_measured_sif(
+    authority: Any,
+    attempt_id: str,
+    *,
+    python_executable: str | Path,
+) -> Any:
+    writer = authority.worker(attempt_id, results_root=authority.results_root)
+    attempt_root = Path(writer.attempt_root).resolve(strict=False)
+    checkpoint_path = attempt_root / "artifacts" / "model.pt"
+    command_prefix = (
+        str(RUNTIME_PATH),
+        "exec",
+        "--bind",
+        f"{checkpoint_path}:{checkpoint_path}:ro",
+        str(SIF_PATH),
+        "python",
+    )
+    return validate_smoke_bundle(
+        authority,
+        attempt_id,
+        python_executable=python_executable,
+        neural_reopen_command_prefix=command_prefix,
+    )
+
+
 def production_dependencies() -> OrchestratorDependencies:
     return OrchestratorDependencies(
         create_manifest=CampaignManifest.create,
         run_command=_run_subprocess,
         measure_slice_fingerprint=_measure_slice_fingerprint,
         finalize_bundle=finalize_smoke_bundle,
-        validate_bundle=validate_smoke_bundle,
+        validate_bundle=_validate_bundle_in_measured_sif,
         write_attestation=_write_bundle_attestation,
         verify_attestation=verify_bundle_attestation,
         utc_now=_utc_now,

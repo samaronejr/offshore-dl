@@ -4,6 +4,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -379,6 +380,75 @@ def test_happy_neural_bundle_writes_detail_then_exact_validator_receipt(
     assert current["validation_state"] == "incomplete"
 
 
+def test_neural_reopen_uses_injected_prefix_and_bounded_strict_subprocess(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    authority, attempt = _completed_bundle(tmp_path)
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    def fake_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=0,
+            stdout='{"object_count":1}\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr(smoke_validation.subprocess, "run", fake_run)
+    prefix = ["/usr/bin/apptainer", "exec", "/image.sif", "python"]
+
+    outcome = validate_smoke_bundle(
+        authority,
+        str(attempt["attempt_id"]),
+        neural_reopen_command_prefix=prefix,
+    )
+
+    assert outcome.verdict == "complete"
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    command = args[0]
+    assert command[: len(prefix)] == prefix
+    assert command[len(prefix)] == "-c"
+    assert command[-1].endswith("artifacts/model.pt")
+    assert "torch.load" in command[len(prefix) + 1]
+    assert "map_location='cpu'" in command[len(prefix) + 1]
+    assert "weights_only=True" in command[len(prefix) + 1]
+    assert kwargs["timeout"] == 60
+    assert kwargs["capture_output"] is True
+    assert kwargs["text"] is True
+    assert kwargs["check"] is False
+
+
+@pytest.mark.parametrize(
+    "failure_kind",
+    ["timeout", "nonzero", "malformed", "empty"],
+)
+def test_neural_reopen_rejects_subprocess_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_kind: str,
+) -> None:
+    authority, attempt = _completed_bundle(tmp_path)
+
+    def fake_run(*args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if failure_kind == "timeout":
+            raise subprocess.TimeoutExpired(args[0], timeout=60)
+        if failure_kind == "nonzero":
+            return subprocess.CompletedProcess(args[0], 2, "", "failed")
+        stdout = "not-json\n" if failure_kind == "malformed" else '{"object_count":0}\n'
+        return subprocess.CompletedProcess(args[0], 0, stdout, "")
+
+    monkeypatch.setattr(smoke_validation.subprocess, "run", fake_run)
+
+    outcome = validate_smoke_bundle(authority, str(attempt["attempt_id"]))
+    detail = json.loads(outcome.detail_path.read_text(encoding="utf-8"))
+
+    assert outcome.verdict == "invalid"
+    assert detail["failure"]["code"] == "checkpoint_reopen"
+
+
 def test_happy_rf_bundle_uses_bounded_minimal_environment_subprocess(
     tmp_path: Path,
     monkeypatch,
@@ -527,7 +597,7 @@ def test_order_checkpoint_mutation_is_rejected_before_reopen(
         reopened = True
         raise AssertionError("checkpoint reopen must follow core verification")
 
-    monkeypatch.setattr(smoke_validation.torch, "load", forbidden_reopen)
+    monkeypatch.setattr(smoke_validation.subprocess, "run", forbidden_reopen)
     outcome = validate_smoke_bundle(authority, str(attempt["attempt_id"]))
     detail = json.loads(outcome.detail_path.read_text(encoding="utf-8"))
 
@@ -654,11 +724,18 @@ def test_execution_receipt_rejects_non_schema_purpose_fields(tmp_path: Path) -> 
     assert outcome.verdict == "invalid"
 
 
-def test_ast_requires_weights_only_and_forbids_in_process_joblib_load() -> None:
+def test_ast_requires_subprocess_torch_load_and_forbids_in_process_ml_imports() -> None:
     tree = ast.parse(VALIDATOR_SOURCE.read_text(encoding="utf-8"))
+    assert not any(
+        isinstance(node, (ast.Import, ast.ImportFrom))
+        and any(alias.name in {"joblib", "torch"} for alias in node.names)
+        for node in ast.walk(tree)
+    )
+
+    reopen_tree = ast.parse(smoke_validation._NEURAL_REOPEN_CODE)
     torch_loads = [
         node
-        for node in ast.walk(tree)
+        for node in ast.walk(reopen_tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and isinstance(node.func.value, ast.Name)
@@ -677,11 +754,6 @@ def test_ast_requires_weights_only_and_forbids_in_process_joblib_load() -> None:
         and isinstance(node.func.value, ast.Name)
         and node.func.value.id == "joblib"
         and node.func.attr == "load"
-        for node in ast.walk(tree)
-    )
-    assert not any(
-        isinstance(node, (ast.Import, ast.ImportFrom))
-        and any(alias.name == "joblib" for alias in node.names)
         for node in ast.walk(tree)
     )
 
