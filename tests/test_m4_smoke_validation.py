@@ -143,11 +143,20 @@ def _write_final_execution_receipt(
     }
     payload = {
         "receipt_schema_version": 3,
+        "campaign_id": header["campaign_id"],
         "manifest_hash": authority.content_hash,
         "cell_id": attempt["cell_id"],
         "attempt_id": attempt["attempt_id"],
         "attempt_number": attempt["attempt_number"],
         "results_root": str(authority.results_root),
+        "artifact_path": str(
+            authority.worker(
+                str(attempt["attempt_id"]), results_root=authority.results_root
+            ).artifact_path
+        ),
+        "artifact_sha256": None,
+        "selected_well": attempt.get("selected_well"),
+        "selected_well_token": attempt.get("selected_well_token"),
         "source_commit": header["source_commit"],
         "repository_tree_hash": header["repository_tree_hash"],
         "worktree_status_clean": True,
@@ -156,9 +165,22 @@ def _write_final_execution_receipt(
         "slurm_partition": None,
         "slurm_array_task_id": None,
         **environment_contract,
+        "python_version": "3.11.0",
         "environment_contract_sha256": header["environment_contract_sha256"],
         "finished_utc": None,
         "exit_code": None,
+        "torch_version": "2.5.0",
+        "torch_cuda_version": None,
+        "cuda_runtime": None,
+        "gpu_model": None,
+        "driver_version": None,
+        "hostname": "synthetic-host",
+        "dataset_fingerprints": {"cdf": DATASET_FINGERPRINT},
+        "config_hashes": {},
+        "env_vars": {},
+        "seed": 42,
+        "strict_determinism": True,
+        "started_utc": "2026-08-22T12:00:00Z",
         **build_v3_identity_sections(
             execution_contract=execution_contract,
             observed_identity=observed_identity,
@@ -378,6 +400,29 @@ def test_happy_neural_bundle_writes_detail_then_exact_validator_receipt(
     current = authority.attempt(str(attempt["attempt_id"]))
     assert current["execution_state"] == "completed_unvalidated"
     assert current["validation_state"] == "incomplete"
+
+
+@pytest.mark.parametrize("mutation", ["missing", "extra"])
+def test_execution_receipt_contract_rejects_missing_or_extra_fields(
+    tmp_path: Path, mutation: str
+) -> None:
+    authority, attempt = _completed_bundle(tmp_path)
+    receipt_path = _attempt_root(authority, attempt) / "receipts" / "execution.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if mutation == "missing":
+        receipt.pop("started_utc")
+    else:
+        receipt["unexpected_field"] = True
+    receipt_path.write_bytes(_canonical_bytes(receipt))
+    _rewrite_core_manifest(authority, attempt)
+    outcome = validate_smoke_bundle(
+        authority, str(attempt["attempt_id"]), python_executable=sys.executable
+    )
+    detail = json.loads(outcome.detail_path.read_text(encoding="utf-8"))
+    assert detail["failure"] == {
+        "code": "execution_schema",
+        "text": "execution receipt field set is invalid",
+    }
 
 
 def test_neural_reopen_uses_injected_prefix_and_bounded_strict_subprocess(

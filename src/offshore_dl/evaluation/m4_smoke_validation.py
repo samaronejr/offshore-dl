@@ -28,7 +28,7 @@ from offshore_dl.campaigns.execution_provenance import (
 )
 from offshore_dl.campaigns.manifest import CampaignManifest
 from offshore_dl.campaigns.receipt_v3 import (
-    V3_EXTRA_KEYS,
+    RECEIPT_KEYS_V3,
     ReceiptV3Error,
     validate_v3_sections,
 )
@@ -81,27 +81,7 @@ _LOG_KEYS = {
     "checkpoint_relpath",
 }
 _ENVIRONMENT_KEYS = {"python_version", "torch_version"}
-_EXECUTION_KEYS = {
-    "receipt_schema_version",
-    "manifest_hash",
-    "cell_id",
-    "attempt_id",
-    "attempt_number",
-    "results_root",
-    "source_commit",
-    "repository_tree_hash",
-    "worktree_status_clean",
-    "venue",
-    "slurm_job_id",
-    "slurm_partition",
-    "slurm_array_task_id",
-    "container_digest",
-    "sif_sha256",
-    "pip_freeze_sha256",
-    "environment_contract_sha256",
-    "finished_utc",
-    "exit_code",
-} | set(V3_EXTRA_KEYS)
+_EXECUTION_KEYS = RECEIPT_KEYS_V3
 _DETAIL_KEYS = {
     "schema",
     "schema_version",
