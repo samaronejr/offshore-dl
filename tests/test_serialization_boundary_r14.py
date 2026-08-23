@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Never, Protocol, TypeAlias
 
 import numpy as np
@@ -12,6 +16,8 @@ from offshore_dl.utils.serialization import (
     SerializableInput,
     make_serializable,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 SerializationProbeInput: TypeAlias = (
@@ -32,7 +38,7 @@ if TYPE_CHECKING:
     tensor_to_list: _TensorToList
 else:
     serialize_at_runtime_boundary = make_serializable
-    tensor_to_list = getattr(torch.Tensor, "tolist")
+    tensor_to_list = torch.Tensor.tolist
 
 
 @pytest.mark.parametrize(
@@ -119,3 +125,58 @@ def test_serializer_converts_ndarray_and_tensor_once_before_recursive_validation
     }
     assert (array.tolist_calls, array.getitem_calls) == (1, 0)
     assert tensor_calls == {"tolist": 1, "getitem": 0}
+
+
+def test_plain_serialization_never_imports_optional_ml_dependencies() -> None:
+    source = """
+import builtins
+import sys
+
+blocked = {"numpy", "torch"}
+real_import = builtins.__import__
+
+def reject_optional(name, *args, **kwargs):
+    if name.partition(".")[0] in blocked:
+        raise AssertionError(f"optional dependency imported: {name}")
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = reject_optional
+from offshore_dl.utils.serialization import make_serializable
+
+assert make_serializable({"plain": [1, 2.5, True, None], "study": object()}) == {
+    "plain": [1, 2.5, True, None]
+}
+assert blocked.isdisjoint(sys.modules)
+"""
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(ROOT / "src"), str(ROOT))),
+    }
+
+    completed = subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_loaded_numpy_and_torch_values_keep_the_existing_serialization_contract() -> None:
+    payload = {
+        "scalars": [np.int64(7), np.float64(float("nan")), np.bool_(True)],
+        "array": np.array([[1.0, float("inf")]], dtype=np.float64),
+        "tensor": torch.tensor([[2.0, 3.0]]),
+        "nested": ({"value": np.float32(4.5)},),
+    }
+
+    assert make_serializable(payload) == {
+        "scalars": [7, None, True],
+        "array": [[1.0, None]],
+        "tensor": [[2.0, 3.0]],
+        "nested": [{"value": 4.5}],
+    }

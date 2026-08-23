@@ -5,8 +5,8 @@ applies only to artifacts produced by this same bundle, and reopening occurs
 only AFTER every core SHA-256 and byte count has been recomputed successfully
 against ``core-hash-manifest.json``. This validator does NOT protect against a
 hostile third-party pickle. No OS sandbox is used. The Random Forest subprocess
-is defense-in-depth for accidental side effects and hangs, not a security
-boundary.
+and neural subprocess are defense-in-depth for accidental side effects and
+hangs, not a security boundary.
 """
 
 from __future__ import annotations
@@ -16,12 +16,10 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final, final
-
-import torch
 
 from offshore_dl.campaigns.execution_identity import EXECUTION_IDENTITY_FIELDS
 from offshore_dl.campaigns.execution_provenance import (
@@ -45,8 +43,9 @@ THREAT_MODEL: Final = (
     "Checkpoint reopening applies only to artifacts produced by this same bundle "
     "and occurs only after every core SHA-256 and byte count has been recomputed "
     "successfully against core-hash-manifest.json. It does not protect against a "
-    "hostile third-party pickle. No OS sandbox is used. The subprocess is "
-    "defense-in-depth for accidental side effects and hangs, not a security boundary."
+    "hostile third-party pickle. No OS sandbox is used. The neural and Random "
+    "Forest subprocesses are defense-in-depth for accidental side effects and "
+    "hangs, not a security boundary."
 )
 
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -131,6 +130,16 @@ _RF_SUBPROCESS_ENV: Final = {
     "PYTHONNOUSERSITE": "1",
     "PYTHONDONTWRITEBYTECODE": "1",
 }
+_NEURAL_REOPEN_CODE: Final = (
+    "import json,sys\n"
+    "from collections.abc import Mapping\n"
+    "import torch\n"
+    "state=torch.load(sys.argv[1],map_location='cpu',weights_only=True)\n"
+    "valid=isinstance(state,Mapping) and bool(state)\n"
+    "count=len(state) if valid else 0\n"
+    "print(json.dumps({'object_count':count},sort_keys=True,separators=(',',':')))\n"
+    "raise SystemExit(0 if valid else 2)\n"
+)
 _RF_REOPEN_CODE: Final = (
     "import json,sys\n"
     "import joblib\n"
@@ -433,22 +442,59 @@ def _validate_execution_receipt(
         raise SmokeValidationError("identity_mismatch", "execution identity is invalid")
 
 
-def _reopen_neural(path: Path) -> dict[str, object]:
+def _reopen_neural(
+    path: Path, *, command_prefix: Sequence[str | Path]
+) -> dict[str, object]:
+    if isinstance(command_prefix, (str, bytes)):
+        raise SmokeValidationError(
+            "checkpoint_reopen", "neural subprocess command prefix is invalid"
+        )
+    prefix = [str(part) for part in command_prefix]
+    if not prefix or any(not part for part in prefix):
+        raise SmokeValidationError(
+            "checkpoint_reopen", "neural subprocess command prefix is invalid"
+        )
     try:
-        state = torch.load(path, map_location="cpu", weights_only=True)
-    except Exception as error:
+        process = subprocess.run(
+            [*prefix, "-c", _NEURAL_REOPEN_CODE, str(path)],
+            timeout=60,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
         raise SmokeValidationError(
-            "checkpoint_reopen", f"neural checkpoint did not reopen: {error}"
+            "checkpoint_reopen", f"neural subprocess failed: {error}"
         ) from error
-    if not isinstance(state, Mapping) or not state:
+    if process.returncode != 0:
         raise SmokeValidationError(
-            "checkpoint_reopen", "neural checkpoint must contain a nonempty state mapping"
+            "checkpoint_reopen",
+            f"neural checkpoint did not reopen: exit {process.returncode}",
+        )
+    try:
+        payload = strict_json_loads(process.stdout)
+    except ProvenanceBindingError as error:
+        raise SmokeValidationError(
+            "checkpoint_reopen", "neural subprocess output is invalid"
+        ) from error
+    if not isinstance(payload, dict) or set(payload) != {"object_count"}:
+        raise SmokeValidationError(
+            "checkpoint_reopen", "neural subprocess output has invalid shape"
+        )
+    object_count = payload.get("object_count")
+    if (
+        not isinstance(object_count, int)
+        or isinstance(object_count, bool)
+        or object_count <= 0
+    ):
+        raise SmokeValidationError(
+            "checkpoint_reopen", "neural state object count must be positive"
         )
     return {
         "attempted": True,
         "kind": "torch_state_dict",
         "passed": True,
-        "object_count": len(state),
+        "object_count": object_count,
         "estimator_count": None,
     }
 
@@ -511,6 +557,7 @@ def _validate_documents_and_reopen(
     checks: dict[str, object],
     *,
     python_executable: str | Path,
+    neural_reopen_command_prefix: Sequence[str | Path] | None,
 ) -> None:
     result = _strict_document(core_bytes[result_relpath], label="result")
     _validate_result(result, attempt)
@@ -544,7 +591,14 @@ def _validate_documents_and_reopen(
             checkpoint_path, python_executable=python_executable
         )
     else:
-        checks["checkpoint_reopen"] = _reopen_neural(checkpoint_path)
+        checks["checkpoint_reopen"] = _reopen_neural(
+            checkpoint_path,
+            command_prefix=(
+                (python_executable,)
+                if neural_reopen_command_prefix is None
+                else neural_reopen_command_prefix
+            ),
+        )
 
 
 def _initial_checks() -> dict[str, object]:
@@ -654,6 +708,7 @@ def validate_smoke_bundle(
     attempt_id: str,
     *,
     python_executable: str | Path = sys.executable,
+    neural_reopen_command_prefix: Sequence[str | Path] | None = None,
 ) -> SmokeValidationResult:
     """Validate one completed smoke bundle and write detail then four-key receipt.
 
@@ -684,6 +739,7 @@ def validate_smoke_bundle(
             checkpoint_relpath,
             checks,
             python_executable=python_executable,
+            neural_reopen_command_prefix=neural_reopen_command_prefix,
         )
     except SmokeValidationError as error:
         failure = error
