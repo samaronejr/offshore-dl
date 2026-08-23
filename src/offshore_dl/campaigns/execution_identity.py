@@ -17,7 +17,7 @@ import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol, final
 from urllib.parse import quote
@@ -292,7 +292,9 @@ class SystemClock:
     def utc_now(self) -> str:
         from datetime import datetime
 
-        return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.now(tz=timezone.utc).strftime(  # noqa: UP017 - VM host supports Python 3.10
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
 
 
 @final

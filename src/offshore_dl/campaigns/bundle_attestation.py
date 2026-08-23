@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Final, final
 
@@ -141,7 +141,9 @@ def _parse_utc(value: object, *, label: str) -> datetime:
     if not isinstance(value, str):
         raise BundleAttestationError(f"{label} must be a UTC timestamp")
     try:
-        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc  # noqa: UP017 - VM host supports Python 3.10
+        )
     except ValueError as error:
         raise BundleAttestationError(f"{label} must be a UTC timestamp") from error
     if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:

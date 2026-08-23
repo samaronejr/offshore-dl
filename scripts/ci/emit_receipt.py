@@ -14,7 +14,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 from urllib.parse import quote
@@ -112,7 +112,9 @@ class ReceiptError(Exception):
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime(  # noqa: UP017 - VM host supports Python 3.10
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
 
 def _short_reason(error: object) -> str:
