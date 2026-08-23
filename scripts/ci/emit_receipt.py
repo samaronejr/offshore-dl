@@ -32,15 +32,15 @@ from offshore_dl.campaigns.manifest import (
     _strict_json_loads,
 )
 from offshore_dl.campaigns.receipt_v3 import (
+    RECEIPT_KEYS_V3,
+    ReceiptV3Error,
+    validate_v3_sections,
+)
+from offshore_dl.campaigns.receipt_v3 import (
     RECEIPT_SCHEMA_VERSION_V2 as RECEIPT_SCHEMA_VERSION_V2_ALIAS,
 )
 from offshore_dl.campaigns.receipt_v3 import (
     RECEIPT_SCHEMA_VERSION_V3 as RECEIPT_SCHEMA_VERSION_V3_ALIAS,
-)
-from offshore_dl.campaigns.receipt_v3 import (
-    V3_EXTRA_KEYS,
-    ReceiptV3Error,
-    validate_v3_sections,
 )
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import JsonValue
@@ -102,7 +102,7 @@ REQUIRED_KEYS: Final = frozenset(
         "exit_code",
     }
 )
-REQUIRED_KEYS_V3: Final = REQUIRED_KEYS | V3_EXTRA_KEYS
+REQUIRED_KEYS_V3: Final = RECEIPT_KEYS_V3
 _GIT_HASH: Final = re.compile(r"^[0-9a-f]{40}$")
 _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _UTC_TIMESTAMP: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
