@@ -465,10 +465,30 @@ def _validate_absolute_posix_path(value: JsonValue, field: str) -> str:
     return text
 
 
-def _validate_results_root(value: JsonValue) -> str:
+def _taskf_smoke_campaign_id(header: Mapping[str, object]) -> str | None:
+    campaign_id = header.get("campaign_id")
+    if (
+        header.get("manifest_schema_version") == MANIFEST_SCHEMA_VERSION_V3
+        and _is_smoke_family(header.get("family"))
+        and isinstance(campaign_id, str)
+    ):
+        return campaign_id
+    return None
+
+
+def _validate_results_root(
+    value: JsonValue,
+    *,
+    taskf_smoke_campaign_id: str | None = None,
+) -> str:
     text = _require_string(value, "results_root")
     try:
-        return str(authoritative_rrv1_results_root(text))
+        return str(
+            authoritative_rrv1_results_root(
+                text,
+                taskf_smoke_campaign_id=taskf_smoke_campaign_id,
+            )
+        )
     except ValueError as error:
         raise SchemaValidationError(f"results_root: {error}") from error
 
@@ -853,7 +873,10 @@ def _validate_common_header_fields(payload: JsonObject) -> JsonObject:
     created_utc = str(payload["created_utc"])
     if _UTC_TIMESTAMP.fullmatch(created_utc) is None:
         raise SchemaValidationError("created_utc must be a second-precision UTC timestamp")
-    payload["results_root"] = _validate_results_root(payload["results_root"])
+    payload["results_root"] = _validate_results_root(
+        payload["results_root"],
+        taskf_smoke_campaign_id=_taskf_smoke_campaign_id(payload),
+    )
     fingerprints = payload["dataset_fingerprints"]
     if not isinstance(fingerprints, dict):
         raise SchemaValidationError("dataset_fingerprints must be a JSON object")
@@ -1144,10 +1167,15 @@ class AttemptWriter:
     ) -> None:
         configured_root = Path(results_root)
         manifest_text = str(authority.results_root)
+        manifest = authority.manifest()
+        header = manifest.get("header")
+        if not isinstance(header, dict):
+            raise ManifestIntegrityError("manifest header must be an object")
         try:
             configured_root = authoritative_rrv1_results_root(
                 results_root,
                 manifest_root=manifest_text,
+                taskf_smoke_campaign_id=_taskf_smoke_campaign_id(header),
             )
         except ValueError as error:
             raise WorkerPathError(str(error)) from error
