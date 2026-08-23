@@ -57,7 +57,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-blocked = {{"joblib", "numpy", "torch"}}
+blocked = {{"google", "joblib", "numpy", "torch"}}
 real_import = builtins.__import__
 
 def reject_ml(name, *args, **kwargs):
@@ -67,6 +67,7 @@ def reject_ml(name, *args, **kwargs):
 
 builtins.__import__ = reject_ml
 import scripts.rrv1.taskf_smoke_orchestrator as orchestrator
+import scripts.ci.emit_receipt as receipt_emitter
 
 root = Path({str(ROOT)!r})
 closure = json.loads((root / {str(CLOSURE_PATH.relative_to(ROOT))!r}).read_text())
@@ -85,6 +86,21 @@ with tempfile.TemporaryDirectory() as directory:
     )
     authority = orchestrator.CampaignManifest.create(temp / "campaign", header, jobs)
     assert len(authority.manifest()["cells"]) == 1
+
+    receipt_argv = orchestrator.receipt_start_argv(
+        python_executable="/usr/bin/python3",
+        checkout=root,
+        authority_dir=temp / "campaign",
+        attempt_id="cell/attempt-1",
+        results_root=temp / "rrv1-results",
+    )
+    assert "--verify-identity-token-in-sif" in receipt_argv
+
+    verifier = receipt_emitter.sif_token_verifier_factory(
+        Path("/usr/bin/apptainer"),
+        Path("/opt/rrv1/sif/offshore-dl_train.sif"),
+    )
+    assert type(verifier).__name__ == "SifGoogleTokenVerifier"
 
 assert "scripts.run_m4_smoke" not in sys.modules
 assert blocked.isdisjoint(sys.modules)
@@ -280,6 +296,7 @@ def test_schema3_receipt_vectors_use_required_paths_and_no_observed_digests(
         assert argv[argv.index("--repository-root") + 1] == str(checkout)
         assert "--sif-sha256" not in argv
         assert "--container-digest" not in argv
+        assert "--verify-identity-token-in-sif" in argv
     assert "--start" in start
     assert "--finish" in finish
     assert finish[finish.index("--exit-code") + 1] == "17"
