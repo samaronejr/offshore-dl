@@ -208,6 +208,47 @@ def test_literal_todo12_mapping_creates_real_manifest(tmp_path: Path) -> None:
     }
 
 
+def test_literal_taskf_results_root_creates_real_manifest_and_worker(
+    tmp_path: Path,
+) -> None:
+    campaign_id = "rrv1-smoke_cdf-20260822T120000Z"
+    auth_root = tmp_path / "taskf-smoke"
+    checkout = auth_root / campaign_id / "src"
+    authority_dir, results_root, resolved_checkout = taskf_orchestrator._validated_config(
+        TaskFConfig(
+            campaign_id=campaign_id,
+            checkout=checkout,
+            auth_root=auth_root,
+            expected_head="1" * 40,
+        )
+    )
+    header, jobs = build_manifest_inputs(
+        campaign_id=campaign_id,
+        source_commit="1" * 40,
+        repository_tree_hash="2" * 40,
+        created_utc="2026-08-22T12:00:00Z",
+        results_root=results_root,
+        slice_fingerprint=f"sha256:{'3' * 64}",
+        closure=_load_object(CLOSURE_PATH),
+        canary=_load_object(CANARY_PATH),
+    )
+
+    authority = CampaignManifest.create(authority_dir, header, jobs)
+    cells = authority.manifest()["cells"]
+    assert isinstance(cells, list)
+    assert len(cells) == 1
+    cell = cells[0]
+    assert isinstance(cell, dict)
+    attempt_id = f"{cell['cell_id']}/attempt-1"
+    worker = authority.worker(attempt_id, results_root=authority.results_root)
+
+    assert resolved_checkout == checkout
+    assert results_root == auth_root / campaign_id / "results"
+    assert authority.results_root == results_root
+    assert worker.results_root == results_root
+    assert worker.attempt_root.is_relative_to(results_root)
+
+
 def test_schema3_receipt_vectors_use_required_paths_and_no_observed_digests(
     tmp_path: Path,
 ) -> None:

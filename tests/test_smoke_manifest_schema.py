@@ -11,6 +11,7 @@ from offshore_dl.campaigns import (
     IllegalTransitionError,
     ManifestIntegrityError,
     SchemaValidationError,
+    WorkerPathError,
     validate_manifest_header,
 )
 from offshore_dl.campaigns.execution_identity import EXECUTION_IDENTITY_FIELDS
@@ -28,6 +29,7 @@ _FAMILY_SPECS = {
 }
 _SLICE_FINGERPRINT = f"sha256:{'f' * 64}"
 _SMOKE_HEADER_POLICY_FIELDS = ("effective", "m4_authorized", "promotion_allowed")
+_TASKF_CAMPAIGN_ID = "rrv1-smoke_cdf-20260822T120000Z"
 
 
 def _canonical(value: object) -> str:
@@ -181,6 +183,93 @@ def _write_legacy_execution_receipt(
             "environment_contract_sha256": environment_contract_sha256(environment),
         }
     )
+
+
+@pytest.mark.parametrize(
+    ("case", "parts"),
+    [
+        ("generic", ("results",)),
+        (
+            "mismatched-campaign",
+            ("taskf-smoke", "rrv1-smoke_cdf-20260822T120001Z", "results"),
+        ),
+        ("wrong-taskf-parent", ("task-f-smoke", _TASKF_CAMPAIGN_ID, "results")),
+        (
+            "quarantined-pre-fix",
+            ("taskf-smoke", _TASKF_CAMPAIGN_ID, "results", "pre_fix"),
+        ),
+        (
+            "quarantined-post-fix",
+            ("taskf-smoke", _TASKF_CAMPAIGN_ID, "results", "post_fix"),
+        ),
+        (
+            "quarantined-hpo",
+            ("taskf-smoke", _TASKF_CAMPAIGN_ID, "results", "hpo"),
+        ),
+    ],
+)
+def test_taskf_results_root_opt_in_rejects_every_other_shape(
+    tmp_path: Path,
+    case: str,
+    parts: tuple[str, ...],
+) -> None:
+    header = _smoke_header("smoke_cdf")
+    header["results_root"] = str(tmp_path.joinpath(*parts))
+
+    with pytest.raises(
+        SchemaValidationError,
+        match="generic or quarantined historical root",
+    ):
+        CampaignManifest.create(
+            tmp_path / f"authority-{case}", header, _smoke_jobs("smoke_cdf")
+        )
+
+
+@pytest.mark.parametrize("schema_version", [2, 3])
+def test_taskf_results_root_opt_in_rejects_non_smoke_manifests(
+    tmp_path: Path,
+    schema_version: int,
+) -> None:
+    header = (
+        golden_v2_header()
+        if schema_version == 2
+        else synthetic_v3_header()
+    )
+    campaign_id = str(header["campaign_id"])
+    header["results_root"] = str(
+        tmp_path / "taskf-smoke" / campaign_id / "results"
+    )
+
+    with pytest.raises(
+        SchemaValidationError,
+        match="generic or quarantined historical root",
+    ):
+        CampaignManifest.create(
+            tmp_path / f"authority-v{schema_version}", header, [golden_v2_job()]
+        )
+
+
+def test_taskf_worker_still_rejects_root_different_from_manifest(
+    tmp_path: Path,
+) -> None:
+    header = _smoke_header("smoke_cdf")
+    results_root = tmp_path / "taskf-smoke" / _TASKF_CAMPAIGN_ID / "results"
+    header["results_root"] = str(results_root)
+    authority = CampaignManifest.create(
+        tmp_path / "authority", header, _smoke_jobs("smoke_cdf")
+    )
+    cells = authority.manifest()["cells"]
+    assert isinstance(cells, list)
+    assert len(cells) == 1
+    cell = cells[0]
+    assert isinstance(cell, dict)
+    attempt_id = f"{cell['cell_id']}/attempt-1"
+
+    with pytest.raises(
+        WorkerPathError,
+        match="does not match the manifest-declared root",
+    ):
+        authority.worker(attempt_id, results_root=results_root.parent / "artifacts")
 
 
 def test_retry_above_max_attempts_rejected(tmp_path: Path) -> None:
