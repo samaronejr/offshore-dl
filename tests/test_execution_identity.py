@@ -23,10 +23,13 @@ from offshore_dl.campaigns.execution_identity import (
     ExecutionIdentityError,
     IdentityMismatchError,
     IdentityTokenError,
+    IdentityVerifierProcessError,
+    IdentityVerifierProtocolError,
     MetadataContractError,
     MetadataResponse,
     MetadataUnavailableError,
     RuntimeProbeError,
+    SifGoogleTokenVerifier,
     StrictMetadataClient,
     canonical_audience,
     compare_execution_identity,
@@ -303,6 +306,106 @@ def test_identity_token_verification_failure_never_quotes_the_token() -> None:
             clock=FakeClock(), expected={})
     assert SYNTHETIC_TOKEN not in str(info.value)
     assert SYNTHETIC_TOKEN not in repr(info.value)
+
+
+def _sif_verifier(
+    result: CommandResult | Exception,
+) -> tuple[SifGoogleTokenVerifier, list[tuple[list[str], str, float]]]:
+    calls: list[tuple[list[str], str, float]] = []
+
+    def run(argv, stdin: str, timeout: float) -> CommandResult:
+        calls.append((list(argv), stdin, timeout))
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    return (
+        SifGoogleTokenVerifier(
+            runtime=Path("/usr/bin/apptainer"),
+            sif_path=Path("/opt/rrv1/sif/offshore-dl_train.sif"),
+            process_runner=run,
+        ),
+        calls,
+    )
+
+
+def test_sif_google_verifier_uses_stdin_and_returns_verified_claims() -> None:
+    verifier, calls = _sif_verifier(CommandResult(0, json.dumps(_claims()), ""))
+
+    claims = verifier(SYNTHETIC_TOKEN, audience=AUDIENCE)
+
+    assert claims == _claims()
+    assert len(calls) == 1
+    argv, stdin, timeout = calls[0]
+    assert json.loads(stdin) == {"audience": AUDIENCE, "token": SYNTHETIC_TOKEN}
+    assert SYNTHETIC_TOKEN not in argv
+    assert SYNTHETIC_TOKEN not in " ".join(argv)
+    assert argv[:4] == ["/usr/bin/apptainer", "exec", "--no-home", "--cleanenv"]
+    assert "/opt/rrv1/sif/offshore-dl_train.sif" in argv
+    assert "/opt/venv/bin/python" in argv
+    assert "clock_skew_in_seconds=30" in argv[-1]
+    assert timeout == 60.0
+
+
+def test_sif_google_verifier_unavailable_runtime_is_sanitized() -> None:
+    verifier, _ = _sif_verifier(
+        FileNotFoundError(f"runtime unavailable while handling {SYNTHETIC_TOKEN}")
+    )
+
+    with pytest.raises(IdentityVerifierProcessError, match="FileNotFoundError") as info:
+        verifier(SYNTHETIC_TOKEN, audience=AUDIENCE)
+
+    assert SYNTHETIC_TOKEN not in str(info.value)
+    assert SYNTHETIC_TOKEN not in repr(info.value)
+
+
+def test_sif_google_verifier_nonzero_status_discards_process_output() -> None:
+    verifier, _ = _sif_verifier(
+        CommandResult(23, SYNTHETIC_TOKEN, f"rejected {SYNTHETIC_TOKEN}")
+    )
+
+    with pytest.raises(IdentityVerifierProcessError, match="status 23") as info:
+        verifier(SYNTHETIC_TOKEN, audience=AUDIENCE)
+
+    assert SYNTHETIC_TOKEN not in str(info.value)
+    assert SYNTHETIC_TOKEN not in repr(info.value)
+
+    with pytest.raises(IdentityTokenError, match="status 23") as wrapped:
+        verify_instance_identity(
+            token=SYNTHETIC_TOKEN,
+            audience=AUDIENCE,
+            verifier=verifier,
+            clock=FakeClock(),
+            expected={},
+        )
+    assert SYNTHETIC_TOKEN not in str(wrapped.value)
+
+
+def test_sif_google_verifier_malformed_output_is_sanitized() -> None:
+    verifier, _ = _sif_verifier(
+        CommandResult(0, f"not-json {SYNTHETIC_TOKEN}", "")
+    )
+
+    with pytest.raises(IdentityVerifierProtocolError, match="strict JSON") as info:
+        verifier(SYNTHETIC_TOKEN, audience=AUDIENCE)
+
+    assert SYNTHETIC_TOKEN not in str(info.value)
+    assert SYNTHETIC_TOKEN not in repr(info.value)
+
+
+def test_sif_google_verifier_claims_still_face_host_audience_check() -> None:
+    verifier, _ = _sif_verifier(
+        CommandResult(0, json.dumps(_claims(aud="wrong-audience")), "")
+    )
+
+    with pytest.raises(IdentityTokenError, match="audience"):
+        verify_instance_identity(
+            token=SYNTHETIC_TOKEN,
+            audience=AUDIENCE,
+            verifier=verifier,
+            clock=FakeClock(),
+            expected=_claims()["google"]["compute_engine"],
+        )
 
 
 @pytest.mark.parametrize("issuer", ["https://evil.example", "accounts.example.com", None])

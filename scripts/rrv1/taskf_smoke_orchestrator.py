@@ -261,6 +261,7 @@ def _receipt_common_argv(
         str(SIF_PATH),
         "--repository-root",
         str(checkout),
+        "--verify-identity-token-in-sif",
     ]
 
 

@@ -15,12 +15,14 @@ import hashlib
 import json
 import re
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol, final
 from urllib.parse import quote
+
+from offshore_dl.campaigns.sif_runtime_probe import SIF_INTERPRETER, SIF_WORKDIR
 
 METADATA_HOST: Final = "metadata.google.internal"
 METADATA_ROOT: Final = f"http://{METADATA_HOST}/computeMetadata/v1/"
@@ -32,6 +34,8 @@ METADATA_CONNECT_TIMEOUT: Final = 3.0
 METADATA_TOTAL_TIMEOUT: Final = 10.0
 METADATA_MAX_BYTES: Final = 64 * 1024
 TOKEN_CLOCK_SKEW_SECONDS: Final = 30
+TOKEN_VERIFIER_TIMEOUT_SECONDS: Final = 60.0
+TOKEN_VERIFIER_MAX_OUTPUT_BYTES: Final = 64 * 1024
 GOOGLE_ISSUERS: Final = frozenset(
     {"https://accounts.google.com", "accounts.google.com"}
 )
@@ -132,6 +136,18 @@ class RuntimeProbeError(ExecutionIdentityError):
 
 
 @final
+class IdentityVerifierProcessError(ExecutionIdentityError):
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@final
+class IdentityVerifierProtocolError(ExecutionIdentityError):
+    pass
+
+
+@final
 @dataclass(frozen=True)
 class MetadataResponse:
     status: int
@@ -146,6 +162,9 @@ class CommandResult:
     returncode: int
     stdout: str
     stderr: str
+
+
+TokenVerifierProcessRunner = Callable[[Sequence[str], str, float], CommandResult]
 
 
 class MetadataTransport(Protocol):
@@ -249,7 +268,7 @@ class HttpMetadataTransport:
 class GoogleTokenVerifier:
     """Concrete verifier: google-auth verify_token with explicit audience/skew."""
 
-    def __init__(self, request: object | None = None) -> None:
+    def __init__(self, request: Any | None = None) -> None:
         self._request = request
 
     def __call__(self, token: str, *, audience: str) -> Mapping[str, Any]:
@@ -263,6 +282,128 @@ class GoogleTokenVerifier:
             audience=audience,
             clock_skew_in_seconds=TOKEN_CLOCK_SKEW_SECONDS,
         )
+
+
+_SIF_GOOGLE_TOKEN_VERIFIER_SOURCE: Final = (
+    "import json,sys\n"
+    "try:\n"
+    " from google.auth.transport import requests as google_requests\n"
+    " from google.oauth2 import id_token\n"
+    " payload=json.loads(sys.stdin.read())\n"
+    " if not isinstance(payload,dict) or set(payload)!={'audience','token'}:\n"
+    "  raise ValueError('invalid request')\n"
+    " audience=payload['audience']; token=payload['token']\n"
+    " if not isinstance(audience,str) or not audience or not isinstance(token,str) or not token:\n"
+    "  raise ValueError('invalid request fields')\n"
+    " claims=id_token.verify_token(token,google_requests.Request(),audience=audience,"
+    f"clock_skew_in_seconds={TOKEN_CLOCK_SKEW_SECONDS})\n"
+    " if not isinstance(claims,dict):\n"
+    "  raise ValueError('invalid claims')\n"
+    " sys.stdout.write(json.dumps(claims,sort_keys=True,separators=(',',':'),"
+    "ensure_ascii=False,allow_nan=False))\n"
+    "except Exception:\n"
+    " raise SystemExit(1)\n"
+)
+
+
+def _run_token_verifier_process(
+    argv: Sequence[str], stdin: str, timeout: float
+) -> CommandResult:
+    completed = subprocess.run(
+        list(argv),
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+        shell=False,
+    )
+    return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+
+
+def _reject_verifier_constant(value: str) -> None:
+    raise IdentityVerifierProtocolError(
+        f"identity verifier output contains a non-finite constant: {value}"
+    )
+
+
+def _reject_verifier_duplicate_keys(
+    pairs: list[tuple[str, Any]],
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in payload:
+            raise IdentityVerifierProtocolError(
+                "identity verifier output contains duplicate keys"
+            )
+        payload[key] = value
+    return payload
+
+
+def _parse_verifier_claims(text: str) -> dict[str, Any]:
+    if len(text.encode("utf-8")) > TOKEN_VERIFIER_MAX_OUTPUT_BYTES:
+        raise IdentityVerifierProtocolError("identity verifier output is too large")
+    try:
+        claims = json.loads(
+            text,
+            parse_constant=_reject_verifier_constant,
+            object_pairs_hook=_reject_verifier_duplicate_keys,
+        )
+    except IdentityVerifierProtocolError:
+        raise
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        raise IdentityVerifierProtocolError(
+            "identity verifier output is not strict JSON"
+        ) from None
+    if not isinstance(claims, dict):
+        raise IdentityVerifierProtocolError(
+            "identity verifier output must be a JSON object"
+        )
+    return claims
+
+
+@final
+class SifGoogleTokenVerifier:
+    """Verify a token with google-auth inside a measured SIF via stdin only."""
+
+    def __init__(
+        self,
+        *,
+        runtime: Path,
+        sif_path: Path,
+        process_runner: TokenVerifierProcessRunner = _run_token_verifier_process,
+        timeout: float = TOKEN_VERIFIER_TIMEOUT_SECONDS,
+    ) -> None:
+        self._argv = (
+            str(runtime),
+            "exec",
+            "--no-home",
+            "--cleanenv",
+            "--pwd",
+            SIF_WORKDIR,
+            str(sif_path),
+            SIF_INTERPRETER,
+            "-s",
+            "-c",
+            _SIF_GOOGLE_TOKEN_VERIFIER_SOURCE,
+        )
+        self._process_runner = process_runner
+        self._timeout = timeout
+
+    def __call__(self, token: str, *, audience: str) -> Mapping[str, Any]:
+        request = _canonical_json({"audience": audience, "token": token})
+        try:
+            result = self._process_runner(self._argv, request, self._timeout)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise IdentityVerifierProcessError(
+                "identity verifier process is unavailable: " + type(error).__name__
+            ) from None
+        if result.returncode != 0:
+            raise IdentityVerifierProcessError(
+                f"identity verifier process exited with status {result.returncode}",
+                status=result.returncode,
+            )
+        return _parse_verifier_claims(result.stdout)
 
 
 @final
@@ -375,8 +516,11 @@ def verify_instance_identity(
     try:
         claims = verifier(token, audience=audience)
     except Exception as error:  # noqa: BLE001 - fail closed; never surface token text
+        reason = type(error).__name__
+        if isinstance(error, IdentityVerifierProcessError) and error.status is not None:
+            reason += f" (status {error.status})"
         raise IdentityTokenError(
-            f"identity token verification failed: {type(error).__name__}"
+            f"identity token verification failed: {reason}"
         ) from None
     if not isinstance(claims, Mapping):
         raise IdentityTokenError("identity token claims must be a mapping")

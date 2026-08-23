@@ -263,6 +263,77 @@ def test_production_emitter_writes_a_canonical_v3_start_receipt(
     assert raw_token_absent(payload, TOKEN_START)
 
 
+def test_in_sif_token_verifier_is_injected_without_moving_host_measurements(
+    tmp_path: Path,
+    host: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    constructed: list[tuple[Path, Path]] = []
+
+    def build(runtime: Path, sif_path: Path):
+        constructed.append((runtime, sif_path))
+        return _verifier_for(host)
+
+    monkeypatch.setattr(emit, "sif_token_verifier_factory", build)
+    monkeypatch.setattr(
+        emit,
+        "token_verifier_factory",
+        lambda: pytest.fail("host google-auth verifier was constructed"),
+    )
+
+    payload = emit.start_receipt_v3(
+        campaign_dir=authority.campaign_dir,
+        attempt_id=attempt_id,
+        results_root=str(authority.results_root),
+        sif_path=host["sif"],
+        repository_root=host["repo"],
+        dataset_fingerprints={},
+        config_hashes={},
+        seed=42,
+        strict_determinism=True,
+        verify_identity_token_in_sif=True,
+    )
+
+    assert constructed == [(host["binary"].resolve(), host["sif"])]
+    assert payload["execution_identity_matches"] is True
+    host_commands = [" ".join(argv) for argv in host["runner"].calls]
+    assert any("--query-gpu=name,driver_version" in argv for argv in host_commands)
+    assert any(argv.endswith("--version") for argv in host_commands)
+
+
+def test_in_sif_token_verifier_is_not_constructed_before_sif_validation(
+    tmp_path: Path,
+    host: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    authority, attempt_id = _campaign(tmp_path, host)
+    host["sif"].write_bytes(b"mutated unmeasured image")
+    monkeypatch.setattr(
+        emit,
+        "sif_token_verifier_factory",
+        lambda _runtime, _sif: pytest.fail(
+            "verifier constructed before SIF validation"
+        ),
+    )
+
+    with pytest.raises(emit.ReceiptError, match="SIF sha256"):
+        emit.start_receipt_v3(
+            campaign_dir=authority.campaign_dir,
+            attempt_id=attempt_id,
+            results_root=str(authority.results_root),
+            sif_path=host["sif"],
+            repository_root=host["repo"],
+            dataset_fingerprints={},
+            config_hashes={},
+            seed=42,
+            strict_determinism=True,
+            verify_identity_token_in_sif=True,
+        )
+
+    assert host["tokens"] == [TOKEN_START, TOKEN_FINISH]
+
+
 def test_production_finish_remeasures_with_a_fresh_token(
     tmp_path: Path, host: dict[str, Any]
 ) -> None:
