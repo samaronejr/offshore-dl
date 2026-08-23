@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final, TypeAlias, final
 from urllib.parse import quote
 
-from offshore_dl.training.hpo_result_schema import ValidationStatus
+from offshore_dl.training.validation_status import ValidationStatus
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.results import authoritative_rrv1_results_root
 from offshore_dl.utils.serialization import JsonValue, make_serializable
