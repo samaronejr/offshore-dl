@@ -15,6 +15,7 @@ import pytest
 import scripts.rrv1.taskf_smoke_orchestrator as taskf_orchestrator
 from offshore_dl.campaigns import CampaignManifest
 from offshore_dl.campaigns.bundle_attestation import BundleAttestationError
+from offshore_dl.evaluation import m4_smoke_validation as smoke_validation
 from scripts.rrv1.taskf_smoke_orchestrator import (
     CommandResult,
     OrchestratorDependencies,
@@ -160,18 +161,24 @@ def test_production_validator_reopens_neural_checkpoint_in_measured_sif(
         *,
         python_executable: str | Path,
         neural_reopen_command_prefix: tuple[str, ...],
+        random_forest_reopen_command_prefix: tuple[str, ...],
     ) -> SimpleNamespace:
         observed.update(
             authority=authority,
             attempt_id=attempt_id,
             python_executable=python_executable,
             prefix=neural_reopen_command_prefix,
+            random_forest_prefix=random_forest_reopen_command_prefix,
         )
         return SimpleNamespace(verdict="complete")
 
     class Authority:
         def __init__(self) -> None:
             self.results_root = results_root
+
+        def attempt(self, attempt_id: str) -> dict[str, str]:
+            assert attempt_id == "cell/attempt-1"
+            return {"model": "convtimenet"}
 
         def worker(self, attempt_id: str, *, results_root: Path) -> SimpleNamespace:
             assert attempt_id == "cell/attempt-1"
@@ -196,6 +203,113 @@ def test_production_validator_reopens_neural_checkpoint_in_measured_sif(
         "/opt/rrv1/sif/offshore-dl_train.sif",
         "python",
     )
+    assert observed["random_forest_prefix"] == observed["prefix"]
+
+
+def test_production_validator_routes_random_forest_reopen_in_measured_sif(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given: a Random Forest attempt and the clean-host Python executable.
+    attempt_root = tmp_path / "attempt-1"
+    results_root = tmp_path / "results"
+    observed: dict[str, object] = {}
+
+    def fake_validate(
+        authority: object,
+        attempt_id: str,
+        *,
+        python_executable: str | Path,
+        neural_reopen_command_prefix: tuple[str, ...],
+        random_forest_reopen_command_prefix: tuple[str, ...],
+    ) -> SimpleNamespace:
+        observed.update(
+            authority=authority,
+            attempt_id=attempt_id,
+            python_executable=python_executable,
+            neural_prefix=neural_reopen_command_prefix,
+            random_forest_prefix=random_forest_reopen_command_prefix,
+        )
+        return SimpleNamespace(verdict="complete")
+
+    class Authority:
+        def __init__(self) -> None:
+            self.results_root = results_root
+
+        def attempt(self, attempt_id: str) -> dict[str, str]:
+            assert attempt_id == "cell/attempt-1"
+            return {"model": "random_forest"}
+
+        def worker(self, attempt_id: str, *, results_root: Path) -> SimpleNamespace:
+            assert attempt_id == "cell/attempt-1"
+            assert results_root == self.results_root
+            return SimpleNamespace(attempt_root=attempt_root)
+
+    monkeypatch.setattr(taskf_orchestrator, "validate_smoke_bundle", fake_validate)
+
+    # When: production dependencies validate the Random Forest bundle.
+    outcome = production_dependencies().validate_bundle(
+        Authority(),
+        "cell/attempt-1",
+        python_executable="/usr/bin/python3",
+    )
+
+    # Then: both reopen paths are pinned to the measured SIF, never host Python.
+    expected_prefix = (
+        "/usr/bin/apptainer",
+        "exec",
+        "--bind",
+        f"{attempt_root}/artifacts/model.joblib:{attempt_root}/artifacts/model.joblib:ro",
+        "/opt/rrv1/sif/offshore-dl_train.sif",
+        "python",
+    )
+    assert outcome.verdict == "complete"
+    assert observed["random_forest_prefix"] == expected_prefix
+    assert observed["neural_prefix"] == expected_prefix
+    assert observed["python_executable"] == "/usr/bin/python3"
+
+
+def test_random_forest_reopen_uses_measured_sif_argv(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given: a Random Forest checkpoint and the measured-SIF command prefix.
+    checkpoint_path = tmp_path / "model.joblib"
+    command_prefix = (
+        "/usr/bin/apptainer",
+        "exec",
+        "--bind",
+        f"{checkpoint_path}:{checkpoint_path}:ro",
+        "/opt/rrv1/sif/offshore-dl_train.sif",
+        "python",
+    )
+    observed: dict[str, object] = {}
+
+    def fake_run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        observed["argv"] = argv
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout='{"estimator_count":1}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(smoke_validation.subprocess, "run", fake_run)
+
+    # When: the validator reopens the Random Forest checkpoint.
+    result = smoke_validation._reopen_random_forest(
+        checkpoint_path,
+        command_prefix=command_prefix,
+    )
+
+    # Then: the actual subprocess argv enters the SIF before importing joblib.
+    argv = observed["argv"]
+    assert isinstance(argv, list)
+    assert argv[:6] == list(command_prefix)
+    assert argv[6] == "-c"
+    assert argv[-1] == str(checkpoint_path)
+    assert argv[0] != "/usr/bin/python3"
+    assert result["estimator_count"] == 1
 
 
 def _load_object(path: Path) -> dict[str, object]:

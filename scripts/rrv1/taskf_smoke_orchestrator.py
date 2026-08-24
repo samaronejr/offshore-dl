@@ -639,7 +639,12 @@ def _validate_bundle_in_measured_sif(
 ) -> Any:
     writer = authority.worker(attempt_id, results_root=authority.results_root)
     attempt_root = Path(writer.attempt_root).resolve(strict=False)
-    checkpoint_path = attempt_root / "artifacts" / "model.pt"
+    checkpoint_name = (
+        "model.joblib"
+        if authority.attempt(attempt_id).get("model") == "random_forest"
+        else "model.pt"
+    )
+    checkpoint_path = attempt_root / "artifacts" / checkpoint_name
     command_prefix = (
         str(RUNTIME_PATH),
         "exec",
@@ -653,6 +658,7 @@ def _validate_bundle_in_measured_sif(
         attempt_id,
         python_executable=python_executable,
         neural_reopen_command_prefix=command_prefix,
+        random_forest_reopen_command_prefix=command_prefix,
     )
 
 
