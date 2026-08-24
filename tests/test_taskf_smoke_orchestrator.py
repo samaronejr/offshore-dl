@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -480,6 +481,48 @@ def test_schema3_receipt_vectors_use_required_paths_and_no_observed_digests(
     assert "--start" in start
     assert "--finish" in finish
     assert finish[finish.index("--exit-code") + 1] == "17"
+
+
+def test_receipt_finisher_binds_each_attempt_identity(tmp_path: Path) -> None:
+    commands: list[list[str]] = []
+
+    def run_command(argv: list[str]) -> CommandResult:
+        commands.append(argv)
+        return CommandResult(0, "", "")
+
+    dependencies = replace(
+        production_dependencies(),
+        run_command=run_command,
+        emit=lambda _line: None,
+    )
+    authority_dir = tmp_path / "authority"
+    results_root = tmp_path / "results"
+    checkout = tmp_path / "checkout"
+    attempts = (
+        ("cell-rf/attempt-1", 7, tmp_path / "rf-execution.json"),
+        ("cell-convtimenet/attempt-1", 0, tmp_path / "ctn-execution.json"),
+    )
+
+    for attempt_id, run_rc, receipt_path in attempts:
+        taskf_orchestrator.finish_and_validate_receipt(
+            attempt_id=attempt_id,
+            run_rc=run_rc,
+            receipt_path=receipt_path,
+            authority_dir=authority_dir,
+            results_root=results_root,
+            checkout=checkout,
+            python_executable="/usr/bin/python3",
+            deps=dependencies,
+        )
+
+    finish_commands = [command for command in commands if "--finish" in command]
+    assert [
+        (
+            command[command.index("--attempt-id") + 1],
+            command[command.index("--exit-code") + 1],
+        )
+        for command in finish_commands
+    ] == [("cell-rf/attempt-1", "7"), ("cell-convtimenet/attempt-1", "0")]
 
 
 class _FakeAuthority:

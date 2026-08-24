@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -21,24 +22,24 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from offshore_dl.campaigns.bundle_attestation import (  # noqa: E402
+from offshore_dl.campaigns.bundle_attestation import (
     BundleAttestationError,
     verify_bundle_attestation,
 )
-from offshore_dl.campaigns.execution_identity import (  # noqa: E402
+from offshore_dl.campaigns.execution_identity import (
     ExecutionIdentityError,
     HttpMetadataTransport,
     StrictMetadataClient,
 )
-from offshore_dl.campaigns.m4_smoke_bundle import (  # noqa: E402
+from offshore_dl.campaigns.m4_smoke_bundle import (
     SmokeEntrypointError,
     finalize_smoke_bundle,
 )
-from offshore_dl.campaigns.manifest import (  # noqa: E402
+from offshore_dl.campaigns.manifest import (
     CampaignManifest,
     CampaignManifestError,
 )
-from offshore_dl.evaluation.m4_smoke_validation import (  # noqa: E402
+from offshore_dl.evaluation.m4_smoke_validation import (
     SmokeValidationError,
     validate_smoke_bundle,
 )
@@ -698,6 +699,39 @@ def _run_required(
     return result
 
 
+def finish_and_validate_receipt(
+    *,
+    attempt_id: str,
+    run_rc: int,
+    receipt_path: Path,
+    authority_dir: Path,
+    results_root: Path,
+    checkout: Path,
+    python_executable: str | Path,
+    deps: OrchestratorDependencies,
+) -> None:
+    deps.emit("STEP=receipt_finish")
+    _run_required(
+        receipt_finish_argv(
+            python_executable=python_executable,
+            checkout=checkout,
+            authority_dir=authority_dir,
+            attempt_id=attempt_id,
+            results_root=results_root,
+            run_rc=run_rc,
+        ),
+        deps,
+    )
+    _run_required(
+        receipt_validate_argv(
+            python_executable=python_executable,
+            checkout=checkout,
+            receipt_path=receipt_path,
+        ),
+        deps,
+    )
+
+
 def _git_value(
     checkout: Path, arguments: Sequence[str], dependencies: OrchestratorDependencies
 ) -> str:
@@ -888,30 +922,20 @@ def orchestrate(
             run_rc = launch_result.returncode
             deps.emit(f"run_rc={run_rc}")
 
-            def finish_and_validate_receipt() -> None:
-                deps.emit("STEP=receipt_finish")
-                _run_required(
-                    receipt_finish_argv(
-                        python_executable=config.python_executable,
-                        checkout=checkout,
-                        authority_dir=authority_dir,
-                        attempt_id=attempt_id,
-                        results_root=results_root,
-                        run_rc=run_rc,
-                    ),
-                    deps,
-                )
-                _run_required(
-                    receipt_validate_argv(
-                        python_executable=config.python_executable,
-                        checkout=checkout,
-                        receipt_path=receipt_path,
-                    ),
-                    deps,
-                )
+            receipt_finisher = partial(
+                finish_and_validate_receipt,
+                attempt_id=attempt_id,
+                run_rc=run_rc,
+                receipt_path=receipt_path,
+                authority_dir=authority_dir,
+                results_root=results_root,
+                checkout=checkout,
+                python_executable=config.python_executable,
+                deps=deps,
+            )
 
             if run_rc != 0:
-                finish_and_validate_receipt()
+                receipt_finisher()
                 authority.transition(
                     attempt_id,
                     "failed_execution",
@@ -932,7 +956,7 @@ def orchestrate(
                 checkpoint_name=(
                     "model.joblib" if cell.get("model") == "random_forest" else "model.pt"
                 ),
-                finish_and_validate_receipt=finish_and_validate_receipt,
+                finish_and_validate_receipt=receipt_finisher,
             )
             authority.transition(
                 attempt_id,
