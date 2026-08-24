@@ -16,14 +16,15 @@ The commit and tree above were read with `git rev-parse HEAD` and
 todo-12 Task F publication and the todo-13 inert smoke manifests and negative
 matrix. They are the only evidence identity reviewed by this document.
 
-The commit that first adds this file is intentionally a descendant of
+The commit that first added this file,
+`28d6acb8bbaa6679a8ac12e79fa40c0a5c00825e`, is intentionally a descendant of
 `evidence_commit`; it is not the evidence commit and must never be substituted
-for it. Embedding the later binding commit here would create a self-reference.
-The descendant binding commit must use the exact subject
-`evidence(rrv1): smoke readiness review binding`. After the one final push, its
-head and exact-head `Blocking CI` verdict must be read from the immutable GitHub
-records on PR #32 and its Actions run; this pre-commit document does not assert
-that those future records already exist.
+for it. Its subject is exactly
+`evidence(rrv1): smoke readiness review binding`. Embedding that binding commit
+here before it existed would have created a self-reference. The eventual
+accepted head and exact-head `Blocking CI` verdict must be read from the
+immutable GitHub records on PR #32 and its Actions run, including any
+owner-authorized forward recovery history.
 
 ## Bound technical evidence
 
@@ -58,10 +59,10 @@ operands are:
 - `cd095c9_commit_epoch=1787533934` (`2026-08-24T01:12:14Z`)
 - `1787533934 > 1787533871`: `true`
 
-The final exact-head CI run's server-side `run_started_at` is checked after the
-one final push and recorded in the untracked todo-14 handoff receipt. It must
-also be strictly later than `exp_plus_300`; this document does not invent that
-future run identifier or timestamp.
+The successful exact-head CI run's server-side `run_started_at` is checked after
+the authorized corrective push and recorded in the untracked todo-14 handoff
+receipt. It must also be strictly later than `exp_plus_300`; this document does
+not invent that future run identifier or timestamp.
 
 ### Inert six-cell smoke manifests
 
@@ -83,8 +84,8 @@ is the stale-content-hash control. No `manifest.json`, `events.jsonl`,
 Before the binding commit, the exact explicit 19-suite local gate passed 893
 tests, and the affected evidence/binding/smoke suites, Ruff, compileall, diff,
 policy, scope, authority-marker, and forward-only-history checks are required
-to pass again. After the one final push, acceptance additionally requires the
-single exact-head `Blocking CI` match to complete with:
+to pass again. Acceptance additionally requires the successful correction
+head's single exact-head `Blocking CI` match to complete with:
 
 - exactly 29 jobs, all 29 with conclusion `success`;
 - hosted baseline contexts `28 == 28`;
@@ -95,6 +96,23 @@ single exact-head `Blocking CI` match to complete with:
 
 Those hosted facts belong to the final exact-head GitHub run and the untracked
 handoff receipt, not to the frozen pre-document evidence tree.
+
+### Owner-authorized CI recovery
+
+The first todo-14 push published binding commit
+`28d6acb8bbaa6679a8ac12e79fa40c0a5c00825e`. Its exact-head `Blocking CI` run
+`32681483938` completed with 29 jobs: 28 succeeded and only `ruff-delta` failed.
+The retained Ruff report records one introduced diagnostic, `UP033`, in
+`tests/test_m4_smoke_manifest_binding.py`: use `functools.cache` instead of
+`functools.lru_cache(maxsize=None)`.
+
+That failed run is historical evidence and does not satisfy this binding. The
+owner subsequently authorized exactly one smallest forward correction commit
+and one normal corrective push, without amend, rebase, reset, squash, or force.
+The correction changes only the equivalent unbounded memoization spelling and
+this recovery record. It does not rebind `evidence_commit` or `evidence_tree`.
+Only the later successful exact-correction-head `Blocking CI` run can satisfy
+the hosted acceptance criteria above.
 
 The protected-worktree sentinel was also checked read-only before this binding:
 branch `fkmad-improvement`, HEAD short `d2c91de3`, tree short `5118270e`. It is
