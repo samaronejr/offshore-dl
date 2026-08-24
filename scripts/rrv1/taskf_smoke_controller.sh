@@ -145,7 +145,7 @@ main() {
     case "$CAMPAIGN_FAMILY/$DATASET" in
         smoke_cdf/cdf)
             expected_cell_count=1
-            expected_dataset_fingerprint=0cf5841f3a7c2858f4590be856d44a03d0f7968e56509b0db275768878bc448c
+            expected_dataset_fingerprint=7fa2433888051a6461421ccf9a8270d06fb86281033461b17c80d078d5343028
             expected_dataset_root=/home/samarone/rrv1/datasets/cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136
             LOCAL_ROOT=/home/samarone/rrv1/taskf-smoke-local
             ;;

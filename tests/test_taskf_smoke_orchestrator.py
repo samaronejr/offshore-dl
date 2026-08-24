@@ -43,6 +43,15 @@ THREE_W_INTENT_PATH = (
 THREE_W_DATASET_ROOT = Path(
     "/home/samarone/rrv1/datasets/3w/84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418"
 )
+CDF_DATASET_ROOT = Path(
+    "/home/samarone/rrv1/datasets/cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136"
+)
+CDF_DATASET_FINGERPRINT = (
+    "7fa2433888051a6461421ccf9a8270d06fb86281033461b17c80d078d5343028"
+)
+THREE_W_DATASET_FINGERPRINT = (
+    "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3"
+)
 CANARY_CORRESPONDENCE_FIELDS = (
     "dataset",
     "dataset_fingerprint",
@@ -374,6 +383,101 @@ def test_main_rejects_alternate_3w_snapshot(
 
     assert return_code == 1
     assert "exact frozen dataset root" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("campaign_family", "dataset", "dataset_root", "dataset_fingerprint"),
+    (
+        ("smoke_cdf", "cdf", CDF_DATASET_ROOT, CDF_DATASET_FINGERPRINT),
+        ("smoke_3w", "3w", THREE_W_DATASET_ROOT, THREE_W_DATASET_FINGERPRINT),
+    ),
+)
+def test_controller_accepts_family_fingerprint_before_gcloud(
+    tmp_path: Path,
+    campaign_family: str,
+    dataset: str,
+    dataset_root: Path,
+    dataset_fingerprint: str,
+) -> None:
+    # Given: a fake gcloud boundary that stops immediately after accepted inputs.
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    gcloud_calls = tmp_path / "gcloud-calls"
+    fake_gcloud = fake_bin / "gcloud"
+    _ = fake_gcloud.write_text(
+        "\n".join(
+            (
+                "#!/usr/bin/env bash",
+                f"printf '%s\\n' \"$*\" >> {gcloud_calls!s}",
+                'if [[ "$*" == *"instances describe"* ]]; then',
+                "    printf '%s\\n' TERMINATED",
+                "    exit 0",
+                "fi",
+                'if [[ "$*" == *"instances stop"* ]]; then exit 0; fi',
+                'if [[ "$*" == *"instances start"* ]]; then exit 73; fi',
+                "exit 74",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    fake_gcloud.chmod(0o755)
+    environment = {
+        **os.environ,
+        "PATH": os.pathsep.join((str(fake_bin), os.environ["PATH"])),
+        "TASKF_EVID": str(tmp_path / "evidence"),
+    }
+
+    # When: the controller validates the selected family and dataset snapshot.
+    completed = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "scripts/rrv1/taskf_smoke_controller.sh"),
+            "--campaign-family",
+            campaign_family,
+            "--dataset",
+            dataset,
+            "--dataset-root",
+            str(dataset_root),
+            "--dataset-fingerprint",
+            dataset_fingerprint,
+            "--expected-head",
+            "1" * 40,
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # Then: validation reaches the fake cloud boundary for both families.
+    assert completed.returncode == 73
+    assert "instances start" in gcloud_calls.read_text(encoding="utf-8")
+
+
+def test_cdf_fingerprint_builds_manifest_inputs() -> None:
+    # Given: the CDF snapshot accepted by the controller contract.
+    # When: the same value is bound into the checked-in CDF intent manifest.
+    header, jobs = build_manifest_inputs(
+        campaign_id="rrv1-smoke_cdf-20260824T120000Z",
+        source_commit="1" * 40,
+        repository_tree_hash="2" * 40,
+        created_utc="2026-08-24T12:00:00Z",
+        results_root="/tmp/taskf-results",
+        slice_fingerprint=f"sha256:{'3' * 64}",
+        closure=_load_object(CLOSURE_PATH),
+        intent_manifest=_load_object(CANARY_PATH),
+        campaign_family="smoke_cdf",
+        dataset="cdf",
+        dataset_fingerprint=CDF_DATASET_FINGERPRINT,
+    )
+
+    # Then: manifest generation preserves the canonical CDF fingerprint.
+    assert header["dataset_fingerprints"] == {
+        "cdf": CDF_DATASET_FINGERPRINT,
+    }
+    assert jobs[0]["dataset_fingerprint"] == CDF_DATASET_FINGERPRINT
 
 
 @pytest.mark.parametrize(
