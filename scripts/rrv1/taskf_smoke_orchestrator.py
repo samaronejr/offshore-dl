@@ -70,6 +70,9 @@ DATASETS_ROOT: Final = Path("/home/samarone/rrv1/datasets")
 CDF_DATASET_SUBPATH: Final = Path(
     "cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136"
 )
+THREE_W_DATASET_SUBPATH: Final = Path(
+    "3w/84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418"
+)
 ATTESTATION_SCHEMA: Final = "offshore_dl.bundle_attestation"
 ATTESTATION_JWKS_URI: Final = "https://www.googleapis.com/oauth2/v3/certs"
 ATTESTATION_AUDIENCE_PREFIX: Final = "urn:offshore-dl:rrv1:"
@@ -718,8 +721,13 @@ def _validated_config(config: TaskFConfig) -> tuple[Path, Path, Path]:
     if _DATASET_FINGERPRINT.fullmatch(config.dataset_fingerprint) is None:
         raise TaskFOrchestrationError("dataset fingerprint is not 64-hex")
     dataset_root = config.dataset_root.resolve(strict=False)
-    if not dataset_root.is_relative_to(DATASETS_ROOT / config.dataset):
-        raise TaskFOrchestrationError("dataset root is outside its governed dataset tree")
+    expected_dataset_root = DATASETS_ROOT / (
+        CDF_DATASET_SUBPATH
+        if config.campaign_family == "smoke_cdf"
+        else THREE_W_DATASET_SUBPATH
+    )
+    if dataset_root != expected_dataset_root:
+        raise TaskFOrchestrationError("dataset root differs from exact frozen dataset root")
     if _GIT_HASH.fullmatch(config.expected_head) is None:
         raise TaskFOrchestrationError("expected head is not a 40-hex commit")
     auth_root = config.auth_root.resolve(strict=False)
