@@ -22,6 +22,7 @@ from offshore_dl.evaluation.m4_canary_validation import (
     validate_three_w_canary_artifact,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
+from offshore_dl.evaluation.scalar_metric import MetricPayload
 
 MODULE_PATH = Path("src/offshore_dl/evaluation/m4_canary_validation.py")
 
@@ -74,7 +75,7 @@ def cdf_targets() -> list[list[float]]:
     return [[0.11, 0.19], [0.29, 0.41], [0.52, 0.58], [0.69, 0.83]]
 
 
-def cdf_metrics() -> dict[str, float]:
+def cdf_metrics() -> MetricPayload:
     return MetricRegistry.compute(
         "anomaly",
         np.asarray(cdf_predictions(), dtype=np.float64),
@@ -397,20 +398,39 @@ def test_validator_module_contains_no_scientific_threshold() -> None:
 
 
 @pytest.mark.parametrize(
-    "tracked",
+    ("tracked", "revision"),
     [
-        "scripts/validate_hpo_3w_results.py",
-        "src/offshore_dl/data/forecasting_artifact_validation.py",
-        "scripts/run_production_3w_features.py",
-        "scripts/run_production_cdf.py",
-        "src/offshore_dl/training/experiment.py",
-        "src/offshore_dl/evaluation/metrics.py",
+        (
+            "scripts/validate_hpo_3w_results.py",
+            "575e4686936c5fc3335d126a042e95548817e79d",
+        ),
+        (
+            "src/offshore_dl/data/forecasting_artifact_validation.py",
+            "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+        ),
+        (
+            "scripts/run_production_3w_features.py",
+            "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+        ),
+        (
+            "scripts/run_production_cdf.py",
+            "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+        ),
+        (
+            "src/offshore_dl/training/experiment.py",
+            "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+        ),
+        (
+            "src/offshore_dl/evaluation/metrics.py",
+            "c14939b5d28db26ceed456b6c66a38cb988e57a3",
+        ),
     ],
 )
-def test_protected_sources_unchanged_from_merged_base(tracked: str) -> None:
-    base = "c14939b5d28db26ceed456b6c66a38cb988e57a3"
+def test_protected_sources_unchanged_from_merged_base(
+    tracked: str, revision: str
+) -> None:
     committed = subprocess.run(
-        ["git", "show", f"{base}:{tracked}"],
+        ["git", "show", f"{revision}:{tracked}"],
         capture_output=True,
         check=True,
     ).stdout

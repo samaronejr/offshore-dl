@@ -49,7 +49,8 @@ def _validate(artifact: SummaryArtifact, row: JsonObject) -> JsonObject:
 def test_validator_write_summary_publishes_resolvable_compact_rows(
     tmp_path: Path,
 ) -> None:
-    campaign_dir = tmp_path / "3w" / "campaign"
+    output_dir = tmp_path / "results" / "hpo"
+    campaign_dir = output_dir / "3w" / "campaign"
     source = _write_model(
         campaign_dir,
         "fkmad",
@@ -63,7 +64,7 @@ def test_validator_write_summary_publishes_resolvable_compact_rows(
             "--campaign-id",
             "campaign",
             "--output-dir",
-            str(tmp_path),
+            str(output_dir),
             "--models",
             "fkmad",
             "--write-summary",

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import pytest as pytest
+from typing_extensions import override
 
 import offshore_dl.run_experiment as run_experiment
 from offshore_dl.analysis import compare
@@ -73,6 +74,14 @@ if TYPE_CHECKING:
 else:
     run_and_save = getattr(run_experiment, "run_and_save")
     resolve_model_bundle = getattr(run_ganymede_ensemble, "_resolve_model_bundle")
+
+
+class BenchmarkSyntheticRunner(SyntheticRunner):
+    @override
+    def _result(self) -> dict[str, JsonValue]:
+        result = super()._result()
+        result["artifact_purpose"] = "benchmark_evaluation"
+        return result
 
 
 @pytest.mark.parametrize("result_evidence", VALID_ALTERNATE_EVIDENCE)
@@ -323,8 +332,8 @@ def test_production_writer_round_trips_through_strict_consumers(
     dataset_class_name: str,
 ) -> None:
     dataset = synthetic_dataset(module)
-    runner = SyntheticRunner(dataset)
-    output_root = tmp_path / dataset_name
+    runner = BenchmarkSyntheticRunner(dataset)
+    output_root = tmp_path / "results" / "post_fix" / dataset_name
     monkeypatch.setattr(
         run_experiment,
         "build_experiment",

@@ -22,9 +22,11 @@ from typing import Any, Final, final
 from offshore_dl.campaigns.execution_identity import (
     GoogleTokenVerifier,
     HttpMetadataTransport,
+    SifGoogleTokenVerifier,
     StrictMetadataClient,
     SubprocessCommandRunner,
     SystemClock,
+    TokenVerifier,
     canonical_audience,
     measure_execution_identity,
     resolve_runtime_executable,
@@ -53,6 +55,7 @@ __all__ = [
     "finish_receipt_v3",
     "metadata_transport_factory",
     "self_check",
+    "sif_token_verifier_factory",
     "start_receipt_v3",
     "token_verifier_factory",
 ]
@@ -88,8 +91,12 @@ def metadata_transport_factory() -> object:
     return HttpMetadataTransport()
 
 
-def token_verifier_factory() -> object:
+def token_verifier_factory() -> TokenVerifier:
     return GoogleTokenVerifier()
+
+
+def sif_token_verifier_factory(runtime: Path, sif_path: Path) -> TokenVerifier:
+    return SifGoogleTokenVerifier(runtime=runtime, sif_path=sif_path)
 
 
 def command_runner_factory() -> object:
@@ -168,29 +175,22 @@ def _measure(
     sif_path: Path,
     repository_root: Path,
     runtime_path: Path | None,
+    token_verifier_builder: Callable[[Path, Path], TokenVerifier] | None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], Path, Any]:
-    header = authority.manifest()["header"]
+    header_value = authority.manifest().get("header")
+    if not isinstance(header_value, dict):
+        raise EmitterError("schema-3 manifest header is not an object")
+    header: dict[str, Any] = header_value
     contract = header.get("execution_contract")
     if not isinstance(contract, dict):
         raise EmitterError("schema-3 manifest is missing its execution contract")
     if contract.get("venue") != "gcp":
         raise EmitterError("receipt schema 3 supports venue gcp only")
+    expected_environment = header.get("environment_contract")
+    if not isinstance(expected_environment, dict):
+        raise EmitterError("schema-3 manifest is missing its environment contract")
     runtime = assert_runtime_matches_contract(contract, runtime_path)
     runner = command_runner_factory()
-    client = StrictMetadataClient(metadata_transport_factory())
-    observed_identity, signed = measure_execution_identity(
-        contract=contract,
-        metadata_client=client,
-        runner=runner,
-        verifier=token_verifier_factory(),
-        clock=clock_factory(),
-        repository_root=repository_root,
-        audience=_audience(authority, attempt_id),
-    )
-    if observed_identity["container_runtime_binary_path"] != str(runtime):
-        raise EmitterError(
-            "identity runtime differs from the resolved contract runtime"
-        )
     surface = probe_sif_runtime_surface(
         runner, runtime=runtime, sif_path=sif_path, expected_identity=contract
     )
@@ -202,6 +202,29 @@ def _measure(
         pip_freeze_sha256=surface["pip_freeze_sha256"],
         execution_contract=contract,
     )
+    if observed_environment != expected_environment:
+        raise EmitterError(
+            "measured SIF environment differs from the immutable contract"
+        )
+    client = StrictMetadataClient(metadata_transport_factory())
+    verifier = (
+        token_verifier_builder(runtime, sif_path)
+        if token_verifier_builder is not None
+        else token_verifier_factory()
+    )
+    observed_identity, signed = measure_execution_identity(
+        contract=contract,
+        metadata_client=client,
+        runner=runner,
+        verifier=verifier,
+        clock=clock_factory(),
+        repository_root=repository_root,
+        audience=_audience(authority, attempt_id),
+    )
+    if observed_identity["container_runtime_binary_path"] != str(runtime):
+        raise EmitterError(
+            "identity runtime differs from the resolved contract runtime"
+        )
     return observed_identity, signed, observed_environment, runtime, surface
 
 
@@ -221,6 +244,7 @@ def start_receipt_v3(
     utc_now: Callable[[], str],
     validate_payload: Callable[[object], dict[str, Any]],
     container_runtime_path: Path | None = None,
+    token_verifier_builder: Callable[[Path, Path], TokenVerifier] | None = None,
 ) -> dict[str, Any]:
     authority = CampaignManifest.load(campaign_dir)
     attempt = authority.attempt(attempt_id)
@@ -235,6 +259,7 @@ def start_receipt_v3(
     observed_identity, signed, observed_environment, _runtime, surface = _measure(
         authority, attempt_id, sif_path=sif_path,
         repository_root=repository_root, runtime_path=container_runtime_path,
+        token_verifier_builder=token_verifier_builder,
     )
     runtime_facts = envelope_fields(surface.as_dict())
     try:
@@ -305,6 +330,7 @@ def finish_receipt_v3(
     utc_now: Callable[[], str],
     validate_payload: Callable[[object], dict[str, Any]],
     container_runtime_path: Path | None = None,
+    token_verifier_builder: Callable[[Path, Path], TokenVerifier] | None = None,
 ) -> dict[str, Any]:
     authority = CampaignManifest.load(campaign_dir)
     writer = authority.worker(attempt_id, results_root=results_root)
@@ -329,6 +355,7 @@ def finish_receipt_v3(
     observed_identity, signed, observed_environment, runtime, surface = _measure(
         authority, attempt_id, sif_path=sif_path,
         repository_root=repository_root, runtime_path=container_runtime_path,
+        token_verifier_builder=token_verifier_builder,
     )
     start_signed = payload["signed_instance_identity"]
     if not isinstance(start_signed, dict):

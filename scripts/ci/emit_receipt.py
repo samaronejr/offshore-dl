@@ -14,7 +14,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 from urllib.parse import quote
@@ -24,6 +24,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from offshore_dl.campaigns.execution_identity import TokenVerifier
 from offshore_dl.campaigns.manifest import (
     CampaignManifest,
     CampaignManifestError,
@@ -31,15 +32,15 @@ from offshore_dl.campaigns.manifest import (
     _strict_json_loads,
 )
 from offshore_dl.campaigns.receipt_v3 import (
+    RECEIPT_KEYS_V3,
+    ReceiptV3Error,
+    validate_v3_sections,
+)
+from offshore_dl.campaigns.receipt_v3 import (
     RECEIPT_SCHEMA_VERSION_V2 as RECEIPT_SCHEMA_VERSION_V2_ALIAS,
 )
 from offshore_dl.campaigns.receipt_v3 import (
     RECEIPT_SCHEMA_VERSION_V3 as RECEIPT_SCHEMA_VERSION_V3_ALIAS,
-)
-from offshore_dl.campaigns.receipt_v3 import (
-    V3_EXTRA_KEYS,
-    ReceiptV3Error,
-    validate_v3_sections,
 )
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.serialization import JsonValue
@@ -101,7 +102,7 @@ REQUIRED_KEYS: Final = frozenset(
         "exit_code",
     }
 )
-REQUIRED_KEYS_V3: Final = REQUIRED_KEYS | V3_EXTRA_KEYS
+REQUIRED_KEYS_V3: Final = RECEIPT_KEYS_V3
 _GIT_HASH: Final = re.compile(r"^[0-9a-f]{40}$")
 _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _UTC_TIMESTAMP: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -112,7 +113,9 @@ class ReceiptError(Exception):
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime(  # noqa: UP017 - VM host supports Python 3.10
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
 
 def _short_reason(error: object) -> str:
@@ -686,8 +689,12 @@ def metadata_transport_factory() -> object:
     return _core.HttpMetadataTransport()
 
 
-def token_verifier_factory() -> object:
+def token_verifier_factory() -> TokenVerifier:
     return _core.GoogleTokenVerifier()
+
+
+def sif_token_verifier_factory(runtime: Path, sif_path: Path) -> TokenVerifier:
+    return _core.SifGoogleTokenVerifier(runtime=runtime, sif_path=sif_path)
 
 
 def command_runner_factory() -> object:
@@ -718,6 +725,7 @@ def start_receipt_v3(
     seed: int,
     strict_determinism: bool,
     container_runtime_path: Path | None = None,
+    verify_identity_token_in_sif: bool = False,
 ) -> dict[str, JsonValue]:
     _bind_adapters()
     try:
@@ -730,6 +738,11 @@ def start_receipt_v3(
             env_var_names=ENV_VAR_NAMES, git_provenance=_git_provenance,
             utc_now=_utc_now, validate_payload=validate_receipt_payload,
             container_runtime_path=container_runtime_path,
+            token_verifier_builder=(
+                sif_token_verifier_factory
+                if verify_identity_token_in_sif
+                else None
+            ),
         )
     except _core.EmitterError as error:
         raise ReceiptError(str(error)) from error
@@ -750,6 +763,7 @@ def finish_receipt_v3(
     sif_path: Path,
     repository_root: Path,
     container_runtime_path: Path | None = None,
+    verify_identity_token_in_sif: bool = False,
 ) -> dict[str, JsonValue]:
     _bind_adapters()
     try:
@@ -759,6 +773,11 @@ def finish_receipt_v3(
             repository_root=repository_root, load_receipt=load_receipt,
             git_provenance=_git_provenance, utc_now=_utc_now, validate_payload=validate_receipt_payload,
             container_runtime_path=container_runtime_path,
+            token_verifier_builder=(
+                sif_token_verifier_factory
+                if verify_identity_token_in_sif
+                else None
+            ),
         )
     except _core.EmitterError as error:
         raise ReceiptError(str(error)) from error
@@ -802,6 +821,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--repository-root", type=Path, help="repository root for the validator (schema 3)"
     )
     parser.add_argument("--exit-code", type=int, help="job exit code for --finish")
+    parser.add_argument(
+        "--verify-identity-token-in-sif",
+        action="store_true",
+        help="run only google-auth token verification inside the measured SIF",
+    )
     return parser
 
 
@@ -843,6 +867,8 @@ def main() -> int:
         schema = manifest_schema_version(args.campaign_dir)
         if schema == RECEIPT_SCHEMA_VERSION_V3:
             _require_v3_inputs(parser, args)
+        elif args.verify_identity_token_in_sif:
+            parser.error("--verify-identity-token-in-sif requires manifest schema 3")
         if args.start:
             if args.exit_code is not None:
                 parser.error("--exit-code is only valid with --finish")
@@ -859,6 +885,7 @@ def main() -> int:
                     config_hashes=_parse_json_object(args.config_hashes, "config_hashes"),
                     seed=args.seed,
                     strict_determinism=args.strict_determinism,
+                    verify_identity_token_in_sif=args.verify_identity_token_in_sif,
                 )
                 return 0
             start_receipt(
@@ -885,6 +912,7 @@ def main() -> int:
                 exit_code=args.exit_code,
                 sif_path=args.sif_path,
                 repository_root=args.repository_root,
+                verify_identity_token_in_sif=args.verify_identity_token_in_sif,
             )
             return 0
         finish_receipt(

@@ -18,6 +18,7 @@ from offshore_dl.campaigns.execution_identity import (
 from offshore_dl.campaigns.execution_provenance import ProvenanceError
 from offshore_dl.campaigns.receipt_v3 import (
     ENVIRONMENT_FIELDS,
+    RECEIPT_KEYS_V3,
     RECEIPT_SCHEMA_VERSION_V2,
     RECEIPT_SCHEMA_VERSION_V3,
     SCHEMA_V3_EXECUTION_CORE_VERSION,
@@ -151,6 +152,18 @@ def test_v3_extra_keys_are_exactly_the_declared_sections() -> None:
     assert "signed_instance_identity_at_finish" in V3_EXTRA_KEYS
     assert "signed_instance_identity" in V3_EXTRA_KEYS
     assert "execution_identity_stable" in V3_EXTRA_KEYS
+
+
+def test_schema_v3_receipt_contract_is_complete_and_closed() -> None:
+    from offshore_dl.evaluation import m4_smoke_validation
+    from scripts.ci import emit_receipt
+
+    assert emit_receipt.REQUIRED_KEYS_V3 == RECEIPT_KEYS_V3
+    assert m4_smoke_validation._EXECUTION_KEYS == RECEIPT_KEYS_V3
+    assert {
+        "campaign_id", "artifact_path", "selected_well", "python_version",
+        "gpu_model", "dataset_fingerprints", "env_vars", "seed", "started_utc",
+    } <= RECEIPT_KEYS_V3
 
 
 def test_valid_v3_sections_validate() -> None:

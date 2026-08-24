@@ -4,28 +4,32 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Callable, TypeAlias, TypeGuard, TypedDict
-
-import numpy as np
-import torch
+from typing import TYPE_CHECKING, TypeAlias, TypedDict, TypeGuard
 
 if TYPE_CHECKING:
+    import numpy as np
+    import torch
+
     from offshore_dl.data.feature_schema import FeatureSchema
 
 JsonPrimitive: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
-SerializableInput: TypeAlias = (
-    JsonValue
-    | np.integer
-    | np.floating
-    | np.bool_
-    | np.ndarray[tuple[int, ...], np.dtype[np.generic]]
-    | torch.Tensor
-    | list["SerializableInput"]
-    | tuple["SerializableInput", ...]
-    | Mapping[str, "SerializableInput"]
-)
+if TYPE_CHECKING:
+    SerializableInput: TypeAlias = (
+        JsonValue
+        | np.integer
+        | np.floating
+        | np.bool_
+        | np.ndarray[tuple[int, ...], np.dtype[np.generic]]
+        | torch.Tensor
+        | list["SerializableInput"]
+        | tuple["SerializableInput", ...]
+        | Mapping[str, "SerializableInput"]
+    )
+else:
+    SerializableInput: TypeAlias = object
 
 
 class FeaturePredictionPayload(TypedDict):
@@ -44,16 +48,27 @@ def _is_sequence(value: object) -> TypeGuard[list[object] | tuple[object, ...]]:
     return isinstance(value, (list, tuple))
 
 
+def _loaded_types(module_name: str, type_names: tuple[str, ...]) -> tuple[type[object], ...]:
+    module = sys.modules.get(module_name)
+    if module is None:
+        return ()
+    candidates = (getattr(module, name, None) for name in type_names)
+    return tuple(candidate for candidate in candidates if isinstance(candidate, type))
+
+
 def _serialize_object(value: object) -> JsonValue:
     if value is None or isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
-    if isinstance(value, (np.integer, np.floating, np.bool_)):
-        return _serialize_object(value.item())
-    if isinstance(value, np.ndarray):
+    numpy_scalars = _loaded_types("numpy", ("integer", "floating", "bool_"))
+    if numpy_scalars and isinstance(value, numpy_scalars):
+        return _serialize_numpy_scalar(value)
+    numpy_arrays = _loaded_types("numpy", ("ndarray",))
+    if numpy_arrays and isinstance(value, numpy_arrays):
         return _serialize_ndarray(value)
-    if isinstance(value, torch.Tensor):
+    torch_tensors = _loaded_types("torch", ("Tensor",))
+    if torch_tensors and isinstance(value, torch_tensors):
         return _serialize_tensor(value)
 
     if _is_mapping(value):
@@ -66,14 +81,26 @@ def _serialize_object(value: object) -> JsonValue:
 
 
 def _serialize_ndarray(
-    value: np.ndarray[tuple[int, ...], np.dtype[np.generic]],
+    value: object,
 ) -> JsonValue:
-    to_builtin: Callable[[], object] = value.tolist
+    to_builtin = getattr(value, "tolist", None)
+    if not callable(to_builtin):
+        raise TypeError("NumPy array has no callable tolist")
     return _serialize_object(to_builtin())
 
 
-def _serialize_tensor(value: torch.Tensor) -> JsonValue:
-    to_builtin = value.tolist()
+def _serialize_numpy_scalar(value: object) -> JsonValue:
+    to_builtin = getattr(value, "item", None)
+    if not callable(to_builtin):
+        raise TypeError("NumPy scalar has no callable item")
+    return _serialize_object(to_builtin())
+
+
+def _serialize_tensor(value: object) -> JsonValue:
+    to_list = getattr(value, "tolist", None)
+    if not callable(to_list):
+        raise TypeError("tensor has no callable tolist")
+    to_builtin = to_list()
     if not isinstance(to_builtin, (bool, int, float, list)):
         raise TypeError(
             f"tensor converted to unsupported value: {type(to_builtin).__name__}"
