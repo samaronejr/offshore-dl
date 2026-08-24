@@ -39,6 +39,9 @@ CANARY_PATH = (
 THREE_W_INTENT_PATH = (
     ROOT / "reports" / "rrv1" / "m4-smoke-manifest-3w-9f4ecde6605a.json"
 )
+THREE_W_DATASET_ROOT = Path(
+    "/home/samarone/rrv1/datasets/3w/84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418"
+)
 CANARY_CORRESPONDENCE_FIELDS = (
     "dataset",
     "dataset_fingerprint",
@@ -338,6 +341,38 @@ def test_literal_taskf_results_root_creates_real_manifest_and_worker(
     assert authority.results_root == results_root
     assert worker.results_root == results_root
     assert worker.attempt_root.is_relative_to(results_root)
+
+
+def test_main_rejects_alternate_3w_snapshot(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    campaign_id = "rrv1-smoke_3w-20260824T120000Z"
+    auth_root = tmp_path / "taskf-smoke"
+
+    return_code = taskf_orchestrator.main(
+        [
+            "--campaign-id",
+            campaign_id,
+            "--campaign-family",
+            "smoke_3w",
+            "--dataset",
+            "3w",
+            "--dataset-root",
+            "/home/samarone/rrv1/datasets/3w/alternate",
+            "--dataset-fingerprint",
+            "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+            "--checkout",
+            str(auth_root / campaign_id / "src"),
+            "--auth-root",
+            str(auth_root),
+            "--expected-head",
+            "1" * 40,
+        ]
+    )
+
+    assert return_code == 1
+    assert "exact frozen dataset root" in capsys.readouterr().out
 
 
 def test_schema3_receipt_vectors_use_required_paths_and_no_observed_digests(
@@ -760,10 +795,7 @@ def test_smoke_3w_executes_random_forest_then_convtimenet_under_one_authority(
         campaign_id=campaign_id,
         campaign_family="smoke_3w",
         dataset="3w",
-        dataset_root=Path(
-            "/home/samarone/rrv1/datasets/3w/"
-            "84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418"
-        ),
+        dataset_root=THREE_W_DATASET_ROOT,
         dataset_fingerprint=(
             "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3"
         ),
