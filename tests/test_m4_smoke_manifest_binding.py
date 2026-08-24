@@ -6,7 +6,7 @@ import json
 import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -192,7 +192,7 @@ def _flip_sha256(value: object) -> str:
     return f"{prefix}:{replacement}{hexpart[1:]}"
 
 
-@lru_cache(maxsize=None)
+@cache
 def _live_slice_fingerprint(
     dataset: str, well_mode: str, selected_well: str | None
 ) -> str:
