@@ -375,6 +375,64 @@ def test_main_rejects_alternate_3w_snapshot(
     assert "exact frozen dataset root" in capsys.readouterr().out
 
 
+def test_controller_rejects_noncanonical_3w_root_before_gcloud(
+    tmp_path: Path,
+) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    gcloud_marker = tmp_path / "gcloud-called"
+    fake_gcloud = fake_bin / "gcloud"
+    _ = fake_gcloud.write_text(
+        "\n".join(
+            (
+                "#!/usr/bin/env bash",
+                'if [[ "$*" == *"instances describe"* ]]; then',
+                "    printf '%s\\n' TERMINATED",
+                "    exit 0",
+                "fi",
+                'if [[ "$*" == *"instances stop"* ]]; then exit 0; fi',
+                f"touch {gcloud_marker!s}",
+                "exit 99",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    fake_gcloud.chmod(0o755)
+    controller = ROOT / "scripts/rrv1/taskf_smoke_controller.sh"
+    environment = {
+        **os.environ,
+        "PATH": os.pathsep.join((str(fake_bin), os.environ["PATH"])),
+        "TASKF_EVID": str(tmp_path / "evidence"),
+    }
+
+    completed = subprocess.run(
+        [
+            "bash",
+            str(controller),
+            "--campaign-family",
+            "smoke_3w",
+            "--dataset",
+            "3w",
+            "--dataset-root",
+            f"{THREE_W_DATASET_ROOT}'-injected",
+            "--dataset-fingerprint",
+            "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+            "--expected-head",
+            "1" * 40,
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 64
+    assert "M4_SMOKE_TASK_F_FAIL_PARAMETERS" in completed.stderr
+    assert not gcloud_marker.exists()
+
+
 def test_schema3_receipt_vectors_use_required_paths_and_no_observed_digests(
     tmp_path: Path,
 ) -> None:

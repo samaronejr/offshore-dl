@@ -7,13 +7,13 @@ ZONE=us-central1-a
 REPOSITORY=https://github.com/samaronejr/offshore-dl.git
 EVID=${TASKF_EVID:-/home/samarone/Documents/final_msc_prh-rrv1-smoke/.omo/evidence/m4-smoke}
 LOG=${TASKF_LOG:-$EVID/t12-taskf.txt}
-REMOTE_ROOT=${TASKF_REMOTE_ROOT:-/home/samarone/rrv1/taskf-smoke}
-LOCAL_ROOT=${TASKF_LOCAL_ROOT:-}
+REMOTE_ROOT=/home/samarone/rrv1/taskf-smoke
+LOCAL_ROOT=
 CAMPAIGN_FAMILY=${TASKF_CAMPAIGN_FAMILY:-}
 DATASET=${TASKF_DATASET:-}
 DATASET_ROOT=${TASKF_DATASET_ROOT:-}
 DATASET_FINGERPRINT=${TASKF_DATASET_FINGERPRINT:-}
-EXPECTED_HEAD=${TASKF_EXPECTED_HEAD:-}
+EXPECTED_HEAD=${TASKF_EXPECTED_HEAD:-${SMOKE_PIN:-}}
 
 cleanup() {
     local rc=$?
@@ -140,21 +140,24 @@ main() {
         return 64
     fi
     local expected_cell_count
+    local expected_dataset_root
     case "$CAMPAIGN_FAMILY/$DATASET" in
         smoke_cdf/cdf)
             expected_cell_count=1
-            [[ -n "$LOCAL_ROOT" ]] || LOCAL_ROOT=/home/samarone/rrv1/taskf-smoke-local
+            expected_dataset_root=/home/samarone/rrv1/datasets/cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136
+            LOCAL_ROOT=/home/samarone/rrv1/taskf-smoke-local
             ;;
         smoke_3w/3w)
             expected_cell_count=2
-            [[ -n "$LOCAL_ROOT" ]] || LOCAL_ROOT=/home/samarone/rrv1/m4-smoke-3w-local
+            expected_dataset_root=/home/samarone/rrv1/datasets/3w/84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418
+            LOCAL_ROOT=/home/samarone/rrv1/m4-smoke-3w-local
             ;;
         *)
             printf '%s\n' M4_SMOKE_TASK_F_FAIL_CAMPAIGN_MAPPING >&2
             return 64
             ;;
     esac
-    if [[ "$DATASET_ROOT" != "/home/samarone/rrv1/datasets/$DATASET/"* || \
+    if [[ "$DATASET_ROOT" != "$expected_dataset_root" || \
           ! "$DATASET_FINGERPRINT" =~ ^[0-9a-f]{64}$ || \
           ! "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
         printf '%s\n' M4_SMOKE_TASK_F_FAIL_PARAMETERS >&2
@@ -226,7 +229,10 @@ main() {
     done
 
     local local_campaign_root="$LOCAL_ROOT/$campaign_id"
-    rm -rf "$local_campaign_root"
+    if [[ -e "$local_campaign_root" ]]; then
+        printf '%s\n' M4_SMOKE_TASK_F_FAIL_LOCAL_CAMPAIGN_EXISTS | tee -a "$LOG"
+        return 1
+    fi
     mkdir -p "$local_campaign_root/bundles"
     local index
     for index in "${!attempt_roots[@]}"; do
