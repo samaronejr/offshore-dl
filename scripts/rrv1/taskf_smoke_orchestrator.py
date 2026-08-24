@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the remote half of the single-cell Task F functional smoke."""
+"""Run the remote half of a Task F functional-smoke campaign."""
 
 from __future__ import annotations
 
@@ -21,21 +21,24 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from offshore_dl.campaigns.bundle_attestation import (
+from offshore_dl.campaigns.bundle_attestation import (  # noqa: E402
     BundleAttestationError,
     verify_bundle_attestation,
 )
-from offshore_dl.campaigns.execution_identity import (
+from offshore_dl.campaigns.execution_identity import (  # noqa: E402
     ExecutionIdentityError,
     HttpMetadataTransport,
     StrictMetadataClient,
 )
-from offshore_dl.campaigns.m4_smoke_bundle import (
+from offshore_dl.campaigns.m4_smoke_bundle import (  # noqa: E402
     SmokeEntrypointError,
     finalize_smoke_bundle,
 )
-from offshore_dl.campaigns.manifest import CampaignManifest, CampaignManifestError
-from offshore_dl.evaluation.m4_smoke_validation import (
+from offshore_dl.campaigns.manifest import (  # noqa: E402
+    CampaignManifest,
+    CampaignManifestError,
+)
+from offshore_dl.evaluation.m4_smoke_validation import (  # noqa: E402
     SmokeValidationError,
     validate_smoke_bundle,
 )
@@ -52,6 +55,12 @@ CDF_FINGERPRINT: Final = (
 CDF_CONFIG_SHA256: Final = (
     "sha256:879912f8185b2e9d9b0362a31081d9ec4a9c3ad934010291776588d9cb27b317"
 )
+THREE_W_CONVTIMENET_CONFIG_SHA256: Final = (
+    "sha256:64a0639129ab5a783b8829074cde7ae233e618c73f10967435ca36765add3160"
+)
+THREE_W_RANDOM_FOREST_CONFIG_SHA256: Final = (
+    "sha256:8599be0e49b0f30acf9313a686cd263f2ce8104bb72a3cb3a758a2b027590c88"
+)
 SIF_PATH: Final = Path("/opt/rrv1/sif/offshore-dl_train.sif")
 SIF_SHA256: Final = (
     "sha256:58725317720bdc94b9debadfcc3abddd81d1e231b9237ba87a2b38b693a1d42b"
@@ -64,9 +73,10 @@ CDF_DATASET_SUBPATH: Final = Path(
 ATTESTATION_SCHEMA: Final = "offshore_dl.bundle_attestation"
 ATTESTATION_JWKS_URI: Final = "https://www.googleapis.com/oauth2/v3/certs"
 ATTESTATION_AUDIENCE_PREFIX: Final = "urn:offshore-dl:rrv1:"
-_CAMPAIGN_ID: Final = re.compile(r"^rrv1-smoke_cdf-\d{8}T\d{6}Z$")
+_CAMPAIGN_ID: Final = re.compile(r"^rrv1-(?:smoke_cdf|smoke_3w)-\d{8}T\d{6}Z$")
 _GIT_HASH: Final = re.compile(r"^[0-9a-f]{40}$")
 _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
+_DATASET_FINGERPRINT: Final = re.compile(r"^[0-9a-f]{64}$")
 CANARY_CORRESPONDENCE_FIELDS: Final = (
     "dataset",
     "dataset_fingerprint",
@@ -99,6 +109,10 @@ class TaskFConfig:
     checkout: Path
     auth_root: Path
     expected_head: str
+    campaign_family: str = "smoke_cdf"
+    dataset: str = "cdf"
+    dataset_root: Path = DATASETS_ROOT / CDF_DATASET_SUBPATH
+    dataset_fingerprint: str = CDF_FINGERPRINT
     python_executable: str | Path = sys.executable
 
 
@@ -108,7 +122,7 @@ class OrchestratorDependencies:
         [Path, dict[str, object], list[dict[str, object]]], Any
     ]
     run_command: Callable[[list[str]], CommandResult]
-    measure_slice_fingerprint: Callable[[Path], str]
+    measure_slice_fingerprint: Callable[[Path, str, Path], str]
     finalize_bundle: Callable[..., Path]
     validate_bundle: Callable[..., Any]
     write_attestation: Callable[[Path, str], Path]
@@ -155,7 +169,10 @@ def build_manifest_inputs(
     results_root: str | Path,
     slice_fingerprint: str,
     closure: Mapping[str, object],
-    canary: Mapping[str, object],
+    intent_manifest: Mapping[str, object],
+    campaign_family: str = "smoke_cdf",
+    dataset: str = "cdf",
+    dataset_fingerprint: str = CDF_FINGERPRINT,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     environment_contract = _require_object(
         closure.get("environment_contract"), "closure environment_contract"
@@ -169,55 +186,135 @@ def build_manifest_inputs(
     if _identity(execution_contract) != EXECUTION_CONTRACT_SHA256:
         raise TaskFOrchestrationError("execution contract digest differs from its pin")
 
-    smoke_budget: dict[str, object] = {
-        "sample_cap": 100,
-        "slice_fingerprint": slice_fingerprint,
-        "max_epochs": 3,
-        "max_batches_per_epoch": 2,
-    }
-    job: dict[str, object] = {
-        "dataset": "cdf",
-        "dataset_fingerprint": CDF_FINGERPRINT,
-        "model": "lstm",
-        "task": "anomaly",
-        "horizon": None,
-        "well_mode": "na",
-        "selected_well": None,
-        "selected_well_token": None,
-        "seed": 42,
-        "param_identity": _identity(smoke_budget),
-        "preprocessing_profile": "A0_current_baseline",
-        "config_hash": CDF_CONFIG_SHA256,
-        "artifact_relpath": "cdf_lstm.smoke.json",
-        "validator": (
-            "offshore_dl.evaluation.m4_smoke_validation:validate_smoke_artifact"
-        ),
-        "smoke_budget": smoke_budget,
-    }
-    canary_cells = canary.get("cells")
-    if not isinstance(canary_cells, list) or len(canary_cells) != 1:
-        raise TaskFOrchestrationError("CDF canary must contain exactly one cell")
-    canary_cell = _require_object(canary_cells[0], "CDF canary cell")
+    validator = "offshore_dl.evaluation.m4_smoke_validation:validate_smoke_artifact"
+    match (campaign_family, dataset):
+        case ("smoke_cdf", "cdf"):
+            smoke_budget: dict[str, object] = {
+                "sample_cap": 100,
+                "slice_fingerprint": slice_fingerprint,
+                "max_epochs": 3,
+                "max_batches_per_epoch": 2,
+            }
+            jobs: list[dict[str, object]] = [
+                {
+                    "dataset": dataset,
+                    "dataset_fingerprint": dataset_fingerprint,
+                    "model": "lstm",
+                    "task": "anomaly",
+                    "horizon": None,
+                    "well_mode": "na",
+                    "selected_well": None,
+                    "selected_well_token": None,
+                    "seed": 42,
+                    "param_identity": _identity(smoke_budget),
+                    "preprocessing_profile": "A0_current_baseline",
+                    "config_hash": CDF_CONFIG_SHA256,
+                    "artifact_relpath": "cdf_lstm.smoke.json",
+                    "validator": validator,
+                    "smoke_budget": smoke_budget,
+                }
+            ]
+        case ("smoke_3w", "3w"):
+            random_forest_budget: dict[str, object] = {
+                "sample_cap": 100,
+                "slice_fingerprint": slice_fingerprint,
+                "estimator_cap": 20,
+                "estimator_max_depth": 8,
+                "estimator_n_jobs": 1,
+            }
+            convtimenet_budget: dict[str, object] = {
+                "sample_cap": 100,
+                "slice_fingerprint": slice_fingerprint,
+                "max_epochs": 3,
+                "max_batches_per_epoch": 2,
+            }
+            jobs = [
+                {
+                    "dataset": dataset,
+                    "dataset_fingerprint": dataset_fingerprint,
+                    "model": "random_forest",
+                    "task": "classification",
+                    "horizon": None,
+                    "well_mode": "na",
+                    "selected_well": None,
+                    "selected_well_token": None,
+                    "seed": 42,
+                    "param_identity": _identity(random_forest_budget),
+                    "preprocessing_profile": "A0_current_baseline",
+                    "config_hash": THREE_W_RANDOM_FOREST_CONFIG_SHA256,
+                    "artifact_relpath": "three_w_random_forest.smoke.json",
+                    "validator": validator,
+                    "smoke_budget": random_forest_budget,
+                },
+                {
+                    "dataset": dataset,
+                    "dataset_fingerprint": dataset_fingerprint,
+                    "model": "convtimenet",
+                    "task": "classification",
+                    "horizon": None,
+                    "well_mode": "na",
+                    "selected_well": None,
+                    "selected_well_token": None,
+                    "seed": 42,
+                    "param_identity": _identity(convtimenet_budget),
+                    "preprocessing_profile": "A0_current_baseline",
+                    "config_hash": THREE_W_CONVTIMENET_CONFIG_SHA256,
+                    "artifact_relpath": "three_w_convtimenet.smoke.json",
+                    "validator": validator,
+                    "smoke_budget": convtimenet_budget,
+                },
+            ]
+        case _:
+            raise TaskFOrchestrationError(
+                f"unsupported smoke campaign mapping: {campaign_family}/{dataset}"
+            )
+
+    raw_intent_cells = intent_manifest.get("cells")
+    if not isinstance(raw_intent_cells, list) or len(raw_intent_cells) != len(jobs):
+        raise TaskFOrchestrationError(
+            f"{campaign_family} intent must contain exactly {len(jobs)} cells"
+        )
+    intent_cells = [
+        _require_object(cell, f"{campaign_family} intent cell")
+        for cell in raw_intent_cells
+    ]
+    intent_by_model = {str(cell.get("model")): cell for cell in intent_cells}
     differences = [
-        field
+        f"{job['model']}.{field}"
+        for job in jobs
         for field in CANARY_CORRESPONDENCE_FIELDS
-        if job[field] != canary_cell.get(field)
+        if job[field] != intent_by_model.get(str(job["model"]), {}).get(field)
     ]
     if differences:
         raise TaskFOrchestrationError(
-            "CDF smoke job differs from canary fields: " + ",".join(differences)
+            "smoke jobs differ from intent fields: " + ",".join(differences)
         )
+    if campaign_family == "smoke_3w":
+        for job in jobs:
+            reference = intent_by_model[str(job["model"])]
+            reference_budget = _require_object(
+                reference.get("smoke_budget"), "smoke_3w intent smoke_budget"
+            )
+            reference_budget["slice_fingerprint"] = slice_fingerprint
+            if (
+                job["artifact_relpath"] != reference.get("artifact_relpath")
+                or job["validator"] != reference.get("validator")
+                or job["smoke_budget"] != reference_budget
+            ):
+                raise TaskFOrchestrationError(
+                    f"smoke_3w job differs from intent: {job['model']}"
+                )
 
     header: dict[str, object] = {
         "manifest_schema_version": 3,
         "campaign_id": campaign_id,
-        "family": "smoke_cdf",
+        "family": campaign_family,
         "source_commit": source_commit,
         "repository_tree_hash": repository_tree_hash,
         "created_utc": created_utc,
         "created_by": "taskf-smoke",
         "results_root": str(Path(results_root).resolve(strict=False)),
-        "dataset_fingerprints": {"cdf": CDF_FINGERPRINT},
+        "dataset_fingerprints": {dataset: dataset_fingerprint},
         "notes": "task-f technical validation only",
         "controller_id": "taskf-smoke",
         "campaign_revision": 1,
@@ -237,7 +334,7 @@ def build_manifest_inputs(
         "m4_authorized": False,
         "promotion_allowed": False,
     }
-    return header, [job]
+    return header, jobs
 
 
 def _receipt_common_argv(
@@ -272,6 +369,8 @@ def receipt_start_argv(
     authority_dir: Path,
     attempt_id: str,
     results_root: Path,
+    dataset: str = "cdf",
+    dataset_fingerprint: str = CDF_FINGERPRINT,
 ) -> list[str]:
     return [
         *_receipt_common_argv(
@@ -282,7 +381,7 @@ def receipt_start_argv(
             results_root=results_root,
         ),
         "--dataset-fingerprints",
-        _canonical_json({"cdf": CDF_FINGERPRINT}),
+        _canonical_json({dataset: dataset_fingerprint}),
         "--config-hashes",
         _canonical_json(
             {
@@ -338,6 +437,7 @@ def launcher_argv(
     attempt_id: str,
     results_root: Path,
     attempt_root: Path,
+    dataset_root: Path = DATASETS_ROOT / CDF_DATASET_SUBPATH,
 ) -> list[str]:
     return [
         str(RUNTIME_PATH),
@@ -358,7 +458,7 @@ def launcher_argv(
         "--results-root",
         str(results_root),
         "--dataset-root",
-        f"/data/{CDF_DATASET_SUBPATH.as_posix()}",
+        str(_container_dataset_root(dataset_root)),
         "--model-factory",
         "default",
     ]
@@ -384,17 +484,38 @@ def _utc_now() -> str:
     )
 
 
-def _measure_slice_fingerprint(checkout: Path) -> str:
+def _container_dataset_root(dataset_root: Path) -> Path:
+    resolved_root = dataset_root.resolve(strict=False)
+    try:
+        relative_root = resolved_root.relative_to(DATASETS_ROOT)
+    except ValueError as error:
+        raise TaskFOrchestrationError(
+            f"dataset root must be under {DATASETS_ROOT}: {resolved_root}"
+        ) from error
+    return Path("/data") / relative_root
+
+
+def _measure_slice_fingerprint(
+    checkout: Path, dataset: str, dataset_root: Path
+) -> str:
     if not SIF_PATH.is_file():
         raise TaskFOrchestrationError(f"measured SIF is missing: {SIF_PATH}")
     if _sha256_file(SIF_PATH) != SIF_SHA256:
         raise TaskFOrchestrationError("measured SIF digest differs from its pin")
+    match dataset:
+        case "3w":
+            slicer = "three_w_examples"
+        case "cdf":
+            slicer = "cdf_examples"
+        case _:
+            raise TaskFOrchestrationError(
+                f"unsupported smoke slice dataset: {dataset}"
+            )
+    container_root = _container_dataset_root(dataset_root)
     source = (
         "from pathlib import Path; "
-        "from offshore_dl.data.smoke_slice import cdf_examples; "
-        "print(cdf_examples(Path("
-        "'/data/cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136'"
-        "), 100).slice_fingerprint)"
+        f"from offshore_dl.data.smoke_slice import {slicer}; "
+        f"print({slicer}(Path({str(container_root)!r}), 100).slice_fingerprint)"
     )
     result = _run_subprocess(
         [
@@ -584,8 +705,21 @@ def _git_value(
 
 
 def _validated_config(config: TaskFConfig) -> tuple[Path, Path, Path]:
-    if _CAMPAIGN_ID.fullmatch(config.campaign_id) is None:
+    if (
+        _CAMPAIGN_ID.fullmatch(config.campaign_id) is None
+        or not config.campaign_id.startswith(f"rrv1-{config.campaign_family}-")
+    ):
         raise TaskFOrchestrationError("campaign id is invalid")
+    if (config.campaign_family, config.dataset) not in {
+        ("smoke_cdf", "cdf"),
+        ("smoke_3w", "3w"),
+    }:
+        raise TaskFOrchestrationError("campaign family and dataset are incompatible")
+    if _DATASET_FINGERPRINT.fullmatch(config.dataset_fingerprint) is None:
+        raise TaskFOrchestrationError("dataset fingerprint is not 64-hex")
+    dataset_root = config.dataset_root.resolve(strict=False)
+    if not dataset_root.is_relative_to(DATASETS_ROOT / config.dataset):
+        raise TaskFOrchestrationError("dataset root is outside its governed dataset tree")
     if _GIT_HASH.fullmatch(config.expected_head) is None:
         raise TaskFOrchestrationError("expected head is not a 40-hex commit")
     auth_root = config.auth_root.resolve(strict=False)
@@ -621,7 +755,9 @@ def orchestrate(
     )
 
     deps.emit("STEP=sif_precondition_and_slice")
-    slice_fingerprint = deps.measure_slice_fingerprint(checkout)
+    slice_fingerprint = deps.measure_slice_fingerprint(
+        checkout, config.dataset, config.dataset_root
+    )
     if _SHA256.fullmatch(slice_fingerprint) is None:
         raise TaskFOrchestrationError("slice fingerprint is invalid")
     deps.emit(f"SLICE_FP={slice_fingerprint}")
@@ -629,9 +765,20 @@ def orchestrate(
         checkout
         / "reports/rrv1/schema-v3-task-f-measurement-closure-20260820T235023Z.json"
     )
-    canary = _load_json_object(
-        checkout / "reports/rrv1/m4-final-manifest-canary-cdf-e4b03de0.json"
-    )
+    match config.campaign_family:
+        case "smoke_cdf":
+            intent_path = (
+                checkout / "reports/rrv1/m4-final-manifest-canary-cdf-e4b03de0.json"
+            )
+        case "smoke_3w":
+            intent_path = (
+                checkout / "reports/rrv1/m4-smoke-manifest-3w-9f4ecde6605a.json"
+            )
+        case _:
+            raise TaskFOrchestrationError(
+                f"unsupported campaign family: {config.campaign_family}"
+            )
+    intent_manifest = _load_json_object(intent_path)
     created_utc = deps.utc_now()
     header, jobs = build_manifest_inputs(
         campaign_id=config.campaign_id,
@@ -641,167 +788,198 @@ def orchestrate(
         results_root=results_root,
         slice_fingerprint=slice_fingerprint,
         closure=closure,
-        canary=canary,
+        intent_manifest=intent_manifest,
+        campaign_family=config.campaign_family,
+        dataset=config.dataset,
+        dataset_fingerprint=config.dataset_fingerprint,
     )
 
     deps.emit("STEP=create_manifest")
     authority = deps.create_manifest(authority_dir, header, jobs)
     manifest = authority.manifest()
-    cells = manifest.get("cells")
-    if not isinstance(cells, list) or len(cells) != 1 or not isinstance(cells[0], dict):
-        raise TaskFOrchestrationError("created manifest must contain one cell")
-    cell = cells[0]
-    cell_id = cell.get("cell_id")
-    if not isinstance(cell_id, str) or not cell_id:
-        raise TaskFOrchestrationError("created manifest cell id is invalid")
-    attempt_id = f"{cell_id}/attempt-1"
-    writer = authority.worker(attempt_id, results_root=results_root)
-    attempt_root = Path(writer.attempt_root)
-    receipt_path = Path(writer.execution_receipt_path)
-    deps.emit(f"CELL_ID={cell_id}")
-    deps.emit(f"ATTEMPT_ID={attempt_id}")
-    deps.emit(f"ATTEMPT_ROOT={attempt_root}")
-    deps.emit(f"RECEIPT_PATH={receipt_path}")
-
-    deps.emit("STEP=receipt_start")
-    _run_required(
-        receipt_start_argv(
-            python_executable=config.python_executable,
-            checkout=checkout,
-            authority_dir=authority_dir,
-            attempt_id=attempt_id,
-            results_root=results_root,
-        ),
-        deps,
-    )
-
+    raw_cells = manifest.get("cells")
+    if (
+        not isinstance(raw_cells, list)
+        or len(raw_cells) != len(jobs)
+        or any(not isinstance(cell, dict) for cell in raw_cells)
+    ):
+        raise TaskFOrchestrationError(
+            f"created manifest must contain exactly {len(jobs)} cells"
+        )
+    cells_by_model = {
+        str(cell["model"]): cell
+        for cell in raw_cells
+        if isinstance(cell, dict) and isinstance(cell.get("model"), str)
+    }
+    if len(cells_by_model) != len(jobs):
+        raise TaskFOrchestrationError("created manifest cell models are invalid")
+    ordered_cells = [cells_by_model[str(job["model"])] for job in jobs]
     environment_contract = _require_object(
         header["environment_contract"], "header environment contract"
     )
-    with authority.acquire_controller("taskf-smoke") as lease:
-        deps.emit("STEP=submitted")
-        authority.transition(
-            attempt_id,
-            "submitted",
-            lease=lease,
-            reason={"code": "task_f_smoke", "text": "task-f smoke submit"},
-            environment_contract=environment_contract,
-            ts=deps.utc_now(),
-        )
-        deps.emit("STEP=running")
-        authority.transition(
-            attempt_id,
-            "running",
-            lease=lease,
-            reason={"code": "task_f_smoke", "text": "task-f smoke start"},
-            environment_contract=environment_contract,
-            ts=deps.utc_now(),
-        )
-        deps.emit("STEP=launcher")
-        launch_result = deps.run_command(
-            launcher_argv(
+
+    for cell in ordered_cells:
+        cell_id = cell.get("cell_id")
+        if not isinstance(cell_id, str) or not cell_id:
+            raise TaskFOrchestrationError("created manifest cell id is invalid")
+        attempt_id = f"{cell_id}/attempt-1"
+        writer = authority.worker(attempt_id, results_root=results_root)
+        attempt_root = Path(writer.attempt_root)
+        receipt_path = Path(writer.execution_receipt_path)
+        deps.emit(f"CELL_ID={cell_id}")
+        deps.emit(f"ATTEMPT_ID={attempt_id}")
+        deps.emit(f"ATTEMPT_ROOT={attempt_root}")
+        deps.emit(f"RECEIPT_PATH={receipt_path}")
+
+        deps.emit("STEP=receipt_start")
+        _run_required(
+            receipt_start_argv(
+                python_executable=config.python_executable,
                 checkout=checkout,
                 authority_dir=authority_dir,
-                cell_id=cell_id,
                 attempt_id=attempt_id,
                 results_root=results_root,
-                attempt_root=attempt_root,
-            )
+                dataset=config.dataset,
+                dataset_fingerprint=config.dataset_fingerprint,
+            ),
+            deps,
         )
-        _emit_process_output(launch_result, deps.emit)
-        run_rc = launch_result.returncode
-        deps.emit(f"run_rc={run_rc}")
 
-        def finish_and_validate_receipt() -> None:
-            deps.emit("STEP=receipt_finish")
-            _run_required(
-                receipt_finish_argv(
-                    python_executable=config.python_executable,
-                    checkout=checkout,
-                    authority_dir=authority_dir,
-                    attempt_id=attempt_id,
-                    results_root=results_root,
-                    run_rc=run_rc,
-                ),
-                deps,
-            )
-            _run_required(
-                receipt_validate_argv(
-                    python_executable=config.python_executable,
-                    checkout=checkout,
-                    receipt_path=receipt_path,
-                ),
-                deps,
-            )
-
-        if run_rc != 0:
-            finish_and_validate_receipt()
+        with authority.acquire_controller("taskf-smoke") as lease:
+            deps.emit("STEP=submitted")
             authority.transition(
                 attempt_id,
-                "failed_execution",
+                "submitted",
+                lease=lease,
+                reason={"code": "task_f_smoke", "text": "task-f smoke submit"},
+                environment_contract=environment_contract,
+                ts=deps.utc_now(),
+            )
+            deps.emit("STEP=running")
+            authority.transition(
+                attempt_id,
+                "running",
+                lease=lease,
+                reason={"code": "task_f_smoke", "text": "task-f smoke start"},
+                environment_contract=environment_contract,
+                ts=deps.utc_now(),
+            )
+            deps.emit("STEP=launcher")
+            launch_result = deps.run_command(
+                launcher_argv(
+                    checkout=checkout,
+                    authority_dir=authority_dir,
+                    cell_id=cell_id,
+                    attempt_id=attempt_id,
+                    results_root=results_root,
+                    attempt_root=attempt_root,
+                    dataset_root=config.dataset_root,
+                )
+            )
+            _emit_process_output(launch_result, deps.emit)
+            run_rc = launch_result.returncode
+            deps.emit(f"run_rc={run_rc}")
+
+            def finish_and_validate_receipt() -> None:
+                deps.emit("STEP=receipt_finish")
+                _run_required(
+                    receipt_finish_argv(
+                        python_executable=config.python_executable,
+                        checkout=checkout,
+                        authority_dir=authority_dir,
+                        attempt_id=attempt_id,
+                        results_root=results_root,
+                        run_rc=run_rc,
+                    ),
+                    deps,
+                )
+                _run_required(
+                    receipt_validate_argv(
+                        python_executable=config.python_executable,
+                        checkout=checkout,
+                        receipt_path=receipt_path,
+                    ),
+                    deps,
+                )
+
+            if run_rc != 0:
+                finish_and_validate_receipt()
+                authority.transition(
+                    attempt_id,
+                    "failed_execution",
+                    lease=lease,
+                    reason={
+                        "code": f"execution_error(smoke_run_rc={run_rc})",
+                        "text": "smoke launcher nonzero",
+                    },
+                    ts=deps.utc_now(),
+                )
+                deps.emit("M4_SMOKE_TASK_F_FAIL")
+                return run_rc if run_rc > 0 else 1
+
+            deps.emit("STEP=core_manifest")
+            deps.finalize_bundle(
+                attempt_root,
+                artifact_relpath=str(cell["artifact_relpath"]),
+                checkpoint_name=(
+                    "model.joblib" if cell.get("model") == "random_forest" else "model.pt"
+                ),
+                finish_and_validate_receipt=finish_and_validate_receipt,
+            )
+            authority.transition(
+                attempt_id,
+                "completed_unvalidated",
+                lease=lease,
+                reason={"code": "execution_finished", "text": "smoke bundle closed"},
+                evidence_hash=_sha256_file(Path(writer.artifact_path)),
+                ts=deps.utc_now(),
+            )
+            deps.emit("STEP=smoke_validator")
+            validation = deps.validate_bundle(
+                authority,
+                attempt_id,
+                python_executable=config.python_executable,
+            )
+            if validation.verdict != "complete":
+                deps.emit("M4_SMOKE_TASK_F_FAIL_VALIDATOR")
+                return 1
+            deps.emit("SMOKE_VALIDATOR=PASS")
+            deps.emit("STEP=attestation")
+            deps.write_attestation(attempt_root, config.campaign_id)
+            anchor_path = checkout / "configs/trust/google_oidc_roots.json"
+            try:
+                deps.verify_attestation(attempt_root, anchor_path)
+            except BundleAttestationError:
+                deps.emit("M4_SMOKE_TASK_F_FAIL_ATTESTATION")
+                return 1
+            deps.emit("ATTESTATION=PASS")
+            validator_receipt_path = Path(validation.validator_receipt_path)
+            authority.validator_verdict(
+                attempt_id,
+                verdict="complete",
+                receipt_hash=_sha256_file(validator_receipt_path),
                 lease=lease,
                 reason={
-                    "code": f"execution_error(smoke_run_rc={run_rc})",
-                    "text": "smoke launcher nonzero",
+                    "code": "validator_accept",
+                    "text": "smoke validator accept",
                 },
                 ts=deps.utc_now(),
             )
-            deps.emit("M4_SMOKE_TASK_F_FAIL")
-            return run_rc if run_rc > 0 else 1
+            deps.emit(f"M4_SMOKE_TASK_F_CELL_PASS={cell_id}")
 
-        deps.emit("STEP=core_manifest")
-        deps.finalize_bundle(
-            attempt_root,
-            artifact_relpath=str(cell["artifact_relpath"]),
-            checkpoint_name="model.pt",
-            finish_and_validate_receipt=finish_and_validate_receipt,
-        )
-        authority.transition(
-            attempt_id,
-            "completed_unvalidated",
-            lease=lease,
-            reason={"code": "execution_finished", "text": "smoke bundle closed"},
-            evidence_hash=_sha256_file(Path(writer.artifact_path)),
-            ts=deps.utc_now(),
-        )
-        deps.emit("STEP=smoke_validator")
-        validation = deps.validate_bundle(
-            authority,
-            attempt_id,
-            python_executable=config.python_executable,
-        )
-        if validation.verdict != "complete":
-            deps.emit("M4_SMOKE_TASK_F_FAIL_VALIDATOR")
-            return 1
-        deps.emit("SMOKE_VALIDATOR=PASS")
-        deps.emit("STEP=attestation")
-        deps.write_attestation(attempt_root, config.campaign_id)
-        anchor_path = checkout / "configs/trust/google_oidc_roots.json"
-        try:
-            deps.verify_attestation(attempt_root, anchor_path)
-        except BundleAttestationError:
-            deps.emit("M4_SMOKE_TASK_F_FAIL_ATTESTATION")
-            return 1
-        deps.emit("ATTESTATION=PASS")
-        validator_receipt_path = Path(validation.validator_receipt_path)
-        authority.validator_verdict(
-            attempt_id,
-            verdict="complete",
-            receipt_hash=_sha256_file(validator_receipt_path),
-            lease=lease,
-            reason={
-                "code": "validator_accept",
-                "text": "smoke validator accept",
-            },
-            ts=deps.utc_now(),
-        )
-        deps.emit("M4_SMOKE_TASK_F_PASS")
-        return 0
+    deps.emit("M4_SMOKE_TASK_F_PASS")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--campaign-id", required=True)
+    parser.add_argument(
+        "--campaign-family", required=True, choices=("smoke_cdf", "smoke_3w")
+    )
+    parser.add_argument("--dataset", required=True, choices=("cdf", "3w"))
+    parser.add_argument("--dataset-root", required=True, type=Path)
+    parser.add_argument("--dataset-fingerprint", required=True)
     parser.add_argument("--checkout", required=True, type=Path)
     parser.add_argument("--auth-root", required=True, type=Path)
     parser.add_argument("--expected-head", required=True)
@@ -817,6 +995,10 @@ def main(argv: list[str] | None = None) -> int:
                 checkout=arguments.checkout,
                 auth_root=arguments.auth_root,
                 expected_head=arguments.expected_head,
+                campaign_family=arguments.campaign_family,
+                dataset=arguments.dataset,
+                dataset_root=arguments.dataset_root,
+                dataset_fingerprint=arguments.dataset_fingerprint,
             )
         )
     except (
