@@ -480,11 +480,16 @@ def _reopen_neural(
 
 
 def _reopen_random_forest(
-    path: Path, *, python_executable: str | Path
+    path: Path, *, command_prefix: Sequence[str | Path]
 ) -> dict[str, object]:
     try:
         process = subprocess.run(
-            [str(python_executable), "-c", _RF_REOPEN_CODE, str(path)],
+            [
+                *(str(part) for part in command_prefix),
+                "-c",
+                _RF_REOPEN_CODE,
+                str(path),
+            ],
             timeout=60,
             env=dict(_RF_SUBPROCESS_ENV),
             capture_output=True,
@@ -538,6 +543,7 @@ def _validate_documents_and_reopen(
     *,
     python_executable: str | Path,
     neural_reopen_command_prefix: Sequence[str | Path] | None,
+    random_forest_reopen_command_prefix: Sequence[str | Path] | None,
 ) -> None:
     result = _strict_document(core_bytes[result_relpath], label="result")
     _validate_result(result, attempt)
@@ -568,7 +574,12 @@ def _validate_documents_and_reopen(
     )
     if attempt.get("model") == "random_forest":
         checks["checkpoint_reopen"] = _reopen_random_forest(
-            checkpoint_path, python_executable=python_executable
+            checkpoint_path,
+            command_prefix=(
+                (python_executable,)
+                if random_forest_reopen_command_prefix is None
+                else random_forest_reopen_command_prefix
+            ),
         )
     else:
         checks["checkpoint_reopen"] = _reopen_neural(
@@ -689,6 +700,7 @@ def validate_smoke_bundle(
     *,
     python_executable: str | Path = sys.executable,
     neural_reopen_command_prefix: Sequence[str | Path] | None = None,
+    random_forest_reopen_command_prefix: Sequence[str | Path] | None = None,
 ) -> SmokeValidationResult:
     """Validate one completed smoke bundle and write detail then four-key receipt.
 
@@ -720,6 +732,7 @@ def validate_smoke_bundle(
             checks,
             python_executable=python_executable,
             neural_reopen_command_prefix=neural_reopen_command_prefix,
+            random_forest_reopen_command_prefix=random_forest_reopen_command_prefix,
         )
     except SmokeValidationError as error:
         failure = error

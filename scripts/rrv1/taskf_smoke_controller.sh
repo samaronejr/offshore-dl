@@ -5,11 +5,15 @@ PROJECT=plexiform-notch-505916-n0
 VM=vps-offshoredl
 ZONE=us-central1-a
 REPOSITORY=https://github.com/samaronejr/offshore-dl.git
-EVID=/home/samarone/Documents/final_msc_prh-rrv1-smoke/.omo/evidence/m4-smoke
-LOG="$EVID/t12-taskf.txt"
-GATE="$EVID/t11-gate.txt"
+EVID=${TASKF_EVID:-/home/samarone/Documents/final_msc_prh-rrv1-smoke/.omo/evidence/m4-smoke}
+LOG=${TASKF_LOG:-$EVID/t12-taskf.txt}
 REMOTE_ROOT=/home/samarone/rrv1/taskf-smoke
-LOCAL_ROOT=/home/samarone/rrv1/taskf-smoke-local
+LOCAL_ROOT=
+CAMPAIGN_FAMILY=${TASKF_CAMPAIGN_FAMILY:-}
+DATASET=${TASKF_DATASET:-}
+DATASET_ROOT=${TASKF_DATASET_ROOT:-}
+DATASET_FINGERPRINT=${TASKF_DATASET_FINGERPRINT:-}
+EXPECTED_HEAD=${TASKF_EXPECTED_HEAD:-${SMOKE_PIN:-}}
 
 cleanup() {
     local rc=$?
@@ -87,31 +91,85 @@ transfer() {
     return "${PIPESTATUS[0]}"
 }
 
+usage() {
+    printf '%s\n' \
+        'usage: taskf_smoke_controller.sh --campaign-family FAMILY --dataset DATASET --dataset-root PATH --dataset-fingerprint HEX --expected-head SHA'
+}
+
 main() {
-    if [[ "$#" -ne 0 ]]; then
-        printf '%s\n' 'usage: taskf_smoke_controller.sh' >&2
+    while [[ "$#" -gt 0 ]]; do
+        case "$1" in
+            --campaign-family)
+                [[ "$#" -ge 2 ]] || { usage >&2; return 64; }
+                CAMPAIGN_FAMILY=$2
+                shift 2
+                ;;
+            --dataset)
+                [[ "$#" -ge 2 ]] || { usage >&2; return 64; }
+                DATASET=$2
+                shift 2
+                ;;
+            --dataset-root)
+                [[ "$#" -ge 2 ]] || { usage >&2; return 64; }
+                DATASET_ROOT=$2
+                shift 2
+                ;;
+            --dataset-fingerprint)
+                [[ "$#" -ge 2 ]] || { usage >&2; return 64; }
+                DATASET_FINGERPRINT=$2
+                shift 2
+                ;;
+            --expected-head)
+                [[ "$#" -ge 2 ]] || { usage >&2; return 64; }
+                EXPECTED_HEAD=$2
+                shift 2
+                ;;
+            -h|--help)
+                usage
+                return 0
+                ;;
+            *)
+                usage >&2
+                return 64
+                ;;
+        esac
+    done
+    if [[ -z "$CAMPAIGN_FAMILY" || -z "$DATASET" || -z "$DATASET_ROOT" || \
+          -z "$DATASET_FINGERPRINT" || -z "$EXPECTED_HEAD" ]]; then
+        usage >&2
+        return 64
+    fi
+    local expected_cell_count
+    local expected_dataset_fingerprint
+    local expected_dataset_root
+    case "$CAMPAIGN_FAMILY/$DATASET" in
+        smoke_cdf/cdf)
+            expected_cell_count=1
+            expected_dataset_fingerprint=7fa2433888051a6461421ccf9a8270d06fb86281033461b17c80d078d5343028
+            expected_dataset_root=/home/samarone/rrv1/datasets/cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136
+            LOCAL_ROOT=/home/samarone/rrv1/taskf-smoke-local
+            ;;
+        smoke_3w/3w)
+            expected_cell_count=2
+            expected_dataset_fingerprint=ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3
+            expected_dataset_root=/home/samarone/rrv1/datasets/3w/84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418
+            LOCAL_ROOT=/home/samarone/rrv1/m4-smoke-3w-local
+            ;;
+        *)
+            printf '%s\n' M4_SMOKE_TASK_F_FAIL_CAMPAIGN_MAPPING >&2
+            return 64
+            ;;
+    esac
+    if [[ "$DATASET_ROOT" != "$expected_dataset_root" || \
+          "$DATASET_FINGERPRINT" != "$expected_dataset_fingerprint" || \
+          ! "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+        printf '%s\n' M4_SMOKE_TASK_F_FAIL_PARAMETERS >&2
         return 64
     fi
     mkdir -p "$EVID"
     : >"$LOG"
-    if [[ ! -f "$GATE" ]]; then
-        printf '%s\n' M4_SMOKE_TASK_F_FAIL_PUSH1_HEAD | tee -a "$LOG"
-        return 1
-    fi
-    local push_lines
-    local push1_head
-    push_lines=$(grep -E '^PUSH1_HEAD=' "$GATE" || true)
-    if [[ $(printf '%s\n' "$push_lines" | grep -c . || true) -ne 1 ]]; then
-        printf '%s\n' M4_SMOKE_TASK_F_FAIL_PUSH1_HEAD | tee -a "$LOG"
-        return 1
-    fi
-    push1_head=${push_lines#*=}
-    if [[ ! "$push1_head" =~ ^[0-9a-f]{40}$ ]]; then
-        printf '%s\n' M4_SMOKE_TASK_F_FAIL_PUSH1_HEAD | tee -a "$LOG"
-        return 1
-    fi
 
-    local campaign_id="rrv1-smoke_cdf-$(date -u +%Y%m%dT%H%M%SZ)"
+    local campaign_id="rrv1-${CAMPAIGN_FAMILY}-$(date -u +%Y%m%dT%H%M%SZ)"
     local auth_dir="$REMOTE_ROOT/$campaign_id"
     local checkout="$auth_dir/src"
     trap cleanup EXIT
@@ -119,7 +177,7 @@ main() {
     start_vm || return $?
 
     local bootstrap
-    bootstrap="mkdir -p '$auth_dir' && git clone --no-checkout '$REPOSITORY' '$checkout' && git -C '$checkout' checkout --detach '$push1_head' && test \"\$(git -C '$checkout' rev-parse HEAD)\" = '$push1_head' && test -z \"\$(git -C '$checkout' status --porcelain=v1)\""
+    bootstrap="mkdir -p '$auth_dir' && git clone --no-checkout '$REPOSITORY' '$checkout' && git -C '$checkout' checkout --detach '$EXPECTED_HEAD' && test \"\$(git -C '$checkout' rev-parse HEAD)\" = '$EXPECTED_HEAD' && test -z \"\$(git -C '$checkout' status --porcelain=v1)\""
     gcloud compute ssh "$VM" \
         --project "$PROJECT" \
         --zone "$ZONE" \
@@ -131,7 +189,7 @@ main() {
     fi
 
     local remote_command
-    remote_command="PYTHONPATH='$checkout/src:$checkout' python3 '$checkout/scripts/rrv1/taskf_smoke_orchestrator.py' --campaign-id '$campaign_id' --checkout '$checkout' --auth-root '$REMOTE_ROOT' --expected-head '$push1_head'"
+    remote_command="PYTHONPATH='$checkout/src:$checkout' python3 '$checkout/scripts/rrv1/taskf_smoke_orchestrator.py' --campaign-id '$campaign_id' --campaign-family '$CAMPAIGN_FAMILY' --dataset '$DATASET' --dataset-root '$DATASET_ROOT' --dataset-fingerprint '$DATASET_FINGERPRINT' --checkout '$checkout' --auth-root '$REMOTE_ROOT' --expected-head '$EXPECTED_HEAD'"
     gcloud compute ssh "$VM" \
         --project "$PROJECT" \
         --zone "$ZONE" \
@@ -144,11 +202,17 @@ main() {
 
     local logged_campaign_id
     local logged_auth_dir
-    local attempt_root
+    local -a attempt_roots
     parse_one CAMPAIGN_ID logged_campaign_id || return 1
     parse_one AUTH_DIR logged_auth_dir || return 1
-    parse_one ATTEMPT_ROOT attempt_root || return 1
-    if [[ ! "$logged_campaign_id" =~ ^rrv1-smoke_cdf-[0-9]{8}T[0-9]{6}Z$ || \
+    mapfile -t attempt_roots < <(grep -E '^ATTEMPT_ROOT=' "$LOG" | cut -d= -f2-)
+    if [[ "${#attempt_roots[@]}" -ne "$expected_cell_count" ]]; then
+        printf 'M4_SMOKE_TASK_F_FAIL_PARSE key=ATTEMPT_ROOT expected=%s actual=%s\n' \
+            "$expected_cell_count" "${#attempt_roots[@]}" | tee -a "$LOG"
+        return 1
+    fi
+    local campaign_pattern="^rrv1-${CAMPAIGN_FAMILY}-[0-9]{8}T[0-9]{6}Z$"
+    if [[ ! "$logged_campaign_id" =~ $campaign_pattern || \
           "$logged_campaign_id" != "$campaign_id" ]]; then
         printf '%s\n' M4_SMOKE_TASK_F_FAIL_CAMPAIGN_ID | tee -a "$LOG"
         return 1
@@ -158,35 +222,50 @@ main() {
         printf '%s\n' M4_SMOKE_TASK_F_FAIL_AUTH_DIR | tee -a "$LOG"
         return 1
     fi
-    if [[ "$attempt_root" != "$REMOTE_ROOT/"* || \
-          "$attempt_root" != "$auth_dir/results/"* ]]; then
-        printf '%s\n' M4_SMOKE_TASK_F_FAIL_ATTEMPT_ROOT | tee -a "$LOG"
+    local attempt_root
+    for attempt_root in "${attempt_roots[@]}"; do
+        if [[ "$attempt_root" != "$REMOTE_ROOT/"* || \
+              "$attempt_root" != "$auth_dir/results/"* ]]; then
+            printf '%s\n' M4_SMOKE_TASK_F_FAIL_ATTEMPT_ROOT | tee -a "$LOG"
+            return 1
+        fi
+    done
+
+    local local_campaign_root="$LOCAL_ROOT/$campaign_id"
+    if [[ -e "$local_campaign_root" ]]; then
+        printf '%s\n' M4_SMOKE_TASK_F_FAIL_LOCAL_CAMPAIGN_EXISTS | tee -a "$LOG"
         return 1
     fi
-
-    mkdir -p "$LOCAL_ROOT"
-    rm -rf "$LOCAL_ROOT/bundle"
-    transfer --recurse "$VM:$attempt_root" "$LOCAL_ROOT/bundle" || return $?
+    mkdir -p "$local_campaign_root/bundles"
+    local index
+    for index in "${!attempt_roots[@]}"; do
+        transfer --recurse "$VM:${attempt_roots[$index]}" \
+            "$local_campaign_root/bundles/cell-$((index + 1))" || return $?
+    done
     transfer "$VM:$logged_auth_dir/events.jsonl" \
-        "$LOCAL_ROOT/authority-events.evidence.jsonl" || return $?
+        "$local_campaign_root/authority-events.evidence.jsonl" || return $?
 
-    python3 - "$LOCAL_ROOT/bundle" <<'PY' 2>&1 | tee -a "$LOG"
+    python3 - "$local_campaign_root/bundles" "$expected_cell_count" <<'PY' 2>&1 | tee -a "$LOG"
 import hashlib
 import json
 import pathlib
 import sys
 
 root = pathlib.Path(sys.argv[1]).resolve()
+expected_count = int(sys.argv[2])
 manifests = list(root.rglob("core-hash-manifest.json"))
-if len(manifests) != 1:
-    raise SystemExit("expected exactly one core hash manifest")
-payload = json.loads(manifests[0].read_text(encoding="utf-8"))
-for relative, expected in payload["files"].items():
-    content = (manifests[0].parent / relative).read_bytes()
-    actual = "sha256:" + hashlib.sha256(content).hexdigest()
-    if actual != expected["sha256"] or len(content) != expected["byte_count"]:
-        raise SystemExit(f"core mismatch: {relative}")
-print("LOCAL_CORE_HASHES=PASS")
+if len(manifests) != expected_count:
+    raise SystemExit(
+        f"expected {expected_count} core hash manifests, found {len(manifests)}"
+    )
+for manifest in manifests:
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    for relative, expected in payload["files"].items():
+        content = (manifest.parent / relative).read_bytes()
+        actual = "sha256:" + hashlib.sha256(content).hexdigest()
+        if actual != expected["sha256"] or len(content) != expected["byte_count"]:
+            raise SystemExit(f"core mismatch: {relative}")
+print(f"LOCAL_CORE_HASHES=PASS count={len(manifests)}")
 PY
     local verify_rc=${PIPESTATUS[0]}
     if [[ "$verify_rc" -ne 0 ]]; then
