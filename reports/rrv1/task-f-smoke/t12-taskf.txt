@@ -1,0 +1,43 @@
+CAMPAIGN_ID=rrv1-smoke_cdf-20260824T000409Z
+AUTH_DIR=/home/samarone/rrv1/taskf-smoke/rrv1-smoke_cdf-20260824T000409Z
+RESULTS_ROOT=/home/samarone/rrv1/taskf-smoke/rrv1-smoke_cdf-20260824T000409Z/results
+CHECKOUT=/home/samarone/rrv1/taskf-smoke/rrv1-smoke_cdf-20260824T000409Z/src
+STEP=checkout_identity
+9f4ecde6605a092ce65aef9fa0890ce347095cd2
+34d39f33a5a47fd83a413cb722bb3fff0b21c3b5
+STEP=sif_precondition_and_slice
+SLICE_FP=sha256:30abc83fcfdb66d41e8ce16fab1332123a7daadb2cbf7ef7541fb0cf9b215547
+STEP=create_manifest
+CELL_ID=rrv1-smoke_cdf-20260824T000409Z/cdf/lstm/anomaly/na/na/na/42
+ATTEMPT_ID=rrv1-smoke_cdf-20260824T000409Z/cdf/lstm/anomaly/na/na/na/42/attempt-1
+ATTEMPT_ROOT=/home/samarone/rrv1/taskf-smoke/rrv1-smoke_cdf-20260824T000409Z/results/attempts/cdf/lstm/anomaly/na/na/na/42/attempt-1
+RECEIPT_PATH=/home/samarone/rrv1/taskf-smoke/rrv1-smoke_cdf-20260824T000409Z/results/attempts/cdf/lstm/anomaly/na/na/na/42/attempt-1/receipts/execution.json
+STEP=receipt_start
+STEP=submitted
+STEP=running
+STEP=launcher
+run_rc=0
+STEP=core_manifest
+STEP=receipt_finish
+valid receipt: /home/samarone/rrv1/taskf-smoke/rrv1-smoke_cdf-20260824T000409Z/results/attempts/cdf/lstm/anomaly/na/na/na/42/attempt-1/receipts/execution.json
+STEP=smoke_validator
+SMOKE_VALIDATOR=PASS
+STEP=attestation
+ATTESTATION=PASS
+M4_SMOKE_TASK_F_PASS
+LOCAL_CORE_HASHES=PASS
+Stopping instance(s) vps-offshoredl...
+......................................................................................................................................................................................................................................................................................done.
+Updated [https://compute.googleapis.com/compute/v1/projects/plexiform-notch-505916-n0/zones/us-central1-a/instances/vps-offshoredl].
+CLEANUP status=TERMINATED rc=0
+BUNDLE_TRACKED=reports/rrv1/task-f-smoke/bundle
+ATTESTATION_EXP=1787533571 (2026-08-24T01:06:11Z; parsed only after OFFLINE_ATTESTATION=PASS)
+ATTESTATION_EXP_PLUS_300=1787533871 (2026-08-24T01:11:11Z)
+PUBLICATION_TIMING_PROOF=original publication timestamp not recoverable; cd095c9 commit timestamp 1787533934 (2026-08-24T01:12:14Z) is strictly after exp+300
+TRACKED_CORE_HASHES=PASS
+OFFLINE_ATTESTATION=PASS
+STAGING_EQUALITY=PASS (/home/samarone/rrv1/taskf-smoke-local/bundle)
+EVIDENCE_COMMIT=cd095c9c9914e083c40ed23da12ac3402a9e7505
+CONTROLLER_CLEANUP=TERMINATED (existing controller evidence)
+OUTER_CLEANUP=TERMINATED (existing window evidence)
+INDEPENDENT_FINAL_STATUS=TERMINATED (existing window evidence)

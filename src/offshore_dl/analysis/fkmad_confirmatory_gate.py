@@ -8,6 +8,10 @@ from typing import Any
 
 from offshore_dl.analysis.fkmad_confirmatory_metrics import metric_stats
 from offshore_dl.evaluation.aggregation import read_cv_metric, read_direct_metric
+from offshore_dl.evaluation.artifact_purpose_guard import (
+    ArtifactPurposeError,
+    reject_non_claim_artifact,
+)
 from offshore_dl.training.hpo_result_schema import (
     IncompleteHpoResult,
     assess_hpo_model_result,
@@ -48,6 +52,31 @@ def validate_seed_result(
     """Validate one fixed-parameter seed artifact."""
     if data is None:
         return False, ["missing_or_invalid_json"]
+    fixed_provenance = data.get("fixed_param_evaluation")
+    campaign_id = (
+        fixed_provenance.get("campaign_id")
+        if isinstance(fixed_provenance, dict)
+        else None
+    )
+    seed = fixed_provenance.get("seed") if isinstance(fixed_provenance, dict) else None
+    source_path = Path(source_result)
+    hpo_root = next((parent for parent in source_path.parents if parent.name == "hpo"), None)
+    if hpo_root is None:
+        hpo_root = source_path.parent / "hpo"
+    artifact_path = (
+        hpo_root / "3w" / campaign_id / f"seed_{seed}" / "fkmad.json"
+        if isinstance(campaign_id, str) and isinstance(seed, int) and not isinstance(seed, bool)
+        else source_path
+    )
+    try:
+        reject_non_claim_artifact(
+            data,
+            "fkmad_confirmatory",
+            {"source_path": artifact_path, "campaign_id": campaign_id},
+            legacy_pre_smoke=True,
+        )
+    except ArtifactPurposeError as error:
+        return False, [f"artifact_purpose:{error}"]
     artifact_kind = data.get("artifact_kind")
     is_hpo_candidate = artifact_kind in {"hpo_model_result", "hpo_error"} or (
         "hpo" in data and "fixed_param_evaluation" not in data

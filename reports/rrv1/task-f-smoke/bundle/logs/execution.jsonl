@@ -1,0 +1,1 @@
+{"artifact_purpose":"functional_smoke_test_only","cell_id":"rrv1-smoke_cdf-20260824T000409Z/cdf/lstm/anomaly/na/na/na/42","checkpoint_relpath":"artifacts/model.pt","event":"entrypoint_outputs_complete","result_relpath":"artifacts/cdf_lstm.smoke.json"}

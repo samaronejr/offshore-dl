@@ -19,6 +19,7 @@ def authoritative_rrv1_results_root(
     value: str | Path | None,
     *,
     manifest_root: str | Path | None = None,
+    taskf_smoke_campaign_id: str | None = None,
 ) -> Path:
     if value is None or not str(value):
         raise ValueError("results_root is required")
@@ -36,9 +37,22 @@ def authoritative_rrv1_results_root(
             index + 1 < len(parts)
             and parts[index + 1] in _QUARANTINED_RESULT_CHILDREN
         ):
-            raise ValueError("results_root is a generic or quarantined historical root")
+            is_taskf_smoke_root = (
+                taskf_smoke_campaign_id is not None
+                and index == len(parts) - 1
+                and index >= 2
+                and parts[index - 1] == taskf_smoke_campaign_id
+                and parts[index - 2] == "taskf-smoke"
+            )
+            if not is_taskf_smoke_root:
+                raise ValueError(
+                    "results_root is a generic or quarantined historical root"
+                )
     if manifest_root is not None:
-        manifest = authoritative_rrv1_results_root(manifest_root)
+        manifest = authoritative_rrv1_results_root(
+            manifest_root,
+            taskf_smoke_campaign_id=taskf_smoke_campaign_id,
+        )
         if resolved != manifest:
             raise ValueError("results_root does not match the manifest-declared root")
     return resolved

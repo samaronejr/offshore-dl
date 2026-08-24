@@ -19,6 +19,7 @@ from offshore_dl.training.hpo_claim_parser import (
     HpoClaimContractError,
     parse_hpo_claim_fields,
 )
+from offshore_dl.training.validation_status import ValidationStatus
 
 HPO_SCHEMA_VERSION: Final = 2
 TRIAL_METRIC_SCHEMA_VERSION: Final = 1
@@ -33,14 +34,6 @@ class ArtifactKind(StrEnum):
     FIXED_PARAMETER_RESULT = "fixed_parameter_result"
     PREDICTION_MODEL_RESULT = "prediction_model_result"
     ENSEMBLE_RESULT = "ensemble_result"
-
-
-@unique
-class ValidationStatus(StrEnum):
-    COMPLETE = "complete"
-    INCOMPLETE = "incomplete"
-    INVALID = "invalid"
-    WAITING = "waiting"
 
 
 @final

@@ -63,6 +63,20 @@ V3_EXTRA_KEYS: Final = frozenset(
         "environment_identity_stable",
     }
 )
+RECEIPT_KEYS_V3: Final = frozenset(
+    {
+        "receipt_schema_version", "campaign_id", "manifest_hash", "cell_id",
+        "attempt_id", "attempt_number", "results_root", "artifact_path",
+        "artifact_sha256", "selected_well", "selected_well_token", "source_commit",
+        "repository_tree_hash", "worktree_status_clean", "container_digest",
+        "sif_sha256", "python_version", "pip_freeze_sha256",
+        "environment_contract_sha256", "torch_version", "torch_cuda_version",
+        "cuda_runtime", "gpu_model", "driver_version", "hostname", "venue",
+        "slurm_job_id", "slurm_partition", "slurm_array_task_id",
+        "dataset_fingerprints", "config_hashes", "env_vars", "seed",
+        "strict_determinism", "started_utc", "finished_utc", "exit_code",
+    }
+) | V3_EXTRA_KEYS
 _SHA256: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
