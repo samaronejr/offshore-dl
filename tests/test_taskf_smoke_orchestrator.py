@@ -375,8 +375,20 @@ def test_main_rejects_alternate_3w_snapshot(
     assert "exact frozen dataset root" in capsys.readouterr().out
 
 
-def test_controller_rejects_noncanonical_3w_root_before_gcloud(
+@pytest.mark.parametrize(
+    ("dataset_root", "dataset_fingerprint"),
+    (
+        (
+            f"{THREE_W_DATASET_ROOT}'-injected",
+            "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+        ),
+        (str(THREE_W_DATASET_ROOT), "0" * 64),
+    ),
+)
+def test_controller_rejects_noncanonical_3w_inputs_before_gcloud(
     tmp_path: Path,
+    dataset_root: str,
+    dataset_fingerprint: str,
 ) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -415,9 +427,9 @@ def test_controller_rejects_noncanonical_3w_root_before_gcloud(
             "--dataset",
             "3w",
             "--dataset-root",
-            f"{THREE_W_DATASET_ROOT}'-injected",
+            dataset_root,
             "--dataset-fingerprint",
-            "ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3",
+            dataset_fingerprint,
             "--expected-head",
             "1" * 40,
         ],

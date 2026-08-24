@@ -140,15 +140,18 @@ main() {
         return 64
     fi
     local expected_cell_count
+    local expected_dataset_fingerprint
     local expected_dataset_root
     case "$CAMPAIGN_FAMILY/$DATASET" in
         smoke_cdf/cdf)
             expected_cell_count=1
+            expected_dataset_fingerprint=0cf5841f3a7c2858f4590be856d44a03d0f7968e56509b0db275768878bc448c
             expected_dataset_root=/home/samarone/rrv1/datasets/cdf/247cee06fd67543cbc1f35258409290b0ac7cf4ac7c09a2d73eabe6d5e941136
             LOCAL_ROOT=/home/samarone/rrv1/taskf-smoke-local
             ;;
         smoke_3w/3w)
             expected_cell_count=2
+            expected_dataset_fingerprint=ee6062d1bfab678bccb5c4af789096a0376822b7fce3b17717eed5e8bf3e82c3
             expected_dataset_root=/home/samarone/rrv1/datasets/3w/84204f0ca85d3ec305889855119171da9989a69857170ff41005a666f39b0418
             LOCAL_ROOT=/home/samarone/rrv1/m4-smoke-3w-local
             ;;
@@ -158,7 +161,7 @@ main() {
             ;;
     esac
     if [[ "$DATASET_ROOT" != "$expected_dataset_root" || \
-          ! "$DATASET_FINGERPRINT" =~ ^[0-9a-f]{64}$ || \
+          "$DATASET_FINGERPRINT" != "$expected_dataset_fingerprint" || \
           ! "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
         printf '%s\n' M4_SMOKE_TASK_F_FAIL_PARAMETERS >&2
         return 64
