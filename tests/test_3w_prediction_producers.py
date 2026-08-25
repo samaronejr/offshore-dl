@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import gc
 import inspect
 import json
 import math
 import os
 import subprocess
 import sys
+import weakref
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -774,6 +776,44 @@ class _TinyIdentityDataset:
             0,
             720,
         )
+
+
+def test_hpo_authority_dataset_is_released_after_plan_derivation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dataset_references: list[weakref.ReferenceType[_TinyIdentityDataset]] = []
+
+    def authority_dataset(
+        config: Path,
+        *,
+        base_config: Path,
+        cache_in_memory: bool,
+    ) -> _TinyIdentityDataset:
+        assert config == tmp_path / "configs/data/3w.yaml"
+        assert base_config == tmp_path / "configs/base.yaml"
+        assert cache_in_memory is False
+        dataset = _TinyIdentityDataset()
+        dataset_references.append(weakref.ref(dataset))
+        return dataset
+
+    def dataset_digest(repository_root: Path) -> str:
+        assert repository_root == tmp_path
+        return "a" * 64
+
+    monkeypatch.setattr(run_optuna_hpo, "ThreeWDataset", authority_dataset)
+    monkeypatch.setattr(run_optuna_hpo, "dataset_config_sha256", dataset_digest)
+
+    plan = run_optuna_hpo._build_three_w_prediction_plan(
+        tmp_path,
+        load_three_w_protocol(),
+    )
+    gc.collect()
+
+    assert dataset_references[0]() is None
+    assert tuple(sorted((*plan.training_indices, *plan.heldout_indices))) == tuple(
+        range(100)
+    )
 
 
 def test_sample_identity_matches_normative_golden_vectors() -> None:
