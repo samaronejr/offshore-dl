@@ -95,6 +95,7 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
     ProbabilityRows,
     PredictionContractError,
     REQUIRED_MEMBER_NAMES,
+    ThreeWEnsembleProtocol,
     ThreeWPredictionMaterial,
 )
 from offshore_dl.evaluation.three_w_identity import partition_alignment
@@ -253,6 +254,22 @@ def _load_model_manifest(path: Path = STAGE1_3W_MANIFEST) -> list[str]:
         if line:
             models.append(line)
     return models
+
+
+def _build_three_w_prediction_plan(
+    repository_root: Path,
+    protocol: ThreeWEnsembleProtocol,
+) -> ThreeWProducerPlan:
+    authority_dataset = ThreeWDataset(
+        repository_root / "configs/data/3w.yaml",
+        base_config=repository_root / "configs/base.yaml",
+        cache_in_memory=False,
+    )
+    return build_three_w_split_authority(
+        authority_dataset,
+        protocol,
+        dataset_config_sha256(repository_root),
+    ).producer
 
 
 def _load_3w_feature_dataset_for_hpo(
@@ -2713,16 +2730,10 @@ def main() -> None:
             _ = load_registered_model_class(model_name)
         prediction_protocol = load_three_w_protocol()
         repository_root = canonical_repository_root()
-        authority_dataset = ThreeWDataset(
-            repository_root / "configs/data/3w.yaml",
-            base_config=repository_root / "configs/base.yaml",
-            cache_in_memory=False,
-        )
-        prediction_plan = build_three_w_split_authority(
-            authority_dataset,
+        prediction_plan = _build_three_w_prediction_plan(
+            repository_root,
             prediction_protocol,
-            dataset_config_sha256(repository_root),
-        ).producer
+        )
         repository_identity = capture_repository_identity(repository_root)
 
     logger.info("═" * 70)
