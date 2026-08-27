@@ -81,12 +81,19 @@ def test_optuna_objective_threads_forecasting_preprocessing_profile(monkeypatch)
 
     captured = {}
 
+    class FakeTrial:
+        def set_user_attr(self, key, value) -> None:
+            del key, value
+
     class FakeRunner:
         def __init__(self, *args, **kwargs):
             captured["runner_kwargs"] = kwargs
 
         def run(self, **_kwargs):
-            return {"aggregate": {"mae_mean": 1.23}, "fold_results": []}
+            return {
+                "fold_results": [{"metrics": {"mae": 1.23}}],
+                "planned_fold_count": 1,
+            }
 
     monkeypatch.setattr("offshore_dl.training.experiment.ExperimentRunner", FakeRunner)
 
@@ -100,7 +107,7 @@ def test_optuna_objective_threads_forecasting_preprocessing_profile(monkeypatch)
         forecasting_preprocessing_profile="A1_missing_robust",
     )
 
-    value = objective(trial=object())
+    value = objective(trial=FakeTrial())
 
     assert value == 1.23
     assert (

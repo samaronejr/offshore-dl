@@ -1,0 +1,473 @@
+{
+  "a0_a1_behavior": {
+    "A0_current_baseline": "global train-fitted z-score; raw physical target",
+    "A1_missing_robust": "global train-only IQR clip 6 plus robust scale; raw physical target"
+  },
+  "a1_train_only_proof": {
+    "command": "PYTHONPATH=src /home/samarone/Documents/final_msc_prh-rrv1-main/.venv/bin/python -m pytest -vv --tb=short --basetemp=/tmp/w2-task10-repair2/a1-pytest --junitxml=/tmp/w2-task10-repair2/a1-proof.xml <six exact node IDs>",
+    "executed": true,
+    "exit_code": 0,
+    "nodes": [
+      {
+        "node_id": "tests/test_forecasting_profile_integration.py::test_forecasting_profile_fit_uses_only_supplied_train_indices",
+        "status": "passed"
+      },
+      {
+        "node_id": "tests/test_forecasting_transforms.py::test_robust_clip_scaler_fits_train_only_and_does_not_update_on_eval",
+        "status": "passed"
+      },
+      {
+        "node_id": "tests/test_forecasting_transforms.py::test_final_retrain_fits_forecasting_transform_on_full_pool_with_raw_targets",
+        "status": "passed"
+      },
+      {
+        "node_id": "tests/test_production.py::TestForecastingCampaignCLISmoke::test_run_experiment_campaign_cli_writes_nested_result[ganymede-ganymede_h7_multi_well.json]",
+        "status": "passed"
+      },
+      {
+        "node_id": "tests/test_production.py::TestForecastingCampaignCLISmoke::test_run_experiment_campaign_cli_writes_nested_result[volve-volve_h7_multi_well.json]",
+        "status": "passed"
+      },
+      {
+        "node_id": "tests/test_production.py::TestVolveProductionFilters::test_campaign_cli_sets_nested_output_root",
+        "status": "passed"
+      }
+    ],
+    "source_junit": "/tmp/w2-task10-repair2/a1-proof.xml"
+  },
+  "datasets": {
+    "ganymede": {
+      "fields": {
+        "absent_indicators": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.missingness_profile.emit_absent_indicator=true",
+          "value": "true"
+        },
+        "autoregressive_target_features": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1342-1347 | src/offshore_dl/data/datasets.py:1386-1387 | src/offshore_dl/data/forecasting_transforms.py:254-318 | config:configs/data/ganymede.yaml#data.preprocessing_contract.causal_features={\"ema\":{\"adjust\":false,\"columns\":[\"ALLOC_GAS_VOL_SM3\",\"ALLOC_GAS_VOL_MMSCF\",\"BHP_BARG\",\"BHT_DEGC\",\"CHOKE\",\"HRS_ON\",\"WHP_BARG\",\"WHT_DEGC\",\"GAS_INJ_SM3\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]},\"rate_of_change\":{\"causal\":true,\"columns\":[\"ALLOC_GAS_VOL_SM3\",\"ALLOC_GAS_VOL_MMSCF\",\"BHP_BARG\",\"BHT_DEGC\",\"CHOKE\",\"HRS_ON\",\"WHP_BARG\",\"WHT_DEGC\",\"GAS_INJ_SM3\"],\"periods\":1}}",
+          "value": "no explicit autoregressive lag/rolling bank is configured or wired; the retained raw target base channel contributes only observed history inside each input window"
+        },
+        "bounded_causal_fill": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.bounded_causal_fill={\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}",
+          "value": "{\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}"
+        },
+        "cv_gap": {
+          "evidence": "code:config:configs/data/ganymede.yaml#data.cv_gap_policy=\"causal_horizon\" | config:configs/data/ganymede.yaml#data.cv_gap=null | config:configs/data/ganymede.yaml#data.forecasting.gap=0",
+          "value": "policy=\"causal_horizon\"; configured_cv_gap=null; forecast_gap=0"
+        },
+        "ema_features": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.causal_features.ema={\"adjust\":false,\"columns\":[\"ALLOC_GAS_VOL_SM3\",\"ALLOC_GAS_VOL_MMSCF\",\"BHP_BARG\",\"BHT_DEGC\",\"CHOKE\",\"HRS_ON\",\"WHP_BARG\",\"WHT_DEGC\",\"GAS_INJ_SM3\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}",
+          "value": "{\"adjust\":false,\"columns\":[\"ALLOC_GAS_VOL_SM3\",\"ALLOC_GAS_VOL_MMSCF\",\"BHP_BARG\",\"BHT_DEGC\",\"CHOKE\",\"HRS_ON\",\"WHP_BARG\",\"WHT_DEGC\",\"GAS_INJ_SM3\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}"
+        },
+        "fourier_calendar_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_ganymede.py:92-150 | src/offshore_dl/data/forecasting_transforms.py:254-318",
+          "value": "none wired in production preprocessing; Fourier generation exists only in the unused causal feature-bank helper"
+        },
+        "global_per_well_scaling": {
+          "evidence": "code:src/offshore_dl/training/experiment.py:302-351 | src/offshore_dl/data/forecasting_transforms.py:198-251",
+          "value": "A0 global train-only z-score; A1 global train-only robust clip/scale; neither is per-well"
+        },
+        "horizons": {
+          "evidence": "config:configs/data/ganymede.yaml#data.forecasting.horizons=[7,14,30,90]",
+          "value": "[7,14,30,90]"
+        },
+        "input_imputer_fit_scope": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:174-213 | config:configs/data/ganymede.yaml#data.preprocessing_contract.train_input_imputation.fit_scope=\"training_split_only\"",
+          "value": "training_split_only"
+        },
+        "input_median_imputation": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.train_input_imputation.strategy=\"median_finite_observed\"",
+          "value": "\"median_finite_observed\""
+        },
+        "input_window": {
+          "evidence": "config:configs/data/ganymede.yaml#data.forecasting.input_window=90",
+          "value": "90"
+        },
+        "leading_gap_policy": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.bounded_causal_fill.leading_gap_policy=\"preserve_missing\"",
+          "value": "\"preserve_missing\""
+        },
+        "log_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_ganymede.py:92-150 | src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/ganymede.yaml#data.preprocessing_contract.separate_log1p_feature={\"enabled\":false,\"epsilon\":1e-08,\"output_column\":null,\"source_column\":null}",
+          "value": "legacy in-place policy plus separately declared log1p feature; raw target is restored"
+        },
+        "mase_seasonal_period": {
+          "evidence": "config:configs/data/ganymede.yaml#data.forecasting.mase_seasonal_period=1",
+          "value": "1"
+        },
+        "missing_indicators": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.missingness_profile.emit_missing_indicator=true",
+          "value": "true"
+        },
+        "productive_nonproductive_filtering": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1237 | src/offshore_dl/data/datasets.py:1333-1361",
+          "value": "filter_shutdowns defaults false; nonfinite target windows are excluded; when enabled, all-threshold target windows are removed"
+        },
+        "rate_of_change_features": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.causal_features.rate_of_change={\"causal\":true,\"columns\":[\"ALLOC_GAS_VOL_SM3\",\"ALLOC_GAS_VOL_MMSCF\",\"BHP_BARG\",\"BHT_DEGC\",\"CHOKE\",\"HRS_ON\",\"WHP_BARG\",\"WHT_DEGC\",\"GAS_INJ_SM3\"],\"periods\":1}",
+          "value": "{\"causal\":true,\"columns\":[\"ALLOC_GAS_VOL_SM3\",\"ALLOC_GAS_VOL_MMSCF\",\"BHP_BARG\",\"BHT_DEGC\",\"CHOKE\",\"HRS_ON\",\"WHP_BARG\",\"WHT_DEGC\",\"GAS_INJ_SM3\"],\"periods\":1}"
+        },
+        "raw_cadence": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.cadence={\"interval\":1,\"resampling\":\"as_recorded_daily\",\"unit\":\"day\"}",
+          "value": "{\"interval\":1,\"resampling\":\"as_recorded_daily\",\"unit\":\"day\"}"
+        },
+        "resampling_policy": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.cadence.resampling=\"as_recorded_daily\"",
+          "value": "\"as_recorded_daily\""
+        },
+        "shutdown_definition": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.shutdown={\"applicability\":\"applicable\",\"column\":\"ALLOC_GAS_VOL_MMSCF\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}",
+          "value": "{\"applicability\":\"applicable\",\"column\":\"ALLOC_GAS_VOL_MMSCF\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}"
+        },
+        "target_identity": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.target.identity=\"allocated_gas_volume_mmscf_daily\"",
+          "value": "\"allocated_gas_volume_mmscf_daily\""
+        },
+        "target_imputation_policy": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.raw_target_policy={\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}",
+          "value": "{\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}"
+        },
+        "target_preservation": {
+          "evidence": "code:src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/ganymede.yaml#data.preprocessing_contract.raw_target_policy.preserve=true",
+          "value": "raw target snapshot restored after feature transforms; preserve=true"
+        },
+        "target_unit": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.target.unit=\"MMSCF/day\"",
+          "value": "\"MMSCF/day\""
+        },
+        "well_selection_policy": {
+          "evidence": "config:configs/data/ganymede.yaml#data.preprocessing_contract.well_policy={\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"49/22-Z01Z\",\"49/22-Z02Z\",\"49/22-Z04\",\"49/22-Z05Z\",\"49/22-Z06\",\"49/22-Z07\",\"49/22-Z08\"],\"excluded_wells\":[],\"mode\":\"multi_well\",\"selected_wells\":[\"49/22-Z01Z\",\"49/22-Z02Z\",\"49/22-Z04\",\"49/22-Z05Z\",\"49/22-Z06\",\"49/22-Z07\",\"49/22-Z08\"]}",
+          "value": "{\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"49/22-Z01Z\",\"49/22-Z02Z\",\"49/22-Z04\",\"49/22-Z05Z\",\"49/22-Z06\",\"49/22-Z07\",\"49/22-Z08\"],\"excluded_wells\":[],\"mode\":\"multi_well\",\"selected_wells\":[\"49/22-Z01Z\",\"49/22-Z02Z\",\"49/22-Z04\",\"49/22-Z05Z\",\"49/22-Z06\",\"49/22-Z07\",\"49/22-Z08\"]}"
+        }
+      },
+      "fields_sha256": "e843ab438427fdbe1cc5606ba847af71a0508020d5ca666914c08cb6faf4b2d5"
+    },
+    "inner_mongolia": {
+      "fields": {
+        "absent_indicators": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.missingness_profile.emit_absent_indicator=true",
+          "value": "true"
+        },
+        "autoregressive_target_features": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:2078-2083 | src/offshore_dl/data/datasets.py:2121-2122 | src/offshore_dl/data/forecasting_transforms.py:254-318 | config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.causal_features={\"ema\":{\"adjust\":false,\"columns\":[\"wellhead_pressure_mpa\",\"casing_pressure_mpa\",\"daily_methanol_injection_L\",\"inlet_pressure_mpa\",\"inlet_temperature_C\",\"daily_gas_volume_1e4m3\",\"daily_water_volume_m3\",\"daily_oil_volume_m3\",\"daily_vent_volume_1e4m3\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]},\"rate_of_change\":{\"causal\":true,\"columns\":[\"wellhead_pressure_mpa\",\"casing_pressure_mpa\",\"daily_methanol_injection_L\",\"inlet_pressure_mpa\",\"inlet_temperature_C\",\"daily_gas_volume_1e4m3\",\"daily_water_volume_m3\",\"daily_oil_volume_m3\",\"daily_vent_volume_1e4m3\"],\"periods\":1}}",
+          "value": "no explicit autoregressive lag/rolling bank is configured or wired; the retained raw target base channel contributes only observed history inside each input window"
+        },
+        "bounded_causal_fill": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.bounded_causal_fill={\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}",
+          "value": "{\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}"
+        },
+        "cv_gap": {
+          "evidence": "code:config:configs/data/inner_mongolia.yaml#data.cv_gap_policy=\"causal_horizon\" | config:configs/data/inner_mongolia.yaml#data.cv_gap=null | config:configs/data/inner_mongolia.yaml#data.forecasting.gap=0",
+          "value": "policy=\"causal_horizon\"; configured_cv_gap=null; forecast_gap=0"
+        },
+        "ema_features": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.causal_features.ema={\"adjust\":false,\"columns\":[\"wellhead_pressure_mpa\",\"casing_pressure_mpa\",\"daily_methanol_injection_L\",\"inlet_pressure_mpa\",\"inlet_temperature_C\",\"daily_gas_volume_1e4m3\",\"daily_water_volume_m3\",\"daily_oil_volume_m3\",\"daily_vent_volume_1e4m3\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}",
+          "value": "{\"adjust\":false,\"columns\":[\"wellhead_pressure_mpa\",\"casing_pressure_mpa\",\"daily_methanol_injection_L\",\"inlet_pressure_mpa\",\"inlet_temperature_C\",\"daily_gas_volume_1e4m3\",\"daily_water_volume_m3\",\"daily_oil_volume_m3\",\"daily_vent_volume_1e4m3\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}"
+        },
+        "fourier_calendar_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_inner_mongolia.py:177-256 | src/offshore_dl/data/forecasting_transforms.py:254-318",
+          "value": "none wired in production preprocessing; Fourier generation exists only in the unused causal feature-bank helper"
+        },
+        "global_per_well_scaling": {
+          "evidence": "code:src/offshore_dl/training/experiment.py:302-351 | src/offshore_dl/data/forecasting_transforms.py:198-251",
+          "value": "A0 global train-only z-score; A1 global train-only robust clip/scale; neither is per-well"
+        },
+        "horizons": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.forecasting.horizons=[7,14,30,90]",
+          "value": "[7,14,30,90]"
+        },
+        "input_imputer_fit_scope": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:174-213 | config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.train_input_imputation.fit_scope=\"training_split_only\"",
+          "value": "training_split_only"
+        },
+        "input_median_imputation": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.train_input_imputation.strategy=\"median_finite_observed\"",
+          "value": "\"median_finite_observed\""
+        },
+        "input_window": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.forecasting.input_window=90",
+          "value": "90"
+        },
+        "leading_gap_policy": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.bounded_causal_fill.leading_gap_policy=\"preserve_missing\"",
+          "value": "\"preserve_missing\""
+        },
+        "log_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_inner_mongolia.py:177-256 | src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.separate_log1p_feature={\"enabled\":true,\"epsilon\":1e-08,\"output_column\":\"daily_gas_volume_1e4m3__log1p\",\"source_column\":\"daily_gas_volume_1e4m3\"}",
+          "value": "legacy in-place policy plus separately declared log1p feature; raw target is restored"
+        },
+        "mase_seasonal_period": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.forecasting.mase_seasonal_period=1",
+          "value": "1"
+        },
+        "missing_indicators": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.missingness_profile.emit_missing_indicator=true",
+          "value": "true"
+        },
+        "productive_nonproductive_filtering": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1974 | src/offshore_dl/data/datasets.py:2069-2097",
+          "value": "filter_shutdowns defaults false; nonfinite target windows are excluded; when enabled, all-threshold target windows are removed"
+        },
+        "rate_of_change_features": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.causal_features.rate_of_change={\"causal\":true,\"columns\":[\"wellhead_pressure_mpa\",\"casing_pressure_mpa\",\"daily_methanol_injection_L\",\"inlet_pressure_mpa\",\"inlet_temperature_C\",\"daily_gas_volume_1e4m3\",\"daily_water_volume_m3\",\"daily_oil_volume_m3\",\"daily_vent_volume_1e4m3\"],\"periods\":1}",
+          "value": "{\"causal\":true,\"columns\":[\"wellhead_pressure_mpa\",\"casing_pressure_mpa\",\"daily_methanol_injection_L\",\"inlet_pressure_mpa\",\"inlet_temperature_C\",\"daily_gas_volume_1e4m3\",\"daily_water_volume_m3\",\"daily_oil_volume_m3\",\"daily_vent_volume_1e4m3\"],\"periods\":1}"
+        },
+        "raw_cadence": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.cadence={\"interval\":1,\"resampling\":\"as_recorded_daily\",\"unit\":\"day\"}",
+          "value": "{\"interval\":1,\"resampling\":\"as_recorded_daily\",\"unit\":\"day\"}"
+        },
+        "resampling_policy": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.cadence.resampling=\"as_recorded_daily\"",
+          "value": "\"as_recorded_daily\""
+        },
+        "shutdown_definition": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.shutdown={\"applicability\":\"applicable\",\"column\":\"daily_gas_volume_1e4m3\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}",
+          "value": "{\"applicability\":\"applicable\",\"column\":\"daily_gas_volume_1e4m3\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}"
+        },
+        "target_identity": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.target.identity=\"daily_gas_volume_1e4m3\"",
+          "value": "\"daily_gas_volume_1e4m3\""
+        },
+        "target_imputation_policy": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.raw_target_policy={\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}",
+          "value": "{\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}"
+        },
+        "target_preservation": {
+          "evidence": "code:src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.raw_target_policy.preserve=true",
+          "value": "raw target snapshot restored after feature transforms; preserve=true"
+        },
+        "target_unit": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.target.unit=\"10^4 m3/day\"",
+          "value": "\"10^4 m3/day\""
+        },
+        "well_selection_policy": {
+          "evidence": "config:configs/data/inner_mongolia.yaml#data.preprocessing_contract.well_policy={\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"54-16X\",\"54-21X\",\"54-22X\",\"55-15\",\"55-16X\",\"55-21\",\"55-22\",\"56-21\",\"56-23\",\"57-14X\",\"57-15X\",\"57-21X\",\"57-22X\",\"57-23X\",\"58-18X\",\"58-24X\",\"58-25\",\"59-18X\",\"59-19X\",\"59-20\",\"59-24X\",\"59-31X\",\"59-32X\",\"60-28X\",\"60-29X\",\"60-30X\",\"60-31\",\"60-32\",\"60-34H\"],\"excluded_wells\":[\"56-14X\"],\"mode\":\"multi_well\",\"selected_wells\":[\"54-16X\",\"54-21X\",\"54-22X\",\"55-15\",\"55-16X\",\"55-21\",\"55-22\",\"56-21\",\"56-23\",\"57-14X\",\"57-15X\",\"57-21X\",\"57-22X\",\"57-23X\",\"58-18X\",\"58-24X\",\"58-25\",\"59-18X\",\"59-19X\",\"59-20\",\"59-24X\",\"59-31X\",\"59-32X\",\"60-28X\",\"60-29X\",\"60-30X\",\"60-31\",\"60-32\",\"60-34H\"]}",
+          "value": "{\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"54-16X\",\"54-21X\",\"54-22X\",\"55-15\",\"55-16X\",\"55-21\",\"55-22\",\"56-21\",\"56-23\",\"57-14X\",\"57-15X\",\"57-21X\",\"57-22X\",\"57-23X\",\"58-18X\",\"58-24X\",\"58-25\",\"59-18X\",\"59-19X\",\"59-20\",\"59-24X\",\"59-31X\",\"59-32X\",\"60-28X\",\"60-29X\",\"60-30X\",\"60-31\",\"60-32\",\"60-34H\"],\"excluded_wells\":[\"56-14X\"],\"mode\":\"multi_well\",\"selected_wells\":[\"54-16X\",\"54-21X\",\"54-22X\",\"55-15\",\"55-16X\",\"55-21\",\"55-22\",\"56-21\",\"56-23\",\"57-14X\",\"57-15X\",\"57-21X\",\"57-22X\",\"57-23X\",\"58-18X\",\"58-24X\",\"58-25\",\"59-18X\",\"59-19X\",\"59-20\",\"59-24X\",\"59-31X\",\"59-32X\",\"60-28X\",\"60-29X\",\"60-30X\",\"60-31\",\"60-32\",\"60-34H\"]}"
+        }
+      },
+      "fields_sha256": "b6be06233cb1b38f3149b4a8c2529a805c7f342b8a4533f15c80caa45e3d672f"
+    },
+    "spe_berg": {
+      "fields": {
+        "absent_indicators": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.missingness_profile.emit_absent_indicator=true",
+          "value": "true"
+        },
+        "autoregressive_target_features": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1580-1585 | src/offshore_dl/data/datasets.py:1628-1629 | src/offshore_dl/data/forecasting_transforms.py:254-318 | config:configs/data/spe_berg.yaml#data.preprocessing_contract.causal_features={\"ema\":{\"adjust\":false,\"columns\":[\"Gas_Volume_MMscf\",\"Oil_Volume_stb\",\"Water_Volume_stb\",\"Gas_Lift_Inj_Volume_MMscf\",\"Choke_Size\",\"Casing_Pressure_psia\",\"Tubing_Pressure_psia\",\"Active_Pressure_psia\",\"Line_Pressure_psia\",\"Calculated_Sandface_Pressure_psia\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]},\"rate_of_change\":{\"causal\":true,\"columns\":[\"Gas_Volume_MMscf\",\"Oil_Volume_stb\",\"Water_Volume_stb\",\"Gas_Lift_Inj_Volume_MMscf\",\"Choke_Size\",\"Casing_Pressure_psia\",\"Tubing_Pressure_psia\",\"Active_Pressure_psia\",\"Line_Pressure_psia\",\"Calculated_Sandface_Pressure_psia\"],\"periods\":1}}",
+          "value": "no explicit autoregressive lag/rolling bank is configured or wired; the retained raw target base channel contributes only observed history inside each input window"
+        },
+        "bounded_causal_fill": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.bounded_causal_fill={\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}",
+          "value": "{\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}"
+        },
+        "cv_gap": {
+          "evidence": "code:config:configs/data/spe_berg.yaml#data.cv_gap_policy=\"causal_horizon\" | config:configs/data/spe_berg.yaml#data.cv_gap=null | config:configs/data/spe_berg.yaml#data.forecasting.gap=0",
+          "value": "policy=\"causal_horizon\"; configured_cv_gap=null; forecast_gap=0"
+        },
+        "ema_features": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.causal_features.ema={\"adjust\":false,\"columns\":[\"Gas_Volume_MMscf\",\"Oil_Volume_stb\",\"Water_Volume_stb\",\"Gas_Lift_Inj_Volume_MMscf\",\"Choke_Size\",\"Casing_Pressure_psia\",\"Tubing_Pressure_psia\",\"Active_Pressure_psia\",\"Line_Pressure_psia\",\"Calculated_Sandface_Pressure_psia\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}",
+          "value": "{\"adjust\":false,\"columns\":[\"Gas_Volume_MMscf\",\"Oil_Volume_stb\",\"Water_Volume_stb\",\"Gas_Lift_Inj_Volume_MMscf\",\"Choke_Size\",\"Casing_Pressure_psia\",\"Tubing_Pressure_psia\",\"Active_Pressure_psia\",\"Line_Pressure_psia\",\"Calculated_Sandface_Pressure_psia\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}"
+        },
+        "fourier_calendar_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_spe_berg.py:179-278 | src/offshore_dl/data/forecasting_transforms.py:254-318",
+          "value": "none wired in production preprocessing; Fourier generation exists only in the unused causal feature-bank helper"
+        },
+        "global_per_well_scaling": {
+          "evidence": "code:src/offshore_dl/training/experiment.py:302-351 | src/offshore_dl/data/forecasting_transforms.py:198-251",
+          "value": "A0 global train-only z-score; A1 global train-only robust clip/scale; neither is per-well"
+        },
+        "horizons": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.forecasting.horizons=[7,14,30,90]",
+          "value": "[7,14,30,90]"
+        },
+        "input_imputer_fit_scope": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:174-213 | config:configs/data/spe_berg.yaml#data.preprocessing_contract.train_input_imputation.fit_scope=\"training_split_only\"",
+          "value": "training_split_only"
+        },
+        "input_median_imputation": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.train_input_imputation.strategy=\"median_finite_observed\"",
+          "value": "\"median_finite_observed\""
+        },
+        "input_window": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.forecasting.input_window=90",
+          "value": "90"
+        },
+        "leading_gap_policy": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.bounded_causal_fill.leading_gap_policy=\"preserve_missing\"",
+          "value": "\"preserve_missing\""
+        },
+        "log_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_spe_berg.py:179-278 | src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/spe_berg.yaml#data.preprocessing_contract.separate_log1p_feature={\"enabled\":true,\"epsilon\":1e-08,\"output_column\":\"Gas_Volume_MMscf__log1p\",\"source_column\":\"Gas_Volume_MMscf\"}",
+          "value": "legacy in-place policy plus separately declared log1p feature; raw target is restored"
+        },
+        "mase_seasonal_period": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.forecasting.mase_seasonal_period=1",
+          "value": "1"
+        },
+        "missing_indicators": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.missingness_profile.emit_missing_indicator=true",
+          "value": "true"
+        },
+        "productive_nonproductive_filtering": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1478 | src/offshore_dl/data/datasets.py:1571-1599",
+          "value": "filter_shutdowns defaults false; nonfinite target windows are excluded; when enabled, all-threshold target windows are removed"
+        },
+        "rate_of_change_features": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.causal_features.rate_of_change={\"causal\":true,\"columns\":[\"Gas_Volume_MMscf\",\"Oil_Volume_stb\",\"Water_Volume_stb\",\"Gas_Lift_Inj_Volume_MMscf\",\"Choke_Size\",\"Casing_Pressure_psia\",\"Tubing_Pressure_psia\",\"Active_Pressure_psia\",\"Line_Pressure_psia\",\"Calculated_Sandface_Pressure_psia\"],\"periods\":1}",
+          "value": "{\"causal\":true,\"columns\":[\"Gas_Volume_MMscf\",\"Oil_Volume_stb\",\"Water_Volume_stb\",\"Gas_Lift_Inj_Volume_MMscf\",\"Choke_Size\",\"Casing_Pressure_psia\",\"Tubing_Pressure_psia\",\"Active_Pressure_psia\",\"Line_Pressure_psia\",\"Calculated_Sandface_Pressure_psia\"],\"periods\":1}"
+        },
+        "raw_cadence": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.cadence={\"interval\":1,\"resampling\":\"synthetic_daily_index\",\"unit\":\"day\"}",
+          "value": "{\"interval\":1,\"resampling\":\"synthetic_daily_index\",\"unit\":\"day\"}"
+        },
+        "resampling_policy": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.cadence.resampling=\"synthetic_daily_index\"",
+          "value": "\"synthetic_daily_index\""
+        },
+        "shutdown_definition": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.shutdown={\"applicability\":\"applicable\",\"column\":\"Gas_Volume_MMscf\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}",
+          "value": "{\"applicability\":\"applicable\",\"column\":\"Gas_Volume_MMscf\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}"
+        },
+        "target_identity": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.target.identity=\"gas_volume_mmscf_daily\"",
+          "value": "\"gas_volume_mmscf_daily\""
+        },
+        "target_imputation_policy": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.raw_target_policy={\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}",
+          "value": "{\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}"
+        },
+        "target_preservation": {
+          "evidence": "code:src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/spe_berg.yaml#data.preprocessing_contract.raw_target_policy.preserve=true",
+          "value": "raw target snapshot restored after feature transforms; preserve=true"
+        },
+        "target_unit": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.target.unit=\"MMscf/day\"",
+          "value": "\"MMscf/day\""
+        },
+        "well_selection_policy": {
+          "evidence": "config:configs/data/spe_berg.yaml#data.preprocessing_contract.well_policy={\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"well_1\",\"well_2\",\"well_3\",\"well_4\",\"well_5\",\"well_6\",\"well_7\",\"well_8\",\"well_9\",\"well_10\",\"well_11\",\"well_12\",\"well_13\",\"well_14\",\"well_15\",\"well_16\",\"well_17\",\"well_18\",\"well_19\",\"well_20\",\"well_21\",\"well_22\",\"well_23\",\"well_24\",\"well_25\",\"well_26\",\"well_27\",\"well_28\",\"well_29\",\"well_30\",\"well_31\",\"well_32\",\"well_33\",\"well_34\",\"well_35\",\"well_36\",\"well_37\",\"well_38\",\"well_39\",\"well_40\",\"well_41\",\"well_42\",\"well_43\",\"well_44\",\"well_45\",\"well_46\",\"well_47\",\"well_48\",\"well_49\",\"well_50\",\"well_51\",\"well_52\",\"well_53\"],\"excluded_wells\":[],\"mode\":\"multi_well\",\"selected_wells\":[\"well_1\",\"well_2\",\"well_3\",\"well_4\",\"well_5\",\"well_6\",\"well_7\",\"well_8\",\"well_9\",\"well_10\",\"well_11\",\"well_12\",\"well_13\",\"well_14\",\"well_15\",\"well_16\",\"well_17\",\"well_18\",\"well_19\",\"well_20\",\"well_21\",\"well_22\",\"well_23\",\"well_24\",\"well_25\",\"well_26\",\"well_27\",\"well_28\",\"well_29\",\"well_30\",\"well_31\",\"well_32\",\"well_33\",\"well_34\",\"well_35\",\"well_36\",\"well_37\",\"well_38\",\"well_39\",\"well_40\",\"well_41\",\"well_42\",\"well_43\",\"well_44\",\"well_45\",\"well_46\",\"well_47\",\"well_48\",\"well_49\",\"well_50\",\"well_51\",\"well_52\",\"well_53\"]}",
+          "value": "{\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"well_1\",\"well_2\",\"well_3\",\"well_4\",\"well_5\",\"well_6\",\"well_7\",\"well_8\",\"well_9\",\"well_10\",\"well_11\",\"well_12\",\"well_13\",\"well_14\",\"well_15\",\"well_16\",\"well_17\",\"well_18\",\"well_19\",\"well_20\",\"well_21\",\"well_22\",\"well_23\",\"well_24\",\"well_25\",\"well_26\",\"well_27\",\"well_28\",\"well_29\",\"well_30\",\"well_31\",\"well_32\",\"well_33\",\"well_34\",\"well_35\",\"well_36\",\"well_37\",\"well_38\",\"well_39\",\"well_40\",\"well_41\",\"well_42\",\"well_43\",\"well_44\",\"well_45\",\"well_46\",\"well_47\",\"well_48\",\"well_49\",\"well_50\",\"well_51\",\"well_52\",\"well_53\"],\"excluded_wells\":[],\"mode\":\"multi_well\",\"selected_wells\":[\"well_1\",\"well_2\",\"well_3\",\"well_4\",\"well_5\",\"well_6\",\"well_7\",\"well_8\",\"well_9\",\"well_10\",\"well_11\",\"well_12\",\"well_13\",\"well_14\",\"well_15\",\"well_16\",\"well_17\",\"well_18\",\"well_19\",\"well_20\",\"well_21\",\"well_22\",\"well_23\",\"well_24\",\"well_25\",\"well_26\",\"well_27\",\"well_28\",\"well_29\",\"well_30\",\"well_31\",\"well_32\",\"well_33\",\"well_34\",\"well_35\",\"well_36\",\"well_37\",\"well_38\",\"well_39\",\"well_40\",\"well_41\",\"well_42\",\"well_43\",\"well_44\",\"well_45\",\"well_46\",\"well_47\",\"well_48\",\"well_49\",\"well_50\",\"well_51\",\"well_52\",\"well_53\"]}"
+        }
+      },
+      "fields_sha256": "678b723242e0c68923cfc1abc6fad42bf1cb30461846f615a7e8a6b7ee9f4613"
+    },
+    "volve": {
+      "fields": {
+        "absent_indicators": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.missingness_profile.emit_absent_indicator=true",
+          "value": "true"
+        },
+        "autoregressive_target_features": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1828-1833 | src/offshore_dl/data/datasets.py:1876-1877 | src/offshore_dl/data/forecasting_transforms.py:254-318 | config:configs/data/volve.yaml#data.preprocessing_contract.causal_features={\"ema\":{\"adjust\":false,\"columns\":[\"ON_STREAM_HRS\",\"AVG_DOWNHOLE_PRESSURE\",\"AVG_DOWNHOLE_TEMPERATURE\",\"AVG_DP_TUBING\",\"AVG_ANNULUS_PRESS\",\"AVG_CHOKE_SIZE_P\",\"AVG_WHP_P\",\"AVG_WHT_P\",\"DP_CHOKE_SIZE\",\"BORE_OIL_VOL\",\"BORE_GAS_VOL\",\"BORE_WAT_VOL\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]},\"rate_of_change\":{\"causal\":true,\"columns\":[\"ON_STREAM_HRS\",\"AVG_DOWNHOLE_PRESSURE\",\"AVG_DOWNHOLE_TEMPERATURE\",\"AVG_DP_TUBING\",\"AVG_ANNULUS_PRESS\",\"AVG_CHOKE_SIZE_P\",\"AVG_WHP_P\",\"AVG_WHT_P\",\"DP_CHOKE_SIZE\",\"BORE_OIL_VOL\",\"BORE_GAS_VOL\",\"BORE_WAT_VOL\"],\"periods\":1}}",
+          "value": "no explicit autoregressive lag/rolling bank is configured or wired; the retained raw target base channel contributes only observed history inside each input window"
+        },
+        "bounded_causal_fill": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.bounded_causal_fill={\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}",
+          "value": "{\"causal\":true,\"gap_unit\":\"days\",\"leading_gap_policy\":\"preserve_missing\",\"max_gap\":7,\"method\":\"forward_fill\"}"
+        },
+        "cv_gap": {
+          "evidence": "code:config:configs/data/volve.yaml#data.cv_gap_policy=\"causal_horizon\" | config:configs/data/volve.yaml#data.cv_gap=null | config:configs/data/volve.yaml#data.forecasting.gap=0",
+          "value": "policy=\"causal_horizon\"; configured_cv_gap=null; forecast_gap=0"
+        },
+        "ema_features": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.causal_features.ema={\"adjust\":false,\"columns\":[\"ON_STREAM_HRS\",\"AVG_DOWNHOLE_PRESSURE\",\"AVG_DOWNHOLE_TEMPERATURE\",\"AVG_DP_TUBING\",\"AVG_ANNULUS_PRESS\",\"AVG_CHOKE_SIZE_P\",\"AVG_WHP_P\",\"AVG_WHT_P\",\"DP_CHOKE_SIZE\",\"BORE_OIL_VOL\",\"BORE_GAS_VOL\",\"BORE_WAT_VOL\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}",
+          "value": "{\"adjust\":false,\"columns\":[\"ON_STREAM_HRS\",\"AVG_DOWNHOLE_PRESSURE\",\"AVG_DOWNHOLE_TEMPERATURE\",\"AVG_DP_TUBING\",\"AVG_ANNULUS_PRESS\",\"AVG_CHOKE_SIZE_P\",\"AVG_WHP_P\",\"AVG_WHT_P\",\"DP_CHOKE_SIZE\",\"BORE_OIL_VOL\",\"BORE_GAS_VOL\",\"BORE_WAT_VOL\"],\"minimum_periods\":1,\"windows\":[7,14,30,90]}"
+        },
+        "fourier_calendar_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_volve.py:158-258 | src/offshore_dl/data/forecasting_transforms.py:254-318",
+          "value": "none wired in production preprocessing; Fourier generation exists only in the unused causal feature-bank helper"
+        },
+        "global_per_well_scaling": {
+          "evidence": "code:src/offshore_dl/training/experiment.py:302-351 | src/offshore_dl/data/forecasting_transforms.py:198-251",
+          "value": "A0 global train-only z-score; A1 global train-only robust clip/scale; neither is per-well"
+        },
+        "horizons": {
+          "evidence": "config:configs/data/volve.yaml#data.forecasting.horizons=[7,14,30,90]",
+          "value": "[7,14,30,90]"
+        },
+        "input_imputer_fit_scope": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:174-213 | config:configs/data/volve.yaml#data.preprocessing_contract.train_input_imputation.fit_scope=\"training_split_only\"",
+          "value": "training_split_only"
+        },
+        "input_median_imputation": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.train_input_imputation.strategy=\"median_finite_observed\"",
+          "value": "\"median_finite_observed\""
+        },
+        "input_window": {
+          "evidence": "config:configs/data/volve.yaml#data.forecasting.input_window=90",
+          "value": "90"
+        },
+        "leading_gap_policy": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.bounded_causal_fill.leading_gap_policy=\"preserve_missing\"",
+          "value": "\"preserve_missing\""
+        },
+        "log_features": {
+          "evidence": "code:src/offshore_dl/data/preprocess_volve.py:158-258 | src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/volve.yaml#data.preprocessing_contract.separate_log1p_feature={\"enabled\":true,\"epsilon\":1e-08,\"output_column\":\"BORE_OIL_VOL__log1p\",\"source_column\":\"BORE_OIL_VOL\"}",
+          "value": "legacy in-place policy plus separately declared log1p feature; raw target is restored"
+        },
+        "mase_seasonal_period": {
+          "evidence": "config:configs/data/volve.yaml#data.forecasting.mase_seasonal_period=1",
+          "value": "1"
+        },
+        "missing_indicators": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.missingness_profile.emit_missing_indicator=true",
+          "value": "true"
+        },
+        "productive_nonproductive_filtering": {
+          "evidence": "code:src/offshore_dl/data/datasets.py:1726 | src/offshore_dl/data/datasets.py:1819-1847",
+          "value": "filter_shutdowns defaults false; nonfinite target windows are excluded; when enabled, all-threshold target windows are removed"
+        },
+        "rate_of_change_features": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.causal_features.rate_of_change={\"causal\":true,\"columns\":[\"ON_STREAM_HRS\",\"AVG_DOWNHOLE_PRESSURE\",\"AVG_DOWNHOLE_TEMPERATURE\",\"AVG_DP_TUBING\",\"AVG_ANNULUS_PRESS\",\"AVG_CHOKE_SIZE_P\",\"AVG_WHP_P\",\"AVG_WHT_P\",\"DP_CHOKE_SIZE\",\"BORE_OIL_VOL\",\"BORE_GAS_VOL\",\"BORE_WAT_VOL\"],\"periods\":1}",
+          "value": "{\"causal\":true,\"columns\":[\"ON_STREAM_HRS\",\"AVG_DOWNHOLE_PRESSURE\",\"AVG_DOWNHOLE_TEMPERATURE\",\"AVG_DP_TUBING\",\"AVG_ANNULUS_PRESS\",\"AVG_CHOKE_SIZE_P\",\"AVG_WHP_P\",\"AVG_WHT_P\",\"DP_CHOKE_SIZE\",\"BORE_OIL_VOL\",\"BORE_GAS_VOL\",\"BORE_WAT_VOL\"],\"periods\":1}"
+        },
+        "raw_cadence": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.cadence={\"interval\":1,\"resampling\":\"calendar_daily\",\"unit\":\"day\"}",
+          "value": "{\"interval\":1,\"resampling\":\"calendar_daily\",\"unit\":\"day\"}"
+        },
+        "resampling_policy": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.cadence.resampling=\"calendar_daily\"",
+          "value": "\"calendar_daily\""
+        },
+        "shutdown_definition": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.shutdown={\"applicability\":\"applicable\",\"column\":\"BORE_OIL_VOL\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}",
+          "value": "{\"applicability\":\"applicable\",\"column\":\"BORE_OIL_VOL\",\"emitted_mask\":\"is_shutdown\",\"minimum_consecutive_samples\":2,\"reason\":null,\"threshold\":0.0}"
+        },
+        "target_identity": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.target.identity=\"bore_oil_volume_sm3_daily\"",
+          "value": "\"bore_oil_volume_sm3_daily\""
+        },
+        "target_imputation_policy": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.raw_target_policy={\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}",
+          "value": "{\"impute\":false,\"observed_mask\":\"observed_target_mask\",\"preserve\":true,\"unobserved_action\":\"exclude_from_loss_and_evaluation\"}"
+        },
+        "target_preservation": {
+          "evidence": "code:src/offshore_dl/data/forecasting_target_scale.py:226-249 | config:configs/data/volve.yaml#data.preprocessing_contract.raw_target_policy.preserve=true",
+          "value": "raw target snapshot restored after feature transforms; preserve=true"
+        },
+        "target_unit": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.target.unit=\"Sm3/day\"",
+          "value": "\"Sm3/day\""
+        },
+        "well_selection_policy": {
+          "evidence": "config:configs/data/volve.yaml#data.preprocessing_contract.well_policy={\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"NO_15_9-F-1_C\",\"NO_15_9-F-5_AH\",\"NO_15_9-F-11_H\",\"NO_15_9-F-12_H\",\"NO_15_9-F-14_H\",\"NO_15_9-F-15_D\"],\"excluded_wells\":[\"NO_15_9-F-4_AH\"],\"mode\":\"multi_well\",\"selected_wells\":[\"NO_15_9-F-1_C\",\"NO_15_9-F-5_AH\",\"NO_15_9-F-11_H\",\"NO_15_9-F-12_H\",\"NO_15_9-F-14_H\",\"NO_15_9-F-15_D\"]}",
+          "value": "{\"allowed_modes\":[\"multi_well\",\"per_well\"],\"eligible_wells\":[\"NO_15_9-F-1_C\",\"NO_15_9-F-5_AH\",\"NO_15_9-F-11_H\",\"NO_15_9-F-12_H\",\"NO_15_9-F-14_H\",\"NO_15_9-F-15_D\"],\"excluded_wells\":[\"NO_15_9-F-4_AH\"],\"mode\":\"multi_well\",\"selected_wells\":[\"NO_15_9-F-1_C\",\"NO_15_9-F-5_AH\",\"NO_15_9-F-11_H\",\"NO_15_9-F-12_H\",\"NO_15_9-F-14_H\",\"NO_15_9-F-15_D\"]}"
+        }
+      },
+      "fields_sha256": "2fb3bff52d84a8b4631f7524be4900cf605bae0f0638ddc332cda9f27ae0db40"
+    }
+  },
+  "discrepancies": [
+    "Volve and SPE BERG module prose still describes back-fill/in-place target log, but active config/code uses bounded causal fill and a separate log1p feature.",
+    "The causal lag/Fourier feature-bank helper exists but has no production forecasting caller."
+  ],
+  "historical_a0_a1": {
+    "evidence": "reports/forecast_mase_repair_smoke_20260610T144402Z/a0_vs_a1_decision.md:1-25 | reports/README.md:80-87",
+    "reuse_conclusion": false,
+    "scope": "LSTM/h7/multi_well/ganymede+volve",
+    "status": "non_promotable_prior_evidence"
+  },
+  "map_sha256": "2fd89ea6c38ae9d626665f0d387efa66489859b9cea162e88c41d8024086358e",
+  "schema": "offshore_dl.forecasting_preprocessing_map",
+  "schema_version": 1
+}
