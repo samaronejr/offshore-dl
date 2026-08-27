@@ -1,0 +1,414 @@
+{
+  "schema": "forecasting_repair_audit_spec",
+  "schema_version": 1,
+  "pre_registered_utc": "2026-08-27T08:57:54Z",
+  "status": "pre_registered_before_any_diagnostic_value_exists",
+  "plan": "forecasting-preprocessing-audit",
+  "phase": "Phase 1 (todo 5)",
+  "amendment_policy": "Any change to a threshold, label rule, gate, or bucket definition after diagnostic values exist is a dated spec amendment carrying an explicit rationale, recorded in this file's amendments array, and the pre-amendment result must also be reported. Post-hoc tweaking is prohibited.",
+  "amendments": [],
+  "profiles": {
+    "F0": "A0_current_baseline",
+    "F1": "A1_missing_robust",
+    "F2": "A2_per_well_robust",
+    "F3": "A3_log_target"
+  },
+  "scenario_identity_key": {
+    "definition": "dataset x horizon x mode x well_or_group x model x fold_or_test",
+    "ordered_fields": [
+      "dataset",
+      "horizon",
+      "mode",
+      "well_or_group",
+      "model",
+      "fold_or_split"
+    ],
+    "well_or_group_convention": "Empty string for a multi_well row; the literal well id for a per_well row. CLI well ids use the slash form from configs/data/ganymede.yaml:147-154; artifact/token form uses underscores.",
+    "selection_scenario_key": {
+      "definition": "(dataset, horizon, mode, well)",
+      "atomic_representative_well_rule": "S3 (ganymede, per_well, 49/22-Z01Z, h7) is an ATOMIC representative-well scenario. It is never collapsed over the complete configured Ganymede well population, and the absence of the other six Ganymede wells is NOT a HOLD condition.",
+      "complete_population_collapse_scope": "The collapse-over-the-complete-well-population rule, under which a missing well forces HOLD, applies ONLY to the Phase-10 claim-grade matrix. It never applies to the five screening scenarios."
+    },
+    "canonical_screening_scenarios": [
+      {"id": "S1", "dataset": "ganymede", "mode": "multi_well", "well": "", "horizon": 7},
+      {"id": "S2", "dataset": "ganymede", "mode": "multi_well", "well": "", "horizon": 30},
+      {"id": "S3", "dataset": "ganymede", "mode": "per_well", "well": "49/22-Z01Z", "horizon": 7},
+      {"id": "S4", "dataset": "volve", "mode": "multi_well", "well": "", "horizon": 7},
+      {"id": "S5", "dataset": "volve", "mode": "multi_well", "well": "", "horizon": 30}
+    ]
+  },
+  "diagnostic_table_columns": {
+    "identity_block": [
+      "dataset",
+      "horizon",
+      "mode",
+      "well_or_group",
+      "model",
+      "fold_or_split",
+      "row_type",
+      "evaluation_track",
+      "preprocessing_profile",
+      "source_commit",
+      "split_fingerprint",
+      "selection_fingerprint",
+      "data_fingerprint",
+      "evidence_path",
+      "evidence_bucket"
+    ],
+    "data_block": [
+      "n_train",
+      "n_test",
+      "n_cv_folds",
+      "has_test_predictions",
+      "has_test_targets",
+      "input_window",
+      "gap",
+      "cv_gap_policy",
+      "mase_seasonal_period",
+      "train_target_median_abs",
+      "train_target_p90_abs",
+      "train_target_iqr",
+      "test_target_median_abs",
+      "test_target_p90_abs",
+      "test_target_iqr",
+      "shutdown_point_count",
+      "productive_point_count",
+      "shutdown_fraction",
+      "missing_indicator_prevalence",
+      "absent_indicator_prevalence",
+      "base_channel_count",
+      "channels_at_prevalence_ge_50pct"
+    ],
+    "metrics_block": [
+      "status",
+      "mae",
+      "rmse",
+      "r2",
+      "r2_prod",
+      "mase",
+      "mase_valid",
+      "mase_warning",
+      "mase_denominator_source",
+      "mase_naive_mae",
+      "mase_scale_n",
+      "raw_train_naive_mae",
+      "recomputed_mase",
+      "effective_mase",
+      "effective_mase_source",
+      "effective_mase_provenance",
+      "persistence_naive_mae",
+      "persistence_naive_rmse",
+      "persistence_naive_mase",
+      "seasonal_naive_mae",
+      "seasonal_naive_mase",
+      "mae_shutdown_points",
+      "mae_productive_points",
+      "top_decile_abs_error_share",
+      "recompute_error",
+      "labels",
+      "not_assessable_reasons"
+    ],
+    "multi_label_policy": "Every scenario row may carry zero or more labels simultaneously. Labels are not mutually exclusive.",
+    "missing_evidence_policy": "When the evidence required to evaluate a label is absent, the row records NOT_ASSESSABLE for that label together with the reason. Absence of evidence is never recorded as absence of the label."
+  },
+  "labels": {
+    "NONFINITE_PREDICTION": {
+      "rule": "TRUE when any value in test_predictions is non-finite (NaN or +/-Inf), OR when the row carries a metric reason of nonfinite_selected_prediction.",
+      "thresholds": {
+        "nonfinite_value_count_min": 1,
+        "metric_reason_token": "nonfinite_selected_prediction"
+      },
+      "not_assessable_when": "test_predictions absent (has_test_predictions == false)."
+    },
+    "MASE_DENOMINATOR_INSTABILITY": {
+      "rule": "TRUE when mase_valid != true OR mase_denominator_source not in {grouped_train, train_flat} OR mase_warning is non-empty OR raw_train_naive_mae <= tiny_denominator_max OR mase_scale_n <= max(mase_scale_n_floor, seasonal_period_multiplier * mase_seasonal_period).",
+      "thresholds": {
+        "tiny_denominator_max": 0.0001,
+        "mase_scale_n_floor": 30,
+        "seasonal_period_multiplier": 10,
+        "allowed_denominator_sources": ["grouped_train", "train_flat"]
+      },
+      "not_assessable_when": "No MASE fields recorded for the row."
+    },
+    "MODEL_FAILURE": {
+      "rule": "TRUE when status != \"ok\", OR when effective_mase >= effective_mase_min AND a valid r2 satisfies r2 <= r2_max.",
+      "thresholds": {
+        "effective_mase_min": 2.0,
+        "r2_max": -1.0,
+        "required_status_token": "ok"
+      },
+      "not_assessable_when": "effective_mase unavailable and status absent."
+    },
+    "HORIZON_DATA_INSUFFICIENT": {
+      "rule": "TRUE when n_train < train_horizon_multiplier * horizon OR n_test < test_horizon_multiplier * horizon.",
+      "thresholds": {
+        "train_horizon_multiplier": 10,
+        "test_horizon_multiplier": 2
+      },
+      "not_assessable_when": "n_train or n_test absent."
+    },
+    "SPARSE_WELL": {
+      "rule": "Evaluated on per_well rows only. TRUE when n_train < max(train_floor, train_horizon_multiplier * horizon) OR n_test < max(test_floor, test_horizon_multiplier * horizon).",
+      "thresholds": {
+        "train_floor": 128,
+        "train_horizon_multiplier": 5,
+        "test_floor": 32,
+        "test_horizon_multiplier": 2,
+        "applies_to_mode": "per_well"
+      },
+      "not_assessable_when": "n_train or n_test absent on a per_well row."
+    },
+    "SHUTDOWN_REGIME_FAILURE": {
+      "rule": "TRUE when shutdown_point_count >= min_shutdown_points AND productive_point_count >= min_productive_points AND shutdown_fraction >= min_shutdown_fraction AND (MAE on shutdown points / max(MAE on productive points, finite_epsilon)) >= mae_ratio_min.",
+      "thresholds": {
+        "min_shutdown_points": 20,
+        "min_productive_points": 20,
+        "min_shutdown_fraction": 0.10,
+        "mae_ratio_min": 2.0,
+        "finite_epsilon": 1e-12
+      },
+      "not_assessable_when": "Pointwise predictions/targets or the production-state mask are unavailable."
+    },
+    "TARGET_SCALE_SHIFT": {
+      "rule": "TRUE when the train-versus-test raw-target median of |y| differs by more than median_relative_shift_max, OR the train-versus-test P90 of |y| differs by more than p90_relative_shift_max, OR the train/test naive-MAE ratio falls outside [naive_mae_ratio_min, naive_mae_ratio_max].",
+      "thresholds": {
+        "median_relative_shift_max": 0.25,
+        "p90_relative_shift_max": 0.25,
+        "naive_mae_ratio_min": 0.8,
+        "naive_mae_ratio_max": 1.25
+      },
+      "not_assessable_when": "Train or test raw-target arrays are unavailable."
+    },
+    "MISSINGNESS_HEAVY": {
+      "rule": "TRUE when the overall input missing-or-absent indicator prevalence >= overall_prevalence_min, OR when at least channel_share_min of the base channels sit at prevalence >= channel_prevalence_min. Legacy rows lacking indicator evidence are explicitly NOT_ASSESSABLE and are never inferred from MAE.",
+      "thresholds": {
+        "overall_prevalence_min": 0.30,
+        "channel_prevalence_min": 0.50,
+        "channel_share_min": 0.20
+      },
+      "not_assessable_when": "The row carries no missingness/absence indicator evidence. Never inferred from MAE."
+    },
+    "MULTIWELL_HETEROGENEITY": {
+      "rule": "Evaluated on multi_well rows only. TRUE when at least min_matched_per_well_rows matched per-well rows exist AND the per-well P90/P10 ratio of effective MASE >= per_well_p90_p10_ratio_min AND the multi-well effective MASE >= multiwell_vs_median_ratio_min * median(per-well effective MASE).",
+      "thresholds": {
+        "min_matched_per_well_rows": 3,
+        "per_well_p90_p10_ratio_min": 4.0,
+        "multiwell_vs_median_ratio_min": 1.25,
+        "applies_to_mode": "multi_well",
+        "quantile_method": "linear"
+      },
+      "not_assessable_when": "Fewer than 3 matched per-well rows, or effective MASE unavailable for them."
+    },
+    "TARGET_RANGE_DOMINATION": {
+      "rule": "TRUE when P90(|y|) / max(median(|y| over y > 0), finite_epsilon) >= range_ratio_min AND the top-decile |y| points carry >= top_decile_error_share_min of the total absolute error. NOT_ASSESSABLE without pointwise arrays.",
+      "thresholds": {
+        "range_ratio_min": 10.0,
+        "top_decile_error_share_min": 0.50,
+        "finite_epsilon": 1e-12,
+        "quantile_method": "linear"
+      },
+      "not_assessable_when": "Pointwise prediction/target arrays are unavailable."
+    },
+    "BASELINE_BEATS_MODEL": {
+      "rule": "TRUE when the model test MAE >= the persistence-naive test MAE computed in Phase 2. Reported separately from the MASE-based view and never merged into it.",
+      "thresholds": {
+        "mae_ratio_min": 1.0,
+        "baseline": "persistence_naive",
+        "reporting": "separate_from_mase_view"
+      },
+      "not_assessable_when": "Model MAE or persistence-naive MAE could not be computed for the row."
+    }
+  },
+  "auxiliary_verdicts": {
+    "MULTIWELL_GLOBAL_SCALE_MISMATCH": {
+      "rule": "TRUE when, across the wells selected in multi_well mode and evaluated on TRAINING rows only, max_w(median|y_w|) / max(min_w(median|y_w|), finite_epsilon) >= ratio_min OR max_w(IQR_w) / max(min_w(IQR_w), finite_epsilon) >= ratio_min.",
+      "thresholds": {
+        "ratio_min": 10.0,
+        "finite_epsilon": 1e-12,
+        "evaluated_on": "training_rows_only",
+        "applies_to_mode": "multi_well"
+      }
+    },
+    "MULTIWELL_IDENTITY_UNREPRESENTED": {
+      "rule": "Emitted by the Phase-3 tensor-level positive control: build two samples from different wells with identical feature windows; when the resulting input tensors are identical, the input carries no well identity and the verdict is TRUE.",
+      "thresholds": {
+        "proof": "tensor_equality_positive_control",
+        "config_or_metadata_inference_allowed": false
+      }
+    },
+    "LIGHTGBM_INTERPRETATION": {
+      "rule": "A LightGBM or neural run is \"good\" when effective MASE < good_effective_mase_max AND r2_prod > good_r2_prod_min; it is \"poor\" when effective MASE >= good_effective_mase_max OR r2_prod <= good_r2_prod_min. The verdict is then selected by the (LightGBM, neural) good/poor pair.",
+      "thresholds": {
+        "good_effective_mase_max": 1.0,
+        "good_r2_prod_min": 0.0
+      },
+      "verdicts": {
+        "lightgbm_good_neural_poor": "Predictive signal exists; neural representation/optimization dominates.",
+        "both_poor": "Target definition, regimes, scale shift, or data quality dominates.",
+        "per_well_good_multi_well_poor": "Multi-well identity/scaling heterogeneity dominates. Requires the per-well LightGBM run to be good AND the multi-well LightGBM run to be poor on the SAME horizon."
+      },
+      "claim_status": "diagnostic_only_never_a_winner"
+    }
+  },
+  "effective_mase": {
+    "definition": "The MASE value used for every audit and selection comparison: the stored artifact MASE when its denominator provenance is train-only and contract-conforming, otherwise the recomputed value carrying its own provenance label.",
+    "provenance_field": "effective_mase_provenance",
+    "allowed_provenance_values": [
+      "stored_grouped_train",
+      "stored_train_flat",
+      "recomputed_flattened_legacy",
+      "unavailable"
+    ],
+    "selection_grade_provenance": ["stored_grouped_train", "stored_train_flat"],
+    "non_selection_grade_provenance": ["recomputed_flattened_legacy", "unavailable"],
+    "provenance_rule": "Provenance is recorded per row and is mandatory. When provenance cannot be determined the row records `unavailable`; silently falling back to the stored MASE is prohibited.",
+    "recomputed_flattened_legacy_rationale": "src/offshore_dl/analysis/forecasting_audit.py:306-325 (_collect_targets) ravels ALL horizon values before differencing, while the live metric contract at src/offshore_dl/evaluation/metrics.py:1108-1132 uses only the FIRST horizon value after temporal sort. The historical raw_train_recomputed effective MASE is therefore not selection-grade for horizon > 1.",
+    "seasonal_period_source": "configs/data/*.yaml mase_seasonal_period: 1",
+    "cv_gap_policy": "causal_horizon"
+  },
+  "selection_rule": {
+    "median_mase_improvement_min": 0.10,
+    "p90_mase_improvement_min": 0.10,
+    "dataset_median_mae_regression_max": 0.05,
+    "quantile_method": "linear",
+    "finite_epsilon": 1e-12,
+    "baseline_profile": "F0",
+    "candidate_profiles": ["F1", "F2", "F3"],
+    "models_evaluated_independently": ["lstm", "patchtst"],
+    "model_pooling_allowed": false,
+    "seed": 42,
+    "eligibility_per_atomic_row": [
+      "status == \"ok\"",
+      "finite MAE, RMSE and effective MASE",
+      "MASE denominator source in {grouped_train, train_flat}",
+      "mase_valid == true",
+      "mase_uses_y_train == true",
+      "finite stored predictions",
+      "valid profile metadata",
+      "no duplicate artifact"
+    ],
+    "improvement_statistic": "G_q[k,m] = 1 - Q_q({E[k,m,s]}) / Q_q({E[0,m,s]}), where E is effective MASE, Q_q is the NumPy linear quantile, k is the candidate profile, m the model and s the scenario key.",
+    "improvement_gates": {
+      "G_0.50_min": 0.10,
+      "G_0.90_min": 0.10,
+      "evaluated_independently_per_model": true
+    },
+    "dataset_mae_gate": "R[k,d,m] = median_{s in d}(MAE[k,m,s]) / median_{s in d}(MAE[0,m,s]) - 1 <= 0.05 for every dataset d and both models m.",
+    "drift_gate": {
+      "must_be_exactly_equal": [
+        "dataset",
+        "horizon",
+        "mode",
+        "selected_wells",
+        "selection_fingerprint",
+        "data_fingerprint",
+        "preprocessing_fingerprint",
+        "split_contract",
+        "split_fingerprint",
+        "test_indices",
+        "raw_test_targets",
+        "source_commit"
+      ],
+      "excluded_from_comparison": "runtime profile metadata, which is expected to differ between profiles"
+    },
+    "leakage_gate": "Every candidate artifact must record transform_fit_scope == \"train_only\" and its recorded fit indices must be a subset of the training indices.",
+    "winner_rule": "score[k] = min over m of {G_0.50[k,m], G_0.90[k,m]}; the greatest score wins.",
+    "tie_break": [
+      "ties within 1e-12 break by lower pooled median effective MASE",
+      "then by the fixed order F1, F2, F3"
+    ],
+    "keep_f0_rule": "When no candidate qualifies but evidence is complete and every integrity gate passes, the outcome is KEEP_F0. This outcome is evidence-complete and NOT blocked; A0_current_baseline remains in force.",
+    "prohibited_inputs": [
+      "mean MASE alone",
+      "Borda rankings",
+      "the legacy flattened recompute (recomputed_flattened_legacy)",
+      "productive-filtered evidence overriding an all-period regression",
+      "raw-scale metrics averaged across datasets"
+    ],
+    "status_mapping": {
+      "PROMOTE": "FORECASTING_PROFILE_SELECTED",
+      "HOLD": "FORECASTING_PROFILE_HOLD",
+      "HOLD_CROSS_VENUE_DISAGREEMENT": "FORECASTING_PROFILE_HOLD_CROSS_VENUE_DISAGREEMENT",
+      "KEEP_F0": "FORECASTING_PROFILE_HOLD with hold_reason no_candidate_met_criteria_baseline_retained"
+    },
+    "modes": {
+      "final": "Emits the `decision` field. When --sd-root is absent, empty, or contains zero validated receipts, decision MUST be HOLD with hold_reason cross_venue_confirmation_unavailable; PROMOTE is not a permitted output under that condition.",
+      "preliminary_local_only": "Selected by --no-sd. Emits NO `decision` field and no final status. Emits mode, preliminary: true, the local gate table, and exactly one preliminary_candidate drawn from {F1, F2, F3, F0, none}. The SD-absent HOLD rule does not apply, because preliminary mode makes no final claim."
+    },
+    "small_sample_caveat": "Any dataset contributing fewer than 3 scenarios carries a mandatory small-sample caveat. Volve contributes 2 of 5 scenarios, so its P90 is not meaningful and must be flagged.",
+    "statistical_power_disclosure": "Single seed (42); 5 scenarios per model; the NumPy linear P90 over 5 values is 0.4*x[3] + 0.6*x[4] and is therefore dominated by the largest observation; no replicate estimates training stochasticity."
+  },
+  "hold_conditions": [
+    {
+      "id": "cross_venue_confirmation_unavailable",
+      "condition": "Final mode ran with no Santos Dumont root, an empty root, or zero validated SD receipts.",
+      "outcome": "FORECASTING_PROFILE_HOLD"
+    },
+    {
+      "id": "cross_venue_disagreement",
+      "condition": "The cross-venue rule fired.",
+      "outcome": "FORECASTING_PROFILE_HOLD_CROSS_VENUE_DISAGREEMENT"
+    },
+    {
+      "id": "f0_quantile_denominator_degenerate",
+      "condition": "The F0 quantile denominator is <= 1e-12.",
+      "outcome": "FORECASTING_PROFILE_HOLD"
+    },
+    {
+      "id": "split_drift_present",
+      "condition": "Any drift-gate field differs between a candidate row and its F0 partner.",
+      "outcome": "FORECASTING_PROFILE_HOLD"
+    },
+    {
+      "id": "leakage_gate_failed",
+      "condition": "transform_fit_scope != train_only, or recorded fit indices are not a subset of the training indices.",
+      "outcome": "FORECASTING_PROFILE_HOLD"
+    },
+    {
+      "id": "evidence_incomplete",
+      "condition": "A required screening cell is missing, failed, or fails eligibility.",
+      "outcome": "FORECASTING_PROFILE_HOLD"
+    },
+    {
+      "id": "no_candidate_met_criteria_baseline_retained",
+      "condition": "Evidence is complete and every integrity gate passes, but no candidate clears both improvement gates and the dataset MAE gate.",
+      "outcome": "FORECASTING_PROFILE_HOLD (KEEP_F0 semantics; evidence-complete, not blocked)"
+    },
+    {
+      "id": "claim_grade_population_incomplete",
+      "condition": "Phase-10 claim-grade matrix only: a per-well row is missing from the complete configured well population.",
+      "outcome": "FORECASTING_PROFILE_HOLD",
+      "scope_note": "Never applied to the five screening scenarios."
+    }
+  ],
+  "cross_venue_rule": {
+    "pairs": "The 4 Santos Dumont (scenario, model) pairs: {S1, S5} x {lstm, patchtst}.",
+    "per_pair_statistic": "d_local and d_sd = candidate effective MASE minus F0 effective MASE, computed within each venue.",
+    "disagreement_condition": "Declare HOLD_CROSS_VENUE_DISAGREEMENT when at least min_opposite_sign_pairs of the 4 pairs have opposite signs with |difference| > relative_difference_min of the F0 value, OR when the pooled median improvement sign flips between venues.",
+    "thresholds": {
+      "min_opposite_sign_pairs": 2,
+      "total_pairs": 4,
+      "relative_difference_min": 0.05
+    },
+    "confirmation_required_for_selection": true,
+    "degenerate_confirmation_rule": "When the preliminary candidate is F0 or none, the {A0, candidate} confirmation would be a degenerate {A0, A0} comparison and must never be submitted."
+  },
+  "evidence_buckets": {
+    "buckets": {
+      "historical": "Pre-existing artifacts from the archived post-fix and pre-fix campaigns. Provenance only; never claim-grade; never re-ranked or promoted by this plan.",
+      "diagnostic": "Scenario tables, the multi-well representation audit, the preprocessing map, and the LightGBM information-sufficiency run. Explains failure; never a performance claim and never a winner.",
+      "screening": "The 40 local non-claim cells plus the 8 cross-venue confirmation cells. Stamped screening_only=true, claim_grade=false, promotion_allowed=false. Supports a preprocessing-profile decision only, never a dissertation performance claim.",
+      "claim_grade": "Reserved. Empty until a separate owner authorization; no claim-grade rerun is launched by this plan."
+    },
+    "no_pooling_rule": "Trained-model, foundation-model, LightGBM-diagnostic and screening rows are never pooled into one table or one statistic. Raw-scale metrics are never averaged across datasets. Every reported number carries its bucket label.",
+    "comparability_rule": "A MASE-only recompute is recompute-comparable with its source rows. Any change of split, target, mode, horizon, or filtering is protocol-changing, and protocol-changing rows must not be pooled with the rows they supersede.",
+    "comparability_source": "reports/forecasting_performance_audit/forecasting_comparability_ledger.md"
+  },
+  "prohibitions": [
+    "No performance number is computed or quoted in this specification.",
+    "No historical result is promoted or re-ranked.",
+    "The historical A0/A1 ablation decision is not a current finding; it is non-promotable prior evidence scoped to LSTM, h7, multi_well, Ganymede and Volve only.",
+    "No current forecasting winner is named from historical results.",
+    "No diagnostic or screening number is presented as claim-grade."
+  ]
+}
