@@ -149,6 +149,7 @@ class SyntheticRunner:
             "fold_results": [],
             "cost": {},
             "experiment_name": "synthetic",
+            "model_shape_metadata": {"parameter_count": 1},
             "n_folds": 1,
             "n_train": 3,
             "n_test": 1,

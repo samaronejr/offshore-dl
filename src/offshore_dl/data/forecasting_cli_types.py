@@ -38,6 +38,7 @@ class ForecastingLauncherNamespace(argparse.Namespace):
     no_mlflow: bool
     preprocessing_profile: str | None
     results_dir: str
+    screening_only: bool
     skip_existing: bool
     wells: list[list[str]] | None
 
@@ -55,6 +56,7 @@ class ForecastingLauncherNamespace(argparse.Namespace):
         self.no_mlflow = False
         self.preprocessing_profile = None
         self.results_dir = results_dir
+        self.screening_only = False
         self.skip_existing = False
         self.wells = None
 
@@ -73,6 +75,7 @@ class ExperimentCliNamespace(argparse.Namespace):
     no_mlflow: bool
     output_dir: str
     preprocessing_profile: str | None
+    screening_only: bool
     well: list[str] | None
 
     def __init__(self, output_dir: str) -> None:
@@ -90,4 +93,5 @@ class ExperimentCliNamespace(argparse.Namespace):
         self.no_mlflow = False
         self.output_dir = output_dir
         self.preprocessing_profile = None
+        self.screening_only = False
         self.well = None

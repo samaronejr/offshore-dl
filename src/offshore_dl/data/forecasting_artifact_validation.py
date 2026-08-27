@@ -4,14 +4,17 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from offshore_dl.data.feature_schema import FeatureSchemaContractError
-from offshore_dl.data.forecasting_result_evidence import (
+from .feature_schema import FeatureSchemaContractError
+from .forecasting_profile_artifact import (
+    governed_profile_mismatches,
+)
+from .forecasting_result_evidence import (
     parse_successful_cv_results,
     parse_successful_heldout_evidence,
     parse_successful_metrics,
     parse_successful_result_evidence,
 )
-from offshore_dl.data.forecasting_split_identity import (
+from .forecasting_split_identity import (
     ArtifactSelection,
     ContractValue,
     SelectionMetadata,
@@ -207,6 +210,17 @@ def validate_successful_result_payload(
     expected: SelectionMetadata,
     horizon: int,
 ) -> None:
+    profile_mismatches = governed_profile_mismatches(
+        payload, selection.selected_wells
+    )
+    if profile_mismatches:
+        raise_artifact_mismatch(
+            selection,
+            "existing_artifact",
+            expected,
+            profile_mismatches,
+        )
+
     n_cv_folds = payload.get("n_cv_folds")
     cv_fold_results = payload.get("cv_fold_results")
     cv_complete = (

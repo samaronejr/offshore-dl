@@ -60,6 +60,8 @@ class PatchTSTModel(BaseModel):
         n_layers: int = 3,
         d_ff: int = 256,
         dropout: float = 0.2,
+        channel_attention: bool = False,
+        scaling: str | bool = "std",
         n_classes: int = 10,
         horizon: int = 30,
         window_size: int = 48,
@@ -121,6 +123,8 @@ class PatchTSTModel(BaseModel):
             ffn_dim=d_ff,
             dropout=dropout,
             head_dropout=dropout,
+            channel_attention=channel_attention,
+            scaling=scaling,
             # Task-specific
             prediction_length=horizon if task in ("forecasting", "anomaly") else 0,
             num_targets=n_classes if task == "classification" else n_vars,

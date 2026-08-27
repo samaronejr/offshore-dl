@@ -39,7 +39,11 @@ from offshore_dl.data.forecasting_transforms import (
     fit_forecasting_window_transform,
     normalize_window_profile,
 )
-from offshore_dl.data.feature_schema import FeatureSchema, FeatureSchemaContractError
+from offshore_dl.data.feature_schema import (
+    FeatureSchema,
+    FeatureSchemaContractError,
+    append_feature_schema_channels,
+)
 from offshore_dl.evaluation.aggregation import CvAggregate, aggregate_scalar_fold_metrics
 from offshore_dl.evaluation.classification_evaluation import (
     batch_instance_id_values,
@@ -77,6 +81,7 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
     ThreeWPredictionMaterial,
 )
 from offshore_dl.models.base import BaseModel, FixedFitBatch, model_summary
+from offshore_dl.models.patchtst import PatchTSTModel
 from offshore_dl.training.trainer import (
     CostResults,
     FixedFitDataLoader,
@@ -135,6 +140,10 @@ class RunFoldHistory(TypedDict):
     final_val_loss: float | None
 
 
+class PredictionGovernance(TypedDict):
+    negative_before_policy_count: int
+
+
 class RunFoldResult(TypedDict):
     fold_idx: int
     metrics: MetricPayload
@@ -157,6 +166,7 @@ class RunFoldResult(TypedDict):
     target_observation_count: NotRequired[int]
     target_exclusion_count: NotRequired[int]
     forecasting_metric_evidence: NotRequired[MetricPayload]
+    prediction_governance: NotRequired[PredictionGovernance]
 
 
 class FinalFitMetadata(TypedDict):
@@ -212,6 +222,7 @@ class NestedRunResult(TypedDict):
     status: NotRequired[str]
     prediction_material: NotRequired[ThreeWPredictionMaterial]
     forecasting_metric_evidence: NotRequired[MetricPayload]
+    prediction_governance: NotRequired[PredictionGovernance]
 
 
 class NormalizedSubset(Dataset):
@@ -246,7 +257,17 @@ class NormalizedSubset(Dataset):
     def __getitem__(self, idx: int):
         features, target, metadata = self.dataset[self.indices[idx]]
         if self.feature_transform is not None:
-            features = self.feature_transform.transform_tensor(features)
+            if isinstance(
+                self.feature_transform, FittedForecastingWindowTransform
+            ):
+                features = self.feature_transform.transform_tensor(features, metadata)
+            else:
+                features = self.feature_transform.transform_tensor(features)
+            if (
+                isinstance(self.feature_transform, FittedForecastingWindowTransform)
+                and self.feature_transform.target_transform is not None
+            ):
+                target = self.feature_transform.target_transform.forward_tensor(target)
         # z-score normalize features: (x - mean) / std
         # For near-constant features (std was ~0), mean and std are set to
         # 0 and 1 respectively, so the raw value passes through unchanged.
@@ -329,9 +350,12 @@ class NormalizedSubset(Dataset):
 
         all_features = []
         for i in sample_idx:
-            feat, _, _ = dataset[indices[i]]
+            feat, _, metadata = dataset[indices[i]]
             if feature_transform is not None:
-                feat = feature_transform.transform_tensor(feat)
+                if isinstance(feature_transform, FittedForecastingWindowTransform):
+                    feat = feature_transform.transform_tensor(feat, metadata)
+                else:
+                    feat = feature_transform.transform_tensor(feat)
             all_features.append(feat)
 
         stacked = torch.stack(all_features)  # [N, window, n_vars]
@@ -394,7 +418,12 @@ class PredictionNormalizedSubset(
     ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
         features, metadata = self.dataset.prediction_item(self.indices[offset])
         if self.feature_transform is not None:
-            features = self.feature_transform.transform_tensor(features)
+            if isinstance(
+                self.feature_transform, FittedForecastingWindowTransform
+            ):
+                features = self.feature_transform.transform_tensor(features, metadata)
+            else:
+                features = self.feature_transform.transform_tensor(features)
         return (features - self.mean) / self.std, metadata
 
 
@@ -517,6 +546,23 @@ class ExperimentRunner:
     ) -> dict[str, str | bool | None] | None:
         if task != "forecasting":
             return None
+        if self.forecasting_preprocessing_profile == "A3_log_target":
+            return {
+                "policy": "log1p_nonnegative_training_target",
+                "evaluation_policy": "raw_physical_target",
+                "target_column": OmegaConf.select(self.cfg, "data.target_column"),
+                "target_identity": OmegaConf.select(
+                    self.cfg,
+                    "data.preprocessing_contract.target.identity",
+                ),
+                "target_unit": OmegaConf.select(
+                    self.cfg,
+                    "data.preprocessing_contract.target.unit",
+                ),
+                "target_normalization_enabled": True,
+                "inverse_transform": True,
+                "val_loss_space": "log1p_nonnegative",
+            }
         return {
             "policy": "raw_physical_target",
             "target_column": OmegaConf.select(self.cfg, "data.target_column"),
@@ -638,6 +684,15 @@ class ExperimentRunner:
         profile_name = getattr(feature_transform, "profile_name", None)
         if profile_name is not None:
             kwargs["profile_name"] = str(profile_name)
+        if (
+            isinstance(feature_transform, FittedForecastingWindowTransform)
+            and feature_transform.profile == "A2_per_well_robust"
+            and self.model_class is PatchTSTModel
+        ):
+            # Channel independence and per-channel scaling make constant one-hot
+            # identity inert unless PatchTST mixes channels without scaling them.
+            kwargs["channel_attention"] = True
+            kwargs["scaling"] = False
         return kwargs
 
     def _raw_zero_shot_model_for_task(self, task: str) -> BaseModel | None:
@@ -659,8 +714,13 @@ class ExperimentRunner:
         if feature_transform is not None and getattr(
             feature_transform, "handles_feature_scaling", False
         ):
-            sample_features, _target, _metadata = self.dataset[indices[0]]
-            sample_features = feature_transform.transform_tensor(sample_features)
+            sample_features, _target, sample_metadata = self.dataset[indices[0]]
+            if isinstance(feature_transform, FittedForecastingWindowTransform):
+                sample_features = feature_transform.transform_tensor(
+                    sample_features, sample_metadata
+                )
+            else:
+                sample_features = feature_transform.transform_tensor(sample_features)
             if sample_features.ndim >= 2 and sample_features.shape[0] <= 30:
                 mean = torch.zeros_like(sample_features)
                 std = torch.ones_like(sample_features)
@@ -682,11 +742,16 @@ class ExperimentRunner:
     ) -> dict[str, ModelKwarg]:
         """Return shape-sensitive model metadata for result JSONs."""
         if hasattr(self.dataset, "prediction_item"):
-            sample_features, _metadata = self.dataset.prediction_item(0)
+            sample_features, sample_metadata = self.dataset.prediction_item(0)
         else:
-            sample_features, _target, _metadata = self.dataset[0]
+            sample_features, _target, sample_metadata = self.dataset[0]
         if feature_transform is not None:
-            sample_features = feature_transform.transform_tensor(sample_features)
+            if isinstance(feature_transform, FittedForecastingWindowTransform):
+                sample_features = feature_transform.transform_tensor(
+                    sample_features, sample_metadata
+                )
+            else:
+                sample_features = feature_transform.transform_tensor(sample_features)
         effective_kwargs = self._model_kwargs_for_feature_transform(feature_transform)
         metadata: dict[str, ModelKwarg] = {
             "n_vars": int(effective_kwargs.get("n_vars", sample_features.shape[-1])),
@@ -700,7 +765,14 @@ class ExperimentRunner:
             "horizon": int(effective_kwargs.get("horizon", 0) or 0),
             "target_channel": effective_kwargs.get("target_channel"),
         }
-        for key in ("raw_n_vars", "profile_n_vars", "profile_name", "branch_mode"):
+        for key in (
+            "raw_n_vars",
+            "profile_n_vars",
+            "profile_name",
+            "branch_mode",
+            "channel_attention",
+            "scaling",
+        ):
             value = effective_kwargs.get(key)
             if value is not None:
                 metadata[key] = value
@@ -1126,6 +1198,15 @@ class ExperimentRunner:
         all_instance_ids: list[str | None] = []
         all_groups: list[np.ndarray] = []
         all_orders: list[np.ndarray] = []
+        target_transform = (
+            retrain_feature_transform.target_transform
+            if isinstance(
+                retrain_feature_transform, FittedForecastingWindowTransform
+            )
+            else None
+        )
+        prediction_negative_count = 0
+        evaluation_offset = 0
         for batch_idx, batch in enumerate(test_loader, start=1):
             batch = tuple(
                 t.to(eval_device) if isinstance(t, torch.Tensor) else t for t in batch
@@ -1166,9 +1247,24 @@ class ExperimentRunner:
             if task == "forecasting":
                 if not isinstance(targets, torch.Tensor):
                     raise TypeError("forecasting evaluation requires tensor targets")
-                observed = observed_target_values(preds, targets, metadata)
+                batch_size_actual = int(targets.shape[0])
+                if target_transform is not None:
+                    raw_targets = self._raw_forecasting_target_batch(
+                        test_index_list[
+                            evaluation_offset : evaluation_offset + batch_size_actual
+                        ]
+                    ).to(eval_device)
+                    inverse = target_transform.inverse_tensor(preds)
+                    preds = inverse.values
+                    prediction_negative_count += (
+                        inverse.negative_before_policy_count
+                    )
+                else:
+                    raw_targets = targets
+                evaluation_offset += batch_size_actual
+                observed = observed_target_values(preds, raw_targets, metadata)
                 all_raw_forecasting_preds.append(preds.cpu())
-                all_raw_forecasting_targets.append(targets.cpu())
+                all_raw_forecasting_targets.append(raw_targets.cpu())
                 all_preds.append(observed.predictions.cpu())
                 all_targets.append(observed.targets.cpu())
             else:
@@ -1377,7 +1473,11 @@ class ExperimentRunner:
             "test_instance_ids": (
                 instance_ids.copy() if instance_ids is not None else None
             ),
-            "test_predictions": predictions,
+            "test_predictions": (
+                raw_forecasting_predictions
+                if task == "forecasting"
+                else predictions
+            ),
             "test_probabilities": (
                 prediction_scores.values if prediction_scores is not None else None
             ),
@@ -1386,7 +1486,9 @@ class ExperimentRunner:
                 if prediction_scores is not None
                 else None
             ),
-            "test_targets": targets,
+            "test_targets": (
+                raw_forecasting_targets if task == "forecasting" else targets
+            ),
             "cv_aggregate": cv_aggregate,
             "cv_fold_results": cv_fold_results,
             "retrain_history": retrain_metadata,
@@ -1411,6 +1513,10 @@ class ExperimentRunner:
             ),
         }
         if task == "forecasting":
+            if target_transform is not None:
+                result["prediction_governance"] = {
+                    "negative_before_policy_count": prediction_negative_count,
+                }
             evidence = test_metrics.get("forecasting_metric_evidence")
             if isinstance(evidence, dict):
                 result["forecasting_metric_evidence"] = evidence
@@ -1557,6 +1663,26 @@ class ExperimentRunner:
             if getattr(model, "is_zero_shot", False):
                 history = self._zero_epoch_history()
             else:
+                checkpoint_feature_schema = self.feature_schema
+                if (
+                    checkpoint_feature_schema is not None
+                    and isinstance(
+                        feature_transform, FittedForecastingWindowTransform
+                    )
+                    and feature_transform.profile == "A2_per_well_robust"
+                    and feature_transform.append_well_identity
+                ):
+                    checkpoint_feature_schema = append_feature_schema_channels(
+                        checkpoint_feature_schema,
+                        appended_feature_names=tuple(
+                            f"well_identity::{well}"
+                            for well in feature_transform.well_order
+                        ),
+                        model_input_shape=(
+                            *checkpoint_feature_schema.model_input_shape[:-1],
+                            feature_transform.output_n_vars,
+                        ),
+                    )
                 history = trainer.fit(
                     model,
                     train_loader,
@@ -1568,8 +1694,8 @@ class ExperimentRunner:
                         task
                     ),
                     feature_schema_metadata=(
-                        self.feature_schema.checkpoint_metadata()
-                        if self.feature_schema is not None
+                        checkpoint_feature_schema.checkpoint_metadata()
+                        if checkpoint_feature_schema is not None
                         else None
                     ),
                 )
@@ -1599,6 +1725,13 @@ class ExperimentRunner:
             explicit_target_mask: bool | None = None
             target_observation_count = 0
             target_exclusion_count = 0
+            target_transform = (
+                feature_transform.target_transform
+                if isinstance(feature_transform, FittedForecastingWindowTransform)
+                else None
+            )
+            prediction_negative_count = 0
+            evaluation_offset = 0
             for batch in val_loader:
                 batch = tuple(
                     t.to(trainer.device) if isinstance(t, torch.Tensor) else t
@@ -1640,9 +1773,24 @@ class ExperimentRunner:
                     )
                     all_targets.append(targets.cpu())
                 if task == "forecasting":
+                    batch_size_actual = int(targets.shape[0])
+                    if target_transform is not None:
+                        raw_targets = self._raw_forecasting_target_batch(
+                            val_indices[
+                                evaluation_offset : evaluation_offset + batch_size_actual
+                            ]
+                        ).to(trainer.device)
+                        inverse = target_transform.inverse_tensor(preds)
+                        preds = inverse.values
+                        prediction_negative_count += (
+                            inverse.negative_before_policy_count
+                        )
+                    else:
+                        raw_targets = targets
+                    evaluation_offset += batch_size_actual
                     all_raw_forecasting_preds.append(preds.cpu())
-                    all_raw_forecasting_targets.append(targets.cpu())
-                    observed = observed_target_values(preds, targets, metadata)
+                    all_raw_forecasting_targets.append(raw_targets.cpu())
+                    observed = observed_target_values(preds, raw_targets, metadata)
                     if explicit_target_mask is None:
                         explicit_target_mask = observed.explicit_mask
                     elif explicit_target_mask != observed.explicit_mask:
@@ -1824,8 +1972,14 @@ class ExperimentRunner:
                     if instance_ids is not None
                     else None
                 ),
-                "predictions": predictions,
-                "targets": targets,
+                "predictions": (
+                    raw_forecasting_predictions
+                    if task == "forecasting"
+                    else predictions
+                ),
+                "targets": (
+                    raw_forecasting_targets if task == "forecasting" else targets
+                ),
                 "history": {
                     "epochs_run": history["epochs_run"],
                     "best_epoch": history["best_epoch"],
@@ -1852,18 +2006,14 @@ class ExperimentRunner:
                 "model_shape_metadata": self._model_shape_metadata(feature_transform),
             }
             if combined_target_mask is not None:
-                row_counts = combined_target_mask.reshape(
-                    combined_target_mask.shape[0],
-                    -1,
-                ).sum(axis=1)
-                fold_result["instance_ids"] = np.repeat(
-                    val_idx.astype(np.int64, copy=True),
-                    row_counts.astype(np.int64, copy=False),
-                )
                 fold_result["observed_target_mask"] = combined_target_mask
                 fold_result["target_observation_count"] = target_observation_count
                 fold_result["target_exclusion_count"] = target_exclusion_count
             if task == "forecasting":
+                if target_transform is not None:
+                    fold_result["prediction_governance"] = {
+                        "negative_before_policy_count": prediction_negative_count,
+                    }
                 evidence = metrics.get("forecasting_metric_evidence")
                 if isinstance(evidence, dict):
                     fold_result["forecasting_metric_evidence"] = evidence
@@ -2126,6 +2276,22 @@ class ExperimentRunner:
             return model
         msg = "model_class must construct a BaseModel instance"
         raise TypeError(msg)
+
+    def _raw_forecasting_target_batch(
+        self,
+        indices: Sequence[int],
+    ) -> torch.Tensor:
+        """Read immutable raw targets for exact evaluation sample indices."""
+        rows: list[NDArray[np.float32]] = []
+        for index in indices:
+            well_index, start = self.dataset._samples[index]
+            target_start = start + self.dataset.input_window + self.dataset.gap
+            rows.append(
+                self.dataset._raw_targets[well_index][
+                    target_start : target_start + self.dataset.horizon
+                ]
+            )
+        return torch.from_numpy(np.stack(rows).copy())
 
     def _collect_forecasting_mase_context(
         self,
