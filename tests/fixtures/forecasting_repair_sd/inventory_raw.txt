@@ -1,0 +1,29 @@
+SD_INVENTORY	login_host	measured	login.sd.example
+SD_INVENTORY	scheduler_version	measured	slurm 24.05.2
+SD_INVENTORY	gpu_partitions	measured	gpu-a100 a100:4 2-00:00:00 8 mix
+SD_INVENTORY	gpu_node_types	measured	gpu-a100-[01-08]
+SD_INVENTORY	gpu_model	measured	NVIDIA A100-SXM4-40GB
+SD_INVENTORY	gpus_per_node	measured	4
+SD_INVENTORY	vram	measured	40960 MiB
+SD_INVENTORY	host_ram	measured	515000 MiB
+SD_INVENTORY	cpus	measured	128
+SD_INVENTORY	wall_time_limits	measured	gpu-a100=2-00:00:00
+SD_INVENTORY	queue_state	measured	RUNNING=7 PENDING=3
+SD_INVENTORY	expected_delay	measured	2026-08-28T09:15:00Z
+SD_INVENTORY	account_project_allocation	measured	forecasting project-x gpu-a100
+SD_INVENTORY	container_runtime_version	measured	apptainer version 1.3.5
+SD_INVENTORY	cuda	measured	12.4
+SD_INVENTORY	nvidia_driver	measured	550.54.15
+SD_INVENTORY	scratch_fs	measured	/scratch 8.0T 2.5T 5.5T
+SD_INVENTORY	persistent_project_fs	measured	/project/x 20T 11T 9T
+SD_INVENTORY	local_nvme	measured	/local 1.8T 0.2T 1.6T
+SD_INVENTORY	shared_data_visibility	measured	/project/x/data/processed readable
+SD_INVENTORY	outbound_connectivity	measured	HTTPS proxy configured
+SD_INVENTORY	transfer_speed	measured	104857600 bytes in 1.25 s (80.00 MiB/s)
+SD_INVENTORY	max_job_array_size	measured	MaxArraySize = 1001
+SD_INVENTORY	max_concurrent_jobs	measured	MaxSubmitJobs=200 MaxJobs=100
+SD_ENV	python	3.11.14	3.11.14
+SD_ENV	torch	2.5.1+cu124	2.5.1+cu124
+SD_ENV	transformers	5.15.0	5.15.0
+SD_ENV	cuda	12.4	12.4
+SD_ENV	container_digest	sha256:2fcc4280646484290cc50dce5e65f388dd04352b07cbe89a635703bd1f9aedb6	sha256:2fcc4280646484290cc50dce5e65f388dd04352b07cbe89a635703bd1f9aedb6
