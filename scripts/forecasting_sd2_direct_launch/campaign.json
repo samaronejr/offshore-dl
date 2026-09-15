@@ -1,0 +1,169 @@
+{
+  "budget": {
+    "canary_cells": {
+      "lstm": 0,
+      "patchtst": 1
+    },
+    "gate_hours": 65,
+    "scenario_weights": {
+      "S1": 1.0,
+      "S2": 0.996693,
+      "S3": 0.156376,
+      "S4": 0.179936,
+      "S5": 0.177101
+    }
+  },
+  "campaign": "fsd2-20260914T120704Z",
+  "compute_source": {
+    "bundle_local_path": "/home/samarone/Documents/final_msc_prh-forecasting-preprocessing/reports/forecasting_repair/sd2/repaired-v1/retained-fork-b-procedural-final-r5-r29-20260908T203834Z/source-authority/forecasting-preprocessing-hotpath-v1.bundle",
+    "bundle_ref": "refs/omo-compute/forecasting-preprocessing-hotpath-v1",
+    "bundle_sha256": "3168fb8f3f7f81cfd07b566b2eb1e8f7232f1a88fe3935ac3e939741da00e216",
+    "commit": "9ae24a4b086b6fe0c5d17795d6a1a00b28010f3a",
+    "tree": "6999521733f92071c6ee95ad87387c86b25b720c"
+  },
+  "configs": {
+    "configs/base.yaml": "7af5b22e8baa17f488bda3f5f2bc572a28103c468c65c24a05da415d6ad1b524",
+    "configs/data/ganymede.yaml": "097e6b233a4e031177bde596d4bb34f24cf83b078f7a57dd9c9ff60eafe9429c",
+    "configs/data/volve.yaml": "74571cc6fbaba21a852f60085a1daef3375333d220a2d11daffb213b2ef4c8b2",
+    "configs/models/lstm.yaml": "b43119dc056d0878a5852d54d741bbd90d3aaf22ceb5dd6e42a64f60775ed5df",
+    "configs/models/patchtst.yaml": "a3943be5344e6c3b5ef514fd6aa871ed58814c3853a9c95fe426f637da6d2522"
+  },
+  "created_utc": "2026-09-14T12:07:04Z",
+  "data": {
+    "files": [
+      {
+        "path": "data/processed/ganymede/49_22-Z01Z.parquet",
+        "sha256": "a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z02Z.parquet",
+        "sha256": "a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z04.parquet",
+        "sha256": "47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z05Z.parquet",
+        "sha256": "b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z06.parquet",
+        "sha256": "164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z07.parquet",
+        "sha256": "a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z08.parquet",
+        "sha256": "ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-11_H.parquet",
+        "sha256": "3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-12_H.parquet",
+        "sha256": "dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-14_H.parquet",
+        "sha256": "aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-15_D.parquet",
+        "sha256": "139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-1_C.parquet",
+        "sha256": "a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-5_AH.parquet",
+        "sha256": "b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce"
+      }
+    ],
+    "fingerprints": {
+      "ganymede": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7",
+      "volve": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234"
+    },
+    "identities_local_path": "/home/samarone/Documents/final_msc_prh-forecasting-preprocessing/reports/forecasting_repair/sd2/repaired-v1/retained-fork-b-procedural-final-r5-r29-20260908T203834Z/source-authority/immutable-identities.json",
+    "local_root": "/home/samarone/Documents/final_msc_prh-forecasting-preprocessing/data/processed"
+  },
+  "manifest": {
+    "local_path": "/home/samarone/Documents/final_msc_prh-forecasting-preprocessing/reports/forecasting_repair/sd2/repaired-v1/retained-fork-b-procedural-final-r5-r29-20260908T203834Z/source-authority/forecasting_screening_sd2_repaired_v1_manifest.json",
+    "sha256": "d5549f47d1783419cb3798bab91b92f92b55753d6ef9f1ae9f0f67cf5a7cb328"
+  },
+  "remote": {
+    "root": "/scratch/hubdigital_coppe/samarone.lima/fsd2-20260914T120704Z",
+    "ssh_alias": "sdumont",
+    "user": "samarone.lima"
+  },
+  "retry": {
+    "max_attempts": 2,
+    "retry_dispositions": [
+      "failed_execution",
+      "killed_walltime",
+      "killed_external"
+    ]
+  },
+  "schema": "fsd2-campaign-v1",
+  "science": {
+    "claim_grade": false,
+    "max_epochs": 50,
+    "patience": 20,
+    "screening_only": true,
+    "seed": 42
+  },
+  "sif": {
+    "candidate_remote_paths": [
+      "/scratch/hubdigital_coppe/samarone.lima/task26-20260828T111500Z/sif/offshore-dl_train.sif",
+      "/scratch/hubdigital_coppe/samarone.lima/task24-fork-b-r3-3220ef8b381398750aa80aa2c008a19e/sif/offshore-dl_train.sif"
+    ],
+    "oci_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
+    "oci_repository": "ghcr.io/samaronejr/offshore-dl",
+    "sha256": "c6b936c6a3ec5b826f10118e370e85b353777ebf8c1fc0fe91824b931c14786b",
+    "size_bytes": 5987844096
+  },
+  "slurm": {
+    "account": "hubdigital_coppe",
+    "cpu_cap_pu": 192,
+    "cpus_per_task": 8,
+    "exclude": "sdumont2nd2038",
+    "gpu_cap_pu": 8,
+    "gres": "gpu:1",
+    "max_submit_pu": 30,
+    "mem": "40G",
+    "partition": "lncc-h100_shared",
+    "qos": "normal_h100",
+    "signal": "B:USR1@900",
+    "time": "12:00:00"
+  },
+  "stages": [
+    {
+      "array": "0-1",
+      "gate": null,
+      "label": "s1",
+      "limit": 2
+    },
+    {
+      "array": "2-15",
+      "gate": "GO-stage-2.json",
+      "label": "s2a",
+      "limit": 6
+    },
+    {
+      "array": "16-29",
+      "gate": "GO-stage-2.json",
+      "label": "s2b",
+      "limit": 6
+    },
+    {
+      "array": "30-39",
+      "gate": "GO-stage-3.json",
+      "label": "s3",
+      "limit": 6
+    }
+  ]
+}
