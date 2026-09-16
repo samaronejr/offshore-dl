@@ -125,8 +125,14 @@ from offshore_dl.evaluation.three_w_wire_payload import (
     prediction_evidence_payload,
     witness_payload,
 )
-from offshore_dl.training import optuna_objective_metric
+from offshore_dl.training import forecasting_hpo_subset, optuna_objective_metric
+from offshore_dl.training.forecasting_search_space import (
+    forecasting_search_space,
+    search_space_sha256,
+)
 from offshore_dl.training.hpo_result_schema import (
+    HPO_SCHEMA_VERSION,
+    TRIAL_METRIC_SCHEMA_VERSION,
     ResultContractError,
     ValidationStatus,
     is_claim_grade_hpo_result,
@@ -234,6 +240,7 @@ class _Args(argparse.Namespace):
     no_summary: bool = False
     summary_only: bool = False
     trial_folds: int | None = None
+    convergence_stop: bool = True
     resume: bool = False
     final_eval: bool = True
 
@@ -1982,19 +1989,27 @@ def run_ganymede_hpo(
     force: bool = False,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
+    final_eval: bool = True,
+    trial_folds: int | None = None,
+    convergence_stop: bool = True,
 ) -> dict:
     """Run HPO for a Ganymede model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
+    started = time.perf_counter()
     set_global_seed(42)
 
     GANYMEDE_MODELS = _get_ganymede_models()
     entry = GANYMEDE_MODELS[model_name]
-    search_space = model_search_space(entry["config"])
 
     cfg = load_merged_config(
         "configs/base.yaml", "configs/data/ganymede.yaml", entry["config"]
+    )
+    search_space = forecasting_search_space(
+        entry["config"],
+        model_name,
+        window_size=int(cfg.data.forecasting.input_window),
     )
     cfg.training.max_epochs = 50
     cfg.training.batch_size = 32
@@ -2016,6 +2031,7 @@ def run_ganymede_hpo(
         force=force,
     )
 
+    dataset_started = time.perf_counter()
     horizon_days = int(horizon.replace("h", ""))
     dataset = GanymedeDataset(
         "configs/data/ganymede.yaml",
@@ -2023,6 +2039,7 @@ def run_ganymede_hpo(
         filter_shutdowns=track_filter_shutdowns(evaluation_track),
     )
     logger.info("  Ganymede %s loaded: %d samples", horizon, len(dataset))
+    dataset_build_s = time.perf_counter() - dataset_started
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
     model_kwargs = _forecast_model_kwargs(
@@ -2037,12 +2054,16 @@ def run_ganymede_hpo(
     train_pool, test_indices = holdout.split(len(dataset))
 
     # Inner CV for HPO
-    cv = GroupedExpandingWindowCV(groups=groups[train_pool], n_splits=3, gap=cv_gap)
+    n_trial_folds = trial_folds or 3
+    cv = GroupedExpandingWindowCV(
+        groups=groups[train_pool], n_splits=n_trial_folds, gap=cv_gap
+    )
 
-    from torch.utils.data import Subset
+    train_dataset = forecasting_hpo_subset.ForecastingTrainPoolSubset(
+        dataset, train_pool.tolist()
+    )
 
-    train_dataset = Subset(dataset, train_pool.tolist())
-
+    setup_s = time.perf_counter() - started - dataset_build_s
     hpo_result = run_hpo(
         model_class=entry["class"],
         dataset=train_dataset,
@@ -2055,6 +2076,7 @@ def run_ganymede_hpo(
         study_name=study_name,
         resume=resume,
         forecasting_preprocessing_profile=preprocessing_profile,
+        convergence_stop=convergence_stop,
     )
 
     logger.info(
@@ -2063,6 +2085,7 @@ def run_ganymede_hpo(
         hpo_result["best_value"],
     )
 
+    final_eval_started = time.perf_counter()
     # Final evaluation with best params
     best_kwargs = dict(model_kwargs)
     best_cfg = load_merged_config(
@@ -2079,42 +2102,61 @@ def run_ganymede_hpo(
         cfg=best_cfg,
     )
 
-    final_cv = GroupedExpandingWindowCV(groups=groups, n_splits=3, gap=cv_gap)
-    runner = ExperimentRunner(
-        model_class=entry["class"],
-        dataset=dataset,
-        cv_strategy=final_cv,
-        cfg=best_cfg,
-        model_kwargs=best_kwargs,
-        forecasting_preprocessing_profile=preprocessing_profile,
-    )
-    nested_result = runner.run_nested(
-        train_pool=train_pool,
-        test_indices=test_indices,
-        use_mlflow=True,
-    )
+    nested_result = None
+    if final_eval:
+        final_cv = GroupedExpandingWindowCV(groups=groups, n_splits=3, gap=cv_gap)
+        runner = ExperimentRunner(
+            model_class=entry["class"],
+            dataset=dataset,
+            cv_strategy=final_cv,
+            cfg=best_cfg,
+            model_kwargs=best_kwargs,
+            forecasting_preprocessing_profile=preprocessing_profile,
+        )
+        nested_result = runner.run_nested(
+            train_pool=train_pool,
+            test_indices=test_indices,
+            use_mlflow=True,
+        )
 
+    final_eval_s = time.perf_counter() - final_eval_started if final_eval else 0.0
+    hpo_timing = hpo_result.get("timing", {})
     return {
+        "timing": {
+            "setup_s": setup_s + hpo_timing.get("setup_s", 0.0),
+            "dataset_build_s": dataset_build_s,
+            "trial_fit_s": hpo_timing.get("trial_fit_s", []),
+            "final_eval_s": final_eval_s,
+            "total_s": time.perf_counter() - started,
+        },
         "hpo": {
             "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             **copy_trial_state_fields(hpo_result),
+            **{key: hpo_result[key] for key in ("n_trials_requested", "converged_early")
+               if key in hpo_result},
             "trials": hpo_result.get("trials", []),
+            "search_space": search_space,
+            "search_space_sha256": search_space_sha256(search_space),
+            **train_dataset.imputer_fit_metadata(),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
             _cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")
         ),
-        "test_metrics": nested_result["test_metrics"],
-        "cv_aggregate": nested_result["cv_aggregate"],
+        "final_eval": final_eval,
+        "test_metrics": nested_result["test_metrics"] if nested_result is not None else {},
+        "cv_aggregate": nested_result["cv_aggregate"] if nested_result is not None else {},
         "split_metadata": _forecast_split_metadata(
             cfg,
             dataset,
             n_train=len(train_pool),
             n_test=len(test_indices),
-            n_cv_folds=nested_result.get("n_cv_folds", 0),
-            n_trial_folds=3,
+            n_cv_folds=(
+                nested_result.get("n_cv_folds", 0) if nested_result is not None else 0
+            ),
+            n_trial_folds=n_trial_folds,
         ),
         "baseline_kwargs": model_kwargs,
         "best_kwargs": best_kwargs,
@@ -2138,19 +2180,27 @@ def run_spe_berg_hpo(
     force: bool = False,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
+    final_eval: bool = True,
+    trial_folds: int | None = None,
+    convergence_stop: bool = True,
 ) -> dict:
     """Run HPO for a SPE BERG model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
+    started = time.perf_counter()
     set_global_seed(42)
 
     SPE_BERG_MODELS = _get_spe_berg_models()
     entry = SPE_BERG_MODELS[model_name]
-    search_space = model_search_space(entry["config"])
 
     cfg = load_merged_config(
         "configs/base.yaml", "configs/data/spe_berg.yaml", entry["config"]
+    )
+    search_space = forecasting_search_space(
+        entry["config"],
+        model_name,
+        window_size=int(cfg.data.forecasting.input_window),
     )
     cfg.training.max_epochs = 50
     cfg.training.batch_size = 32
@@ -2172,6 +2222,7 @@ def run_spe_berg_hpo(
         force=force,
     )
 
+    dataset_started = time.perf_counter()
     horizon_days = int(horizon.replace("h", ""))
     dataset = SPEBergDataset(
         "configs/data/spe_berg.yaml",
@@ -2179,6 +2230,7 @@ def run_spe_berg_hpo(
         filter_shutdowns=track_filter_shutdowns(evaluation_track),
     )
     logger.info("  SPE BERG %s loaded: %d samples", horizon, len(dataset))
+    dataset_build_s = time.perf_counter() - dataset_started
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
     model_kwargs = _forecast_model_kwargs(
@@ -2193,12 +2245,16 @@ def run_spe_berg_hpo(
     train_pool, test_indices = holdout.split(len(dataset))
 
     # Inner CV for HPO
-    cv = GroupedExpandingWindowCV(groups=groups[train_pool], n_splits=3, gap=cv_gap)
+    n_trial_folds = trial_folds or 3
+    cv = GroupedExpandingWindowCV(
+        groups=groups[train_pool], n_splits=n_trial_folds, gap=cv_gap
+    )
 
-    from torch.utils.data import Subset
+    train_dataset = forecasting_hpo_subset.ForecastingTrainPoolSubset(
+        dataset, train_pool.tolist()
+    )
 
-    train_dataset = Subset(dataset, train_pool.tolist())
-
+    setup_s = time.perf_counter() - started - dataset_build_s
     hpo_result = run_hpo(
         model_class=entry["class"],
         dataset=train_dataset,
@@ -2211,6 +2267,7 @@ def run_spe_berg_hpo(
         study_name=study_name,
         resume=resume,
         forecasting_preprocessing_profile=preprocessing_profile,
+        convergence_stop=convergence_stop,
     )
 
     logger.info(
@@ -2219,6 +2276,7 @@ def run_spe_berg_hpo(
         hpo_result["best_value"],
     )
 
+    final_eval_started = time.perf_counter()
     # Final evaluation with best params
     best_kwargs = dict(model_kwargs)
     best_cfg = load_merged_config(
@@ -2235,42 +2293,61 @@ def run_spe_berg_hpo(
         cfg=best_cfg,
     )
 
-    final_cv = GroupedExpandingWindowCV(groups=groups, n_splits=3, gap=cv_gap)
-    runner = ExperimentRunner(
-        model_class=entry["class"],
-        dataset=dataset,
-        cv_strategy=final_cv,
-        cfg=best_cfg,
-        model_kwargs=best_kwargs,
-        forecasting_preprocessing_profile=preprocessing_profile,
-    )
-    nested_result = runner.run_nested(
-        train_pool=train_pool,
-        test_indices=test_indices,
-        use_mlflow=True,
-    )
+    nested_result = None
+    if final_eval:
+        final_cv = GroupedExpandingWindowCV(groups=groups, n_splits=3, gap=cv_gap)
+        runner = ExperimentRunner(
+            model_class=entry["class"],
+            dataset=dataset,
+            cv_strategy=final_cv,
+            cfg=best_cfg,
+            model_kwargs=best_kwargs,
+            forecasting_preprocessing_profile=preprocessing_profile,
+        )
+        nested_result = runner.run_nested(
+            train_pool=train_pool,
+            test_indices=test_indices,
+            use_mlflow=True,
+        )
 
+    final_eval_s = time.perf_counter() - final_eval_started if final_eval else 0.0
+    hpo_timing = hpo_result.get("timing", {})
     return {
+        "timing": {
+            "setup_s": setup_s + hpo_timing.get("setup_s", 0.0),
+            "dataset_build_s": dataset_build_s,
+            "trial_fit_s": hpo_timing.get("trial_fit_s", []),
+            "final_eval_s": final_eval_s,
+            "total_s": time.perf_counter() - started,
+        },
         "hpo": {
             "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             **copy_trial_state_fields(hpo_result),
+            **{key: hpo_result[key] for key in ("n_trials_requested", "converged_early")
+               if key in hpo_result},
             "trials": hpo_result.get("trials", []),
+            "search_space": search_space,
+            "search_space_sha256": search_space_sha256(search_space),
+            **train_dataset.imputer_fit_metadata(),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
             _cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")
         ),
-        "test_metrics": nested_result["test_metrics"],
-        "cv_aggregate": nested_result["cv_aggregate"],
+        "final_eval": final_eval,
+        "test_metrics": nested_result["test_metrics"] if nested_result is not None else {},
+        "cv_aggregate": nested_result["cv_aggregate"] if nested_result is not None else {},
         "split_metadata": _forecast_split_metadata(
             cfg,
             dataset,
             n_train=len(train_pool),
             n_test=len(test_indices),
-            n_cv_folds=nested_result.get("n_cv_folds", 0),
-            n_trial_folds=3,
+            n_cv_folds=(
+                nested_result.get("n_cv_folds", 0) if nested_result is not None else 0
+            ),
+            n_trial_folds=n_trial_folds,
         ),
         "baseline_kwargs": model_kwargs,
         "best_kwargs": best_kwargs,
@@ -2294,19 +2371,27 @@ def run_volve_hpo(
     force: bool = False,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
+    final_eval: bool = True,
+    trial_folds: int | None = None,
+    convergence_stop: bool = True,
 ) -> dict:
     """Run HPO for a Volve model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
+    started = time.perf_counter()
     set_global_seed(42)
 
     VOLVE_MODELS = _get_volve_models()
     entry = VOLVE_MODELS[model_name]
-    search_space = model_search_space(entry["config"])
 
     cfg = load_merged_config(
         "configs/base.yaml", "configs/data/volve.yaml", entry["config"]
+    )
+    search_space = forecasting_search_space(
+        entry["config"],
+        model_name,
+        window_size=int(cfg.data.forecasting.input_window),
     )
     cfg.training.max_epochs = 50
     cfg.training.batch_size = 32
@@ -2328,6 +2413,7 @@ def run_volve_hpo(
         force=force,
     )
 
+    dataset_started = time.perf_counter()
     horizon_days = int(horizon.replace("h", ""))
     dataset = VolveDataset(
         "configs/data/volve.yaml",
@@ -2335,6 +2421,7 @@ def run_volve_hpo(
         filter_shutdowns=track_filter_shutdowns(evaluation_track),
     )
     logger.info("  Volve %s loaded: %d samples", horizon, len(dataset))
+    dataset_build_s = time.perf_counter() - dataset_started
     groups = np.array([well_idx for well_idx, _ in dataset._samples], dtype=np.int32)
     cv_gap = _forecast_cv_gap(cfg, dataset)
     model_kwargs = _forecast_model_kwargs(
@@ -2349,12 +2436,16 @@ def run_volve_hpo(
     train_pool, test_indices = holdout.split(len(dataset))
 
     # Inner CV for HPO
-    cv = GroupedExpandingWindowCV(groups=groups[train_pool], n_splits=3, gap=cv_gap)
+    n_trial_folds = trial_folds or 3
+    cv = GroupedExpandingWindowCV(
+        groups=groups[train_pool], n_splits=n_trial_folds, gap=cv_gap
+    )
 
-    from torch.utils.data import Subset
+    train_dataset = forecasting_hpo_subset.ForecastingTrainPoolSubset(
+        dataset, train_pool.tolist()
+    )
 
-    train_dataset = Subset(dataset, train_pool.tolist())
-
+    setup_s = time.perf_counter() - started - dataset_build_s
     hpo_result = run_hpo(
         model_class=entry["class"],
         dataset=train_dataset,
@@ -2367,6 +2458,7 @@ def run_volve_hpo(
         study_name=study_name,
         resume=resume,
         forecasting_preprocessing_profile=preprocessing_profile,
+        convergence_stop=convergence_stop,
     )
 
     logger.info(
@@ -2375,6 +2467,7 @@ def run_volve_hpo(
         hpo_result["best_value"],
     )
 
+    final_eval_started = time.perf_counter()
     # Final evaluation with best params
     best_kwargs = dict(model_kwargs)
     best_cfg = load_merged_config(
@@ -2391,42 +2484,61 @@ def run_volve_hpo(
         cfg=best_cfg,
     )
 
-    final_cv = GroupedExpandingWindowCV(groups=groups, n_splits=3, gap=cv_gap)
-    runner = ExperimentRunner(
-        model_class=entry["class"],
-        dataset=dataset,
-        cv_strategy=final_cv,
-        cfg=best_cfg,
-        model_kwargs=best_kwargs,
-        forecasting_preprocessing_profile=preprocessing_profile,
-    )
-    nested_result = runner.run_nested(
-        train_pool=train_pool,
-        test_indices=test_indices,
-        use_mlflow=True,
-    )
+    nested_result = None
+    if final_eval:
+        final_cv = GroupedExpandingWindowCV(groups=groups, n_splits=3, gap=cv_gap)
+        runner = ExperimentRunner(
+            model_class=entry["class"],
+            dataset=dataset,
+            cv_strategy=final_cv,
+            cfg=best_cfg,
+            model_kwargs=best_kwargs,
+            forecasting_preprocessing_profile=preprocessing_profile,
+        )
+        nested_result = runner.run_nested(
+            train_pool=train_pool,
+            test_indices=test_indices,
+            use_mlflow=True,
+        )
 
+    final_eval_s = time.perf_counter() - final_eval_started if final_eval else 0.0
+    hpo_timing = hpo_result.get("timing", {})
     return {
+        "timing": {
+            "setup_s": setup_s + hpo_timing.get("setup_s", 0.0),
+            "dataset_build_s": dataset_build_s,
+            "trial_fit_s": hpo_timing.get("trial_fit_s", []),
+            "final_eval_s": final_eval_s,
+            "total_s": time.perf_counter() - started,
+        },
         "hpo": {
             "best_trial": _required_best_trial(hpo_result),
             "best_params": hpo_result["best_params"],
             "best_value": hpo_result["best_value"],
             **copy_trial_state_fields(hpo_result),
+            **{key: hpo_result[key] for key in ("n_trials_requested", "converged_early")
+               if key in hpo_result},
             "trials": hpo_result.get("trials", []),
+            "search_space": search_space,
+            "search_space_sha256": search_space_sha256(search_space),
+            **train_dataset.imputer_fit_metadata(),
         },
         "selection_metric": "mae",
         "checkpoint_metric": str(
             _cfg_get(best_cfg.training, "checkpoint_metric", "val_loss")
         ),
-        "test_metrics": nested_result["test_metrics"],
-        "cv_aggregate": nested_result["cv_aggregate"],
+        "final_eval": final_eval,
+        "test_metrics": nested_result["test_metrics"] if nested_result is not None else {},
+        "cv_aggregate": nested_result["cv_aggregate"] if nested_result is not None else {},
         "split_metadata": _forecast_split_metadata(
             cfg,
             dataset,
             n_train=len(train_pool),
             n_test=len(test_indices),
-            n_cv_folds=nested_result.get("n_cv_folds", 0),
-            n_trial_folds=3,
+            n_cv_folds=(
+                nested_result.get("n_cv_folds", 0) if nested_result is not None else 0
+            ),
+            n_trial_folds=n_trial_folds,
         ),
         "baseline_kwargs": model_kwargs,
         "best_kwargs": best_kwargs,
@@ -2580,6 +2692,12 @@ def main() -> None:
         "--summary-only",
         action="store_true",
         help="Merge existing per-model campaign outputs into a summary and exit",
+    )
+    parser.add_argument(
+        "--no-convergence-stop",
+        dest="convergence_stop",
+        action="store_false",
+        help="Disable convergence stopping for forecasting HPO; retain trial pruning",
     )
     parser.add_argument(
         "--trial-folds",
@@ -2864,6 +2982,9 @@ def main() -> None:
                     storage_dir=storage_dir,
                     resume=args.resume,
                     force=args.force,
+                    final_eval=args.final_eval,
+                    trial_folds=args.trial_folds,
+                    convergence_stop=args.convergence_stop,
                     preprocessing_profile=forecasting_preprocessing_profile,
                     evaluation_track=forecasting_evaluation_track,
                 )
@@ -2877,6 +2998,9 @@ def main() -> None:
                     storage_dir=storage_dir,
                     resume=args.resume,
                     force=args.force,
+                    final_eval=args.final_eval,
+                    trial_folds=args.trial_folds,
+                    convergence_stop=args.convergence_stop,
                     preprocessing_profile=forecasting_preprocessing_profile,
                     evaluation_track=forecasting_evaluation_track,
                 )
@@ -2890,6 +3014,9 @@ def main() -> None:
                     storage_dir=storage_dir,
                     resume=args.resume,
                     force=args.force,
+                    final_eval=args.final_eval,
+                    trial_folds=args.trial_folds,
+                    convergence_stop=args.convergence_stop,
                     preprocessing_profile=forecasting_preprocessing_profile,
                     evaluation_track=forecasting_evaluation_track,
                 )
@@ -2900,6 +3027,32 @@ def main() -> None:
 
             attach_campaign_metadata(result, campaign_metadata, output_path=out_path)
             serialized_result = _make_serializable(result)
+            if not args.final_eval:
+                if not is_json_object(serialized_result):
+                    raise ResultContractError(
+                        "invalid_json_root", "artifact", "expected object"
+                    )
+                diagnostic_payload = dict(serialized_result)
+                diagnostic_payload.update({
+                    "artifact_kind": "hpo_model_result",
+                    "hpo_schema_version": HPO_SCHEMA_VERSION,
+                    "trial_metric_schema_version": TRIAL_METRIC_SCHEMA_VERSION,
+                    "validation_status": ValidationStatus.INCOMPLETE.value,
+                    "claim_grade": False,
+                    "final_eval": False,
+                })
+                atomic_write_json(out_path, diagnostic_payload, publication=publication)
+                artifact = _SummaryArtifact(
+                    model_name, args.dataset, campaign_summary_path, out_path,
+                )
+                row = _diagnostic_summary_row(artifact, ValidationStatus.INCOMPLETE)
+                row["elapsed"] = round(elapsed, 1)
+                summary[model_name] = row
+                expected_sources[model_name] = out_path
+                publication.complete()
+                ordinary_result_finalized = True
+                logger.info("HPO diagnostic saved (final evaluation skipped): %s", out_path)
+                continue
             execution_snapshot = None
             targets_canonical_json = None
             if prediction_material is not None:
