@@ -1,0 +1,282 @@
+{
+  "budget": {
+    "gate_hours": 170,
+    "halt_on_exceed": false,
+    "measured_cost": {
+      "cells": {
+        "fhpo-v1/A1_missing_robust/S1/deeponet": {
+          "final_eval_s": 74568.4,
+          "final_eval_s_basis": "EXTRAPOLATED right-censored LOWER BOUND, not measured: censored trial-0 exposure 70015.925 s covers <1 of 3 inner folds + refit >= 1 epoch x 2677.807 s/epoch x 1.2001 + test eval est 1338.9 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "right-censored LOWER BOUND: trial-0 exposure 70015.925 s at walltime kill (task-r8-budget); no completed ganymede trial exists",
+          "per_trial_s": 70015.925
+        },
+        "fhpo-v1/A1_missing_robust/S1/lstm": {
+          "final_eval_s": 73916.2,
+          "final_eval_s_basis": "EXTRAPOLATED right-censored LOWER BOUND, not measured: censored trial-0 exposure 69539.943 s covers <1 of 3 inner folds + refit >= 1 epoch x 2574.105 s/epoch x 1.2001 + test eval est 1287.1 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "right-censored LOWER BOUND: trial-0 exposure 69539.943 s at walltime kill (task-r8-budget); no completed ganymede trial exists",
+          "per_trial_s": 69539.943
+        },
+        "fhpo-v1/A1_missing_robust/S1/patchtst": {
+          "final_eval_s": 73842.9,
+          "final_eval_s_basis": "EXTRAPOLATED right-censored LOWER BOUND, not measured: censored trial-0 exposure 69312.920 s covers <1 of 3 inner folds + refit >= 1 epoch x 2664.543 s/epoch x 1.2001 + test eval est 1332.3 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "right-censored LOWER BOUND: trial-0 exposure 69312.920 s at walltime kill (task-r8-budget); no completed ganymede trial exists",
+          "per_trial_s": 69312.92
+        },
+        "fhpo-v1/A1_missing_robust/S1/tcn": {
+          "final_eval_s": 73399.9,
+          "final_eval_s_basis": "EXTRAPOLATED right-censored LOWER BOUND, not measured: censored trial-0 exposure 68635.220 s covers ~1.05 of 3 inner folds + refit >= 1 epoch x 2802.534 s/epoch x 1.2001 + test eval est 1401.3 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "right-censored LOWER BOUND: trial-0 exposure 68635.220 s at walltime kill (task-r8-budget); no completed ganymede trial exists",
+          "per_trial_s": 68635.22
+        },
+        "fhpo-v1/A1_missing_robust/S4/deeponet": {
+          "final_eval_s": 52816.8,
+          "final_eval_s_basis": "EXTRAPOLATED, not measured: measured trial-0 inner-CV 50925.551 s + refit 2 epochs x 651.658 s/epoch x 1.2011 + test eval est 325.8 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "measured: trial-0 completed 50925.551 s (task-r8-budget, cell-01 producer.log)",
+          "per_trial_s": 50925.551
+        },
+        "fhpo-v1/A1_missing_robust/S4/lstm": {
+          "final_eval_s": 82392.3,
+          "final_eval_s_basis": "EXTRAPOLATED lower bound, not measured: inner 3-fold CV >= censored trial-0 exposure 70966.070 s (killed mid-fold-3) + refit >= 14 epochs x 660.154 s/epoch x 1.2011 pool/fold3-train + test eval est 330.1 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "right-censored LOWER BOUND: trial-0 exposure 70966.070 s at walltime kill (task-r8-budget); no completed volve/lstm trial exists",
+          "per_trial_s": 70966.07
+        },
+        "fhpo-v1/A1_missing_robust/S4/patchtst": {
+          "final_eval_s": 62951.9,
+          "final_eval_s_basis": "EXTRAPOLATED, not measured: measured trial-0 inner-CV 57148.558 s + refit 7 epochs x 651.512 s/epoch x 1.2011 + test eval est 325.8 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "measured: trial-0 completed 57148.558 s (task-r8-budget, cell-03 producer.log)",
+          "per_trial_s": 57148.558
+        },
+        "fhpo-v1/A1_missing_robust/S4/tcn": {
+          "final_eval_s": 57726.4,
+          "final_eval_s_basis": "EXTRAPOLATED, not measured: measured trial-0 inner-CV 54017.442 s + refit 4 epochs x 698.963 s/epoch x 1.2011 + test eval est 349.5 s; evidence task-r10-final-eval-cost",
+          "overhead_s": 30.0,
+          "overhead_s_basis": "measured: 8-9 s producer startup + 5-14 s teardown, rounded up (r7-preflight receipts, fsd2 receipts)",
+          "per_trial_basis": "measured: trial-0 completed 54017.442 s (task-r8-budget, cell-02 producer.log)",
+          "per_trial_s": 54017.442
+        }
+      },
+      "note": "per_trial_s: volve cells 1-3 are measured completed-trial durations; cell 0 and all ganymede cells are right-censored lower bounds (no completed trial). final_eval_s is EXTRAPOLATED for every cell - no HPO final evaluation has ever completed; it is inner-CV cost (one trial at best params) + full-pool refit (lower-median best-epoch+1 budget) + test inference. fsd2 production run_nested wall times (234-10222 s) are NOT transferable: fixed production hyperparameters run ~50x faster per epoch than HPO-sampled draws. See .omo/evidence/forecasting-hpo-refly/task-r10-final-eval-cost.md",
+      "utc": "2026-09-17T00:00:00Z"
+    },
+    "override_reason": "user authorized overrun 2026-09-16; report, don't halt",
+    "retry_reserve_basis": "One full 20-hour expensive-cell chunk retry; todo 22 must include this reserve in the measured projection.",
+    "retry_reserve_hours": 20
+  },
+  "campaign": "fhpo-20260917T201045Z",
+  "compute_source": {
+    "bundle_local_path": "reports/forecasting_repair/sd2/forecasting-hpo-v2.bundle",
+    "bundle_ref": "refs/omo-compute/forecasting-hpo-v2",
+    "bundle_sha256": "9d11e70dc51082e388be40f71f571d839c33693e6967ac8775abd43ae9b8c1c8",
+    "commit": "e34dd06ff609bf883f0095c8f5964adeb356b8c3",
+    "tree": "ecfb8a2199fcd0e3f2acfab9df589b31882d4139"
+  },
+  "concurrency_justification": "limit 8 on s0/s1 justified by results/fhpo-20260917T201045Z/inventory.json gpus_in_use_by_user=0 (aggregate-only observation; see that file's utc); MaxSubmitPU=30, MaxTRESPU cpu=192,gres/gpu=8,mem=1875G and effective MaxWall=24h unchanged. submit_hpo_cells.sh re-verifies live GPU usage before every sbatch.",
+  "configs": {
+    "configs/base.yaml": "7af5b22e8baa17f488bda3f5f2bc572a28103c468c65c24a05da415d6ad1b524",
+    "configs/data/ganymede.yaml": "097e6b233a4e031177bde596d4bb34f24cf83b078f7a57dd9c9ff60eafe9429c",
+    "configs/data/volve.yaml": "74571cc6fbaba21a852f60085a1daef3375333d220a2d11daffb213b2ef4c8b2",
+    "configs/models/deeponet.yaml": "d2bf12a4b29fc61aa2be1246325e1b2f797888b6f6f5aa3734eefc35cc3a57ad",
+    "configs/models/lstm.yaml": "b43119dc056d0878a5852d54d741bbd90d3aaf22ceb5dd6e42a64f60775ed5df",
+    "configs/models/patchtst.yaml": "a3943be5344e6c3b5ef514fd6aa871ed58814c3853a9c95fe426f637da6d2522",
+    "configs/models/tcn.yaml": "4b6dad8c30ea1a4fd2ac3ec53ec8f574f2949ec6eccb758f0a04b2f081dce12c"
+  },
+  "data": {
+    "files": [
+      {
+        "path": "data/processed/ganymede/49_22-Z01Z.parquet",
+        "sha256": "a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z02Z.parquet",
+        "sha256": "a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z04.parquet",
+        "sha256": "47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z05Z.parquet",
+        "sha256": "b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z06.parquet",
+        "sha256": "164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z07.parquet",
+        "sha256": "a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b"
+      },
+      {
+        "path": "data/processed/ganymede/49_22-Z08.parquet",
+        "sha256": "ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-11_H.parquet",
+        "sha256": "3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-12_H.parquet",
+        "sha256": "dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-14_H.parquet",
+        "sha256": "aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-15_D.parquet",
+        "sha256": "139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-1_C.parquet",
+        "sha256": "a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808"
+      },
+      {
+        "path": "data/processed/volve/NO_15_9-F-5_AH.parquet",
+        "sha256": "b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce"
+      }
+    ],
+    "fingerprints": {
+      "ganymede": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7",
+      "volve": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234"
+    },
+    "local_root": "data/processed"
+  },
+  "manifest": {
+    "local_path": "scripts/forecasting_hpo_sd2_launch/manifest.json",
+    "sha256": "1cd1a1a48b61e329987c156f15f07841e3e6002e90629b82968c1dba1cacaa59"
+  },
+  "preflight": {
+    "n_trials": 3,
+    "note": "Single source of truth for the pre-flight attempted-trial target: contract rows 2 (first) + 1 (resume) + 0 (finalize). The cell planner and the oracle both read this field; neither may hardcode it."
+  },
+  "remote": {
+    "root": "/scratch/hubdigital_coppe/samarone.lima/fhpo-20260917T201045Z",
+    "ssh_alias": "sdumont",
+    "user": "samarone.lima"
+  },
+  "retry": {
+    "max_attempts": 2,
+    "resubmit_dispositions": [
+      "chunk_exhausted"
+    ],
+    "retry_dispositions": [
+      "failed_execution",
+      "killed_walltime",
+      "killed_external"
+    ]
+  },
+  "schema": "fhpo-campaign-v1",
+  "science": {
+    "attempted_field": "n_trials_total",
+    "claim_grade": true,
+    "forbidden_flags": [
+      "--force"
+    ],
+    "n_trials": 30,
+    "promotion_allowed": false,
+    "screening_only": false,
+    "seed": 42,
+    "trial_folds": 3
+  },
+  "scope": {
+    "excluded_cells": {
+      "4": {
+        "cell_id": "fhpo-v1/A1_missing_robust/S1/lstm",
+        "evidence": ".omo/evidence/forecasting-hpo-refly/task-r8-resume-forensics.md, task-r8-budget.md, task-r10-final-eval-cost.md, task-r11-chunk-roles.md",
+        "reason": "infeasible at this allocation (D8, open): no intra-trial checkpointing, so a ganymede trial (right-censored lower bound per_trial_s 69539.943 s, <1 of 3 folds observed) can never complete inside a 20 h chunk; the dedicated finalize is likewise refused (need 74966.2 s > 70980 s usable)"
+      },
+      "5": {
+        "cell_id": "fhpo-v1/A1_missing_robust/S1/deeponet",
+        "evidence": ".omo/evidence/forecasting-hpo-refly/task-r8-resume-forensics.md, task-r8-budget.md, task-r10-final-eval-cost.md, task-r11-chunk-roles.md",
+        "reason": "infeasible at this allocation (D8, open): no intra-trial checkpointing, so a ganymede trial (right-censored lower bound per_trial_s 70015.925 s, <1 of 3 folds observed) can never complete inside a 20 h chunk; the dedicated finalize is likewise refused (need 75618.4 s > 70980 s usable)"
+      },
+      "6": {
+        "cell_id": "fhpo-v1/A1_missing_robust/S1/tcn",
+        "evidence": ".omo/evidence/forecasting-hpo-refly/task-r8-resume-forensics.md, task-r8-budget.md, task-r10-final-eval-cost.md, task-r11-chunk-roles.md",
+        "reason": "infeasible at this allocation (D8, open): no intra-trial checkpointing, so a ganymede trial (right-censored lower bound per_trial_s 68635.220 s, ~1.05 of 3 folds observed) can never complete inside a 20 h chunk; the dedicated finalize is likewise refused (need 74449.9 s > 70980 s usable)"
+      },
+      "7": {
+        "cell_id": "fhpo-v1/A1_missing_robust/S1/patchtst",
+        "evidence": ".omo/evidence/forecasting-hpo-refly/task-r8-resume-forensics.md, task-r8-budget.md, task-r10-final-eval-cost.md, task-r11-chunk-roles.md",
+        "reason": "infeasible at this allocation (D8, open): no intra-trial checkpointing, so a ganymede trial (right-censored lower bound per_trial_s 69312.920 s, <1 of 3 folds observed) can never complete inside a 20 h chunk; the dedicated finalize is likewise refused (need 74892.9 s > 70980 s usable)"
+      }
+    },
+    "expected_refusals": {
+      "0": {
+        "cell_id": "fhpo-v1/A1_missing_robust/S4/lstm",
+        "evidence": ".omo/evidence/forecasting-hpo-refly/task-r8-budget.md, task-r10-final-eval-cost.md, task-r11-chunk-roles.md",
+        "reason": "kept in the s1 array so its infeasibility is a documented refusal receipt, not an undocumented omission: per_trial_s 70966.070 s is a right-censored LOWER BOUND (killed mid-fold-3) that already exceeds the 70850 s trial budget (71900 s fresh-chunk walltime minus 1050 s reserve), so every trial chunk plans chunk_exhausted NO_TRIAL_FITS at near-zero GPU cost and the cell ends at the derived chunk ceiling; its finalize is likewise refused (need 83442.3 s > 70980 s usable). Not preflighted: its pre-flight chunks would burn ~19.7 GPU-h each without ever validating, so it is excluded from s0 and declared an expected refusal for the stage-1 budget projection"
+      }
+    },
+    "note": "Volve-only science at the pinned contract (n_trials=30, trial_folds=3, seed=42, 50-epoch budget, unchanged search space). All eight cells remain in manifest.json; only cells 0-3 occupy a stage array. Cells 4-7 (ganymede) are excluded as infeasible at this allocation - D8 (no intra-trial checkpointing) is open and out of scope. Cell 0 (volve/lstm) stays in s1 to produce a documented NO_TRIAL_FITS refusal receipt. A reader of this file can therefore see why 5 of 8 cells produce no artifacts: 4 excluded here, 1 expected to refuse.",
+    "preflight_cells": [
+      1,
+      2,
+      3
+    ],
+    "science_stage_cells": [
+      0,
+      1,
+      2,
+      3
+    ]
+  },
+  "sif": {
+    "candidate_remote_paths": [
+      "/scratch/hubdigital_coppe/samarone.lima/task26-20260828T111500Z/sif/offshore-dl_train.sif",
+      "/scratch/hubdigital_coppe/samarone.lima/task24-fork-b-r3-3220ef8b381398750aa80aa2c008a19e/sif/offshore-dl_train.sif"
+    ],
+    "oci_digest": "sha256:53162c78059c35b0529bdd7a7d6b4960f05dcb1fc78f567c2e757cb13f5d0677",
+    "oci_repository": "ghcr.io/samaronejr/offshore-dl",
+    "sha256": "c6b936c6a3ec5b826f10118e370e85b353777ebf8c1fc0fe91824b931c14786b"
+  },
+  "slurm": {
+    "account": "hubdigital_coppe",
+    "cpu_cap_pu": 192,
+    "cpus_per_task": 8,
+    "exclude": "sdumont2nd2038",
+    "gpu_cap_pu": 8,
+    "gres": "gpu:1",
+    "max_submit_pu": 30,
+    "mem": "40G",
+    "no_requeue": true,
+    "nodes": 1,
+    "ntasks": 1,
+    "open_mode": "append",
+    "partition": "lncc-h100_shared",
+    "qos": "normal_h100",
+    "signal": "B:USR1@900",
+    "time": "20:00:00"
+  },
+  "stages": [
+    {
+      "array": "1-3",
+      "gate": "GO-stage-0.json",
+      "label": "s0",
+      "limit": 8,
+      "time": "20:00:00"
+    },
+    {
+      "array": "0-3",
+      "gate": "GO-stage-1.json",
+      "label": "s1",
+      "limit": 8,
+      "time": "20:00:00"
+    }
+  ],
+  "walltime_justification": "Both stages request 20:00:00, the walltime the measured costs in budget.measured_cost were derived against (task-r10-final-eval-cost, task-r11-chunk-roles). s1 (science, cells 0-3): a TRIAL chunk reserves overhead_s+MARGIN_S=1050 s against ~71900 s of fresh-chunk walltime (72000 s allocation minus ~100 s setup), leaving a 70850 s fit budget; measured per_trial_s for cells 1-3 is 50925.551/54017.442/57148.558 s, so exactly one trial fits per chunk and a second never does (2x50925.551 > 70850). A FINALIZE chunk needs final_eval_s+overhead_s+MARGIN_S = 53866.8/58776.4/64001.9 s for cells 1-3, all below the 70980 s usable bound; cell 0 is refused on its right-censored lower bound (70966.070 s trial, 83442.3 s finalize need). Extending to the 24 h effective MaxWall would not change any verdict: two trials still never fit, and cell 0's true (uncensored) trial cost is unknown, so 20 h is the minimal-waste choice that keeps every completable cell completable. s0 (pre-flight, cells 1-3): the argv contract is fixed (2 trials+final-eval, then 1, then 0+final-eval) and never cost-derived; at the measured costs each row needs its own ~20 h chunk, so 20:00:00 is again the minimal sufficient request. Chunks that reach the USR1 trap still report killed_walltime, distinct from chunk_exhausted."
+}

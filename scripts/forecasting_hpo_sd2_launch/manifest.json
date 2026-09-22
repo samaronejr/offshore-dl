@@ -1,0 +1,494 @@
+{
+  "campaign": "fhpo-20260917T201045Z",
+  "cells": [
+    {
+      "array_index": 0,
+      "canonical_artifact_path": "${ROOT}/results/cell-00/final/lstm_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S4/lstm",
+      "chunk_artifact_template": "${ROOT}/results/cell-00/chunk-CC/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/lstm_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-00/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset volve --models lstm --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "volve",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/volve/NO_15_9-F-11_H.parquet",
+            "sha256": "3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-12_H.parquet",
+            "sha256": "dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-14_H.parquet",
+            "sha256": "aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-15_D.parquet",
+            "sha256": "139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-1_C.parquet",
+            "sha256": "a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-5_AH.parquet",
+            "sha256": "b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce"
+          }
+        ],
+        "sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234"
+      },
+      "dataset_fingerprint_sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/volve_lstm_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "lstm",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-00/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/lstm_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-00",
+      "preflight_receipt_template": "receipts/preflight/cell-00.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-00.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/volve_lstm_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-00.chunk-CC.attempt-A.json",
+      "scenario": "S4",
+      "seed": 42,
+      "stage": "s1",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-00.chunk-CC.db",
+      "study_name": "volve_lstm_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 1,
+      "canonical_artifact_path": "${ROOT}/results/cell-01/final/deeponet_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S4/deeponet",
+      "chunk_artifact_template": "${ROOT}/results/cell-01/chunk-CC/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/deeponet_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-01/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset volve --models deeponet --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "volve",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/volve/NO_15_9-F-11_H.parquet",
+            "sha256": "3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-12_H.parquet",
+            "sha256": "dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-14_H.parquet",
+            "sha256": "aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-15_D.parquet",
+            "sha256": "139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-1_C.parquet",
+            "sha256": "a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-5_AH.parquet",
+            "sha256": "b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce"
+          }
+        ],
+        "sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234"
+      },
+      "dataset_fingerprint_sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/volve_deeponet_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "deeponet",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-01/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/deeponet_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-01",
+      "preflight_receipt_template": "receipts/preflight/cell-01.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-01.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/volve_deeponet_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-01.chunk-CC.attempt-A.json",
+      "scenario": "S4",
+      "seed": 42,
+      "stage": "s1",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-01.chunk-CC.db",
+      "study_name": "volve_deeponet_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 2,
+      "canonical_artifact_path": "${ROOT}/results/cell-02/final/tcn_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S4/tcn",
+      "chunk_artifact_template": "${ROOT}/results/cell-02/chunk-CC/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/tcn_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-02/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset volve --models tcn --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "volve",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/volve/NO_15_9-F-11_H.parquet",
+            "sha256": "3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-12_H.parquet",
+            "sha256": "dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-14_H.parquet",
+            "sha256": "aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-15_D.parquet",
+            "sha256": "139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-1_C.parquet",
+            "sha256": "a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-5_AH.parquet",
+            "sha256": "b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce"
+          }
+        ],
+        "sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234"
+      },
+      "dataset_fingerprint_sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/volve_tcn_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "tcn",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-02/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/tcn_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-02",
+      "preflight_receipt_template": "receipts/preflight/cell-02.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-02.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/volve_tcn_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-02.chunk-CC.attempt-A.json",
+      "scenario": "S4",
+      "seed": 42,
+      "stage": "s1",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-02.chunk-CC.db",
+      "study_name": "volve_tcn_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 3,
+      "canonical_artifact_path": "${ROOT}/results/cell-03/final/patchtst_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S4/patchtst",
+      "chunk_artifact_template": "${ROOT}/results/cell-03/chunk-CC/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/patchtst_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-03/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset volve --models patchtst --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "volve",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/volve/NO_15_9-F-11_H.parquet",
+            "sha256": "3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-12_H.parquet",
+            "sha256": "dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-14_H.parquet",
+            "sha256": "aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-15_D.parquet",
+            "sha256": "139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-1_C.parquet",
+            "sha256": "a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808"
+          },
+          {
+            "path": "data/processed/volve/NO_15_9-F-5_AH.parquet",
+            "sha256": "b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce"
+          }
+        ],
+        "sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234"
+      },
+      "dataset_fingerprint_sha256": "da981a9ec6e4332201b789f8794dd9519bc684f61552172bb543afb829819234",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/volve_patchtst_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "patchtst",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-03/volve/fhpo-20260917T201045Z/A1_missing_robust/all_period/patchtst_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-03",
+      "preflight_receipt_template": "receipts/preflight/cell-03.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-03.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/volve_patchtst_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-03.chunk-CC.attempt-A.json",
+      "scenario": "S4",
+      "seed": 42,
+      "stage": "s1",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-03.chunk-CC.db",
+      "study_name": "volve_patchtst_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 4,
+      "canonical_artifact_path": "${ROOT}/results/cell-04/final/lstm_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S1/lstm",
+      "chunk_artifact_template": "${ROOT}/results/cell-04/chunk-CC/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/lstm_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-04/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset ganymede --models lstm --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "ganymede",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/ganymede/49_22-Z01Z.parquet",
+            "sha256": "a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z02Z.parquet",
+            "sha256": "a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z04.parquet",
+            "sha256": "47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z05Z.parquet",
+            "sha256": "b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z06.parquet",
+            "sha256": "164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z07.parquet",
+            "sha256": "a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z08.parquet",
+            "sha256": "ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921"
+          }
+        ],
+        "sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7"
+      },
+      "dataset_fingerprint_sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/ganymede_lstm_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "lstm",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-04/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/lstm_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-04",
+      "preflight_receipt_template": "receipts/preflight/cell-04.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-04.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/ganymede_lstm_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-04.chunk-CC.attempt-A.json",
+      "scenario": "S1",
+      "seed": 42,
+      "stage": "excluded",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-04.chunk-CC.db",
+      "study_name": "ganymede_lstm_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 5,
+      "canonical_artifact_path": "${ROOT}/results/cell-05/final/deeponet_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S1/deeponet",
+      "chunk_artifact_template": "${ROOT}/results/cell-05/chunk-CC/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/deeponet_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-05/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset ganymede --models deeponet --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "ganymede",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/ganymede/49_22-Z01Z.parquet",
+            "sha256": "a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z02Z.parquet",
+            "sha256": "a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z04.parquet",
+            "sha256": "47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z05Z.parquet",
+            "sha256": "b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z06.parquet",
+            "sha256": "164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z07.parquet",
+            "sha256": "a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z08.parquet",
+            "sha256": "ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921"
+          }
+        ],
+        "sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7"
+      },
+      "dataset_fingerprint_sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/ganymede_deeponet_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "deeponet",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-05/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/deeponet_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-05",
+      "preflight_receipt_template": "receipts/preflight/cell-05.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-05.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/ganymede_deeponet_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-05.chunk-CC.attempt-A.json",
+      "scenario": "S1",
+      "seed": 42,
+      "stage": "excluded",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-05.chunk-CC.db",
+      "study_name": "ganymede_deeponet_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 6,
+      "canonical_artifact_path": "${ROOT}/results/cell-06/final/tcn_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S1/tcn",
+      "chunk_artifact_template": "${ROOT}/results/cell-06/chunk-CC/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/tcn_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-06/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset ganymede --models tcn --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "ganymede",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/ganymede/49_22-Z01Z.parquet",
+            "sha256": "a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z02Z.parquet",
+            "sha256": "a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z04.parquet",
+            "sha256": "47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z05Z.parquet",
+            "sha256": "b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z06.parquet",
+            "sha256": "164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z07.parquet",
+            "sha256": "a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z08.parquet",
+            "sha256": "ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921"
+          }
+        ],
+        "sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7"
+      },
+      "dataset_fingerprint_sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/ganymede_tcn_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "tcn",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-06/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/tcn_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-06",
+      "preflight_receipt_template": "receipts/preflight/cell-06.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-06.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/ganymede_tcn_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-06.chunk-CC.attempt-A.json",
+      "scenario": "S1",
+      "seed": 42,
+      "stage": "excluded",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-06.chunk-CC.db",
+      "study_name": "ganymede_tcn_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    },
+    {
+      "array_index": 7,
+      "canonical_artifact_path": "${ROOT}/results/cell-07/final/patchtst_h7.json",
+      "cell_id": "fhpo-v1/A1_missing_robust/S1/patchtst",
+      "chunk_artifact_template": "${ROOT}/results/cell-07/chunk-CC/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/patchtst_h7.json",
+      "chunk_output_template": "${ROOT}/results/cell-07/chunk-CC/",
+      "compute_command": "scripts/run_optuna_hpo.py --dataset ganymede --models patchtst --horizon h7 --preprocessing-profile A1_missing_robust --evaluation-track all_period --device cuda --campaign-id fhpo-20260917T201045Z --no-summary --no-convergence-stop --storage-dir ${ROOT}/optuna --output-dir ${RESULT_ROOT} --n-trials 1 --trial-folds 3 --no-final-eval",
+      "compute_command_class": "first chunk",
+      "dataset": "ganymede",
+      "dataset_fingerprint": {
+        "files": [
+          {
+            "path": "data/processed/ganymede/49_22-Z01Z.parquet",
+            "sha256": "a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z02Z.parquet",
+            "sha256": "a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z04.parquet",
+            "sha256": "47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z05Z.parquet",
+            "sha256": "b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z06.parquet",
+            "sha256": "164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z07.parquet",
+            "sha256": "a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b"
+          },
+          {
+            "path": "data/processed/ganymede/49_22-Z08.parquet",
+            "sha256": "ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921"
+          }
+        ],
+        "sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7"
+      },
+      "dataset_fingerprint_sha256": "4b57f873da2c3b58b995a1eb61cb515a54d5006f7f762bbc0b52ea5200423ca7",
+      "evaluation_track": "all_period",
+      "expected_study_db_path": "${ROOT}/optuna/ganymede_patchtst_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "horizon": "h7",
+      "model": "patchtst",
+      "preflight_artifact_path": "${ROOT}/preflight/cell-07/ganymede/fhpo-20260917T201045Z/A1_missing_robust/all_period/patchtst_h7.json",
+      "preflight_output_path": "${ROOT}/preflight/cell-07",
+      "preflight_receipt_template": "receipts/preflight/cell-07.chunk-CC.attempt-A.json",
+      "preflight_study_backup_template": "${ROOT}/preflight/optuna/backups/cell-07.chunk-CC.db",
+      "preflight_study_db_path": "${ROOT}/preflight/optuna/ganymede_patchtst_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period.db",
+      "preprocessing_profile": "A1_missing_robust",
+      "receipt_template": "receipts/cell-07.chunk-CC.attempt-A.json",
+      "scenario": "S1",
+      "seed": 42,
+      "stage": "excluded",
+      "study_backup_template": "${ROOT}/optuna/backups/cell-07.chunk-CC.db",
+      "study_name": "ganymede_patchtst_h7_fhpo-20260917T201045Z_A1_missing_robust_all_period",
+      "well_mode": "multi_well",
+      "well_mode_configurable": false,
+      "well_mode_note": "Observed GanymedeDataset/VolveDataset constructor default mode=multi_well in src/offshore_dl/data/datasets.py; the forecasting HPO flows do not override it."
+    }
+  ],
+  "schema": "fhpo-manifest-v1"
+}
