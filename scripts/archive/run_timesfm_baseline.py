@@ -25,6 +25,7 @@ from offshore_dl.data.datasets import CDFDataset, GanymedeDataset
 from offshore_dl.evaluation.cv import ExpandingWindowCV, SlidingWindowCV, TemporalSplitCV
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
+from offshore_dl.models.zero_shot_forecasting import raw_target_history
 from offshore_dl.utils.reproducibility import set_global_seed
 
 logging.basicConfig(
@@ -45,7 +46,11 @@ def _zero_shot_evaluate(model, dataset, val_idx, task, batch_size=32, max_sample
 
     for i in range(0, len(val_idx), batch_size):
         batch_idx = val_idx[i:i + batch_size]
-        batch_x = torch.stack([dataset[j][0] for j in batch_idx])
+        batch_x = torch.stack([
+            torch.from_numpy(raw_target_history(dataset, int(j)))
+            if task == "forecasting" else dataset[j][0]
+            for j in batch_idx
+        ])
         batch_y = torch.stack([dataset[j][1] for j in batch_idx])
         batch = (batch_x, batch_y, [{}] * len(batch_idx))
 

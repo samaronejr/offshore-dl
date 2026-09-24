@@ -25,6 +25,7 @@ from offshore_dl.data.datasets import CDFDataset, GanymedeDataset
 from offshore_dl.evaluation.cv import ExpandingWindowCV, SlidingWindowCV, TemporalSplitCV
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
+from offshore_dl.models.zero_shot_forecasting import raw_target_history
 from offshore_dl.utils.reproducibility import set_global_seed
 
 logging.basicConfig(
@@ -45,7 +46,11 @@ def _zero_shot_evaluate(model, dataset, val_idx, task, batch_size=32, max_sample
 
     for i in range(0, len(val_idx), batch_size):
         batch_idx = val_idx[i:i + batch_size]
-        batch_x = torch.stack([dataset[j][0] for j in batch_idx])
+        batch_x = torch.stack([
+            torch.from_numpy(raw_target_history(dataset, int(j)))
+            if task == "forecasting" else dataset[j][0]
+            for j in batch_idx
+        ])
         batch_y = torch.stack([dataset[j][1] for j in batch_idx])
         batch = (batch_x, batch_y, [{}] * len(batch_idx))
 
@@ -68,7 +73,7 @@ def run_ganymede() -> dict:
     model = ChronosWrapper(
         task="forecasting", n_vars=dataset[0][0].shape[-1],
         horizon=30, window_size=90,
-        model_name="amazon/chronos-t5-tiny",
+        model_name="amazon/chronos-2",
     )
 
     splits = cv.get_splits(len(dataset))
@@ -94,7 +99,7 @@ def run_cdf() -> dict:
 
     model = ChronosWrapper(
         task="anomaly", n_vars=11, window_size=48,
-        model_name="amazon/chronos-t5-tiny",
+        model_name="amazon/chronos-2",
     )
 
     splits = cv.get_splits(len(dataset))

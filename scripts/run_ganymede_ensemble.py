@@ -57,6 +57,7 @@ from offshore_dl.evaluation.scalar_metric import (
     parse_metric_json_object,
 )
 from offshore_dl.run_experiment import build_experiment
+from offshore_dl.models.zero_shot_forecasting import raw_target_history
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
@@ -167,7 +168,9 @@ def _predict_fm_indices(
     metadata_rows = []
     for start in range(0, len(indices), batch_size):
         batch_idx = indices[start : start + batch_size]
-        batch_x = torch.stack([dataset[int(i)][0] for i in batch_idx])
+        batch_x = torch.stack([
+            torch.from_numpy(raw_target_history(dataset, int(i))) for i in batch_idx
+        ])
         batch_y = torch.stack([dataset[int(i)][1] for i in batch_idx])
         batch_metadata = [dataset[int(i)][2] for i in batch_idx]
         batch = (batch_x, batch_y, batch_metadata)

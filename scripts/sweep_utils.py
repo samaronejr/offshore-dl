@@ -15,6 +15,7 @@ from offshore_dl.evaluation.aggregation import (
 from offshore_dl.evaluation.cv import GroupedExpandingWindowCV, GroupedTemporalHoldoutSplitter
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import JsonValue
+from offshore_dl.models.zero_shot_forecasting import RawForecastDataset, RawZeroShotModel, raw_target_history
 
 FM_WRAPPER_MAP = {
     "chronos": "offshore_dl.models.chronos_wrapper.ChronosWrapper",
@@ -26,7 +27,7 @@ ConfigScalar: TypeAlias = str | int | float | bool | None
 ConfigValue: TypeAlias = ConfigScalar | Mapping[str, "ConfigValue"]
 MetadataValue: TypeAlias = str | int | float | bool | None
 SampleMetadata: TypeAlias = Mapping[str, MetadataValue]
-MetricValue: TypeAlias = float | int | str | bool
+MetricValue: TypeAlias = float | int | str | bool | None
 ForecastSample: TypeAlias = tuple[torch.Tensor | np.ndarray, torch.Tensor | np.ndarray, SampleMetadata]
 ForecastBatch: TypeAlias = tuple[torch.Tensor, torch.Tensor, list[SampleMetadata]]
 
@@ -173,7 +174,11 @@ def aggregate(fold_results: Sequence[StoredFoldResult | EvalResult]) -> CvAggreg
 def _scalar_metrics(metrics: Mapping[str, JsonValue]) -> dict[str, MetricValue]:
     scalar_metrics: dict[str, MetricValue] = {}
     for key, value in metrics.items():
-        if not isinstance(value, (str, int, float, bool)):
+        # The registry carries a nested audit witness alongside nullable scalar
+        # values/reasons. It is not a fold metric; do not reject valid payloads.
+        if key == "forecasting_metric_evidence":
+            continue
+        if value is not None and not isinstance(value, (str, int, float, bool)):
             raise ValueError(f"forecasting metric {key!r} must be scalar")
         scalar_metrics[key] = value
     return scalar_metrics
@@ -236,6 +241,10 @@ def zero_shot_evaluate(
         batch_metadata = []
         for idx in batch_idx:
             feature, target, metadata = dataset[int(idx)]
+            if isinstance(model, RawZeroShotModel):
+                if not isinstance(dataset, RawForecastDataset):
+                    raise ValueError("zero-shot adapters require a dataset with preserved raw target history")
+                feature = torch.from_numpy(raw_target_history(dataset, int(idx)))
             features.append(feature)
             batch_targets.append(target)
             batch_metadata.append(metadata)

@@ -1,143 +1,78 @@
-"""Chronos zero-shot forecasting wrapper.
-
-Wraps Amazon's Chronos (T5-based) time series foundation model for
-zero-shot forecasting and anomaly detection. No training — inference only.
-
-Chronos operates on univariate series. For multivariate input, we
-forecast the target channel independently.
-
-For anomaly detection: predict the next window and compute
-reconstruction error against actual values.
-"""
-
+"""Chronos-2 raw-scale, median forecasting with optional past-only covariates."""
 from __future__ import annotations
 
-import logging
-import warnings
+from collections.abc import Mapping, Sequence
+from typing import NotRequired, Protocol, TypedDict, Unpack, cast
 
+import numpy as np
 import torch
-import torch.nn as nn
+from numpy.typing import NDArray
 
-from offshore_dl.models.base import BaseModel
-
-logger = logging.getLogger(__name__)
+from offshore_dl.models.zero_shot_forecasting import AdapterOptions, ForecastResult, RawZeroShotModel, raw_histories
 
 
-class ChronosWrapper(BaseModel):
-    """Zero-shot forecasting via Amazon Chronos.
+class ChronosInput(TypedDict):
+    target: NDArray[np.float32]
+    past_covariates: NotRequired[dict[str, NDArray[np.float32]]]
 
-    Args:
-        task: ``"forecasting"`` or ``"anomaly"``. Classification not supported.
-        n_vars: Number of input variables.
-        model_name: HuggingFace model ID.
-        horizon: Forecast horizon (forecasting) or window size (anomaly).
-        window_size: Input context length.
-        n_samples: Number of probabilistic samples from Chronos.
-        target_channel: Which channel to forecast (default: 0).
-        lr: Unused (zero-shot), kept for BaseModel compatibility.
-    """
 
-    is_zero_shot = True
+class ChronosBackend(Protocol):
+    def predict_quantiles(self, inputs: list[ChronosInput], prediction_length: int,
+                          quantile_levels: list[float], *, context_length: int
+                          ) -> tuple[list[torch.Tensor], list[torch.Tensor]]: ...
 
-    def __init__(
-        self,
-        task: str,
-        n_vars: int,
-        model_name: str = "amazon/chronos-t5-tiny",
-        horizon: int = 30,
-        window_size: int = 48,
-        n_samples: int = 20,
-        target_channel: int = 0,
-        lr: float = 0.001,
-        **kwargs,
-    ) -> None:
-        if task == "classification":
-            msg = "Chronos does not support classification — use forecasting or anomaly"
-            raise ValueError(msg)
+MODEL_ID = "amazon/chronos-2"
+WEIGHT_REVISION = "29ec3766d36d6f73f0696f85560a422f50e8498c"
 
-        super().__init__(task=task, n_vars=n_vars)
-        self.model_name = model_name
-        self.horizon = horizon
-        self.window_size = window_size
-        self.n_samples = n_samples
-        self.target_channel = target_channel
-        self.lr = lr
 
-        self._pipeline = None
-        # Dummy parameter so PyTorch treats this as a module with parameters
-        self._dummy = nn.Parameter(torch.zeros(1), requires_grad=False)
+class ChronosWrapper(RawZeroShotModel):
+    nan_policy = "native_nan_mask; preserve remaining gaps; reject all-missing history"
 
-    def _load_pipeline(self):
-        """Lazy-load the Chronos pipeline."""
+    def __init__(self, task: str, n_vars: int, model_name: str = MODEL_ID,
+                 revision: str = WEIGHT_REVISION, **kwargs: Unpack[AdapterOptions]):
+        super().__init__(task, n_vars, model_name=model_name, revision=revision, **kwargs)
+        self._pipeline: ChronosBackend | None = None
+
+    def _load_pipeline(self) -> ChronosBackend:
         if self._pipeline is None:
-            from chronos import ChronosPipeline
+            from chronos import Chronos2Pipeline
 
-            self._pipeline = ChronosPipeline.from_pretrained(
-                self.model_name,
-                device_map="cpu",
-                dtype=torch.float32,
-            )
-            logger.info("Chronos pipeline loaded: %s", self.model_name)
+            self._pipeline = cast(ChronosBackend, Chronos2Pipeline.from_pretrained(
+                self.model_name, revision=self.revision,
+                device_map=self.inference_device, dtype=torch.float32,
+            ))
+        return self._pipeline
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Zero-shot forecast via Chronos pipeline.
+    def forecast(self, histories: object, *,
+                 past_covariates: Sequence[Mapping[str, NDArray[np.generic]]] | None = None,
+                 horizon: int | None = None) -> ForecastResult:
+        """Return raw-scale q=0.5 forecasts and provenance.
 
-        Args:
-            x: Input ``(batch, window, n_vars)``.
-
-        Returns:
-            - forecasting: ``(batch, horizon)`` median predictions
-            - anomaly: ``(batch, window, n_vars)`` — predicts each channel
+        There is intentionally no future_covariates parameter or **kwargs:
+        even future_covariates=None is rejected before inference.
         """
-        self._load_pipeline()
-        device = x.device
-
-        if self.task == "forecasting":
-            # Extract target channel on CPU because the Chronos pipeline is
-            # loaded with ``device_map="cpu"``.
-            context = x[:, :, self.target_channel].detach().cpu()
-            pred_length = self.horizon
-
-            # Chronos predict: returns (batch, n_samples, pred_length)
-            with torch.no_grad():
-                samples = self._pipeline.predict(context, prediction_length=pred_length)
-
-            # Median of samples: (batch, pred_length)
-            median = samples.median(dim=1).values
-            return median.to(device=device)
-
-        elif self.task == "anomaly":
-            # NOTE: FMs forecast the NEXT window of values, not reconstruct the
-            # current window.  This means the "reconstruction error" is actually
-            # a one-step-ahead forecasting error per channel.  Cross-sensor
-            # correlations are not captured (channels processed independently).
-            # See audit finding H9/H11.
-            # Per-channel prediction for reconstruction
-            all_preds = []
-            for ch in range(self.n_vars):
-                context = x[:, :, ch].detach().cpu()  # (batch, window)
-                with torch.no_grad():
-                    samples = self._pipeline.predict(context, prediction_length=self.window_size)
-                median = samples.median(dim=1).values  # (batch, window)
-                all_preds.append(median)
-
-            # Stack: (batch, window, n_vars)
-            return torch.stack(all_preds, dim=-1).to(device=device)
-
-        msg = f"Unsupported task: {self.task}"
-        raise ValueError(msg)
-
-    def training_step(self, batch: tuple) -> torch.Tensor:
-        """No-op — zero-shot model doesn't train. Returns dummy loss."""
-        warnings.warn("Chronos is zero-shot — training_step is a no-op", stacklevel=2)
-        device = batch[0].device if batch and isinstance(batch[0], torch.Tensor) else self._dummy.device
-        return torch.tensor(0.0, device=device, requires_grad=True)
-
-    def predict(self, batch: tuple) -> torch.Tensor:
-        """Generate zero-shot predictions."""
-        features, _targets, _metadata = batch
-        return self.forward(features)
-
-    def configure_optimizers(self, cfg=None) -> torch.optim.Optimizer:
-        """Return a dummy optimizer (zero-shot, no training)."""
-        return torch.optim.SGD([self._dummy], lr=self.lr)
+        rows = raw_histories(histories)
+        length = self.horizon if horizon is None else horizon
+        inputs: list[ChronosInput] = [{"target": row} for row in rows]
+        if past_covariates is not None:
+            if len(past_covariates) != len(rows):
+                raise ValueError("past covariate batch length must match target histories")
+            for item, row, covariates in zip(inputs, rows, past_covariates, strict=True):
+                past = {}
+                for name, values in covariates.items():
+                    values = np.array(values, dtype=np.float32, copy=True)
+                    if values.ndim != 1 or len(values) != len(row):
+                        raise ValueError("past covariate length must equal the target history length")
+                    if np.isinf(values).any():
+                        raise ValueError("past covariates cannot contain infinity")
+                    past[name] = values
+                item["past_covariates"] = past
+        pipeline = self._load_pipeline()
+        with torch.inference_mode():
+            quantiles, _mean = pipeline.predict_quantiles(
+                inputs, prediction_length=length, quantile_levels=[0.5],
+                context_length=self.context_length,
+            )
+        predictions = np.stack([q[0, :, 0].detach().cpu().numpy() for q in quantiles])
+        return self._result(predictions, len(rows), length, point_output_index=0,
+                            inputs="past_only_covariates" if past_covariates is not None else "univariate")
