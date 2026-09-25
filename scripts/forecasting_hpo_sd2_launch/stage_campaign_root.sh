@@ -151,6 +151,22 @@ def main():
     if git(checkout, "status", "--porcelain=v1", "--untracked-files=all"):
         raise StagingError("CHECKOUT_DIRTY", 67)
 
+    if "batch" in campaign:
+        contract = campaign["batch"]
+        if contract.get("schema") != "fhpo-batch-v1" or contract.get("fresh_studies") is not True:
+            raise StagingError("BATCH_CONTRACT_INVALID")
+        if contract.get("qualification") is True and not root.name.startswith("fhpo-qualify-"):
+            raise StagingError("QUALIFICATION_ROOT_REQUIRED")
+        for relative in ("src/offshore_dl/training/optuna_sampler.py",
+                         "src/offshore_dl/training/hpo_batch_admission.py"):
+            if not (checkout / relative).is_file():
+                raise StagingError("BATCH_COMPUTE_NOT_DEPLOYED=" + relative)
+        if any((root / "optuna").iterdir()) or any((root / "receipts").glob("cell-*.json")):
+            raise StagingError("FRESH_BATCH_ROOT_REQUIRED")
+        for name in ("slurm_hpo_batch.sh", "hpo_batch.py", "hpo_batch_worker.sh", "hpo_batch_worker.py"):
+            if not (root / "bin" / name).is_file():
+                raise StagingError("BATCH_BIN_MISSING=" + name)
+
     hashes = {}
     for item in campaign["data"]["files"]:
         relative = PurePosixPath(item["path"])

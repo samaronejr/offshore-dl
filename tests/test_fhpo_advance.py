@@ -85,6 +85,12 @@ if job is not None:
     sys.exit(config.get(name + "_rc", 0))
 if "%q" in sys.argv:
     print("normal_h100\n" * config.get("queued", 0), end="")
+elif "-O" in sys.argv and "tres-per-job" in sys.argv[sys.argv.index("-O") + 1]:
+    rows = config.get("gpu_rows")
+    if rows is None:
+        rows = "".join("N/A|N/A|%s|N/A|1|1\n" % gres
+                       for gres in config.get("gres", "").splitlines())
+    print(rows, end="")
 elif "%b" in sys.argv:
     print(config.get("gres", ""), end="")
 else:

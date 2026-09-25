@@ -124,6 +124,13 @@ MIN_DISTINCT_TRIALS: Final = 25
 # MIN_DISTINCT_TRIALS bar; the pre-flight floor is the first contract row.
 MIN_EVALUATED_TRIALS: Final = MIN_DISTINCT_TRIALS
 MIN_EVALUATED_PREFLIGHT: Final = 2
+MAX_FAILED_TRIALS: Final = 5
+
+
+def science_trial_floor(target: int) -> int:
+    """Preserve the legacy five-attempt allowance at a campaign-sized target."""
+    return max(1, target - MAX_FAILED_TRIALS)
+
 WALLTIME_S: Final = 20 * 3600
 # Chunk-ceiling derivation (D9), shared with the cell planner and submitter.
 MARGIN_S: Final = 1020  # 900 s USR1 grace + 120 s slack
@@ -241,6 +248,20 @@ def sha256_file(path: Path) -> str:
                 break
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def check_batch_receipt(row: Mapping[str, object], root: Optional[Path] = None) -> None:
+    """Legacy cells are unchanged; versioned batch receipts fail closed."""
+    schema = row.get("schema")
+    if isinstance(schema, str) and schema.startswith("fhpo-batch-"):
+        import importlib
+        if str(LAUNCH_DIR) not in sys.path:
+            sys.path.insert(0, str(LAUNCH_DIR))
+        batch = importlib.import_module("hpo_batch")
+        try:
+            batch.validate_receipt(row, root)
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
+            raise ToolError(EXIT_EVIDENCE, "BATCH_RECEIPT_REJECTED:" + str(error)) from error
 
 
 def _canonical_sha256(value: object) -> str:
@@ -507,6 +528,10 @@ def _parse_campaign(payload: JsonObject) -> Campaign:
     remote_root = _opt_str(remote, "root") if isinstance(remote, dict) else None
     name = payload.get("campaign")
     n_trials = _req_int(science, "n_trials", "campaign.science")
+    if "batch" in payload:
+        target = _req_int(_req_obj(payload, "batch", "campaign"), "n_trials_target", "campaign.batch")
+        if target < 1 or target != n_trials:
+            raise ToolError(EXIT_EVIDENCE, "BATCH_TARGET_MISMATCH")
     walltime_s = _parse_walltime(_req_str(slurm, "time", "campaign.slurm"))
     # preflight.n_trials is the single source of truth for the pre-flight
     # target (D7). Bundles recorded before the field existed default to the
@@ -923,7 +948,10 @@ def _sum_elapsed_seconds(rows: Sequence, where: str) -> int:
                 EXIT_EVIDENCE,
                 "ACCOUNTING_ELAPSED_MISSING %s cell=%d" % (where, row.array_index),
             )
-        seconds += row.elapsed_s
+        # AllocTRES reports total GPUs (typed subcounts are not additive).
+        match = re.search(r"(?:^|,)gres/gpu=([0-9]+)(?:,|$)", row.alloc_tres or "")
+        gpus = int(match.group(1)) if match else 1
+        seconds += row.elapsed_s * gpus
     return seconds
 
 
@@ -1089,13 +1117,14 @@ def _distinct_params(trials: object) -> Optional[int]:
 def _db_verdict(
     db_path: Path, study_name: str, expected_trials: int,
     expected_states: Mapping[str, int],
+    expected_imputer_fits: Optional[int] = None,
 ) -> Optional[str]:
     """Return a reject reason, or None when the study DB checks out."""
     if not db_path.is_file():
         return "study_db_missing:%s" % db_path
     try:
         connection = sqlite3.connect(
-            "file:%s?mode=ro" % _uri_quote(str(db_path)), uri=True
+            "file:%s?mode=ro" % _uri_quote(str(db_path)), uri=True, timeout=60
         )
     except sqlite3.Error as error:
         return "study_db_unopenable:%s" % error
@@ -1133,6 +1162,15 @@ def _db_verdict(
             return "study_db_trial_states:n_trials_diverged:expected=%r actual=%r" % (
                 expected, states
             )
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if expected_imputer_fits is not None and "study_user_attributes" in tables:
+            attrs = dict(connection.execute(
+                "SELECT a.key,a.value_json FROM study_user_attributes a JOIN studies s ON a.study_id=s.study_id WHERE s.study_name=?", (study_name,)))
+            if json.loads(attrs.get("batch_storage", "false")):
+                fits = [json.loads(row[0]) for row in connection.execute(
+                    "SELECT a.value_json FROM trial_user_attributes a JOIN trials t ON a.trial_id=t.trial_id JOIN studies s ON s.study_id=t.study_id WHERE s.study_name=? AND a.key='imputer_fit_calls'", (study_name,))]
+                if any(type(value) is not int or value < 0 for value in fits) or sum(fits) != expected_imputer_fits:
+                    return "study_db_imputer_count_mismatch"
         return None
     finally:
         connection.close()
@@ -1230,8 +1268,8 @@ def oracle_verdict(
         return reject("trial_states:failed_or_pruned_missing_or_invalid")
     details["n_trials_failed"] = n_failed
     details["n_trials_pruned"] = n_pruned
-    if n_failed > 5:
-        return reject("failed_trials:n_trials_failed:%d>5" % n_failed)
+    if n_failed > MAX_FAILED_TRIALS:
+        return reject("failed_trials:n_trials_failed:%d>%d" % (n_failed, MAX_FAILED_TRIALS))
 
     # Finalize authorization floor (D6): attempted := n_trials_total stays the
     # accounting definition, but a stale RUNNING row must never let a cell
@@ -1244,7 +1282,7 @@ def oracle_verdict(
     if n_complete < 1:
         return reject("complete_trials:%d<1" % n_complete)
     evaluated = n_complete + n_pruned
-    floor = MIN_EVALUATED_PREFLIGHT if preflight else MIN_EVALUATED_TRIALS
+    floor = MIN_EVALUATED_PREFLIGHT if preflight else science_trial_floor(target)
     details["n_trials_evaluated"] = evaluated
     details["evaluated_floor"] = floor
     if evaluated < floor:
@@ -1363,8 +1401,9 @@ def oracle_verdict(
     details["n_trials_distinct"] = distinct
     if distinct is None:
         return reject("n_trials_distinct_missing")
-    if not preflight and distinct < MIN_DISTINCT_TRIALS:
-        return reject("n_trials_distinct:%d<%d" % (distinct, MIN_DISTINCT_TRIALS))
+    distinct_floor = science_trial_floor(target)
+    if not preflight and distinct < distinct_floor:
+        return reject("n_trials_distinct:%d<%d" % (distinct, distinct_floor))
 
     best_value = hpo.get("best_value")
     if not _finite(best_value):
@@ -1407,7 +1446,7 @@ def oracle_verdict(
                 ("FAIL", "failed"), ("RUNNING", "running"), ("WAITING", "waiting"),
             )
         }
-        reason = _db_verdict(db_path, study_name, n_total, expected_states)
+        reason = _db_verdict(db_path, study_name, n_total, expected_states, cumulative)
         if reason is not None:
             return reject(reason)
         details["study_db_sha256"] = sha256_file(db_path)
@@ -1428,7 +1467,8 @@ def cmd_validate(
     campaign_id_override: Optional[str],
 ) -> int:
     campaign_trial_target = bundle.campaign.n_trials
-    if campaign_trial_target != N_TRIALS_TARGET:
+    raw_campaign = _read_json(bundle.evid / "campaign.json")
+    if "batch" not in raw_campaign and campaign_trial_target != N_TRIALS_TARGET:
         raise ToolError(
             EXIT_INPUTS,
             "CAMPAIGN_TRIAL_TARGET campaign.science.n_trials:%d!=%d"
@@ -1496,6 +1536,8 @@ def cmd_validate(
                     preflight_trial_target=bundle.campaign.preflight_trials,
                 )
         receipts = bundle.receipts_for(index, preflight=preflight)
+        for _, _, receipt_path in receipts:
+            check_batch_receipt(_read_json(receipt_path), bundle.evid)
         payload = {
             "schema": VALIDATED_SCHEMA,
             "mode": "preflight" if preflight else "science",
@@ -1537,7 +1579,9 @@ def _latest_commit(bundle: Bundle, index: int, *, preflight: bool) -> Optional[s
 
 
 def _receipt_disposition(path: Path) -> Optional[str]:
-    return _opt_str(_read_json(path), "disposition")
+    row = _read_json(path)
+    check_batch_receipt(row, path.parent.parent)
+    return _opt_str(row, "disposition")
 
 
 def cmd_failed_indices(
@@ -1690,11 +1734,12 @@ def _cell_timing(bundle: Bundle, cell: Cell) -> dict:
     }
 
 
-def _project_cell_seconds(timing: dict, fraction: float, walltime_s: int) -> Optional[float]:
+def _project_cell_seconds(timing: dict, fraction: float, walltime_s: int,
+                          target: int = N_TRIALS_TARGET) -> Optional[float]:
     fit = _percentile(timing["fits"], fraction)
     if fit is None:
         return None
-    remaining = max(0, N_TRIALS_TARGET - timing["attempted"])
+    remaining = max(0, target - timing["attempted"])
     work_s = fit * remaining * N_TRIAL_FOLDS + timing["final_eval_s"]
     jobs = max(1, int(math.ceil(work_s / walltime_s)))
     return work_s + timing["overhead_s"] * jobs
@@ -1800,10 +1845,10 @@ def cmd_go(bundle: Bundle, stage_number: int) -> int:
                         continue
                     timing = _cell_timing(bundle, cell)
                     p50 = _project_cell_seconds(
-                        timing, 0.50, bundle.campaign.walltime_s
+                        timing, 0.50, bundle.campaign.walltime_s, bundle.campaign.n_trials
                     )
                     p90 = _project_cell_seconds(
-                        timing, 0.90, bundle.campaign.walltime_s
+                        timing, 0.90, bundle.campaign.walltime_s, bundle.campaign.n_trials
                     )
                     if p50 is None or p90 is None:
                         unmeasured.append(cell.array_index)
@@ -2666,6 +2711,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="campaign id used to resolve <campaign-id> when the campaign is unbound",
     )
 
+    batch = with_evid("validate-batch", "validate a batch receipt and its immutable generation (not a science claim)")
+    batch.add_argument("--receipt", required=True, type=Path)
+
     failed = with_evid(
         "failed-indices", "list cells eligible for retry or chunk resubmission"
     )
@@ -2730,6 +2778,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     )
                 return cmd_close_pre_campaign(evid, args.stop_reason, args.stopping_todo)
         bundle = load_bundle(evid)
+        if command == "validate-batch":
+            row = _read_json(args.receipt)
+            if row.get("schema") != "fhpo-batch-receipt-v2":
+                raise ToolError(EXIT_EVIDENCE, "BATCH_SCHEMA_REQUIRED")
+            check_batch_receipt(row, bundle.evid)
+            print("BATCH_VALIDATED " + str(args.receipt))
+            return 0
         if command == "accounting":
             return cmd_accounting(bundle, args.stage, args.chunk, args.attempt)
         if command == "failed-indices":

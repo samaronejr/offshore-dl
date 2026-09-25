@@ -129,3 +129,134 @@ checker without the unbound-campaign opt-in:
 python scripts/forecasting_hpo_sd2_launch/campaign_check.py \
   --campaign scripts/forecasting_hpo_sd2_launch/campaign.json
 ```
+
+## Node-local parallel batches (new campaign only)
+
+Owner decision, 2026-09-25: the successor science campaign has **15 attempted
+trials/model**, three folds, 50 epochs, unchanged search spaces. The historical
+campaign above and its 30-trial contract are not modified. Prepare a new root
+with `prepare_batch_campaign.py --n-trials-target 15`; it writes explicit
+`batch.n_trials_target` and the matching reader-compatible `science.n_trials`.
+Neither the coordinator nor batch sizing hardcodes the target. Finalization and
+oracle/closure use that target. The existing five-attempt allowance is retained:
+evaluated/distinct floors are `max(1, target - 5)` (10 for 15, 25 for legacy 30),
+with at least one COMPLETE trial. Qualification is never a science claim.
+
+Each singleton-array job requests one node and 1-3 GPUs, one wave only, 8 CPUs
+and 40G per worker, 20 hours. The driver prioritizes the most remaining work:
+initial DeepONet/TCN/PatchTST allocation is 3/3/2, with the third GPU rotating
+at safe batch boundaries. It counts **all** the user's pending/running GPU
+requests, across campaigns/QoS, against eight; the submitter rechecks under its
+existing lock. Capacity uses allocated and per-job/per-node/per-task TRES, including
+`--gpus` requests that show GRES=N/A, without double-counting typed GPU subcounts. Forty-five trial slots therefore need at least six waves, not
+five. Cell 00 still produces a documented NO_TRIAL_FITS refusal through the
+legacy runner. At the target, the existing single-GPU finalize runs as before.
+Do not run an older controller/submitter alongside this opt-in mode.
+
+Live SQLite exists only on a verified ext4/xfs/tmpfs/btrfs node-local directory
+under SLURM_TMPDIR or /tmp, with >=10 GB free; no network/unknown-FS fallback.
+All worker/storage/snapshot connections use a 60-second SQLite timeout. Workers
+use distinct Slurm steps (`srun --exact --gpus=1 --gpu-bind=single:1`), explicitly
+pass the step's CUDA visibility through Singularity cleanenv, assert one H100,
+and record its UUID. The coordinator waits for all parameter-stamped admissions,
+backs up using SQLite's backup API, and only then releases training. It publishes
+every five minutes, immediately after the wave, and at settlement/end. Periodic
+and intermediate snapshot errors are logged and retried; admission and final
+publication remain mandatory. A separate 1,800-second batch-tail reserve covers
+container starts, the post-pass and publication, in addition to overhead and the
+1,020-second signal margin. The planner exposes an absolute training deadline;
+workers exceeding it are reaped before settlement and final publication.
+
+Numbered immutable generations live beside each canonical DB in `*.generations/`;
+`*.generations.json` is the restore commit point. A closed integrity-checked
+snapshot is copied to the destination filesystem, fsynced/hashed, then atomically
+replaced; the canonical DB is only a compatibility mirror during trial batches.
+A crash between canonical and manifest replacement can leave that mirror ahead:
+restore uses the manifest, never the mirror. Its study count must equal the
+planner's start count before init or any worker can launch; mismatch is
+STUDY_STATE_LOST, not a new wave. Historical generations remain intact.
+After workers settle, one zero-trial resume pass writes the whole-study artifact,
+then the final generation is committed, then `fhpo-batch-receipt-v2` is written
+last. Per-worker numbers/seeds/params/UUIDs/invocations/exit codes and the generation
+hash are validated against that immutable DB. Legacy finalize receipts remain v1.
+The collector `task-r36-s1-collect.py` accepts `FHPO_COLLECT_ROOT` and uses a batch
+receipt's generation, not a newer monitoring snapshot. Accounting multiplies
+allocation elapsed seconds by AllocTRES GPU count.
+
+USR1/TERM handling covers the wave, settle and post-pass. On interruption or
+failure, all child processes are reaped, only this allocation's new trial-number
+range is marked FAIL, and a final snapshot precedes the v1 failure receipt.
+Attempts are never refunded. The next authorized retry can therefore initialize
+without stale RUNNING/WAITING rows. Receipt-validation failures produce explicit
+`batch_receipt_invalid:*` receipts; a rejected receipt stops only its model, not
+sibling admissions. Science receipts retain `worker_exit_warnings`, also printed
+by the driver. Hard node loss or a failed mandatory recovery publication still
+requires manual fenced recovery; no successor steals another allocation's rows.
+No automatic migration/reuse of old studies or re-staging policy change is provided.
+
+The host coordinator runs on Python 3.9; its stop event is created inside the
+running loop and USR1/TERM use `loop.add_signal_handler` (including its wakeup fd).
+External signals therefore wake admission, training and post-pass waits promptly.
+Recovered completion times use Optuna's naive local-time convention. Teardown
+sends TERM to `srun`, whose Slurm 24.05.3 implementation requests SIGKILL for the
+remote step. After the grace interval it resends TERM and still awaits `srun`;
+it never substitutes killing the client for terminating the actual step.
+The verified upstream signal/RPC source is retained in the task evidence.
+
+Runtime boundary: host preparation, submitter, driver, coordinator, receipt and
+batch oracle are stdlib-only Python 3.9. Init/settle, GPU/source gates and the
+producer run inside the Python 3.11 SIF. The full scientific claim parser uses
+the project's Python >=3.11 environment (local analysis or SIF), not host 3.9.
+The stdlib host batch tests are runnable independently of protected global test
+plugins and the training package:
+
+```sh
+uv venv --python 3.9 /tmp/fhpo-batch-py39
+uv pip install --python /tmp/fhpo-batch-py39/bin/python 'pytest>=8,<9'
+/tmp/fhpo-batch-py39/bin/python -m pytest --noconftest \
+  tests/test_fhpo_batch.py tests/test_fhpo_batch_host.py
+```
+
+### Qualification and launch
+
+These are operator commands, **not executed by the implementation task**. A new
+authorized compute bundle is required: `FHPO_COMPUTE_SOURCE_JSON` must point to
+its `{commit,tree,bundle_ref,bundle_sha256,bundle_local_path}` object. No commit or
+bundle is created by the preparer. Stage the actual bundle/data/SIF as usual;
+source/data/config gates are unchanged. Never repoint the old science root.
+
+On the login node, with the updated launcher available as `$LAUNCH`:
+
+```sh
+: "${FHPO_COMPUTE_SOURCE_JSON:?authorized successor source JSON required}"
+BASE=/scratch/hubdigital_coppe/samarone.lima
+QROOT=$BASE/fhpo-qualify-20260925T060000Z
+ROOT=$BASE/fhpo-20260925T060100Z
+python3 "$LAUNCH/prepare_batch_campaign.py" --compute-source "$FHPO_COMPUTE_SOURCE_JSON" \
+  --root "$QROOT" --campaign-id fhpo-20260925T060000Z --n-trials-target 3 --qualify
+bash "$QROOT/bin/stage_campaign_root.sh" "$QROOT"
+# Install the authorized GO-stage-1.json for this qualification root before submission.
+bash "$QROOT/bin/submit_hpo_cells.sh" "$QROOT" s1 --batch-mode --qualify \
+  --array 1 --batch-gpus 3 --chunk 1 --dry-run
+bash "$QROOT/bin/submit_hpo_cells.sh" "$QROOT" s1 --batch-mode --qualify \
+  --array 1 --batch-gpus 3 --chunk 1
+# After the allocation is terminal:
+python3 "$QROOT/bin/fhpo_tools.py" validate-batch --evid "$QROOT" \
+  --receipt "$QROOT/receipts/cell-01.chunk-01.attempt-1.json"
+
+python3 "$LAUNCH/prepare_batch_campaign.py" --compute-source "$FHPO_COMPUTE_SOURCE_JSON" \
+  --root "$ROOT" --campaign-id fhpo-20260925T060100Z --n-trials-target 15
+bash "$ROOT/bin/stage_campaign_root.sh" "$ROOT"
+# Install the separately authorized science GO-stage-1.json before submission.
+python3 "$ROOT/bin/advance_campaign.py" --evid "$ROOT" --stage s1 --batch-mode --dry-run
+python3 "$ROOT/bin/advance_campaign.py" --evid "$ROOT" --stage s1 --batch-mode
+```
+
+Repeat the last real driver command per admission tick; it submits at most once
+and waits at capacity or while a study has an owner. Initial cell 00 refusal
+settlement and scheduling delay may require additional ticks. No timer is
+installed. Qualification uses the real models/data/search spaces, **one epoch,
+two folds**, separate worker directories and fresh throwaway storage. Expect
+roughly 15-30 minutes plus staging/queue time, not a guaranteed deadline. Run the
+same qualification on cells 2/3 if desired, never exceeding the live admission
+cap. No qualification result may be promoted into the science root.

@@ -161,7 +161,14 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--cell-mode", action="store_true",
                         help="independent study writer; requires a single-cell --array")
+    parser.add_argument("--batch-mode", action="store_true")
+    parser.add_argument("--batch-gpus", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument("--qualify", action="store_true")
     args = parser.parse_args()
+    if args.batch_mode:
+        args.cell_mode = True
+    if args.qualify and not args.batch_mode:
+        parser.error("--qualify requires --batch-mode")
     if args.chunk < 1:
         parser.error("chunk must be >= 1")
     if args.attempt < 1:
@@ -215,7 +222,9 @@ def main():
         array = str(indices[0])
     limit = stage["limit"] if args.array is None else min(tasks, stage["limit"])
     science = campaign["science"]
-    for key, value in {"n_trials": 30, "seed": 42, "trial_folds": 3,
+    expected_target = campaign.get("batch", {}).get("n_trials_target") if args.batch_mode else 30
+    require(type(expected_target) is int and expected_target > 0, "BATCH_TARGET_REQUIRED")
+    for key, value in {"n_trials": expected_target, "seed": 42, "trial_folds": 3,
                        "claim_grade": True, "promotion_allowed": False,
                        "screening_only": False}.items():
         require(type(science.get(key)) is type(value) and science[key] == value, "science: " + key)
@@ -261,6 +270,35 @@ def main():
     require(manifest_sha == receipt.get("manifest_sha256") == campaign["manifest"]["sha256"],
             "staging manifest mismatch")
     batch = root / "bin" / "slurm_hpo_cell.sh"
+    batch_trial = False
+    batch_gpus = 1
+    if args.batch_mode:
+        sys.path.insert(0, str(root / "bin"))
+        from hpo_batch import GPU_QUEUE_FORMAT, gpu_count, manifest_path, validate_receipt
+        contract = campaign.get("batch", {})
+        require(args.stage == "s1" and contract.get("schema") == "fhpo-batch-v1"
+                and contract.get("fresh_studies") is True, "NEW_BATCH_CAMPAIGN_REQUIRED")
+        require(args.qualify == (contract.get("qualification") is True), "QUALIFICATION_FLAG_REQUIRED")
+        require(not args.qualify or (root.name.startswith("fhpo-qualify-") and args.chunk == 1
+                and args.attempt == 1 and indices[0] in (1, 2, 3)), "QUALIFICATION_ROOT_REQUIRED")
+        for filename in ("slurm_hpo_cell.sh", "slurm_hpo_batch.sh", "hpo_batch.py",
+                         "hpo_batch_worker.sh", "hpo_batch_worker.py", "fhpo_tools.py"):
+            require(sha(root / "bin" / filename) == receipt["bin"].get(filename),
+                    "staging batch dependency mismatch: " + filename)
+        cell = load(root / "manifest.json")["cells"][indices[0]]
+        db = Path(cell["expected_study_db_path"].replace("${ROOT}", str(root)).replace("<campaign-id>", name))
+        attempted = 0
+        if db.exists():
+            import sqlite3
+            from contextlib import closing
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=60)) as connection:
+                require(connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "STUDY_INTEGRITY")
+                attempted = connection.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
+            require(manifest_path(db).exists(), "NEW_BATCH_STUDY_REQUIRED")
+        batch_trial = indices[0] != 0 and attempted < expected_target
+        batch_gpus = min(args.batch_gpus, expected_target - attempted) if batch_trial else 1
+        if batch_trial:
+            batch = root / "bin/slurm_hpo_batch.sh"
     require(sha(batch) == receipt["bin"].get(batch.name), "staging batch hash mismatch")
     staged_utc = dt.datetime.fromisoformat(receipt["utc"].replace("Z", "+00:00"))
     require(staged_utc.tzinfo is not None, "staging UTC must include timezone")
@@ -290,6 +328,8 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail("INFRA_DEFECT", "submission locked")
+        batch_latch = root / "submissions" / (".%s.batch-mode.json" % args.stage)
+        require(args.batch_mode or not batch_latch.exists(), "BATCH_MODE_REQUIRED", "UNKNOWN_SBATCH_RESPONSE")
         # Keep attempt 1's legacy identity so pre-fix intents/jobs still block replay.
         # Attempt 2 has its own immutable intent and scheduler reconciliation scope.
         job = "%s-%s-chunk-%02d" % (name, args.stage, args.chunk)
@@ -435,6 +475,10 @@ def main():
                                            (indices[0], chunk, attempt))
                 require(prior in settled and receipt_path.is_file(),
                         "STUDY_NOT_SETTLED:" + prior, "UNKNOWN_SBATCH_RESPONSE")
+                if args.batch_mode:
+                    prior_receipt = load(receipt_path)
+                    if prior_receipt.get("schema") == "fhpo-batch-receipt-v2":
+                        validate_receipt(prior_receipt, root)
             receipt_path = receipts / ("cell-%02d.chunk-%02d.attempt-%d.json" %
                                        (indices[0], args.chunk, args.attempt))
             require(not receipt_path.exists() and not receipt_path.with_suffix(".d").exists(),
@@ -443,10 +487,13 @@ def main():
         # Aggregate-only probes: no names, ids, or state details of other jobs.
         slots = query(["squeue", "-r", "-h", "-u", user, "-o", "%q"])
         queued = len([line for line in slots.splitlines() if line.strip()])
-        gres = query(["squeue", "-r", "-h", "-u", user,
-                      "-t", "RUNNING,COMPLETING,SUSPENDED", "-o", "%b"])
-        gpus = 0
-        for line in gres.splitlines():
+        states = ("PENDING,RUNNING,COMPLETING,SUSPENDED,CONFIGURING,RESIZING,REQUEUED"
+                  if args.batch_mode else "RUNNING,COMPLETING,SUSPENDED")
+        gres = query(["squeue", "-r", "-h", "-u", user, "-t", states,
+                      "-O" if args.batch_mode else "-o",
+                      GPU_QUEUE_FORMAT if args.batch_mode else "%b"])
+        gpus = gpu_count(gres) if args.batch_mode else 0
+        for line in ([] if args.batch_mode else gres.splitlines()):
             text = line.strip()
             if text in ("N/A", "(null)", "None", "none"):
                 continue
@@ -468,19 +515,23 @@ def main():
                             "unrecognized resource allocation: " + resource)
         free = slurm["max_submit_pu"] - queued
         require(free >= tasks, "free_slots=%d need=%d" % (free, tasks), "QOS_SUBMIT_LIMIT")
-        gpu_need = min(tasks, limit)
+        gpu_need = batch_gpus if args.batch_mode else min(tasks, limit)
         require(8 - gpus >= gpu_need, "free_gpus=%d need=%d" % (8 - gpus, gpu_need), "QOS_SUBMIT_LIMIT")
         argv = ["sbatch", "--parsable"]
         for key in ("account", "partition", "qos", "cpus_per_task", "gres", "mem", "time", "exclude", "signal"):
             value = stage.get("time", slurm[key]) if key == "time" else slurm[key]
+            if batch_trial:
+                value = {"gres": "gpu:%d" % batch_gpus, "mem": "%dG" % (40 * batch_gpus)}.get(key, value)
             argv.append("--" + key.replace("_", "-") + "=" + str(value))
-        argv += ["--nodes=1", "--ntasks=1", "--no-requeue", "--open-mode=append",
+        argv += ["--nodes=1", "--ntasks=%d" % (batch_gpus if batch_trial else 1), "--no-requeue", "--open-mode=append",
                  "--job-name=" + job, "--comment=" + name,
                  "--array=" + array + "%" + str(limit),
                  "--output=" + str(root / "logs/%x-%A_%a.out"),
                  "--error=" + str(root / "logs/%x-%A_%a.err"),
                  "--export=ALL,FHPO_ROOT=%s,FHPO_STAGE=%s,FHPO_CHUNK=%d,FHPO_ATTEMPT=%d" %
-                 (root, args.stage, args.chunk, args.attempt), str(batch)]
+                 (root, args.stage, args.chunk, args.attempt) +
+                 ((",FHPO_BATCH_GPUS=%s,FHPO_QUALIFY=%d" %
+                   (batch_gpus if batch_trial else "", int(args.qualify))) if args.batch_mode else ""), str(batch)]
         record_name = job + (".dry-run-" + uuid.uuid4().hex if args.dry_run else "")
 
         def record(kind, **extra):
@@ -508,8 +559,14 @@ def main():
                 handle.flush()
                 os.fsync(handle.fileno())
             sync_directory(journal)
+        if args.batch_mode and not args.dry_run and not batch_latch.exists():
+            with batch_latch.open("x") as handle:
+                json.dump({"schema": "fhpo-batch-v1", "campaign": name}, handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+            sync_directory(journal)
         record("intent", argv=argv, ntasks=tasks, queued_before=queued, free_before=free,
-                        submission_mode="cell" if args.cell_mode else "grouped",
+                        submission_mode="batch" if args.batch_mode else ("cell" if args.cell_mode else "grouped"),
                         array_indices=indices,
                         gpus_in_use_before=gpus, gpu_need=gpu_need,
                         campaign_sha256=sha(root / "campaign.json"),

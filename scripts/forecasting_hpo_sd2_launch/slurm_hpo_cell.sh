@@ -260,7 +260,8 @@ counts = trial_counts(db_path, study_name)
 backup_sha = None
 backup_wal = None
 backup_error = None
-if db_path and Path(db_path).is_file() and paths.get("study_db_backup"):
+batch_result = load(run / "batch.json")
+if not env.get("FHPO_BATCH_GPUS") and db_path and Path(db_path).is_file() and paths.get("study_db_backup"):
     try:
         backup_sha, backup_wal = backup_study_db(db_path, paths["study_db_backup"])
     except (OSError, sqlite3.Error) as exc:
@@ -387,6 +388,35 @@ row = {
     "producer_log": str(run / "producer.log")
     if (run / "producer.log").exists() else None,
 }
+batch_failure = load(run / "batch.failure.json")
+if batch_failure is not None:
+    row.update(batch_failure)
+    row["schema"] = "fhpo-cell-receipt-v1"
+    if disposition in ("killed_walltime", "killed_external") and not row.get("batch_recovery_error"):
+        row["disposition"] = disposition
+    row["exit_code"] = int(rc) or 72
+elif batch_result is not None or (env.get("FHPO_BATCH_GPUS") and disposition == "artifact_ready"):
+    try:
+        sys.path.insert(0, str(root / "bin"))
+        from hpo_batch import validate_receipt, worker_exit_warnings
+        if batch_result is None:
+            raise ValueError("BATCH_RESULT_MISSING")
+        if artifact_file is None:
+            raise ValueError("BATCH_ARTIFACT_MISSING")
+        candidate = {**row, **batch_result}
+        generation = candidate["db_generation"]
+        candidate.update(artifact_relative_path=str(artifact_file.relative_to(root)),
+                         study_db_backup_path=generation["path"],
+                         study_db_backup_sha256=generation["sha256"],
+                         study_db_backup_wal_included=False)
+        validate_receipt(candidate, root)
+        candidate["worker_exit_warnings"] = worker_exit_warnings(candidate["workers"])
+        row = candidate
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        print("fhpo: BATCH_RECEIPT_REJECTED " + str(error), file=sys.stderr)
+        row.update(schema="fhpo-cell-receipt-v1", exit_code=int(rc) or 72,
+                   disposition="batch_receipt_invalid:" + str(error),
+                   batch_failure_reason=str(error))
 temporary = run / "receipt.tmp"
 with temporary.open("x") as stream:
     json.dump(row, stream, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -395,6 +425,9 @@ with temporary.open("x") as stream:
     os.fsync(stream.fileno())
 PY_RECEIPT
     mv -- "$RUN_DIR/receipt.tmp" "$RECEIPT" || return $?
+    if [[ -n ${FHPO_BATCH_GPUS:-} ]]; then
+        python3 -B -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); os.fsync(fd); os.close(fd)' "$RECEIPTS_DIR" || return $?
+    fi
     RECEIPT_WRITTEN=1
 }
 
@@ -595,6 +628,7 @@ ZERO_PROGRESS_SLACK = 8  # chunk indices burned without progress (setup kills,
 # MIN_EVALUATED_PREFLIGHT is the first contract row (2 trials).
 MIN_EVALUATED_TRIALS = 25
 MIN_EVALUATED_PREFLIGHT = 2
+MAX_FAILED_TRIALS = 5
 # Unmeasured-cost assumptions (documented, not measured): the volve trial mean
 # 54030.517 s comes from the three completed trials of campaign
 # fhpo-20260916T193836Z (task-r8-budget.md); the final-evaluation proxy is the
@@ -790,7 +824,8 @@ def build_argv(cell, campaign_id, storage_dir, output_dir, n_trials,
 
 
 def plan_chunk(*, attempted, target, is_resume, preflight, measured_cost,
-               remaining_walltime_s, complete, pruned, explicit_n_trials=None):
+               remaining_walltime_s, complete, pruned, explicit_n_trials=None,
+               batch_tail_reserve_s=0):
     """Pure chunk decision. Returns a dict with kind run|finalize|
     chunk_exhausted|finalize_blocked; for run/finalize, argv fields
     n_trials/resume/final_eval.
@@ -824,7 +859,7 @@ def plan_chunk(*, attempted, target, is_resume, preflight, measured_cost,
         # FINALIZE role: the trial target is met, so this chunk exists only
         # to run the final nested evaluation.
         evaluated = complete + pruned
-        floor = MIN_EVALUATED_PREFLIGHT if preflight else MIN_EVALUATED_TRIALS
+        floor = MIN_EVALUATED_PREFLIGHT if preflight else max(1, target - MAX_FAILED_TRIALS)
         if complete < 1:
             return {"kind": "finalize_blocked", "role": "finalize",
                     "reason": "NO_COMPLETE_TRIALS",
@@ -862,7 +897,7 @@ def plan_chunk(*, attempted, target, is_resume, preflight, measured_cost,
                 "need_s": need}
     # TRIAL role: the target is unmet, so this chunk exists only to run
     # trials; the final evaluation is reserved for its own chunk.
-    if remaining_walltime_s is not None and remaining_walltime_s < MARGIN_S:
+    if remaining_walltime_s is not None and remaining_walltime_s < MARGIN_S + batch_tail_reserve_s:
         return {"kind": "chunk_exhausted", "role": "trial",
                 "reason": "WALLTIME_BELOW_MARGIN",
                 "remaining_trials": remaining, "chunk_trials": 0}
@@ -883,7 +918,7 @@ def plan_chunk(*, attempted, target, is_resume, preflight, measured_cost,
         # D11: a TRIAL chunk reserves only overhead + margin. Reserving
         # final_eval_s here made every chunk NO_TRIAL_FITS at the measured
         # costs - no trial could ever start.
-        reserve_s = measured_cost["overhead_s"] + MARGIN_S
+        reserve_s = measured_cost["overhead_s"] + MARGIN_S + batch_tail_reserve_s
         if remaining_walltime_s is None:
             raise ContractError("WALLTIME_REQUIRED_FOR_COST_PLAN")
         fit = int((remaining_walltime_s - reserve_s)
@@ -898,11 +933,16 @@ def plan_chunk(*, attempted, target, is_resume, preflight, measured_cost,
     k = min(k, remaining)
     if k < 1:
         raise ContractError("CHUNK_TRIALS_NONPOSITIVE")
-    return {"kind": "run", "role": "trial", "n_trials": k,
-            "resume": is_resume,
-            "final_eval": preflight and not is_resume,
-            "remaining_trials": remaining, "reserve_s": reserve_s,
-            "chunk_trials": k, "cost_driven": mode == "cost", "mode": mode}
+    result = {"kind": "run", "role": "trial", "n_trials": k,
+              "resume": is_resume,
+              "final_eval": preflight and not is_resume,
+              "remaining_trials": remaining, "reserve_s": reserve_s,
+              "chunk_trials": k, "cost_driven": mode == "cost", "mode": mode}
+    if batch_tail_reserve_s:
+        result["batch_tail_reserve_s"] = batch_tail_reserve_s
+        result["training_budget_s"] = (max(0, remaining_walltime_s - (reserve_s or MARGIN_S + batch_tail_reserve_s))
+                                       if remaining_walltime_s is not None else None)
+    return result
 
 
 def state_guard(*, db_path, study_name, chunk_index, attempt,
@@ -1012,12 +1052,19 @@ def main():
     remaining_walltime = max(0, int(limit_s - (time.time() - job_start)))
     explicit = env.get("FHPO_N_TRIALS")
     explicit = int(explicit) if explicit else None
+    batch_tail = 0
+    if env.get("FHPO_BATCH_GPUS"):
+        sys.path.insert(0, str(root / "bin"))
+        from hpo_batch import BATCH_TAIL_RESERVE_S
+        batch_tail = BATCH_TAIL_RESERVE_S
     plan = plan_chunk(
         attempted=attempted, target=target, is_resume=is_resume,
         preflight=preflight, measured_cost=measured,
         remaining_walltime_s=remaining_walltime,
         complete=counts["complete"], pruned=counts["pruned"],
-        explicit_n_trials=explicit)
+        explicit_n_trials=explicit, batch_tail_reserve_s=batch_tail)
+    if batch_tail and plan.get("training_budget_s") is not None:
+        plan["training_deadline_epoch_s"] = time.time() + plan["training_budget_s"]
     plan["trials_at_chunk_start"] = attempted
     plan["attempted"] = attempted
     plan["target"] = target
@@ -1181,10 +1228,14 @@ SOURCE_CLEAN=true
 COMPUTE_COMMIT=$PIN
 COMPUTE_TREE=$TREE
 GATE=GPU_GATE
+if [[ -z ${FHPO_BATCH_GPUS:-} ]]; then
 gpu_output=$("${container[@]}" "$FHPO_ROOT/bin/gpu_gate.py") || fail GPU_GATE_FAILED 70
 printf '%s\n' "$gpu_output"
 [[ $gpu_output == 'GPU_GATE=passed '?* ]] || fail GPU_GATE_OUTPUT_INVALID 70
 GPU_NAME=${gpu_output#GPU_GATE=passed }
+else
+    GPU_NAME=H100-per-worker-verified
+fi
 unset GATE
 PHASE=science
 
@@ -1207,7 +1258,12 @@ json.dump(row, open(sys.argv[1], "w"), sort_keys=True)
 ' "$RUN_DIR/versions.json" 2>/dev/null || printf 'fhpo: VERSION_PROBE_FAILED\n' >&2
 
 START=$(date -u +%s)
-setsid "${container[@]}" "${argv[@]}" > "$RUN_DIR/producer.log" 2>&1 &
+if [[ -n ${FHPO_BATCH_GPUS:-} ]]; then
+    setsid python3 -B "$FHPO_ROOT/bin/hpo_batch.py" "$FHPO_ROOT" "$RUN_DIR" \
+        --gpus "$FHPO_BATCH_GPUS" > "$RUN_DIR/producer.log" 2>&1 &
+else
+    setsid "${container[@]}" "${argv[@]}" > "$RUN_DIR/producer.log" 2>&1 &
+fi
 child=$!
 while :; do
     if wait "$child"; then producer_rc=0; else producer_rc=$?; fi

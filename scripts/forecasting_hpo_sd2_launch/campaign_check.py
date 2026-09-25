@@ -226,8 +226,11 @@ def run(campaign: dict[str, Any], *, allow_unbound_campaign: bool = False,
     else:
         require(isinstance(campaign_id, str) and bool(re.fullmatch(
             r"fhpo-[0-9]{8}T[0-9]{6}Z", campaign_id)), 8, "campaign", "invalid campaign id")
+    batch = campaign.get("batch")
+    root_name = (campaign_id.replace("fhpo-", "fhpo-qualify-", 1)
+                 if isinstance(batch, dict) and batch.get("qualification") is True else campaign_id)
     equal(campaign["remote"]["root"],
-          f"/scratch/hubdigital_coppe/samarone.lima/{campaign_id}", "remote.root", 8)
+          f"/scratch/hubdigital_coppe/samarone.lima/{root_name}", "remote.root", 8)
     source = campaign["compute_source"]
     pin = source["commit"]
     require(isinstance(pin, str) and bool(re.fullmatch(r"[0-9a-f]{40}", pin))
@@ -238,7 +241,13 @@ def run(campaign: dict[str, Any], *, allow_unbound_campaign: bool = False,
     reserve = campaign["budget"]["retry_reserve_hours"]
     require(type(reserve) in (int, float) and math.isfinite(reserve) and reserve > 0,
             6, "budget.retry_reserve_hours", "must be finite and positive")
-    for key, expected in {"n_trials": 30, "seed": 42, "trial_folds": 3,
+    target = 30
+    if batch is not None:
+        require(isinstance(batch, dict) and batch.get("schema") == "fhpo-batch-v1"
+                and batch.get("fresh_studies") is True, 6, "batch", "invalid new-campaign contract")
+        target = batch.get("n_trials_target")
+        require(type(target) is int and target > 0, 6, "batch.n_trials_target", "positive target required")
+    for key, expected in {"n_trials": target, "seed": 42, "trial_folds": 3,
                           "claim_grade": True, "promotion_allowed": False,
                           "screening_only": False, "forbidden_flags": ["--force"]}.items():
         actual = campaign["science"][key]

@@ -264,6 +264,7 @@ def refusal_is_deterministic(reason: Optional[str], cost: Optional[dict],
 
 def receipt_summary(chunk: int, attempt: int, path: Path) -> dict:
     row = _read_json(path)
+    tools.check_batch_receipt(row, path.parent.parent)
     final_eval = row.get("final_eval")
     return {
         "chunk": chunk,
@@ -277,6 +278,7 @@ def receipt_summary(chunk: int, attempt: int, path: Path) -> dict:
         "n_trials_complete": _opt_int(row, "n_trials_complete"),
         "n_trials_pruned": _opt_int(row, "n_trials_pruned"),
         "n_trials_target": _opt_int(row, "n_trials_target"),
+        "worker_exit_warnings": row.get("worker_exit_warnings", []),
     }
 
 
@@ -521,7 +523,9 @@ def probe_job(user: str, job_name: str, since: str) -> dict:
 
 
 def cmd_advance(evid: Path, stage_label: str, *, dry_run: bool,
-                submitter: Optional[Path], cell_mode: bool = False) -> int:
+                submitter: Optional[Path], cell_mode: bool = False,
+                batch_mode: bool = False) -> int:
+    cell_mode = cell_mode or batch_mode
     bundle = tools.load_bundle(evid)
     stage = bundle.stage(stage_label)
     # One driver at a time per root: an overlapping tick (timer + manual run)
@@ -538,15 +542,22 @@ def cmd_advance(evid: Path, stage_label: str, *, dry_run: bool,
         return 0
     try:
         return _advance_locked(bundle, stage, stage_label, dry_run=dry_run,
-                               submitter=submitter, cell_mode=cell_mode)
+                               submitter=submitter, cell_mode=cell_mode, batch_mode=batch_mode)
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 
 
 def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
-                    submitter: Optional[Path], cell_mode: bool = False) -> int:
+                    submitter: Optional[Path], cell_mode: bool = False,
+                    batch_mode: bool = False) -> int:
     preflight = stage_label == "s0"
+    batch = None
+    if batch_mode:
+        import importlib
+        if str(LAUNCH_DIR) not in sys.path:
+            sys.path.insert(0, str(LAUNCH_DIR))
+        batch = importlib.import_module("hpo_batch")
     raw = _read_json(bundle.evid / "campaign.json")
     remote = raw.get("remote")
     if not isinstance(remote, dict):
@@ -564,13 +575,13 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     measured_cost = budget.get("measured_cost")
     target = bundle.campaign.preflight_trials if preflight else bundle.campaign.n_trials
     evaluated_floor = (tools.MIN_EVALUATED_PREFLIGHT if preflight
-                       else tools.MIN_EVALUATED_TRIALS)
+                       else tools.science_trial_floor(target))
     ceiling = (bundle.campaign.max_chunk_preflight if preflight
                else bundle.campaign.max_chunk)
     record: dict = {
         "schema": ADVANCE_SCHEMA, "campaign": bundle.campaign.name,
         "stage": stage_label, "utc": _utc_now(), "dry_run": dry_run,
-        "submission_mode": "cell" if cell_mode else "grouped",
+        "submission_mode": "batch" if batch_mode else ("cell" if cell_mode else "grouped"),
         "target": target, "evaluated_floor": evaluated_floor,
         "chunk_ceiling": ceiling, "walltime_s": walltime_s,
         "decision": None, "reason": None, "phase": "decided",
@@ -584,7 +595,9 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
         record["decision"], record["reason"] = decision, reason
         _append_jsonl(log_path, record)
         _write_json(latest_path, record)
-        summary = ["cell=%02d %s" % (int(index), entry["action"])
+        summary = ["cell=%02d %s%s" % (int(index), entry["action"],
+                   (" WARN_WORKER_EXITS=%d" % len(entry["worker_exit_warnings"]))
+                   if entry.get("worker_exit_warnings") else "")
                    for index, entry in sorted(record["cells"].items(),
                                               key=lambda item: int(item[0]))]
         print("ADVANCE stage=%s decision=%s reason=%s chunk=%s attempt=%s array=%s%s" % (
@@ -605,6 +618,10 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     if (bundle.evid / ("NO_GO-stage-%s.json" % stage_label[1:])).is_file():
         return finish("STOP", "GATE_CONFLICT:NO_GO-stage-%s.json" % stage_label[1:], EXIT_STOP)
 
+    if batch_mode and (stage_label != "s1" or raw.get("batch", {}).get("qualification") is True):
+        return finish("STOP", "SCIENCE_BATCH_STAGE_REQUIRED", EXIT_STOP)
+    if not batch_mode and (bundle.evid / "submissions" / (".%s.batch-mode.json" % stage_label)).exists():
+        return finish("STOP", "BATCH_MODE_REQUIRED", EXIT_STOP)
     if not cell_mode and (bundle.evid / "submissions" / (".%s.cell-mode.json" % stage_label)).exists():
         return finish("STOP", "CELL_MODE_REQUIRED", EXIT_STOP)
 
@@ -705,8 +722,17 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
                                  "predicted_role": None, "predicted_plan": None,
                                  "latest": None, "counts": None}
             continue
-        receipts = [receipt_summary(chunk, attempt, path)
-                    for chunk, attempt, path in bundle.receipts_for(index, preflight=preflight)]
+        try:
+            receipts = [receipt_summary(chunk, attempt, path)
+                        for chunk, attempt, path in bundle.receipts_for(index, preflight=preflight)]
+        except ToolError as error:
+            if not batch_mode:
+                raise
+            classified[index] = {"index": index, "state": "stop", "reason": error.message,
+                                 "next_chunk": None, "next_attempt": None,
+                                 "predicted_role": None, "predicted_plan": None,
+                                 "latest": None, "counts": None}
+            continue
         db_path = bundle.preflight_study_db(cell) if preflight else bundle.study_db(cell)
         study_name = cell.study_name.replace("<campaign-id>",
                                              bundle.campaign.name or "<campaign-id>")
@@ -715,11 +741,14 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
                           else bundle.validated(index))
         validated_status = (_opt_str(_read_json(validated_path), "status")
                             if validated_path.is_file() else None)
+        cost = measured_cost_entry(measured_cost, cell.cell_id)
+        if batch is not None and cost is not None and index != 0 and (counts or {}).get("total", 0) < target:
+            cost = dict(cost, overhead_s=cost["overhead_s"] + batch.BATCH_TAIL_RESERVE_S)
         classified[index] = classify_cell(
             index=index, receipts=receipts, counts=counts, db_error=db_error,
             validated_status=validated_status, target=target,
             evaluated_floor=evaluated_floor, ceiling=ceiling, walltime_s=walltime_s,
-            cost=measured_cost_entry(measured_cost, cell.cell_id),
+            cost=cost,
             retry_dispositions=bundle.campaign.retry_dispositions,
             resubmit_dispositions=bundle.campaign.resubmit_dispositions,
             max_attempts=bundle.campaign.max_attempts)
@@ -756,11 +785,21 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             "latest_receipt": latest.get("path"),
             "latest_disposition": latest.get("disposition"),
             "counts": entry["counts"],
+            "worker_exit_warnings": latest.get("worker_exit_warnings", []),
         }
 
     # 4. One submission per tick, retries first. Cell mode never couples the
     #    readiness of different studies, even at the same chunk index.
     choice = choose_identity(classified)
+    if batch_mode:
+        candidates = [entry for entry in classified.values() if entry["state"] in ADVANCING_STATES]
+        if candidates:
+            # Finalize/refusal first; trial waves prioritize the most remaining
+            # work, yielding 3/3/2 initially and rotating the third GPU later.
+            entry = min(candidates, key=lambda e: (
+                e["index"] != 0 and e["predicted_role"] != "finalize",
+                (e["counts"] or {}).get("total", 0), e["index"]))
+            choice = ((entry["next_chunk"], entry["next_attempt"]), [entry["index"]])
     if choice is None:
         if in_flight:
             return finish("WAIT", "IN_FLIGHT:%s" % ",".join(sorted(in_flight)), 0)
@@ -772,6 +811,24 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     (chunk, attempt), chosen = choice
     if cell_mode:
         chosen = chosen[:1]
+    batch_gpus = 1
+    if batch is not None:
+        result = subprocess.run(["squeue", "-r", "-h", "-u", user,
+                                 "-t", "PENDING,RUNNING,COMPLETING,SUSPENDED,CONFIGURING,RESIZING,REQUEUED",
+                                 "-O", batch.GPU_QUEUE_FORMAT], text=True, capture_output=True, timeout=60)
+        if result.returncode:
+            return finish("STOP", "GPU_QUERY_FAILED:" + result.stderr.strip(), EXIT_STOP)
+        try:
+            held = batch.gpu_count(result.stdout)
+        except ValueError as error:
+            return finish("STOP", str(error), EXIT_STOP)
+        entry = classified[chosen[0]]
+        attempted = (entry["counts"] or {}).get("total", 0)
+        batch_gpus = (batch.batch_size(attempted, held, target) if chosen[0] != 0 and entry["predicted_role"] == "trial"
+                      else min(1, max(0, 8 - held)))
+        record.update(gpus_held=held, batch_gpus=batch_gpus)
+        if batch_gpus == 0:
+            return finish("WAIT", "GPU_CAPACITY", 0)
     for index, entry in classified.items():
         if entry["state"] in ADVANCING_STATES and index not in chosen:
             record["cells"][str(index)]["action"] = "%s:%s" % (
@@ -786,6 +843,8 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             "--chunk", str(chunk), "--attempt", str(attempt), "--array", record["array"]]
     if cell_mode:
         argv.append("--cell-mode")
+    if batch_mode:
+        argv.extend(["--batch-mode", "--batch-gpus", str(batch_gpus)])
     if dry_run:
         argv.append("--dry-run")
     submitter_record: dict = {"argv": argv, "rc": None, "stdout": None, "stderr": None}
@@ -824,6 +883,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "argv, journals a uuid-suffixed dry-run intent, never calls sbatch)")
     parser.add_argument("--cell-mode", action="store_true",
                         help="advance one ready cell independently; retain legacy grouped defaults")
+    parser.add_argument("--batch-mode", action="store_true",
+                        help="opt-in one-node waves, up to three GPUs per study and eight per user")
     parser.add_argument("--submitter", type=Path, default=None,
                         help="override <evid>/bin/submit_hpo_cells.sh")
     return parser
@@ -833,7 +894,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(None if argv is None else list(argv))
     try:
         return cmd_advance(args.evid, args.stage, dry_run=args.dry_run,
-                           submitter=args.submitter, cell_mode=args.cell_mode)
+                           submitter=args.submitter, cell_mode=args.cell_mode, batch_mode=args.batch_mode)
     except ToolError as error:
         print("fhpo: %s" % error.message, file=sys.stderr)
         return error.code

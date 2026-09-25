@@ -30,6 +30,7 @@ from offshore_dl.training.hpo_claim_parser import (
 )
 from offshore_dl.training.forecasting_hpo_subset import ForecastingTrainPoolSubset
 from offshore_dl.training.optuna_objective import OptunaObjective
+from offshore_dl.training.optuna_sampler import TrialNumberTPESampler
 from offshore_dl.training.optuna_trial_metrics import (
     TrialMetricSummary,
     aggregate_cv_fold_metrics,
@@ -91,10 +92,16 @@ def create_study(
 
         db_dir = os.path.dirname(db_path) or "."
         if not os.access(db_dir, os.W_OK):
+            if os.environ.get("FHPO_BATCH_WORKER"):
+                raise OSError("Batch SQLite directory is not writable: " + db_dir)
             logger.warning(
                 "Optuna storage dir not writable (%s), using in-memory", db_dir
             )
             storage = None
+        if storage:
+            storage = optuna.storages.RDBStorage(
+                storage, engine_kwargs={"connect_args": {"timeout": 60}}
+            )
     pruner_type = cfg.optuna.pruner if hasattr(cfg, "optuna") else "median"
 
     if pruner_type == "median":
@@ -102,14 +109,19 @@ def create_study(
     else:
         pruner = optuna.pruners.NopPruner()
 
+    sampler = TrialNumberTPESampler(seed=42)
     study = optuna.create_study(
         study_name=study_name,
         storage=storage,
         direction=direction,
         pruner=pruner,
         load_if_exists=load_if_exists,
-        sampler=optuna.samplers.TPESampler(seed=42),
+        sampler=sampler,
     )
+    # This describes the current scheme, not the sampler of historical trials.
+    # Each new trial also records its own scheme and derived seed.
+    if study.user_attrs.get("sampler_provenance") != sampler.provenance:
+        study.set_user_attr("sampler_provenance", sampler.provenance)
 
     logger.info(
         "Optuna study created: %s (storage: %s, load_if_exists=%s)",
