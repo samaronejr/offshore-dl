@@ -25,6 +25,8 @@ def main():
     parser.add_argument("--campaign-id", required=True)
     parser.add_argument("--qualify", action="store_true")
     parser.add_argument("--n-trials-target", required=True, type=int)
+    parser.add_argument("--max-gpus-per-job", required=True, type=int, choices=(1, 2, 3),
+                        help="per-job GPU cap; lncc-h100_shared (QoS sh_h100) allows 2 per node")
     args = parser.parse_args()
     if args.n_trials_target < 1:
         parser.error("positive trial target required")
@@ -43,7 +45,8 @@ def main():
             parser.error("invalid source " + field)
     campaign.update(campaign=args.campaign_id, compute_source=source,
                     batch={"schema": "fhpo-batch-v1", "fresh_studies": True,
-                           "qualification": args.qualify, "n_trials_target": args.n_trials_target})
+                           "qualification": args.qualify, "n_trials_target": args.n_trials_target,
+                           "max_gpus_per_job": args.max_gpus_per_job})
     campaign["science"]["n_trials"] = args.n_trials_target
     campaign["remote"]["root"] = str(root)
     # The stage limit controls array tasks, not GPUs within a batch. Every

@@ -247,6 +247,8 @@ def run(campaign: dict[str, Any], *, allow_unbound_campaign: bool = False,
                 and batch.get("fresh_studies") is True, 6, "batch", "invalid new-campaign contract")
         target = batch.get("n_trials_target")
         require(type(target) is int and target > 0, 6, "batch.n_trials_target", "positive target required")
+        cap = batch.get("max_gpus_per_job", 3)
+        require(type(cap) is int and 1 <= cap <= 3, 6, "batch.max_gpus_per_job", "must be 1, 2 or 3")
     for key, expected in {"n_trials": target, "seed": 42, "trial_folds": 3,
                           "claim_grade": True, "promotion_allowed": False,
                           "screening_only": False, "forbidden_flags": ["--force"]}.items():

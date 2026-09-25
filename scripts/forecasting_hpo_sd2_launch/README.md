@@ -142,7 +142,10 @@ oracle/closure use that target. The existing five-attempt allowance is retained:
 evaluated/distinct floors are `max(1, target - 5)` (10 for 15, 25 for legacy 30),
 with at least one COMPLETE trial. Qualification is never a science claim.
 
-Each singleton-array job requests one node and 1-3 GPUs, one wave only, 8 CPUs
+The per-job GPU cap is `batch.max_gpus_per_job` (1-3, default 3 when absent). On
+lncc-h100_shared the partition QoS sh_h100 limits a job to 2 GPUs per node
+(3-GPU jobs pend forever with QOSMaxGRESPerNode), so campaigns there use 2:
+DeepONet/TCN/PatchTST run 2/2/2 on six GPUs. Each singleton-array job requests one node and 1-3 GPUs, one wave only, 8 CPUs
 and 40G per worker, 20 hours. The driver prioritizes the most remaining work:
 initial DeepONet/TCN/PatchTST allocation is 3/3/2, with the third GPU rotating
 at safe batch boundaries. It counts **all** the user's pending/running GPU
@@ -233,19 +236,19 @@ BASE=/scratch/hubdigital_coppe/samarone.lima
 QROOT=$BASE/fhpo-qualify-20260925T060000Z
 ROOT=$BASE/fhpo-20260925T060100Z
 python3 "$LAUNCH/prepare_batch_campaign.py" --compute-source "$FHPO_COMPUTE_SOURCE_JSON" \
-  --root "$QROOT" --campaign-id fhpo-20260925T060000Z --n-trials-target 3 --qualify
+  --root "$QROOT" --campaign-id fhpo-20260925T060000Z --n-trials-target 3 --qualify --max-gpus-per-job 2
 bash "$QROOT/bin/stage_campaign_root.sh" "$QROOT"
 # Install the authorized GO-stage-1.json for this qualification root before submission.
 bash "$QROOT/bin/submit_hpo_cells.sh" "$QROOT" s1 --batch-mode --qualify \
-  --array 1 --batch-gpus 3 --chunk 1 --dry-run
+  --array 1 --batch-gpus 2 --chunk 1 --dry-run
 bash "$QROOT/bin/submit_hpo_cells.sh" "$QROOT" s1 --batch-mode --qualify \
-  --array 1 --batch-gpus 3 --chunk 1
+  --array 1 --batch-gpus 2 --chunk 1
 # After the allocation is terminal:
 python3 "$QROOT/bin/fhpo_tools.py" validate-batch --evid "$QROOT" \
   --receipt "$QROOT/receipts/cell-01.chunk-01.attempt-1.json"
 
 python3 "$LAUNCH/prepare_batch_campaign.py" --compute-source "$FHPO_COMPUTE_SOURCE_JSON" \
-  --root "$ROOT" --campaign-id fhpo-20260925T060100Z --n-trials-target 15
+  --root "$ROOT" --campaign-id fhpo-20260925T060100Z --n-trials-target 15 --max-gpus-per-job 2
 bash "$ROOT/bin/stage_campaign_root.sh" "$ROOT"
 # Install the separately authorized science GO-stage-1.json before submission.
 python3 "$ROOT/bin/advance_campaign.py" --evid "$ROOT" --stage s1 --batch-mode --dry-run

@@ -274,11 +274,12 @@ def main():
     batch_gpus = 1
     if args.batch_mode:
         sys.path.insert(0, str(root / "bin"))
-        from hpo_batch import GPU_QUEUE_FORMAT, gpu_count, manifest_path, validate_receipt
+        from hpo_batch import GPU_QUEUE_FORMAT, gpu_cap, gpu_count, manifest_path, validate_receipt
         contract = campaign.get("batch", {})
         require(args.stage == "s1" and contract.get("schema") == "fhpo-batch-v1"
                 and contract.get("fresh_studies") is True, "NEW_BATCH_CAMPAIGN_REQUIRED")
         require(args.qualify == (contract.get("qualification") is True), "QUALIFICATION_FLAG_REQUIRED")
+        require(args.batch_gpus <= gpu_cap(campaign), "BATCH_GPU_CAP")
         require(not args.qualify or (root.name.startswith("fhpo-qualify-") and args.chunk == 1
                 and args.attempt == 1 and indices[0] in (1, 2, 3)), "QUALIFICATION_ROOT_REQUIRED")
         for filename in ("slurm_hpo_cell.sh", "slurm_hpo_batch.sh", "hpo_batch.py",

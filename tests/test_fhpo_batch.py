@@ -73,6 +73,22 @@ def test_batch_size(target, remaining, held, expected):
     assert batch.batch_size(target - remaining, held, target) == expected
 
 
+@pytest.mark.parametrize("remaining,held,expected", [(15, 0, 2), (15, 4, 2), (15, 7, 1), (1, 0, 1), (15, 8, 0)])
+def test_batch_size_respects_per_job_cap(remaining, held, expected):
+    assert batch.batch_size(15 - remaining, held, 15, 2) == expected
+
+
+@pytest.mark.parametrize("contract,expected", [({}, 3), ({"max_gpus_per_job": 2}, 2), ({"max_gpus_per_job": 1}, 1)])
+def test_gpu_cap(contract, expected):
+    assert batch.gpu_cap({"batch": contract}) == expected
+
+
+@pytest.mark.parametrize("cap", [0, 4, "2", True, 2.0])
+def test_gpu_cap_rejects_invalid(cap):
+    with pytest.raises(ValueError, match="BATCH_GPU_CAP_INVALID"):
+        batch.gpu_cap({"batch": {"max_gpus_per_job": cap}})
+
+
 @pytest.mark.parametrize("text,total", [("gres/gpu:3\ngpu:h100:3\ngpu:2\n", 8), ("N/A\ngpu:1\n", 1), ("", 0)])
 def test_gpu_count(text, total):
     assert batch.gpu_count(text) == total

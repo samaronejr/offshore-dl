@@ -298,8 +298,16 @@ def campaign_target(campaign):
     return target
 
 
-def batch_size(attempted, held, target):
-    return max(0, min(3, target - attempted, 8 - held))
+def gpu_cap(campaign):
+    """Per-job GPU cap; lncc-h100_shared (QoS sh_h100) allows 2 GPUs per node."""
+    cap = campaign["batch"].get("max_gpus_per_job", 3)
+    if type(cap) is not int or not 1 <= cap <= 3:
+        raise ValueError("BATCH_GPU_CAP_INVALID")
+    return cap
+
+
+def batch_size(attempted, held, target, cap=3):
+    return max(0, min(cap, target - attempted, 8 - held))
 
 
 def validate_receipt(row, root=None):
@@ -518,6 +526,8 @@ def main():
     target = campaign_target(campaign)
     if plan["target"] != target:
         raise ValueError("BATCH_PLAN_TARGET_MISMATCH")
+    if args.gpus > gpu_cap(campaign):
+        raise ValueError("BATCH_GPUS_EXCEED_CAP")
     count = min(args.gpus, target - plan["trials_at_chunk_start"])
     if count < 1:
         raise ValueError("BATCH_TARGET_ALREADY_REACHED")

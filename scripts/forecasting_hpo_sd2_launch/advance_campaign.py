@@ -824,7 +824,8 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             return finish("STOP", str(error), EXIT_STOP)
         entry = classified[chosen[0]]
         attempted = (entry["counts"] or {}).get("total", 0)
-        batch_gpus = (batch.batch_size(attempted, held, target) if chosen[0] != 0 and entry["predicted_role"] == "trial"
+        cap = batch.gpu_cap(json.loads((bundle.evid / "campaign.json").read_text()))
+        batch_gpus = (batch.batch_size(attempted, held, target, cap) if chosen[0] != 0 and entry["predicted_role"] == "trial"
                       else min(1, max(0, 8 - held)))
         record.update(gpus_held=held, batch_gpus=batch_gpus)
         if batch_gpus == 0:
