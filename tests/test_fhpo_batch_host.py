@@ -231,7 +231,7 @@ def test_srun_escalation_keeps_client_alive_for_step_termination(monkeypatch):
 
 
 HOST_MODULES = ["hpo_batch", "advance_campaign", "fhpo_tools", "prepare_batch_campaign",
-                "generate_manifest", "campaign_check", "closure_report"]
+                "generate_manifest", "campaign_check", "closure_report", "amend_campaign"]
 
 
 @pytest.mark.parametrize("name", HOST_MODULES)

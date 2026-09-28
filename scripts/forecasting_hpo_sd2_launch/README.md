@@ -217,7 +217,7 @@ plugins and the training package:
 uv venv --python 3.9 /tmp/fhpo-batch-py39
 uv pip install --python /tmp/fhpo-batch-py39/bin/python 'pytest>=8,<9'
 /tmp/fhpo-batch-py39/bin/python -m pytest --noconftest \
-  tests/test_fhpo_batch.py tests/test_fhpo_batch_host.py
+  tests/test_fhpo_batch.py tests/test_fhpo_batch_host.py tests/test_fhpo_amendment.py
 ```
 
 ### Qualification and launch
@@ -263,3 +263,89 @@ two folds**, separate worker directories and fresh throwaway storage. Expect
 roughly 15-30 minutes plus staging/queue time, not a guaranteed deadline. Run the
 same qualification on cells 2/3 if desired, never exceeding the live admission
 cap. No qualification result may be promoted into the science root.
+
+### Post-staging amendments (`amend_campaign.py`)
+
+A staged root with trials is never re-staged. Operator decisions made after
+staging are appended to `$R/amendments/` as immutable, exclusively created,
+numbered files (`0001-bin.json`, `0002-walltime.json`, ...). Each records UTC,
+reason, the sha256 of `campaign.json`, of `staging-receipt.json` and of the
+previous amendment file. The submitter, driver and tool re-validate the whole
+chain on every use; an edited, removed, reordered or stray amendment file, or a
+changed `campaign.json`, fails closed (submitter exit 76, driver exit 2).
+Each submission intent records `walltime`, `walltime_amendment` and
+`amendment_head` (sequence + sha256 of the newest amendment) for audit.
+A root without `amendments/` behaves exactly as before.
+
+- `walltime`: increase-only, at most `48:00:00`, for **new submissions only**.
+  The submitter uses the latest walltime amendment of the stage for
+  `sbatch --time` and its chunk ceiling; the driver uses it for the ceiling and
+  `refusal_is_deterministic`. A submitted job keeps its own limit: the cell
+  planner reads the `--time` of *its own* intent
+  (`submissions/$SLURM_JOB_NAME.intent.json`), never an amendment, and records
+  `walltime_s`/`walltime_source` in `plan.json` and the receipt; the batch
+  coordinator's training deadline comes from that plan. Declared
+  `scope.expected_refusals` cells (cell 00) are not covered by the amendment,
+  so their documented NO_TRIAL_FITS refusal stays a refusal. No queue check is
+  needed: running/pending jobs already carry their limit. It requires a bin
+  that verifiably contains `amend_campaign.py` (`BIN_AMENDMENT_REQUIRED`).
+- `bin`: installs every `*.py`/`*.sh` of an uploaded launcher directory into
+  `$R/bin` (each file written to a new inode, verified, then atomically
+  renamed; running jobs keep reading their already open script). The previous
+  files are kept in `$R/bin.prev-N/`, both hash maps are recorded, and
+  `checkout/`, `sif/`, `data/`, `optuna/` and `receipts/` are never touched.
+  The current bin must match the accepted hashes exactly, files cannot be
+  dropped, and the new launcher must include `amend_campaign.py`. If
+  `hpo_batch.py`/`hpo_batch_worker.*` change (files a running allocation opens
+  by path at its post-pass/receipt), it refuses while any job of this campaign
+  is in `squeue` (`CAMPAIGN_JOBS_ACTIVE`). Submitters accept launcher hashes
+  from the latest bin amendment, else the staging receipt, always checked
+  against the actual files. If a bin run is interrupted before its amendment
+  file appears, submissions fail closed; rerun the same command to resume.
+
+Both subcommands take `$R/.submit.lock` (refused while a submission runs) and
+exit 65 with nothing amended when refused.
+
+#### Live campaign fhpo-20260925T071101Z: 30 h walltime for s1
+
+Owner-default decision, 2026-09-28: DeepONet (batch_size 16) needs 14-20+ h per
+trial and 4 of 20 trials ran past the ~19.2 h training deadline, so every
+subsequent s1 submission requests `30:00:00` (lncc-h100_shared MaxTime and the
+QoS MaxWall are unlimited). Folds, epochs, search spaces, the 15-trial target
+and cell 00's refusal do not change; the three allocations already running keep
+20:00:00.
+
+Upload the launcher of the commit that contains `amend_campaign.py` (a clean
+`git archive`, never the working tree), then on the login node amend `bin`
+first, walltime second, and check with a driver dry run before the next tick:
+
+```sh
+# workstation
+COMMIT=$(git rev-parse HEAD)   # the commit containing amend_campaign.py
+BASE=/scratch/hubdigital_coppe/samarone.lima
+git archive "$COMMIT" scripts/forecasting_hpo_sd2_launch | \
+  ssh sdumont "mkdir $BASE/fhpo-launch-$COMMIT && tar -x -C $BASE/fhpo-launch-$COMMIT --strip-components=2"
+
+# login node (set COMMIT to the same 40-hex value)
+R=/scratch/hubdigital_coppe/samarone.lima/fhpo-20260925T071101Z
+LAUNCH=/scratch/hubdigital_coppe/samarone.lima/fhpo-launch-$COMMIT
+python3 "$LAUNCH/amend_campaign.py" bin --root "$R" --from "$LAUNCH" --commit "$COMMIT" \
+  --reason "install amendment-aware launcher for the s1 walltime amendment"
+python3 "$R/bin/amend_campaign.py" walltime --root "$R" --stage s1 --time 30:00:00 \
+  --reason "owner default 2026-09-28: DeepONet bs16 needs 14-20+ h/trial; 4/20 trials hit the 19.2 h deadline"
+ls -l "$R/amendments" "$R/bin.prev-1"
+(cd "$R/bin" && python3 -c 'import json, amend_campaign as a; r="'"$R"'"
+c = json.load(open(r + "/campaign.json")); chain, head = a.load_chain(r)
+print(head, [a.effective_walltime(c, chain, "s1", [i]) for i in range(4)])')
+python3 "$R/bin/advance_campaign.py" --evid "$R" --stage s1 --batch-mode --dry-run
+```
+
+The resolver line must show `('20:00:00', None)` for cell 0 and
+`('30:00:00', 2)` for cells 1-3. While all three models still run, the driver
+dry run answers WAIT (proving the chain loads) and keeps
+`cell=00 STOP:REFUSAL_DETERMINISTIC:NO_TRIAL_FITS`; once a model is ready, its
+dry run's `advance/s1.latest.json` `submitter.stdout` shows `--time=30:00:00`.
+Then continue the usual `advance_campaign.py ... --batch-mode` ticks. The bin amendment may run while
+the current allocations run because this launcher leaves `hpo_batch.py` and
+`hpo_batch_worker.*` unchanged; a later launcher that changes them is refused
+until no job of the campaign is queued.

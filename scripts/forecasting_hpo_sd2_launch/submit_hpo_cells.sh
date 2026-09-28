@@ -235,10 +235,20 @@ def main():
         preflight_block, dict) else None
     require(type(preflight_trials) is int and preflight_trials == 3,
             "preflight.n_trials: " + repr(preflight_trials))
+    # Effective walltime: the latest audited amendment covering this selection
+    # (amend_campaign.py), else the staged stage time. Without an amendments
+    # directory nothing is imported and legacy roots are unchanged.
+    walltime = stage.get("time", slurm["time"])
+    amend, chain, amendment_head, walltime_amendment = None, [], None, None
+    if (root / "amendments").exists():
+        sys.path.insert(0, str(root / "bin"))
+        import amend_campaign as amend
+        chain, amendment_head = amend.load_chain(root)
+        walltime, walltime_amendment = amend.effective_walltime(campaign, chain, args.stage, indices)
     # D9: the chunk ceiling is derived per stage from the campaign's trial
     # target and per-trial cost (measured when present, else the documented
     # assumption), never a bare constant.
-    hours, minutes, seconds = map(int, slurm["time"].split(":"))
+    hours, minutes, seconds = map(int, walltime.split(":"))
     walltime_s = hours * 3600 + minutes * 60 + seconds
     target = preflight_trials if args.stage == "s0" else science["n_trials"]
     max_chunk = derive_max_chunk(
@@ -266,6 +276,12 @@ def main():
             "staging SIF mismatch")
     require(receipt.get("data_hashes") == {row["path"]: row["sha256"] for row in campaign["data"]["files"]},
             "staging data identity mismatch")
+    # Launcher hashes: the latest bin amendment, else the staging receipt;
+    # either way they are checked against the actual files below.
+    accepted_bin = receipt["bin"] if amend is None else amend.accepted_bin(chain, receipt)
+    if amend is not None:
+        require(sha(root / "bin" / "amend_campaign.py") == accepted_bin.get("amend_campaign.py"),
+                "staging batch dependency mismatch: amend_campaign.py")
     manifest_sha = sha(root / "manifest.json")
     require(manifest_sha == receipt.get("manifest_sha256") == campaign["manifest"]["sha256"],
             "staging manifest mismatch")
@@ -284,7 +300,7 @@ def main():
                 and args.attempt == 1 and indices[0] in (1, 2, 3)), "QUALIFICATION_ROOT_REQUIRED")
         for filename in ("slurm_hpo_cell.sh", "slurm_hpo_batch.sh", "hpo_batch.py",
                          "hpo_batch_worker.sh", "hpo_batch_worker.py", "fhpo_tools.py"):
-            require(sha(root / "bin" / filename) == receipt["bin"].get(filename),
+            require(sha(root / "bin" / filename) == accepted_bin.get(filename),
                     "staging batch dependency mismatch: " + filename)
         cell = load(root / "manifest.json")["cells"][indices[0]]
         db = Path(cell["expected_study_db_path"].replace("${ROOT}", str(root)).replace("<campaign-id>", name))
@@ -300,7 +316,7 @@ def main():
         batch_gpus = min(args.batch_gpus, expected_target - attempted) if batch_trial else 1
         if batch_trial:
             batch = root / "bin/slurm_hpo_batch.sh"
-    require(sha(batch) == receipt["bin"].get(batch.name), "staging batch hash mismatch")
+    require(sha(batch) == accepted_bin.get(batch.name), "staging batch hash mismatch")
     staged_utc = dt.datetime.fromisoformat(receipt["utc"].replace("Z", "+00:00"))
     require(staged_utc.tzinfo is not None, "staging UTC must include timezone")
     gate_path = root / stage["gate"]
@@ -329,6 +345,11 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail("INFRA_DEFECT", "submission locked")
+        # amend_campaign.py takes this lock too; refuse if the chain moved
+        # between validation and here.
+        require((amend is not None) == (root / "amendments").exists() and
+                (None if amend is None else amend.load_chain(root)[1]) == amendment_head,
+                "AMENDMENT_CHANGED_DURING_SUBMISSION")
         batch_latch = root / "submissions" / (".%s.batch-mode.json" % args.stage)
         require(args.batch_mode or not batch_latch.exists(), "BATCH_MODE_REQUIRED", "UNKNOWN_SBATCH_RESPONSE")
         # Keep attempt 1's legacy identity so pre-fix intents/jobs still block replay.
@@ -520,7 +541,7 @@ def main():
         require(8 - gpus >= gpu_need, "free_gpus=%d need=%d" % (8 - gpus, gpu_need), "QOS_SUBMIT_LIMIT")
         argv = ["sbatch", "--parsable"]
         for key in ("account", "partition", "qos", "cpus_per_task", "gres", "mem", "time", "exclude", "signal"):
-            value = stage.get("time", slurm[key]) if key == "time" else slurm[key]
+            value = walltime if key == "time" else slurm[key]
             if batch_trial:
                 value = {"gres": "gpu:%d" % batch_gpus, "mem": "%dG" % (40 * batch_gpus)}.get(key, value)
             argv.append("--" + key.replace("_", "-") + "=" + str(value))
@@ -572,7 +593,9 @@ def main():
                         gpus_in_use_before=gpus, gpu_need=gpu_need,
                         campaign_sha256=sha(root / "campaign.json"),
                         staging_sha256=sha(root / "staging-receipt.json"),
-                        gate_sha256=sha(gate_path), batch_sha256=sha(batch))
+                        gate_sha256=sha(gate_path), batch_sha256=sha(batch),
+                        walltime=walltime, walltime_amendment=walltime_amendment,
+                        amendment_head=amendment_head)
         print("INTENT=" + str(journal / (record_name + ".intent.json")), flush=True)
         if args.dry_run:
             print("DRY_RUN=1")

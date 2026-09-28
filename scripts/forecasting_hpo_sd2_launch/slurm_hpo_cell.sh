@@ -363,6 +363,8 @@ row = {
     "chunk_trials": plan.get("chunk_trials"),
     "remaining_trials": plan.get("remaining_trials"),
     "remaining_walltime_s": plan.get("remaining_walltime_s"),
+    "walltime_s": plan.get("walltime_s"),
+    "walltime_source": plan.get("walltime_source"),
     "cost_driven": plan.get("cost_driven"),
     "plan_reason": plan.get("reason"),
     "artifact_path": artifact_path,
@@ -659,6 +661,30 @@ def walltime_seconds(text):
     if total <= 0:
         raise ContractError("WALLTIME_NONPOSITIVE=%r" % text)
     return total
+
+
+def job_walltime(root, campaign, stage, chunk_index, attempt):
+    """(time, source) of THIS job: the --time its own intent submitted.
+
+    A later walltime amendment never extends an already submitted job. With no
+    intent (fixture or hand submission) the staged stage time applies;
+    amendments only increase, so it never exceeds the job's real limit.
+    """
+    name = os.environ.get("SLURM_JOB_NAME", "")
+    path = root / "submissions" / (name + ".intent.json")
+    if not re.fullmatch(r"fhpo-[A-Za-z0-9-]+", name) or not path.is_file():
+        rows = [row for row in campaign["stages"] if row.get("label") == stage]
+        return rows[0].get("time", campaign["slurm"]["time"]), "campaign"
+    intent = load(path)
+    times = [token[len("--time="):] for token in intent.get("argv", [])
+             if isinstance(token, str) and token.startswith("--time=")] \
+        if isinstance(intent, dict) and isinstance(intent.get("argv"), list) else []
+    if not (isinstance(intent, dict) and intent.get("kind") == "intent"
+            and intent.get("dry_run") is False and intent.get("job_name") == name
+            and intent.get("stage") == stage and intent.get("chunk_index") == chunk_index
+            and intent.get("attempt") == attempt and len(times) == 1):
+        raise ContractError("JOB_INTENT_INVALID=%s" % path)
+    return times[0], "intent:" + path.name
 
 
 def study_trial_counts(db_path, study_name):
@@ -1035,7 +1061,8 @@ def main():
         else int(campaign["science"]["n_trials"])
     measured_cost_raw = campaign.get("budget", {}).get("measured_cost")
     measured = measured_cost_for(measured_cost_raw, cell["cell_id"])
-    limit_s = walltime_seconds(campaign["slurm"]["time"])
+    walltime, walltime_source = job_walltime(root, campaign, stage, chunk_index, attempt)
+    limit_s = walltime_seconds(walltime)
     # D9: the chunk ceiling is derived from the campaign's trial target and
     # per-trial cost (measured when present, else the documented assumption),
     # never a bare constant; exceeding CHUNK_HARD_MAX means the campaign
@@ -1069,6 +1096,8 @@ def main():
     plan["attempted"] = attempted
     plan["target"] = target
     plan["remaining_walltime_s"] = remaining_walltime
+    plan["walltime_s"] = limit_s
+    plan["walltime_source"] = walltime_source
     (run / "plan.json").write_text(json.dumps(plan, sort_keys=True))
     if plan["kind"] in ("run", "finalize"):
         argv = build_argv(

@@ -79,6 +79,9 @@ def _load_tools():
 
 
 tools = _load_tools()
+if str(LAUNCH_DIR) not in sys.path:
+    sys.path.insert(0, str(LAUNCH_DIR))
+import amend_campaign as amend  # noqa: E402  (sibling of the staged driver)
 ToolError = tools.ToolError
 EXIT_EVIDENCE: Final = tools.EXIT_EVIDENCE
 EXIT_STOP: Final = 6
@@ -565,10 +568,10 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     user = _opt_str(remote, "user") or os.environ.get("USER") or ""
     if not user:
         raise ToolError(EXIT_EVIDENCE, "SUBMISSION_USER_UNKNOWN")
-    stage_rows = {row.get("label"): row for row in raw.get("stages", [])
-                  if isinstance(row, dict)}
-    stage_time = _opt_str(stage_rows.get(stage_label, {}), "time")
-    walltime_s = _parse_walltime(stage_time) if stage_time else bundle.campaign.walltime_s
+    try:
+        chain, amendment_head = amend.load_chain(bundle.evid)
+    except (ValueError, OSError, KeyError, TypeError) as error:  # AmendmentError is a ValueError
+        raise ToolError(EXIT_EVIDENCE, "AMENDMENT_INVALID %s" % error) from error
     budget = raw.get("budget")
     if not isinstance(budget, dict):
         budget = {}
@@ -576,14 +579,26 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     target = bundle.campaign.preflight_trials if preflight else bundle.campaign.n_trials
     evaluated_floor = (tools.MIN_EVALUATED_PREFLIGHT if preflight
                        else tools.science_trial_floor(target))
-    ceiling = (bundle.campaign.max_chunk_preflight if preflight
-               else bundle.campaign.max_chunk)
+    per_trial_s = tools._assumed_per_trial_s(measured_cost)
+
+    def walltime_for(indices) -> int:
+        """Effective walltime of a new submission of ``indices`` (amendment-aware)."""
+        return _parse_walltime(amend.effective_walltime(raw, chain, stage_label, indices)[0])
+
+    def ceiling_for(walltime: int) -> int:
+        # The submitter derives the same ceiling from the same walltime.
+        return min(tools.derive_max_chunk(target=target, per_trial_s=per_trial_s,
+                                          walltime_s=walltime), tools.CHUNK_HARD_MAX)
+
+    walltime_s = walltime_for(stage.indices)
+    ceiling = ceiling_for(walltime_s)
     record: dict = {
         "schema": ADVANCE_SCHEMA, "campaign": bundle.campaign.name,
         "stage": stage_label, "utc": _utc_now(), "dry_run": dry_run,
         "submission_mode": "batch" if batch_mode else ("cell" if cell_mode else "grouped"),
         "target": target, "evaluated_floor": evaluated_floor,
         "chunk_ceiling": ceiling, "walltime_s": walltime_s,
+        "amendment_head": amendment_head,
         "decision": None, "reason": None, "phase": "decided",
         "chunk": None, "attempt": None, "array": None,
         "in_flight": {}, "cells": {}, "submitter": None,
@@ -744,10 +759,12 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
         cost = measured_cost_entry(measured_cost, cell.cell_id)
         if batch is not None and cost is not None and index != 0 and (counts or {}).get("total", 0) < target:
             cost = dict(cost, overhead_s=cost["overhead_s"] + batch.BATCH_TAIL_RESERVE_S)
+        cell_walltime = walltime_for([index])
         classified[index] = classify_cell(
             index=index, receipts=receipts, counts=counts, db_error=db_error,
             validated_status=validated_status, target=target,
-            evaluated_floor=evaluated_floor, ceiling=ceiling, walltime_s=walltime_s,
+            evaluated_floor=evaluated_floor, ceiling=ceiling_for(cell_walltime),
+            walltime_s=cell_walltime,
             cost=cost,
             retry_dispositions=bundle.campaign.retry_dispositions,
             resubmit_dispositions=bundle.campaign.resubmit_dispositions,
@@ -785,6 +802,7 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             "latest_receipt": latest.get("path"),
             "latest_disposition": latest.get("disposition"),
             "counts": entry["counts"],
+            "walltime_s": walltime_for([index]),
             "worker_exit_warnings": latest.get("worker_exit_warnings", []),
         }
 
