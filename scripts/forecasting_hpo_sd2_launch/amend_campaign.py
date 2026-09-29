@@ -8,9 +8,11 @@ of campaign.json, of staging-receipt.json and of the previous amendment file,
 so editing, removing or reordering an earlier amendment breaks the chain and
 every reader (submitter, driver, this tool) fails closed.
 
-walltime  raises one stage's per-job walltime for NEW submissions only
-          (increase-only, <= 48:00:00). Submitted jobs keep the limit recorded
-          in their intent; the cell planner reads that, never an amendment.
+walltime  sets one stage's per-job walltime for NEW submissions only
+          (above the staged time, <= 48:00:00; lowering an earlier amendment
+          is allowed). Submitted jobs keep the limit recorded in their intent,
+          capped by their actual Slurm limit; the cell planner reads those,
+          never an amendment.
           Declared ``scope.expected_refusals`` cells keep the campaign time so
           their documented refusal is not converted into trial work.
 bin       installs an updated launcher into ROOT/bin (every file atomically
@@ -139,7 +141,7 @@ def load_chain(root):
                 stage = row.get("stage")
                 prior = times.get(stage) or base_walltime(campaign, stage)
                 require(row.get("previous_time") == prior, "PREVIOUS_TIME")
-                check_increase(prior, row.get("time"))
+                check_walltime(base_walltime(campaign, stage), prior, row.get("time"))
                 cells = row.get("cells")
                 require(isinstance(cells, list) and bool(cells) and cells == sorted(set(cells))
                         and set(cells) <= set(amendable_cells(campaign, stage)), "CELLS")
@@ -161,9 +163,16 @@ def load_chain(root):
     return rows, ({"sequence": len(rows), "sha256": previous} if rows else None)
 
 
-def check_increase(previous, time):
+def check_walltime(base, previous, time):
+    """Above the staged time, a real change, and within the cap.
+
+    Lowering is allowed (an association MaxWall can be below an earlier
+    amendment); going to or below the staged time is not, which keeps the
+    planner's no-intent fallback from exceeding any job's real limit.
+    """
     seconds = walltime_seconds(time)
-    require(seconds > walltime_seconds(previous), "WALLTIME_NOT_INCREASED=%s<=%s" % (time, previous))
+    require(seconds > walltime_seconds(base), "WALLTIME_NOT_ABOVE_STAGED=%s<=%s" % (time, base))
+    require(seconds != walltime_seconds(previous), "WALLTIME_UNCHANGED=%s" % time)
     require(seconds <= MAX_WALLTIME_S, "WALLTIME_ABOVE_CAP=%s>48:00:00" % time)
 
 
@@ -265,7 +274,7 @@ def amend_walltime(root, args):
     previous = next((row["time"] for row in reversed(chain)
                      if row["kind"] == "walltime" and row["stage"] == args.stage),
                     None) or base_walltime(campaign, args.stage)
-    check_increase(previous, args.time)
+    check_walltime(base_walltime(campaign, args.stage), previous, args.time)
     cells = amendable_cells(campaign, args.stage)
     require(bool(cells), "NO_AMENDABLE_CELLS")
     return publish(root, chain, head, "walltime", {
@@ -322,7 +331,8 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     walltime = commands.add_parser("walltime", help="raise a stage walltime for new submissions")
     walltime.add_argument("--stage", required=True, choices=("s0", "s1"))
-    walltime.add_argument("--time", required=True, help="HH:MM:SS, above the current value, <= 48:00:00")
+    walltime.add_argument("--time", required=True,
+                          help="HH:MM:SS, above the staged time, different from the current value, <= 48:00:00")
     bins = commands.add_parser("bin", help="install updated launcher files into ROOT/bin")
     bins.add_argument("--from", dest="source", required=True, type=Path, help="uploaded launcher directory")
     bins.add_argument("--commit", required=True, help="40-hex commit the uploaded launcher was taken from")

@@ -231,6 +231,37 @@ def test_planner_uses_this_jobs_submitted_limit(tmp_path: Path, time: str, kind:
         assert plan["reason"] == "NO_TRIAL_FITS"
 
 
+@pytest.mark.parametrize("actual,expected,source", [
+    ("1-00:00:00", 86400, "slurm:24:00:00<intent:"),  # lowered after submission
+    ("1-12:00:00", 108000, "intent:"),                 # never extended beyond the intent
+    (None, 108000, "intent:"),                          # scheduler unavailable: intent
+])
+def test_planner_caps_the_intent_by_the_actual_slurm_limit(
+        tmp_path: Path, actual: str | None, expected: int, source: str) -> None:
+    manifest = json.loads((LAUNCH / "manifest.json").read_text())
+    run = planner_fixture(tmp_path, index=1, measured_cost={
+        "cells": {manifest["cells"][1]["cell_id"]: cost(70000, 60000, 30)}})
+    (tmp_path / "bin").mkdir()
+    shutil.copyfile(LAUNCH / "hpo_batch.py", tmp_path / "bin/hpo_batch.py")
+    job = "fhpo-20260916T000000Z-s1-chunk-01-cell-01"
+    put(tmp_path / "submissions" / (job + ".intent.json"), {
+        "kind": "intent", "dry_run": False, "job_name": job, "stage": "s1",
+        "chunk_index": 1, "attempt": 1, "argv": ["sbatch", "--time=30:00:00", "--array=1%1"]})
+    fake = tmp_path / "fake-slurm"
+    fake.mkdir()
+    squeue = fake / "squeue"
+    squeue.write_text("#!/bin/sh\n" + ("printf '%s\\n' '" + actual + "'\n" if actual else "exit 1\n"))
+    squeue.chmod(0o755)
+    env = planner_env(tmp_path, "s1", 1, 1, index=1, extra={
+        "SLURM_JOB_NAME": job, "SLURM_JOB_ID": "12345", "FHPO_BATCH_GPUS": "2",
+        "PATH": str(fake) + os.pathsep + os.environ["PATH"]})
+    result = run_planner(tmp_path, env)
+    assert result.returncode == 0, result.stderr
+    plan = json.loads((run / "plan.json").read_text())
+    assert plan["walltime_s"] == expected and plan["walltime_source"].startswith(source)
+    assert expected - 5 <= plan["remaining_walltime_s"] <= expected
+
+
 def test_planner_refuses_an_intent_of_another_identity(tmp_path: Path) -> None:
     run = planner_fixture(tmp_path, index=1)
     job = "fhpo-20260916T000000Z-s1-chunk-01-cell-01"
@@ -277,7 +308,7 @@ def test_tampered_or_broken_chain_is_refused(tmp_path: Path, damage: str) -> Non
         row = json.loads((directory / "0002-walltime.json").read_text())
         row.update(sequence=3, previous_time="30:00:00",
                    previous_sha256=digest(directory / "0002-walltime.json"))
-        row.update({"forged-decrease": {"time": "25:00:00"},
+        row.update({"forged-decrease": {"time": "20:00:00"},
                     "forged-over-cap": {"time": "48:00:01"},
                     "forged-refusal-cell": {"time": "32:00:00", "cells": [0, 1, 2, 3]}}[damage])
         put(directory / "0003-walltime.json", row)
@@ -293,19 +324,34 @@ def test_tampered_or_broken_chain_is_refused(tmp_path: Path, damage: str) -> Non
 
 
 @pytest.mark.parametrize("time,message", [
-    ("20:00:00", "WALLTIME_NOT_INCREASED"), ("19:59:59", "WALLTIME_NOT_INCREASED"),
+    ("20:00:00", "WALLTIME_NOT_ABOVE_STAGED"), ("19:59:59", "WALLTIME_NOT_ABOVE_STAGED"),
     ("48:00:01", "WALLTIME_ABOVE_CAP"), ("72:00:00", "WALLTIME_ABOVE_CAP"),
     ("30:60:00", "WALLTIME_INVALID"), ("30h", "WALLTIME_INVALID"),
 ])
-def test_walltime_is_increase_only_and_capped(tmp_path: Path, time: str, message: str) -> None:
+def test_walltime_stays_above_staged_and_capped(tmp_path: Path, time: str, message: str) -> None:
     bed = live_like(tmp_path)
     assert amend_bin(bed, upload(tmp_path)).returncode == 0
     result = amend_walltime(bed, time)
     assert result.returncode == 65 and message in result.stderr
     assert chain_files(bed) == ["0001-bin.json"]
     assert amend_walltime(bed, "48:00:00").returncode == 0
-    assert amend_walltime(bed, "47:00:00").returncode == 65
+    unchanged = amend_walltime(bed, "48:00:00")
+    assert unchanged.returncode == 65 and "WALLTIME_UNCHANGED" in unchanged.stderr
     assert chain_files(bed) == ["0001-bin.json", "0002-walltime.json"]
+
+
+def test_walltime_can_be_lowered_but_not_to_the_staged_time(tmp_path: Path) -> None:
+    # The association MaxWall (24 h) was below the first amendment (30 h).
+    bed = live_like(tmp_path)
+    assert amend_bin(bed, upload(tmp_path)).returncode == 0
+    assert amend_walltime(bed, "30:00:00").returncode == 0
+    assert amend_walltime(bed, "24:00:00").returncode == 0
+    floor = amend_walltime(bed, "20:00:00")
+    assert floor.returncode == 65 and "WALLTIME_NOT_ABOVE_STAGED" in floor.stderr
+    assert chain_files(bed) == ["0001-bin.json", "0002-walltime.json", "0003-walltime.json"]
+    chain, _ = amend.load_chain(bed.root)
+    assert amend.effective_walltime(bed.campaign, chain, "s1", [1]) == ("24:00:00", 3)
+    assert amend.effective_walltime(bed.campaign, chain, "s1", [0])[1] is None
 
 
 def test_walltime_requires_an_amendment_aware_bin(tmp_path: Path) -> None:

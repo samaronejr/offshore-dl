@@ -277,7 +277,13 @@ Each submission intent records `walltime`, `walltime_amendment` and
 `amendment_head` (sequence + sha256 of the newest amendment) for audit.
 A root without `amendments/` behaves exactly as before.
 
-- `walltime`: increase-only, at most `48:00:00`, for **new submissions only**.
+- `walltime`: above the staged time, at most `48:00:00`, for **new submissions
+  only**; lowering an earlier amendment is allowed. Check the association
+  limit first: `hubdigital_coppe` has `MaxWall=1-00:00:00` on
+  `lncc-h100_shared` (`sacctmgr -n -P show assoc user=$USER format=Partition,MaxWall`);
+  a longer job pends forever with `AssocMaxWallDurationPerJobLimit`. If a queued
+  job's limit is lowered with `scontrol update TimeLimit=`, the planner caps
+  its recorded `--time` by the job's actual Slurm limit (`squeue -o %l`).
   The submitter uses the latest walltime amendment of the stage for
   `sbatch --time` and its chunk ceiling; the driver uses it for the ceiling and
   `refusal_is_deterministic`. A submitted job keeps its own limit: the cell

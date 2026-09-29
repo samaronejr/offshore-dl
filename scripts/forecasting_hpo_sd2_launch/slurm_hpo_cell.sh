@@ -663,12 +663,44 @@ def walltime_seconds(text):
     return total
 
 
+def slurm_time_limit():
+    """This job's actual Slurm TimeLimit as HH:MM:SS, or None if unknown.
+
+    The scheduler can lower a queued job's limit after submission (for example
+    `scontrol update TimeLimit=` to satisfy an association MaxWall), so the
+    recorded --time is only an upper bound.
+    """
+    job = os.environ.get("SLURM_JOB_ID", "")
+    if not job.isdigit():
+        return None
+    import subprocess
+    try:
+        result = subprocess.run(["squeue", "-h", "-j", job, "-o", "%l"],
+                                capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.fullmatch(r"(?:(\d+)-)?(\d+):([0-5]\d):([0-5]\d)", result.stdout.strip())
+    if result.returncode or match is None:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return "%d:%02d:%02d" % (days * 24 + hours, minutes, seconds)
+
+
 def job_walltime(root, campaign, stage, chunk_index, attempt):
+    """(time, source) of THIS job, capped by its actual Slurm limit."""
+    time_text, source = submitted_walltime(root, campaign, stage, chunk_index, attempt)
+    actual = slurm_time_limit()
+    if actual is not None and walltime_seconds(actual) < walltime_seconds(time_text):
+        return actual, "slurm:%s<%s" % (actual, source)
+    return time_text, source
+
+
+def submitted_walltime(root, campaign, stage, chunk_index, attempt):
     """(time, source) of THIS job: the --time its own intent submitted.
 
     A later walltime amendment never extends an already submitted job. With no
     intent (fixture or hand submission) the staged stage time applies;
-    amendments only increase, so it never exceeds the job's real limit.
+    amendments never go below it, so it never exceeds the job's real limit.
     """
     name = os.environ.get("SLURM_JOB_NAME", "")
     path = root / "submissions" / (name + ".intent.json")
