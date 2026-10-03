@@ -26,6 +26,23 @@ _SampleT_co = TypeVar("_SampleT_co", covariant=True)
 
 
 @runtime_checkable
+class _FitTrial(Protocol):
+    def set_user_attr(self, key: str, value: object) -> None: ...
+
+
+def cumulative_imputer_fits(study: Study) -> int:
+    """Trial-owned evidence is authoritative; the study counter is a mirror."""
+    values: list[object] = [study.user_attrs.get("imputer_fit_legacy_baseline", 0)]
+    values.extend(t.user_attrs.get("imputer_fit_calls", 0) for t in study.get_trials())
+    counts: list[int] = []
+    for value in values:
+        if type(value) is not int or value < 0:
+            raise ValueError("invalid persisted imputer fit count")
+        counts.append(value)
+    return sum(counts)
+
+
+@runtime_checkable
 class _InputImputer(Protocol):
     def fit_input_imputer_for_samples(self, sample_indices: list[int]) -> None: ...
 
@@ -52,6 +69,9 @@ class ForecastingTrainPoolSubset(Dataset[_SampleT_co]):
         self.imputer_fit_calls_cumulative = 0
         self._fit_scope = hashlib.sha256()
         self._study: Study | None = None
+        self._trial: _FitTrial | None = None
+        self._trial_fits = 0
+        self._trial_scope = hashlib.sha256()
 
     def __len__(self) -> int:
         return len(self.indices)
@@ -63,25 +83,36 @@ class ForecastingTrainPoolSubset(Dataset[_SampleT_co]):
         return self.dataset[self.indices[index]]
 
     def begin_hpo_invocation(self, study: Study) -> None:
-        """Restore study-wide evidence and reset this invocation's counters.
+        """Restore trial-owned counts, including successful fits in failed trials.
 
-        HPO runs one writer per study. Persist each completed imputer fit, not
-        just completed trials, so pruning or a later training error cannot
-        discard evidence and a zero-trial finalize can recover the count.
+        Legacy migration is done once, before concurrent batch workers start.
+        Only the single-writer post-pass refreshes the batch study-level mirror.
         """
         cumulative: object = study.user_attrs.get("imputer_fit_calls_cumulative", 0)
         if type(cumulative) is not int or cumulative < 0:
             raise ValueError("invalid study imputer_fit_calls_cumulative")
+        if "imputer_fit_legacy_baseline" not in study.user_attrs:
+            study.set_user_attr("imputer_fit_legacy_baseline", cumulative)
         self.imputer_fit_calls = 0
-        self.imputer_fit_calls_cumulative = cumulative
+        self.imputer_fit_calls_cumulative = cumulative_imputer_fits(study)
         self._fit_scope = hashlib.sha256()
         self._study = study
+        self._trial = None
+
+    def begin_hpo_trial(self, trial: object) -> None:
+        if not isinstance(trial, _FitTrial):
+            raise TypeError("HPO imputer trial must support user attributes")
+        self._trial = trial
+        self._trial_fits = 0
+        self._trial_scope = hashlib.sha256()
 
     @property
     def imputer_fit_scope_sha256(self) -> str:
         return self._fit_scope.hexdigest()
 
     def imputer_fit_metadata(self) -> dict[str, int | str]:
+        if self._study is not None:
+            self.imputer_fit_calls_cumulative = cumulative_imputer_fits(self._study)
         return {
             "imputer_fit_calls": self.imputer_fit_calls,
             "imputer_fit_calls_cumulative": self.imputer_fit_calls_cumulative,
@@ -107,7 +138,16 @@ class ForecastingTrainPoolSubset(Dataset[_SampleT_co]):
         self.imputer_fit_calls += 1
         self.imputer_fit_calls_cumulative += 1
         self._fit_scope.update((scope + "\n").encode("ascii"))
+        if self._trial is not None:
+            self._trial_fits += 1
+            self._trial_scope.update((scope + "\n").encode("ascii"))
+            self._trial.set_user_attr("imputer_fit_calls", self._trial_fits)
+            self._trial.set_user_attr("imputer_fit_scope_sha256", self._trial_scope.hexdigest())
         if self._study is not None:
-            self._study.set_user_attr(
-                "imputer_fit_calls_cumulative", self.imputer_fit_calls_cumulative
-            )
+            if self._trial is None:
+                raise RuntimeError("HPO imputer fit requires a trial owner")
+            self.imputer_fit_calls_cumulative = cumulative_imputer_fits(self._study)
+            if not self._study.user_attrs.get("batch_storage"):
+                self._study.set_user_attr(
+                    "imputer_fit_calls_cumulative", self.imputer_fit_calls_cumulative
+                )

@@ -154,6 +154,14 @@ class OptunaObjective:
             kwargs["branch_hidden"] = [w, w]
 
         from offshore_dl.training.experiment import ExperimentRunner
+        from offshore_dl.training.forecasting_hpo_subset import (
+            ForecastingTrainPoolSubset,
+        )
+        from offshore_dl.training.hpo_batch_admission import admit_batch_trial
+
+        if isinstance(self.dataset, ForecastingTrainPoolSubset):
+            self.dataset.begin_hpo_trial(trial)
+            admit_batch_trial(trial, cfg)
 
         runner_candidate = ExperimentRunner(
             model_class=self.model_class,

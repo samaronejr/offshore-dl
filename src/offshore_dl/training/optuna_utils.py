@@ -111,10 +111,16 @@ def create_study(
 
         db_dir = os.path.dirname(db_path) or "."
         if not os.access(db_dir, os.W_OK):
+            if os.environ.get("FHPO_BATCH_WORKER"):
+                raise OSError("Batch SQLite directory is not writable: " + db_dir)
             logger.warning(
                 "Optuna storage dir not writable (%s), using in-memory", db_dir
             )
             storage = None
+        if storage and os.environ.get("FHPO_BATCH_WORKER"):
+            storage = optuna.storages.RDBStorage(
+                storage, engine_kwargs={"connect_args": {"timeout": 60}}
+            )
     pruner_type = cfg.optuna.pruner if hasattr(cfg, "optuna") else "median"
 
     if pruner_type == "median":

@@ -21,7 +21,10 @@ from offshore_dl.evaluation.cv import (
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.models.dummy import DummyModel
 from offshore_dl.training import experiment, optuna_utils
-from offshore_dl.training.forecasting_hpo_subset import ForecastingTrainPoolSubset
+from offshore_dl.training.forecasting_hpo_subset import (
+    ForecastingTrainPoolSubset,
+    cumulative_imputer_fits,
+)
 from scripts import run_optuna_hpo
 
 
@@ -149,6 +152,81 @@ def test_corrupt_persisted_count_fails_closed(bad_count: Any) -> None:
     subset = ForecastingTrainPoolSubset(_RecordingDataset(), [10, 20, 30])
     with pytest.raises(ValueError):
         subset.begin_hpo_invocation(study)
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_trial_counts_preserve_legacy_baseline_and_failed_fits(batch: bool) -> None:
+    study = optuna.create_study()
+    study.set_user_attr("imputer_fit_calls_cumulative", 4)
+    study.set_user_attr("batch_storage", batch)
+    subset = ForecastingTrainPoolSubset(_RecordingDataset(), [10, 20, 30])
+    subset.begin_hpo_invocation(study)
+    trial = study.ask()
+    subset.begin_hpo_trial(trial)
+    subset.fit_input_imputer_for_samples([2, 0, 2])
+    subset.fit_input_imputer_for_samples([1])
+    _ = study.tell(trial, state=optuna.trial.TrialState.FAIL)
+    assert trial.user_attrs["imputer_fit_calls"] == 2
+    assert trial.user_attrs["imputer_fit_scope_sha256"] == _scope_digest([[10, 30], [20]])
+    assert study.user_attrs["imputer_fit_calls_cumulative"] == (4 if batch else 6)
+    assert cumulative_imputer_fits(study) == 6
+    subset.begin_hpo_invocation(study)
+    assert study.user_attrs["imputer_fit_legacy_baseline"] == 4
+    assert subset.imputer_fit_metadata() == {
+        "imputer_fit_calls": 0,
+        "imputer_fit_calls_cumulative": 6,
+        "imputer_fit_scope_sha256": _scope_digest([]),
+    }
+    next_trial = study.ask()
+    subset.begin_hpo_trial(next_trial)
+    subset.fit_input_imputer_for_samples([0])
+    assert next_trial.user_attrs["imputer_fit_calls"] == 1
+    assert next_trial.user_attrs["imputer_fit_scope_sha256"] == _scope_digest([[10]])
+    assert cumulative_imputer_fits(study) == 7
+
+
+@pytest.mark.parametrize("bad_count", [True, -1, 1.5, "3"])
+@pytest.mark.parametrize("location", ["legacy", "trial"])
+def test_corrupt_trial_owned_count_fails_closed(bad_count: object, location: str) -> None:
+    study = optuna.create_study()
+    if location == "legacy":
+        study.set_user_attr("imputer_fit_legacy_baseline", bad_count)
+    else:
+        study.ask().set_user_attr("imputer_fit_calls", bad_count)
+    with pytest.raises(ValueError, match="^invalid persisted imputer fit count$"):
+        _ = cumulative_imputer_fits(study)
+
+
+def test_missing_trial_owner_refuses_after_successful_underlying_fit() -> None:
+    source = _RecordingDataset()
+    study = optuna.create_study()
+    subset = ForecastingTrainPoolSubset(source, [10, 20, 30])
+    subset.begin_hpo_invocation(study)
+    with pytest.raises(RuntimeError, match="^HPO imputer fit requires a trial owner$"):
+        subset.fit_input_imputer_for_samples([0])
+    assert source.fit_scopes == [[10]]
+    assert subset.imputer_fit_calls == 1
+    assert subset.imputer_fit_scope_sha256 == _scope_digest([[10]])
+    assert "imputer_fit_calls_cumulative" not in study.user_attrs
+    assert cumulative_imputer_fits(study) == 0
+
+
+def test_trial_owner_requires_only_structural_attribute_writer() -> None:
+    attrs: dict[str, object] = {}
+
+    class TrialWriter:
+        def set_user_attr(self, key: str, value: object) -> None:
+            attrs[key] = value
+
+    subset = ForecastingTrainPoolSubset(_RecordingDataset(), [10, 20, 30])
+    with pytest.raises(TypeError, match="HPO imputer trial must support user attributes"):
+        subset.begin_hpo_trial(object())
+    subset.begin_hpo_trial(TrialWriter())
+    subset.fit_input_imputer_for_samples([0])
+    assert attrs == {
+        "imputer_fit_calls": 1,
+        "imputer_fit_scope_sha256": _scope_digest([[10]]),
+    }
 
 
 class _ForecastDataset(Dataset[tuple[torch.Tensor, torch.Tensor, dict[str, int]]]):
