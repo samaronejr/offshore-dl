@@ -35,16 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for sweep_utils
 
-from sweep_utils import (
-    make_holdout as _make_holdout,
-    make_inner_cv as _make_inner_cv,
-    split_metadata as _split_metadata,
-    aggregate as _aggregate,
-    zero_shot_evaluate as _zero_shot_evaluate,
-    _unwrap_eval_result,
-    load_fm_class as _load_fm_class,
-    parse_horizons as _parse_horizons,
-)
+import sweep_utils as _sweep_utils
 
 from offshore_dl.data.datasets import SPEBergDataset
 from offshore_dl.data.feature_schema import FeatureSchemaContractError
@@ -91,6 +82,15 @@ from offshore_dl.utils.serialization import (
 from offshore_dl.utils.serialization import (
     make_serializable_mapping as _make_serializable_mapping,
 )
+
+_make_holdout = _sweep_utils.make_holdout
+_make_inner_cv = _sweep_utils.make_inner_cv
+_split_metadata = _sweep_utils.split_metadata
+_aggregate = _sweep_utils.aggregate
+_zero_shot_evaluate = _sweep_utils.zero_shot_evaluate
+_unwrap_eval_result = _sweep_utils._unwrap_eval_result
+_load_fm_class = _sweep_utils.load_fm_class
+_parse_horizons = _sweep_utils.parse_horizons
 
 logging.basicConfig(
     level=logging.INFO,

@@ -12,15 +12,13 @@ import torch
 
 from offshore_dl.campaigns.pin_conventions import canonical_digest
 from offshore_dl.evaluation.scalar_metric import JsonObject
-from offshore_dl.training.stage1_contract_primitives import (
-    Stage1ClaimError as Stage1ClaimError,
-)
-from offshore_dl.training.stage1_contract_primitives import (
-    stage1_contract_payload_sha256 as stage1_contract_payload_sha256,
-)
+from offshore_dl.training import stage1_contract_primitives as _contract_primitives
 
 if TYPE_CHECKING:
     from offshore_dl.training.stage1_segment_contract import FreshStage1SegmentContract
+
+Stage1ClaimError = _contract_primitives.Stage1ClaimError
+stage1_contract_payload_sha256 = _contract_primitives.stage1_contract_payload_sha256
 
 STAGE1_GLOBAL_TARGET: Final = 30
 STAGE1_TRIAL_FOLDS: Final = 5
