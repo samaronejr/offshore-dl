@@ -70,3 +70,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
+markers = [
+    "real_weights: loads pinned foundation-model weights; requires separately authorized model assets and execution",
+]

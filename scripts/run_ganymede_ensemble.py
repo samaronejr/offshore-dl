@@ -36,7 +36,7 @@ from sklearn.linear_model import LinearRegression
 
 # Allow invocation from project root.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from offshore_dl.data.datasets import GanymedeDataset
 from offshore_dl.data.forecasting_artifact_consumer import (
@@ -56,20 +56,33 @@ from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     parse_metric_json_object,
 )
+from offshore_dl.models.zero_shot_forecasting import raw_target_history
 from offshore_dl.run_experiment import build_experiment
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import (
     SerializableInput,
+)
+from offshore_dl.utils.serialization import (
     make_serializable as _make_serializable,
 )
-from sweep_utils import (
+from scripts.sweep_utils import (
     collect_mase_context as _collect_mase_context,
+)
+from scripts.sweep_utils import (
     extract_metadata_arrays as _extract_metadata_arrays,
+)
+from scripts.sweep_utils import (
     load_fm_class as _load_fm_class,
+)
+from scripts.sweep_utils import (
     make_holdout as _make_holdout,
+)
+from scripts.sweep_utils import (
     make_inner_cv as _make_inner_cv,
+)
+from scripts.sweep_utils import (
     resolve_dataset_mase_seasonal_period as _resolve_dataset_mase_seasonal_period,
 )
 
@@ -167,7 +180,9 @@ def _predict_fm_indices(
     metadata_rows = []
     for start in range(0, len(indices), batch_size):
         batch_idx = indices[start : start + batch_size]
-        batch_x = torch.stack([dataset[int(i)][0] for i in batch_idx])
+        batch_x = torch.stack([
+            torch.from_numpy(raw_target_history(dataset, int(i))) for i in batch_idx
+        ])
         batch_y = torch.stack([dataset[int(i)][1] for i in batch_idx])
         batch_metadata = [dataset[int(i)][2] for i in batch_idx]
         batch = (batch_x, batch_y, batch_metadata)

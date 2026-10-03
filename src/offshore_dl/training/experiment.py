@@ -81,6 +81,7 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
     ThreeWPredictionMaterial,
 )
 from offshore_dl.models.base import BaseModel, FixedFitBatch, model_summary
+from offshore_dl.models.zero_shot_forecasting import RawTargetSubset, RawZeroShotModel
 from offshore_dl.training.trainer import (
     CostResults,
     FixedFitDataLoader,
@@ -1156,7 +1157,8 @@ class ExperimentRunner:
 
         prediction_only = prediction_plan is not None and task == "classification"
         if is_zero_shot and task == "forecasting":
-            test_subset = Subset(self.dataset, test_index_list)
+            subset_type = RawTargetSubset if isinstance(model, RawZeroShotModel) else Subset
+            test_subset = subset_type(self.dataset, test_index_list)
         elif prediction_only:
             assert mean is not None and std is not None
             test_subset = PredictionNormalizedSubset(
@@ -1585,8 +1587,9 @@ class ExperimentRunner:
             )
 
         if is_zero_shot and task == "forecasting":
-            train_subset = Subset(self.dataset, train_indices)
-            val_subset = Subset(self.dataset, val_indices)
+            subset_type = RawTargetSubset if isinstance(model, RawZeroShotModel) else Subset
+            train_subset = subset_type(self.dataset, train_indices)
+            val_subset = subset_type(self.dataset, val_indices)
         else:
             train_subset = NormalizedSubset(
                 self.dataset,
