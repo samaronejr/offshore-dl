@@ -29,6 +29,8 @@ venv/
 target/
 vendor/
 *.log
+# Raw forecasting-repair logs are members of checksum-bound evidence packages.
+!/reports/forecasting_repair/sd2/repaired-v1/**/raw/*.log
 coverage/
 .cache/
 tmp/
@@ -54,7 +56,7 @@ optuna.db
 .gsd/DISCUSSION-MANIFEST.json
 .gsd/milestones/**/*-CONTINUE.md
 .gsd/milestones/**/continue.md
-data/
+/data/
 # Keep the package data submodule trackable while root runtime data stays ignored.
 !src/offshore_dl/data/
 !src/offshore_dl/data/*.py
@@ -73,26 +75,10 @@ data/
 .omc/
 .claude/
 .sisyphus/
-AGENTS.md
-**/AGENTS.md
 scripts/
 !scripts/
 !scripts/sweep_utils.py
 !scripts/ci/
 !scripts/ci/select_hosted_cpu_partition.py
 session-*.md
-# Keep the rrv1 campaign-evidence deliverables trackable while scratch docs stay ignored.
-docs/*
-!docs/rrv1_discovery.md
-!docs/rrv1_worktrees.md
-!docs/ci.md
-!docs/ci-partitions.md
-!docs/environment.md
-!docs/campaigns.md
-!docs/rrv1_image_publication.md
-!docs/rrv1_discovery/
-docs/rrv1_discovery/*
-!docs/rrv1_discovery/*.md
 error_log_runtime/
-.dockerignore
-.gitignore

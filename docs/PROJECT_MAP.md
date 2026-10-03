@@ -1,0 +1,49 @@
+# offshore-dl project map
+
+Classification and forecasting are maintained in one repository. Task names in
+the existing entrypoints identify the workflow; branches identify pending code
+changes, and original commits/manifests identify experiments.
+
+## Authority and working areas
+
+The approved integration base is GitHub main
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`. The local integration branch is
+`integrate/offshore-dl-consolidation-20261003`. The older local branch named
+`main` remains at `1add9dfab61366e3c4038b460e1fd7b415fc8bb5`.
+
+The integration checkout is `/home/samarone/Documents/offshore-dl-consolidation-20261003`.
+The primary `/home/samarone/Documents/final_msc_prh` checkout is protected.
+The forecasting-preprocessing checkout contains active, dirty work. Existing
+worktrees remain preserved; their directory names are not branch authority.
+See [the consolidation record](consolidation-record.md) for source disposition
+and current verification rather than inferring integration from old PR status.
+
+## Supported workflows
+
+| Workflow | Existing entrypoints | Configuration and protocol |
+| --- | --- | --- |
+| 3W classification | `python -m offshore_dl --help`; `scripts/run_production_3w.py`; `scripts/run_production_3w_features.py` | `configs/data/3w.yaml`, model YAMLs, explicit feature/window variants. Standard 720-window Stage 1 and Stage 2 variants remain separate. |
+| Classification HPO | `scripts/run_optuna_hpo.py`; `scripts/validate_hpo_3w_results.py` | Existing campaign, trial accounting, final-evaluation and artifact-admission contracts. Resume capabilities are listed by integration checkpoint in the record. |
+| Forecasting | `scripts/run_production_{ganymede,volve,spe_berg,inner_mongolia}.py`; generic package entrypoint | Corresponding `configs/data/*.yaml`, model YAMLs, preprocessing profile, target scale, well selection, horizon and evaluation track. |
+| Forecasting reporting | `scripts/aggregate_forecasting_results.py`; `offshore_dl.analysis.forecasting_audit` | Validate each declared evidence cohort before comparison; name the metric family and retain source identities. |
+| CDF anomaly detection | `scripts/run_production_cdf.py`; existing package entrypoint | Retained CDF configuration and distinct reconstruction/forecast-error protocols. |
+
+These are navigation references, not authorization to run production or submit
+jobs. Safe entrypoint verification uses `--help` and isolated synthetic fixtures.
+See [scripts](../scripts/README.md), [configuration](../configs/README.md),
+[campaign contracts](campaigns.md), [environment pins](environment.md), and
+[CI partitions](ci-partitions.md).
+
+## Experiment provenance
+
+| Evidence family | Original identity and location | Interpretation |
+| --- | --- | --- |
+| May dissertation freeze | `dissertation-evidence-2026-05`; existing `reports/dissertation_*` and external archive manifests | Historical status remains governed by the existing claim ledger. |
+| Forecasting closure `fhpo-20260925T071101Z` | HPO producer `3b6854032bfba763a2de7f69b56f93313ab6961f`; evaluator `9d4084a5a651251de2a927da8e07b9af61d9b5bc`; original publication on `forecasting/preprocessing-audit` at `reports/forecasting_hpo/fhpo-20260925T071101Z/` | Scoped accounting closure; publication HEAD is not the producer and does not certify independent backup completeness. |
+| RRV1 M4 candidate | Existing `reports/rrv1/m4-schema-v3-dry-run-candidate.json` and its original source pins | Historical candidate provenance and policy/probe records stay unchanged; current validators are tested separately. |
+| 3W Stage 1 / Stage 2 | Existing immutable grants, campaign IDs, receipts and source/configuration pins on their recorded branches | Distinct trial budgets, features/windows and fixed-config/HPO cohorts are never pooled by consolidation. |
+
+Historical branches and reports remain accessible under their original refs.
+Unintegrated capabilities and pending scientific-policy alternatives are listed
+in the consolidation record. Source integration does not promote claims or
+establish numerical equivalence of experiments.

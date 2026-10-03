@@ -1,5 +1,10 @@
 # configs/
 
+See [the project map](../docs/PROJECT_MAP.md) for classification and forecasting
+workflow routing, and [the consolidation record](../docs/consolidation-record.md)
+for integration status. Preserve historical configuration pins and keep
+Stage 1/Stage 2 and forecasting profiles/scales distinct.
+
 Hierarchical YAML configuration using [OmegaConf](https://omegaconf.readthedocs.io/).
 
 Configuration is merged in order: `base.yaml` ← `data/*.yaml` ← `models/*.yaml` ← CLI overrides.

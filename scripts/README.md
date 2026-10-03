@@ -1,5 +1,9 @@
 # scripts/
 
+Use [the project map](../docs/PROJECT_MAP.md) to select classification,
+forecasting or retained CDF entrypoints. Integration status and safe verification
+boundaries are recorded in [the consolidation record](../docs/consolidation-record.md).
+
 Production scripts, HPO launchers, Slurm job definitions, and analysis utilities. Run scripts from the project root; they add `src/` to `sys.path` internally.
 
 New production benchmark writers default to `results/post_fix/` unless `--results-dir` or `OFFSHORE_DL_RESULTS_DIR` is set. HPO stays under `results/hpo/` unless `--output-dir` is set.

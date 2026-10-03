@@ -1,5 +1,10 @@
 # offshore-dl
 
+For maintained classification and forecasting workflows, start with
+[the project map](docs/PROJECT_MAP.md). The
+[local consolidation record](docs/consolidation-record.md) distinguishes
+integrated source, pending capabilities, historical evidence and verification.
+
 **Benchmarking Deep Learning for Offshore Production Monitoring**
 
 MSc dissertation — UFRJ/COPPE PEE  
