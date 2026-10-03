@@ -19,6 +19,7 @@ from offshore_dl.campaigns.stage1_hpo_types import (
 )
 from offshore_dl.evaluation.prediction_artifact_io import parse_strict_object
 from offshore_dl.evaluation.scalar_metric import JsonValue
+from offshore_dl.training.hpo_result_schema import ResultContractError, parse_segmentation
 
 _GIT_ID: Final = re.compile(r"^[0-9a-f]{40}$")
 _RECEIPT_FIELDS: Final = {
@@ -94,7 +95,7 @@ def parse_execution_receipt(
     expected: ArtifactAuthority,
 ) -> ReceiptEvidence:
     payload = parse_strict_object(content, str(reference.path))
-    if set(payload) != _RECEIPT_FIELDS or payload.get("schema_version") != 1:
+    if set(payload) - {"segmentation"} != _RECEIPT_FIELDS or payload.get("schema_version") != 1:
         fail("receipt_fields", str(reference.path), ",".join(sorted(payload)))
     kind = _text(payload.get("receipt_kind"), "receipt_kind")
     expected_state = _STATUS.get(kind)
@@ -118,7 +119,15 @@ def parse_execution_receipt(
     terminal = payload.get("terminal")
     if not isinstance(terminal, bool) or (status, terminal) != expected_state:
         fail("receipt_status", kind, f"{status}:{terminal}")
-    return ReceiptEvidence(reference, kind, status, terminal, expected)
+    segmentation = None
+    if "segmentation" in payload:
+        try:
+            segmentation = parse_segmentation(payload["segmentation"])
+        except ResultContractError as error:
+            fail(error.code, error.field, error.detail)
+        if segmentation["campaign_id"] != expected.campaign_id:
+            fail("receipt_segmentation_binding", kind, "lineage campaign differs")
+    return ReceiptEvidence(reference, kind, status, terminal, expected, segmentation)
 
 
 def parse_source_equivalence(

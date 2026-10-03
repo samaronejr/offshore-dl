@@ -26,6 +26,10 @@ from uuid import uuid4
 import hashlib
 import json
 import logging
+import math
+import platform
+import subprocess
+import threading
 import os
 import sys
 import time
@@ -58,12 +62,16 @@ from omegaconf import DictConfig, OmegaConf
 from scripts.lib.stage1_segment_evidence import (
     binding_matches, campaign_evidence, execution_ordinal, owner_cancelled, required_counter,
 )
-from offshore_dl.training.stage1_checkpoints import CheckpointKind, read_latest
+from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, CheckpointKind, read_latest
 from offshore_dl.training.stage1_segments import (
     SegmentRequest, SegmentResult, SegmentOutcome, SegmentPause,
-    is_segment_rejection, segment_signal_handlers,
+    is_segment_rejection, segment_signal_handlers, run_segmented_stage1,
 )
 
+from offshore_dl.campaigns.pin_conventions import digest_of_text
+from offshore_dl.training.stage1_final_phase import (
+    FinalEvaluationInput, FinalPhaseInput, FinalPhasePublication, run_stage1_final_phase,
+)
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.data.datasets import (
     ThreeWDataset,
@@ -207,6 +215,8 @@ from offshore_dl.training.stage1_claim_contract import (
     require_stage1_protocol,
 )
 from offshore_dl.training.stage1_trial_accounting import (
+    Stage1ClaimRun,
+    stage1_writer_lease,
     Stage1OptimizationRequest,
     run_stage1_optimization,
     stage1_claim_run,
@@ -306,6 +316,15 @@ class _Args(argparse.Namespace):
     final_eval: bool = True
     runtime_shape_preflight: bool = False
     stage1_claim: bool = False
+    stage1_segmented: bool = False
+    campaign_root: Path | None = None
+    segment_walltime_seconds: int | None = None
+    max_segments: int | None = None
+    segment_reserve_seconds: int = 900
+    first_unit_reserve_seconds: int = 10800
+    checkpoint_boundary: Literal['fold', 'trial'] = 'fold'
+    segment_id: str | None = None
+    admission_factor: float = 1.25
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -1343,9 +1362,11 @@ def run_3w_hpo(
     preprocessing_profile: str | None = None,
     prediction_plan: ThreeWProducerPlan | None = None,
     stage1_claim: bool = False,
-) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial]:
-    """Run HPO for a 3W model."""
-    if stage1_claim:
+    segment: SegmentRequest | None = None,
+    final_publication: FinalPhasePublication | None = None,
+) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial] | SegmentResult:
+    """Run HPO for a 3W model, optionally through durable final publication."""
+    if stage1_claim or segment is not None:
         require_stage1_protocol(
             Stage1ProtocolRequest(
                 n_trials,
@@ -1355,7 +1376,6 @@ def run_3w_hpo(
                 force,
             )
         )
-    from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
     _reject_forbidden_a3_preprocessing(
@@ -1393,8 +1413,7 @@ def run_3w_hpo(
     logger.info("  Search space: %s", list(search_space.keys()))
 
     cfg = _load_3w_trial_config(
-        (base_config_path, data_config_path, config_path),
-        device,
+        (base_config_path, data_config_path, config_path), device,
         governed=prediction_plan is not None,
     )
     study_name = _campaign_study_name(
@@ -1407,7 +1426,7 @@ def run_3w_hpo(
         cfg,
         storage_dir,
         study_name,
-        resume=resume,
+        resume=resume or segment is not None,
         force=force,
     )
     if stage1_claim and storage_uri is None:
@@ -1497,6 +1516,45 @@ def run_3w_hpo(
         seed=42,
     )
 
+    branch_mode = None
+    if model_name == "fkmad":
+        if preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
+            branch_mode = A2_BRANCH_MODE
+        elif _is_a3_single_branch_campaign(campaign_id):
+            branch_mode = A3_BRANCH_MODE
+
+    def final_inputs(hpo_result: Mapping[str, object], trial_state: Mapping[str, object]) -> FinalPhaseInput:
+        return FinalPhaseInput(evaluation=FinalEvaluationInput(
+            model_name=model_name, model_class=model_class, dataset=dataset,
+            config_paths=(base_config_path, data_config_path, config_path),
+            base_model_kwargs=base_model_kwargs, hpo_result=hpo_result,
+            trial_state=trial_state,
+            train_pool=train_pool, test_indices=test_indices,
+            pool_labels=pool_labels, pool_groups=pool_groups, device=device,
+            n_trial_folds=n_trial_folds, apply_best_params=_apply_best_params_to_final_eval,
+            required_result_params=_required_result_params(
+                model_name, campaign_id=campaign_id, preprocessing_profile=preprocessing_profile,
+            ),
+            branch_mode=branch_mode, preprocessing_profile=preprocessing_profile,
+            prediction_plan=prediction_plan, final_eval=final_eval,
+        ), publication=final_publication)
+
+    if segment is not None:
+        from offshore_dl.training.optuna_objective import OptunaObjective
+        assert stage1_optimization is not None
+        contract = Stage1StudyContract.create(study_name, digest_of_text(stage1_optimization.config_yaml))
+        objective = OptunaObjective(
+            model_class=model_class, dataset=train_dataset, cv_strategy=cv,
+            base_cfg=cfg, model_kwargs=base_model_kwargs, primary_metric='f1_macro',
+            search_space=search_space, classification_preprocessing_profile=preprocessing_profile,
+        )
+        run = Stage1ClaimRun.parse(stage1_optimization, contract)
+        with stage1_writer_lease(run):
+            return run_segmented_stage1(
+                study_name, run.storage_path, cfg, objective, contract, segment,
+                direction='maximize', final_input=lambda result: final_inputs(_segment_hpo_result(result), result.state_fields),
+            )
+
     hpo_result = run_hpo(
         model_class=model_class,
         dataset=train_dataset,
@@ -1520,192 +1578,12 @@ def run_3w_hpo(
         hpo_result["n_trials_started_this_run"],
     )
 
-    # ── Final evaluation with best params ──
-    best_kwargs: JsonObject = dict(base_model_kwargs)
-    best_cfg = load_merged_config(
-        base_config_path,
-        data_config_path,
-        config_path,
+    final_result = run_stage1_final_phase(
+        final_inputs(hpo_result, copy_trial_state_fields(hpo_result)), resume=None, hooks=None
     )
-    best_cfg.training.max_epochs = 50  # same as HPO trials — lr schedule must match
-    best_cfg.training.batch_size = 64
-    best_cfg.device = device
-    best_cfg.training.scheduler = (
-        best_cfg.model.training.scheduler
-        if prediction_plan is not None
-        else "cosine"
-    )
-    best_cfg.training.checkpoint_metric = "f1_macro"
-    best_cfg.training.checkpoint_mode = "max"
-
-    best_kwargs = _apply_best_params_to_final_eval(
-        best_params=hpo_result["best_params"],
-        base_kwargs=best_kwargs,
-        cfg=best_cfg,
-    )
-    if model_name == "fkmad":
-        if preprocessing_profile == A2_DUAL_BRANCH_PROFILE:
-            best_kwargs.setdefault("branch_mode", A2_BRANCH_MODE)
-        elif _is_a3_single_branch_campaign(campaign_id):
-            best_kwargs.setdefault("branch_mode", A3_BRANCH_MODE)
-    required_result_params = _required_result_params(
-        model_name,
-        campaign_id=campaign_id,
-        preprocessing_profile=preprocessing_profile,
-    )
-    result_best_params = _best_params_for_result(
-        best_params=hpo_result["best_params"],
-        best_kwargs=best_kwargs,
-        required_params=required_result_params,
-    )
-
-    split_metadata = _split_metadata(
-        n_train=len(train_pool),
-        n_test=len(test_indices),
-        n_cv_folds=5,
-        n_trial_folds=n_trial_folds,
-    )
-    nested_result = None
-    if final_eval:
-        final_cv = StratifiedGroupKFoldSKLearn(
-            n_folds=5,
-            labels=pool_labels,
-            groups=pool_groups,
-            seed=42,
-        )
-        runner = ExperimentRunner(
-            model_class=model_class,
-            dataset=dataset,
-            cv_strategy=final_cv,
-            cfg=best_cfg,
-            model_kwargs=best_kwargs,
-            classification_preprocessing_profile=preprocessing_profile,
-        )
-        if prediction_plan is None:
-            nested_result = runner.run_nested(
-                train_pool=train_pool,
-                test_indices=test_indices,
-                use_mlflow=True,
-            )
-        else:
-            nested_result = runner.run_nested(
-                train_pool=train_pool,
-                test_indices=test_indices,
-                use_mlflow=True,
-                prediction_plan=prediction_plan,
-            )
-        test_metrics = nested_result["test_metrics"]
-        cv_aggregate = nested_result["cv_aggregate"]
-        retrain_history = nested_result.get("retrain_history", {})
-        preprocessing_metadata = nested_result.get("preprocessing_metadata")
-        model_shape_metadata = nested_result.get("model_shape_metadata")
-        if model_shape_metadata is not None:
-            serialized_shape_metadata = _strict_json_object(
-                model_shape_metadata,
-                "effective_execution.model_shape_metadata",
-            )
-            for model_kwarg_key in (
-                "branch_mode",
-                "n_vars",
-                "raw_n_vars",
-                "profile_n_vars",
-                "profile_name",
-            ):
-                metadata_value = serialized_shape_metadata.get(model_kwarg_key)
-                if metadata_value is not None:
-                    best_kwargs[model_kwarg_key] = metadata_value
-    else:
-        logger.warning(
-            "  Final evaluation disabled; artifact will not validate as complete"
-        )
-        test_metrics = {}
-        cv_aggregate = {}
-        retrain_history = {}
-        preprocessing_metadata = None
-        model_shape_metadata = None
-
-    if model_name == "convtimenet":
-        geometry_metadata = convtimenet_geometry_metadata(best_kwargs)
-        model_shape_metadata = {
-            **(model_shape_metadata or {}),
-            **geometry_metadata,
-        }
-
-    serialized_trials = parse_json_value(
-        json.dumps(hpo_result.get("trials", []), allow_nan=False)
-    )
-    serialized_best_params = parse_json_value(
-        json.dumps(result_best_params, allow_nan=False)
-    )
-    if not is_json_object(serialized_best_params):
-        raise ResultContractError(
-            "invalid_best_params",
-            "hpo.best_params",
-            "expected JSON object",
-        )
-    serialized_state = parse_json_value(
-        json.dumps(copy_trial_state_fields(hpo_result), allow_nan=False)
-    )
-    if not is_json_object(serialized_state):
-        raise ResultContractError(
-            "invalid_trial_state",
-            "hpo",
-            "expected JSON object",
-        )
-    hpo_payload: JsonObject = dict(serialized_state)
-    hpo_payload["best_params"] = serialized_best_params
-    hpo_payload["best_value"] = hpo_result["best_value"]
-    hpo_payload["trials"] = serialized_trials
-    best_trial = hpo_result.get("best_trial")
-    if best_trial is None:
-        logger.warning(
-            "  HPO result has no best_trial; output remains diagnostic-only"
-        )
-    else:
-        hpo_payload["best_trial"] = best_trial
-
-    result: dict[str, object] = {
-        "hpo": hpo_payload,
-        "selection_metric": "f1_macro",
-        "checkpoint_metric": "f1_macro",
-        "test_metrics": test_metrics,
-        "cv_aggregate": cv_aggregate,
-        "split_metadata": split_metadata,
-        "retrain_history": retrain_history,
-        "preprocessing_metadata": preprocessing_metadata,
-        "model_shape_metadata": model_shape_metadata,
-        "preprocessing_profile": preprocessing_profile or "A0_current_baseline",
-        "baseline_kwargs": base_model_kwargs,
-        "best_kwargs": best_kwargs,
-    }
-    if prediction_plan is None or not final_eval:
-        return result
-    if nested_result is None:
-        raise PredictionContractError(
-            "prediction_material",
-            model_name,
-            "final evaluation did not run",
-        )
-    material = nested_result.get("prediction_material")
-    if not isinstance(material, ThreeWPredictionMaterial):
-        raise PredictionContractError(
-            "prediction_material",
-            model_name,
-            "ordinary final evaluation did not retain typed predictions",
-        )
-    final_model_kwargs = _strict_json_object(
-        best_kwargs,
-        "effective_execution.final_model_kwargs",
-    )
-    snapshot = build_effective_execution_snapshot(
-        member_spec(model_name),
-        best_cfg,
-        serialized_best_params,
-        final_model_kwargs,
-        repository_root=canonical_repository_root(),
-    )
-    result["effective_execution"] = effective_execution_payload(snapshot)
-    return result, material
+    if final_result.prediction_material is None:
+        return final_result.result
+    return final_result.result, final_result.prediction_material
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -3440,7 +3318,184 @@ def _run_segment_cli_lifecycle(
             return code
 
 
+def _segment_hpo_result(result: SegmentResult) -> Mapping[str, object]:
+    from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
+    winner = result.cursor
+    if winner.best_trial_number is None or winner.best_params is None or winner.best_value is None:
+        raise Stage1ClaimError('best_trial', 'Durable HPO winner is missing')
+    return {**result.state_fields, 'study': result.study,
+            'best_trial': winner.best_trial_number, 'best_params': winner.best_params,
+            'best_value': winner.best_value, 'trials': trial_metric_summaries(result.study)}
+
+
+def segment_checkpoint_identity(cfg: DictConfig, search_space: JsonObject, study_name: str) -> CheckpointIdentity:
+    import torch
+    commit, tree = os.environ.get('SOURCE_COMMIT'), os.environ.get('SOURCE_TREE')
+    if bool(commit) != bool(tree):
+        raise Stage1ClaimError('segment_identity', 'SOURCE_COMMIT and SOURCE_TREE must be supplied together')
+    if not commit:
+        try:
+            commit, tree = subprocess.check_output(
+                ['git', 'rev-parse', 'HEAD', 'HEAD^{tree}'],
+                cwd=Path(__file__).resolve().parents[1], text=True,
+            ).splitlines()
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
+            raise Stage1ClaimError('segment_identity', 'Cannot resolve source commit and tree') from error
+    assert tree is not None
+    if any(len(pin) != 40 or any(c not in '0123456789abcdef' for c in pin) for pin in (commit, tree)):
+        raise Stage1ClaimError('segment_identity', 'Source pins must be lowercase Git SHA-1 values')
+    return CheckpointIdentity(
+        commit, tree, digest_of_text(OmegaConf.to_yaml(cfg, resolve=True, sort_keys=True)),
+        digest_of_text(json.dumps(search_space, sort_keys=True, separators=(',', ':'), allow_nan=False)),
+        study_name, optuna.__version__, str(torch.__version__), platform.python_version(),
+        torch.cuda.device_count(),
+    )
+
+
+def _reject_segment_bootstrap(args: _Args, error: BaseException, started: float) -> int:
+    """Classify source/config setup without inventing a checkpoint identity.
+
+    An unauthenticated startup must not overwrite an existing campaign's STATE.
+    The receipt still records this invocation's precise rejection.
+    """
+    assert args.campaign_root is not None
+    root = args.campaign_root
+    error = _segment_startup_error(error)
+    segment_id = args.segment_id or os.environ.get('SLURM_JOB_ID') or _utc_campaign_id('local')
+    receipt: JsonObject = {
+        'segment_id': segment_id, 'disposition': 'REJECTED', 'error': str(error),
+        'checkpoint_before': None, 'checkpoint_after': None,
+        'terminal_trials_before': None, 'terminal_trials_after': None,
+        'elapsed_seconds': time.monotonic() - started, 'exit_code': 4,
+        'stop_signal_received': False,
+    }
+    if isinstance(error, SegmentPause):
+        receipt['disposition'], receipt['exit_code'] = 'PAUSED', 0
+    elif not is_segment_rejection(error):
+        receipt['disposition'], receipt['exit_code'] = 'FAILED', 3
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / '.segment.lock').open('a') as lease:
+            try:
+                fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                receipt['error'] = 'writer_exists'
+                receipt['disposition'], receipt['exit_code'] = 'REJECTED', 4
+            else:
+                if receipt['disposition'] == 'FAILED':
+                    _latch_segment_cli_failure(root, error)
+                if (root / 'FAILED.json').exists():
+                    receipt['disposition'], receipt['exit_code'] = 'FAILED', 3
+                if not (root / 'STATE.json').exists():
+                    atomic_write_json(root / 'STATE.json', {
+                        'status': receipt['disposition'], 'latest_sequence': None, 'segments_used': 0,
+                        'max_segments': args.max_segments, 'last_segment_id': segment_id,
+                        'updated_utc': datetime.now(timezone.utc).isoformat(),
+                    })
+            atomic_write_json(root / 'receipts' / f'segment-rejected-bootstrap-{uuid4()}-{segment_id}.json', receipt)
+    except SegmentPause:
+        receipt['disposition'], receipt['exit_code'] = 'PAUSED', 0
+        if (root / 'FAILED.json').exists():
+            receipt['disposition'], receipt['exit_code'] = 'FAILED', 3
+        logger.exception('Segment bootstrap disposition yielded')
+    except OSError:
+        # Bootstrap is the last reporting boundary. Failure to persist a FAILED
+        # or PAUSED outcome must not escape as an unclassified process exit either.
+        logger.exception('Segment bootstrap disposition persistence deferred')
+    print(json.dumps(receipt, sort_keys=True), flush=True)
+    code = receipt['exit_code']
+    assert isinstance(code, int)
+    return code
+
+
+def _run_segment_cli(args: _Args, model_name: str, started: float) -> int:
+    assert args.campaign_root is not None
+    assert args.segment_walltime_seconds is not None and args.max_segments is not None
+    campaign_id = args.campaign_id
+    assert campaign_id is not None
+    governed = model_name in REQUIRED_MEMBER_NAMES
+    config_path = member_spec(model_name).config_relative_path if governed else _get_3w_models()[model_name]['config']
+    paths = ('configs/base.yaml', 'configs/data/3w.yaml', config_path)
+    if governed:
+        paths = tuple(str(canonical_repository_root() / path) for path in paths)
+    cfg = _load_3w_trial_config(paths, args.device, governed=governed)
+    study_name = _campaign_study_name('3w', model_name, campaign_id=args.campaign_id,
+                                     preprocessing_profile=args.preprocessing_profile)
+    _ = _configure_optuna_storage(cfg, args.storage_dir, study_name, resume=True, force=False)
+    request = SegmentRequest(
+        args.campaign_root, args.segment_id or os.environ.get('SLURM_JOB_ID') or _utc_campaign_id('local'),
+        os.environ.get('SLURM_JOB_ID', 'local'),
+        started + args.segment_walltime_seconds - args.segment_reserve_seconds,
+        args.max_segments, threading.Event(),
+        segment_checkpoint_identity(cfg, model_search_space(config_path), study_name),
+        # The CLI deadline already excludes this reserve; the engine subtracts its field.
+        reserve_seconds=0, first_unit_reserve_seconds=args.first_unit_reserve_seconds,
+        checkpoint_boundary=args.checkpoint_boundary, admission_factor=args.admission_factor,
+    )
+    from offshore_dl.finalization_repair import FinalizationRepairError, load_finalization_repair
+
+    try:
+        repair = load_finalization_repair(args.campaign_root, campaign_id)
+    except FinalizationRepairError as error:
+        raise Stage1ClaimError('checkpoint_identity', str(error)) from error
+    if repair is not None:
+        if request.identity.to_json() != repair.record["new_identity"]:
+            raise Stage1ClaimError('checkpoint_identity', 'Finalization repair identity differs')
+        loaded_repair = read_latest(args.campaign_root, request.identity)
+        if (loaded_repair is None
+                or loaded_repair.cursor.kind not in (CheckpointKind.FINAL_FIT_DONE, CheckpointKind.PREDICTED, CheckpointKind.PUBLISHED)
+                or loaded_repair.cursor.terminal_trial_numbers != list(range(30))
+                or loaded_repair.cursor.final_next_fold != 5
+                or not loaded_repair.cursor.final_fit_done):
+            raise Stage1ClaimError('checkpoint_identity', 'Repair may only finish an already trained model')
+
+    def execute() -> SegmentResult:
+        from offshore_dl.training.stage1_segment_lineage import build_segment_lineage
+        protocol = load_three_w_protocol() if governed else None
+        repository_root = canonical_repository_root() if governed else None
+        plan = _build_three_w_prediction_plan(repository_root, protocol) if repository_root is not None and protocol is not None else None
+        identity = capture_repository_identity(repository_root) if repository_root is not None else None
+        output_dir = _resolve_output_dir(args.output_dir)
+        metadata = build_campaign_metadata(
+            campaign_id=args.campaign_id if args.preprocessing_profile else None,
+            preprocessing_profile=args.preprocessing_profile,
+        )
+        output_path = _claim_grade_output_path(_result_path(
+            output_dir, '3w', args.campaign_id, model_name,
+            preprocessing_profile=args.preprocessing_profile,
+        ))
+        summary_path = _summary_path(output_dir, '3w', args.campaign_id,
+                                     preprocessing_profile=args.preprocessing_profile)
+        result = run_3w_hpo(
+            model_name, args.n_trials, args.device, campaign_id=args.campaign_id,
+            storage_dir=args.storage_dir, trial_folds=args.trial_folds, final_eval=args.final_eval,
+            preprocessing_profile=args.preprocessing_profile, prediction_plan=plan,
+            stage1_claim=True, segment=request,
+            final_publication=FinalPhasePublication(
+                output_path=output_path, model_name=model_name, dataset='3w',
+                campaign_summary_path=summary_path, campaign_metadata=metadata,
+                campaign_id=args.campaign_id, prediction_plan=plan, prediction_protocol=protocol,
+                repository_identity=identity, repository_root=repository_root,
+                segmentation=lambda: build_segment_lineage(request.campaign_root, campaign_id),
+                finalization_repair=None if repair is None else repair.provenance,
+                json_writer=atomic_write_json, witness_writer=write_benchmark_witness,
+                prediction_writer=write_prediction_artifact,
+            ),
+        )
+        if not isinstance(result, SegmentResult):
+            raise Stage1ClaimError('segment_outcome', 'Expected a full SegmentResult')
+        if result.outcome == SegmentOutcome.COMPLETE and not args.no_summary:
+            summary, sources = merge_summary(output_dir=output_dir, dataset='3w',
+                campaign_id=args.campaign_id, models=[model_name], horizon=args.horizon,
+                preprocessing_profile=args.preprocessing_profile)
+            _publish_summary(_SummaryPublication(summary_path, '3w', sources), summary)
+        return result
+
+    return run_segment_cli_lifecycle(request, execute, started=started)
+
+
 def main() -> None:
+    segment_started = time.monotonic()
     parser = argparse.ArgumentParser(description="Optuna HPO for trained models")
     parser.add_argument(
         "--dataset",
@@ -3537,6 +3592,16 @@ def main() -> None:
         action="store_true",
         help="Run the exact governed 3W Stage-1 claim protocol",
     )
+    parser.add_argument('--stage1-segmented', action='store_true',
+                        help='Run one resumable Stage-1 segment; exit 0 means PAUSED or COMPLETE (see receipt)')
+    parser.add_argument('--campaign-root', type=Path)
+    parser.add_argument('--segment-walltime-seconds', type=int)
+    parser.add_argument('--max-segments', type=int)
+    parser.add_argument('--segment-reserve-seconds', type=int, default=900)
+    parser.add_argument('--checkpoint-boundary', choices=('fold', 'trial'), default='fold')
+    parser.add_argument('--first-unit-reserve-seconds', type=int, default=10800)
+    parser.add_argument('--segment-id', default=None)
+    parser.add_argument('--admission-factor', type=float, default=1.25)
     final_eval_group = parser.add_mutually_exclusive_group()
     final_eval_group.add_argument(
         "--final-eval",
@@ -3592,7 +3657,7 @@ def main() -> None:
     models = args.models or default_models
     if args.trial_folds is not None and args.trial_folds < 2:
         parser.error("--trial-folds must be >= 2")
-    if args.stage1_claim:
+    if args.stage1_claim or args.stage1_segmented:
         if args.dataset != "3w":
             parser.error("--stage1-claim requires --dataset 3w")
         if len(models) != 1:
@@ -3611,6 +3676,38 @@ def main() -> None:
             parser.error("--stage1-claim requires --trial-folds 5")
         if not args.final_eval:
             parser.error("--stage1-claim requires final evaluation")
+    if args.stage1_segmented:
+        for flag in ('campaign-root', 'segment-walltime-seconds', 'max-segments'):
+            if getattr(args, flag.replace('-', '_')) is None:
+                parser.error(f'--stage1-segmented requires --{flag}')
+        assert args.campaign_root is not None
+        assert args.segment_walltime_seconds is not None
+        assert args.max_segments is not None
+        if (args.segment_reserve_seconds < 0 or args.first_unit_reserve_seconds < 0
+                or args.segment_walltime_seconds <= args.segment_reserve_seconds
+                or args.max_segments < 1 or not math.isfinite(args.admission_factor)
+                or args.admission_factor < 1):
+            parser.error('invalid segment admission controls')
+        if args.segment_id is not None:
+            try:
+                _ = _path_component(args.segment_id, 'segment_id')
+            except ResultContractError:
+                parser.error('--segment-id must be a safe path component')
+        if args.summary_only or args.skip_existing or args.runtime_shape_preflight:
+            parser.error('--stage1-segmented cannot bypass execution with summary, skip or preflight controls')
+        if models[0] not in valid_models or models[0] == 'random_forest':
+            parser.error('--stage1-segmented requires a supported neural model')
+        args.campaign_root = args.campaign_root.resolve()
+        if args.storage_dir is not None and Path(args.storage_dir).resolve() != args.campaign_root / 'optuna':
+            parser.error('--stage1-segmented storage must be <campaign-root>/optuna')
+        args.storage_dir = str(args.campaign_root / 'optuna')
+        if args.campaign_id is None:
+            args.campaign_id = args.campaign_root.name
+        try:
+            exit_code = _run_segment_cli(args, models[0], segment_started)
+        except BaseException as error:
+            exit_code = _reject_segment_bootstrap(args, error, segment_started)
+        raise SystemExit(exit_code)
     if args.runtime_shape_preflight:
         if args.dataset != "3w":
             parser.error("--runtime-shape-preflight requires --dataset 3w")
@@ -3885,6 +3982,8 @@ def main() -> None:
                     evaluation_track=forecasting_evaluation_track,
                 )
 
+            if isinstance(result, SegmentResult):
+                raise Stage1ClaimError("segment_outcome", "Segment result on ordinary route")
             if isinstance(result, tuple):
                 result, prediction_material = result
             elapsed = time.time() - start

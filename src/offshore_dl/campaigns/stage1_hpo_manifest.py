@@ -26,7 +26,7 @@ from offshore_dl.campaigns.stage1_hpo_types import (
 )
 from offshore_dl.campaigns.stage1_hpo_validation import validate_claim
 from offshore_dl.evaluation.prediction_artifact_io import read_nofollow
-from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue
+from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object
 
 _SHA256: Final = re.compile(r"^[0-9a-f]{64}$")
 _GIT_ID: Final = re.compile(r"^[0-9a-f]{40}$")
@@ -201,6 +201,11 @@ def parse_artifact_ref(
         _read_checked(artifact, f"artifacts[{model}].artifact"),
         authority,
     )
+    execution = claim.payload.get("effective_execution")
+    for receipt in receipt_evidence:
+        if receipt.segmentation is not None:
+            if not is_json_object(execution) or execution.get("segmentation") != receipt.segmentation:
+                fail("receipt_segmentation_binding", model, "receipt lineage differs from result")
     return FederatedArtifactRef(
         model,
         root,

@@ -55,6 +55,8 @@ class _Args(argparse.Namespace):
     require_best_kwargs_model_shape: bool = False
     write_summary: bool = False
     allow_incomplete: bool = False
+    require_segmented: bool = False
+    campaign_root: str | None = None
 
 
 def load_manifest(path: Path) -> list[str]:
@@ -155,6 +157,8 @@ def build_summary(
     preprocessing_profile: str | None = None,
     required_best_params: tuple[str, ...] = (),
     require_best_kwargs_model_shape: bool = False,
+    require_segmented: bool = False,
+    campaign_root: Path | None = None,
 ) -> tuple[dict[str, JsonObject], bool]:
     _ = allow_incomplete
     summary: dict[str, JsonObject] = {}
@@ -182,6 +186,19 @@ def build_summary(
             except ArtifactPurposeError as error:
                 reasons.append(f"artifact_purpose:{error}")
                 status = ValidationStatus.INVALID
+        if require_segmented:
+            from offshore_dl.training.stage1_segment_lineage import validate_segment_lineage
+            assert campaign_root is not None
+            # An authority-digest failure can hide the payload from source-state
+            # assessment. Read it only for additive diagnostics; never clear the
+            # existing invalid status or its claim-grade rejection reasons.
+            lineage_payload = state.payload if state.payload is not None else load_json(state.path)
+            if lineage_payload is not None:
+                try:
+                    validate_segment_lineage(lineage_payload, campaign_root, campaign_id)
+                except ResultContractError as error:
+                    reasons.append(f"{error.code}:{error.detail}")
+                    status = ValidationStatus.INVALID
         if status is ValidationStatus.COMPLETE:
             valid, reasons = validate_result(
                 state.payload,
@@ -253,6 +270,8 @@ def main() -> int:
             "useful for shape-changing preprocessing profiles."
         ),
     )
+    parser.add_argument("--require-segmented", action="store_true", help="Require publication-time lineage and reconcile campaign receipts")
+    parser.add_argument("--campaign-root", help="Segmented campaign root containing checkpoints, receipts and STATE.json")
     parser.add_argument("--write-summary", action="store_true", help="Write summary.json if validation passes")
     parser.add_argument(
         "--allow-incomplete",
@@ -263,6 +282,8 @@ def main() -> int:
     args = _Args()
     _ = parser.parse_args(namespace=args)
 
+    if args.require_segmented and args.campaign_root is None:
+        parser.error("--require-segmented requires --campaign-root")
     output_dir = Path(args.output_dir)
     models = args.models or load_manifest(Path(args.manifest))
     if not models:
@@ -276,6 +297,8 @@ def main() -> int:
         preprocessing_profile=args.preprocessing_profile,
         required_best_params=tuple(args.require_best_param),
         require_best_kwargs_model_shape=args.require_best_kwargs_model_shape,
+        require_segmented=args.require_segmented,
+        campaign_root=Path(args.campaign_root) if args.campaign_root is not None else None,
     )
     print_table(summary)
 

@@ -91,6 +91,7 @@ class ReceiptEvidence:
     status: str
     terminal: bool
     authority: ArtifactAuthority
+    segmentation: JsonObject | None = None
 
 
 @dataclass(frozen=True, slots=True)
