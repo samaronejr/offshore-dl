@@ -999,3 +999,114 @@ audit-spec/data/model acceptance inputs already listed; explicit checkpoint-9
 choices; and backup/restore/job dependencies before any retirement. Remote
 writes, repository dependency/lock changes, scientific evidence changes, experiment launches,
 PR operations and branch/worktree cleanup remain outside this approval.
+
+## Approved CPU environment execution
+
+The owner explicitly approved the preceding exact environment proposal and
+bounded verification. This execution supersedes the proposal-stage status above;
+its script hashes, wheel inputs and guards were retained unchanged. Source for
+the paired common verification was base `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`
+and candidate `e1c099feed5bd870cb4c2b7de66e04ad743b3fb4`, before the subsequent
+forecasting source reconciliation.
+
+**Environment creation and verification: PASS. Forecasting source, synthetic
+and full historical acceptance remain separate statuses.** The guarded
+`create_environment.py --execute-after-approval` command documented above ran
+once, exited zero and installed exactly the four approved distributions offline.
+Its stdout/stderr and `creation-receipt.json` are retained. No installation
+step was invoked separately or repeated.
+
+Immediately before invocation, the creation/preflight/command-manifest hashes,
+original identity/file-snapshot/compatibility hashes, interpreter and UV binary
+identities, lock, wheel bytes, absent destination/cache and available space were
+checked. Free space was 85,294,198,784 bytes. The unchanged helper then checked
+all original package bytes and borrowed metadata before its first reservation,
+atomically claimed the absent names, created the venv, physically copied the
+packages, installed the four hash-required wheels and verified preservation
+again. No guard failed and creation was not partial.
+
+The installed environment is:
+
+```text
+/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003
+```
+
+Its selected `bin/python` is recorded CPython 3.11.14 with the original binary
+hash `6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`.
+Physical site-packages contains exactly 145 original distributions plus
+`jsonschema==4.26.0`, `jsonschema-specifications==2025.9.1`,
+`referencing==0.37.0` and `rpds-py==0.30.0`: 149 distinct installed names.
+The original editable source egg-info occurrence remains visible via the
+unchanged hook and is not another installed version. No original version or
+VCS pin changed. No repository dependency/lock file changed.
+
+Both recorded runtime preflight commands passed with their exact argument and
+environment manifests. Each verified its selected source modules in the parent
+and a fresh same-executable child, all original and additional versions,
+new-environment schema/native locations, CPU Torch 2.5.1+cpu, and real
+Draft202012Validator behavior: one valid instance accepted and four invalid
+instances rejected. Native `rpds.rpds` loaded from the new environment. These
+smoke checks do not replace the mandatory 49-case receipt suite.
+
+The recorded common test selections were executed unchanged:
+
+| Arm and revision | Final collected outcomes | Time | Comparison |
+| --- | --- | --- | --- |
+| Base `3d2cee59` | 30 passed, zero failures/errors/skips | 4.45 s | All 30 original nodes also pass in candidate |
+| Candidate `e1c099fe` | 41 passed, zero failures/errors/skips | 4.70 s | 11 additional parameter-expanded metric-provenance nodes; identities recorded |
+
+The first base attempt collected the same 30 nodes and reported 20 passes plus
+ten setup errors because the approved short temporary parent had not yet been
+created. `tmp_path` failed with FileNotFoundError for
+`/tmp/odl-fhpo-cpu-20261003/base-common`; no affected test body ran. Its original
+XML and exact error node identities/logs were retained before the retry. After
+exclusively creating the still-absent approved parent, the same command and
+assertions passed all 30 cases. This was a harness setup correction, not a
+source fix, pin change or adjustment to an inherited failure baseline.
+There were no collection errors, skips or timeouts in the completed paired arms.
+These results are not combined with the earlier 860/2,198 or 43-test checkpoints.
+
+An additional owned import probe, following the existing subprocess-isolation
+pattern, ran through actual pytest in both arms and launched a fresh
+`sys.executable -m pytest` child. Both passed, and their parent/child records
+match exact new interpreter/prefix and checkout paths for experiment,
+Optuna utilities, forecasting driver and both common test modules. Baseline
+does not contain the newer repository isolation helper, so this small temporary
+probe did not import candidate-only fixtures into the baseline. It changes no
+maintained test or mandatory selection and is not counted in the 30/41 totals.
+
+Independent read-only preservation checks passed after verification:
+
+- All 49,922 original RAM files / 2,024,178,938 bytes still match the approved
+  snapshot. Every new counterpart also matches and has a different
+  `(device, inode)` identity; neither site tree has symlinks.
+- Both borrowed interpreter/base binaries, physical package inventories,
+  metadata/direct-URL/VCS identities, editable hooks and `pyvenv.cfg` match
+  their original hashes. The source egg-info was checked separately from the
+  physical site-packages inventory.
+- Integration, base, RAM and resume CPU lock copies all retain SHA256
+  `31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea`.
+- Fresh isolated native/schema checks using explicit new site-packages, without
+  repository imports or editable-hook execution, confirm the real added modules
+  and the same positive/four-negative behavior. No creation or suite was rerun.
+
+Static tool routing retains a documented limitation: console executables were
+not among the approved site-package copies. New-env `python -m ruff` therefore
+raises RuffNotFound. No extra tool installation or environment mutation was
+used to repair that. Checks reuse the previously recorded standalone RAM native
+Ruff executable read-only: version 0.16.4, SHA256
+`b17e9a2ddd4932620a6349d6a475d61a49c8aa699c4e318528a98e4ad5773913`,
+with `--no-cache` and no fix option. New-env `python -m basedpyright` works as
+1.39.10 / Pyright 1.1.412. An initial shared-source tool capture accidentally
+selected outside versions 0.15.7/1.39.9; those receipts remain marked mismatched
+and were replaced as the comparison baseline by these exact recorded tools.
+
+Runtime/command/XML/failure-identity receipts are in
+[consolidation-environment-execution](../.omo/evidence/consolidation-environment-execution/).
+The complete common-node comparison is
+[common-comparison.json](../.omo/evidence/consolidation-environment-execution/common-comparison.json).
+Independent byte/inventory/copy proofs and their explicitly retained initial
+inventory-harness correction are in
+[environment-preservation/verification.md](../.omo/evidence/consolidation-environment-execution/environment-preservation/verification.md).
+This confirms the bounded local environment checkpoint; it does not certify
+portable restoration, original artifact distribution, hosted CI or retirement.
