@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import platform
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import optuna
@@ -16,6 +16,9 @@ from offshore_dl.training.stage1_contract_primitives import (
     Stage1ClaimError as Stage1ClaimError,
     stage1_contract_payload_sha256 as stage1_contract_payload_sha256,
 )
+
+if TYPE_CHECKING:
+    from offshore_dl.training.stage1_segment_contract import FreshStage1SegmentContract
 
 STAGE1_GLOBAL_TARGET: Final = 30
 STAGE1_TRIAL_FOLDS: Final = 5
@@ -130,3 +133,16 @@ class Stage1StudyContract:
     @property
     def sha256(self) -> str:
         return stage1_contract_payload_sha256(self.payload())
+
+
+def parse_stage1_segment_contract(
+    payload: JsonObject,
+    *,
+    authority: JsonObject | None,
+) -> FreshStage1SegmentContract:
+    """Parse a fresh diagnostic contract against independent caller authority."""
+    from offshore_dl.training.stage1_segment_contract import (
+        parse_stage1_segment_contract as parse_fresh_contract,
+    )
+
+    return parse_fresh_contract(payload, authority=authority)
