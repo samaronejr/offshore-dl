@@ -1,0 +1,34 @@
+{
+  "utc": "2026-10-03T10:24:23.115Z",
+  "reviewer": "st_01a10141",
+  "verdict": "APPROVE",
+  "review_scope": "Fresh delta re-review following st_01a1012c REJECT for generation database count",
+  "F1": "APPROVE",
+  "F2": "APPROVE",
+  "F3": "APPROVE",
+  "F4": "APPROVE",
+  "blocking_issues": [],
+  "verified": {
+    "unique_generation_references": 24,
+    "packaged_generation_databases": 24,
+    "missing": 0,
+    "unreferenced": 0,
+    "qa_checks": 109,
+    "qa_failures": 0,
+    "qa_exit_code": 0,
+    "manifest_entries": 2660,
+    "total_files": 2661,
+    "unlisted_files": 0,
+    "hash_exit_code": 0,
+    "combined_gpu_seconds": 4945699,
+    "combined_gpu_hours": 1373.805278,
+    "packaged_assembler_digest_matches": true,
+    "base_classification_preserved": true
+  },
+  "fresh_qa_evidence": "/tmp/omo-native-gate-st_01a10141-qa-exit-confirmed.json",
+  "limits": [
+    "Full scientific audit and104-test suite not rerun for reporting-only delta; earlier independent audit and test evidence preserved.",
+    "Existing constant-only budget assertions are redundant, nonblocking.",
+    "No additional science or upstream GPU/cluster queries rerun."
+  ]
+}
