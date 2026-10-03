@@ -203,9 +203,10 @@ def parse_artifact_ref(
     )
     execution = claim.payload.get("effective_execution")
     for receipt in receipt_evidence:
-        if receipt.segmentation is not None:
-            if not is_json_object(execution) or execution.get("segmentation") != receipt.segmentation:
-                fail("receipt_segmentation_binding", model, "receipt lineage differs from result")
+        if receipt.segmentation is not None and (
+            not is_json_object(execution) or execution.get("segmentation") != receipt.segmentation
+        ):
+            fail("receipt_segmentation_binding", model, "receipt lineage differs from result")
     return FederatedArtifactRef(
         model,
         root,

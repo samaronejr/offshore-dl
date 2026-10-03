@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import copy
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
@@ -51,6 +51,7 @@ def orphan_generations(root: Path) -> dict[str, object]:
     """Crash the real checkpoint writer at both pre-commit orphan boundaries."""
     from dataclasses import replace
     from unittest.mock import patch
+
     from offshore_dl.training import stage1_checkpoints as store
     latest_bytes = (root / "LATEST").read_bytes()
     latest = json.loads(latest_bytes)
@@ -59,7 +60,7 @@ def orphan_generations(root: Path) -> dict[str, object]:
     loaded = store.read_latest(root, identity)
     assert loaded is not None
     for offset, boundary in ((1, "temp_dir_fsynced"), (2, "rename_done")):
-        def crash(name: str) -> None:
+        def crash(name: str, *, boundary: str = boundary) -> None:
             if name == boundary:
                 raise RuntimeError("injected checkpoint crash")
         with patch.object(store, "_after_step", crash):
@@ -139,7 +140,7 @@ def exercise(root: Path) -> dict[str, object]:
                     changed["hpo"]["trials"].pop()
                 if changed != payload:
                     result.write_text(json.dumps(changed, indent=2))
-                run = subprocess.run(command, cwd=REPO, capture_output=True, text=True, timeout=60)
+                run = subprocess.run(command, check=False, cwd=REPO, capture_output=True, text=True, timeout=60)
                 invocations.append({"case": case, "command": command, "returncode": run.returncode,
                                     "stdout": run.stdout, "stderr": run.stderr, "expected_token": token})
                 if token is None:
@@ -163,7 +164,7 @@ def exercise(root: Path) -> dict[str, object]:
             sequences = [row["sequence"] for row in gap_payload["effective_execution"]["segmentation"]["checkpoints"]]
             assert sequences[:3] == [0, 1, 4], sequences
             gap_command = [value.replace(str(root), str(gap_root)) for value in command]
-            run = subprocess.run(gap_command, cwd=REPO, capture_output=True, text=True, timeout=60)
+            run = subprocess.run(gap_command, check=False, cwd=REPO, capture_output=True, text=True, timeout=60)
             invocations.append({"case": "orphan_gap", "command": gap_command, "returncode": run.returncode,
                                 "stdout": run.stdout, "stderr": run.stderr})
             assert run.returncode == 0, invocations[-1]
@@ -196,6 +197,7 @@ def main() -> int:
         args.segment_walltime_seconds = 3600
         args.checkpoint_boundary = "fold"
         from unittest.mock import patch
+
         from scripts import run_optuna_hpo as cli
         original_path = cli._result_path
         # Name the tiny-model fixture output at the producer's path boundary;

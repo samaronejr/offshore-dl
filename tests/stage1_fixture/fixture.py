@@ -1,15 +1,15 @@
 """Small deterministic inputs; no replacement training or pruning algorithms."""
 from __future__ import annotations
 
+import os
+import random
 from contextvars import ContextVar
 from fnmatch import fnmatchcase
-import random
-import os
 from typing import Any
 
 import numpy as np
-from omegaconf import DictConfig, OmegaConf
 import torch
+from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.utils.data import Dataset
 

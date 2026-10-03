@@ -5,8 +5,16 @@ import hashlib
 from pathlib import Path
 from typing import NoReturn, cast
 
-from offshore_dl.evaluation.scalar_metric import JsonObject, JsonValue, is_json_object, parse_json_value
-from offshore_dl.training.hpo_result_schema import ResultContractError, parse_segmentation
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_json_value,
+)
+from offshore_dl.training.hpo_result_schema import (
+    ResultContractError,
+    parse_segmentation,
+)
 
 
 def _fail(code: str, detail: str) -> NoReturn:
@@ -130,7 +138,10 @@ def validate_segment_lineage(payload: JsonObject, root: Path, campaign_id: str) 
             _fail("segmentation_state", "STATE status is not COMPLETE")
         # PUBLISHED cannot be hashed in its own result. Authenticate it through
         # LATEST, then bind its publication reference to the result's exact bytes.
-        from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, read_latest
+        from offshore_dl.training.stage1_checkpoints import (
+            CheckpointIdentity,
+            read_latest,
+        )
         latest = _read(root / "LATEST")
         sequence = cast(int, latest["sequence"])
         manifest = _read(root / "checkpoints" / f"{sequence:06d}" / "manifest.json")
@@ -146,8 +157,8 @@ def validate_segment_lineage(payload: JsonObject, root: Path, campaign_id: str) 
             _fail("segmentation_published", "PUBLISHED checkpoint differs from final receipt")
         # Re-use timestamp/duration validation with the final receipt as a prior
         # completed segment, rather than replacing the immutable result fields.
-        from datetime import datetime
         import math
+        from datetime import datetime
         elapsed = final_receipt.get("elapsed_seconds")
         end = final_receipt.get("ended_utc")
         start = final_receipt.get("started_utc")

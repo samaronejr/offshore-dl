@@ -15,7 +15,11 @@ from optuna import Study, Trial
 from optuna.trial import TrialState
 
 if TYPE_CHECKING:
-    from offshore_dl.training.stage1_segments import SegmentObjective, SegmentRequest, SegmentResult
+    from offshore_dl.training.stage1_segments import (
+        SegmentObjective,
+        SegmentRequest,
+        SegmentResult,
+    )
 
 from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value

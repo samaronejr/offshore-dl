@@ -11,8 +11,10 @@ from enum import StrEnum, unique
 from typing import Final, Never, TypeAlias, assert_never, final
 
 from offshore_dl.evaluation.aggregation import (
-    AggregationContractError,
     CV_AGGREGATE_SCHEMA_VERSION as _CV_AGGREGATE_SCHEMA_VERSION,
+)
+from offshore_dl.evaluation.aggregation import (
+    AggregationContractError,
     CvAggregate,
     JsonValue,
     parse_cv_aggregate,

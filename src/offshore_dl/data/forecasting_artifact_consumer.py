@@ -14,7 +14,10 @@ from offshore_dl.data.forecasting_well_selection import (
     build_forecasting_artifact_contract,
     resolve_forecasting_result_identity,
 )
-from offshore_dl.evaluation.artifact_purpose_guard import ArtifactProvenance, ArtifactPurposeError
+from offshore_dl.evaluation.artifact_purpose_guard import (
+    ArtifactProvenance,
+    ArtifactPurposeError,
+)
 from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
 from offshore_dl.utils.campaign import infer_result_context
 

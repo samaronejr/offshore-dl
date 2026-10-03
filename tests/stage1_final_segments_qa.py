@@ -2,40 +2,47 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
-from contextlib import ExitStack
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import threading
 import time
-from unittest.mock import patch
-from typing import Protocol, cast
+from contextlib import ExitStack
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Protocol, cast
+from unittest.mock import patch
 
 import numpy as np
-from omegaconf import OmegaConf
 import optuna
 import torch
+from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
 from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
-from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.training import stage1_segments as segments
+from offshore_dl.training.experiment import ExperimentRunner
+from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
 from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, read_latest
 from offshore_dl.training.stage1_claim_contract import Stage1StudyContract
-from offshore_dl.training.stage1_trial_accounting import stage1_writer_lease, Stage1ClaimRun
+from offshore_dl.training.stage1_trial_accounting import (
+    Stage1ClaimRun,
+    stage1_writer_lease,
+)
 from offshore_dl.training.trainer import Trainer
-from offshore_dl.training.optuna_trial_metrics import trial_metric_summaries
+from tests.stage1_final_resume_support import final_input, seed
 from tests.stage1_fixture.fixture import (
-    SEARCH_SPACE, RunnerDataset, TinyClassificationDataset, TinyModel,
-    TrialContextObjective, make_cfg,
+    SEARCH_SPACE,
+    RunnerDataset,
+    TinyClassificationDataset,
+    TinyModel,
+    TrialContextObjective,
+    make_cfg,
 )
 from tests.stage1_fixture.run_fixture import canonical_json, ordered_trials
-from tests.stage1_final_resume_support import final_input, seed
 
 
 class Arguments(Protocol):

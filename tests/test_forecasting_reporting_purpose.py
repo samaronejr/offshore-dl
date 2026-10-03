@@ -11,12 +11,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from scripts import aggregate_forecasting_results as aggregate
 from offshore_dl.analysis import forecasting_audit as audit
-from offshore_dl.data.forecasting_artifact_consumer import load_forecasting_artifact_for_consumer
+from offshore_dl.data.forecasting_artifact_consumer import (
+    load_forecasting_artifact_for_consumer,
+)
 from offshore_dl.utils.config import load_merged_config
+from scripts import aggregate_forecasting_results as aggregate
 from tests.test_aggregate_forecasting_results import _write_result
-
 
 CASES = (
     "smoke_purpose", "nested_smoke_marker", "false_claim", "payload_campaign",

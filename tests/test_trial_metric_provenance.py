@@ -16,14 +16,16 @@ from offshore_dl.evaluation.aggregation import CvAggregate, FoldResult, JsonValu
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.training.optuna_objective import OptunaObjective
 from offshore_dl.training.optuna_trial_metrics import (
-    aggregate_cv_fold_metrics, trial_metric_summaries,
+    aggregate_cv_fold_metrics,
+    trial_metric_summaries,
 )
 from offshore_dl.training.trial_metric_provenance import (
     MetricProvenanceContractError,
     build_cv_metric_provenance,
 )
-from offshore_dl.training.trial_metric_provenance_schema import parse_cv_metric_provenance
-
+from offshore_dl.training.trial_metric_provenance_schema import (
+    parse_cv_metric_provenance,
+)
 
 EXPECTED_GROUPED_TRAIN_PROVENANCE = {
     "cv_metric_provenance_schema_version": 1,

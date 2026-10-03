@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
 import hashlib
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,10 +20,10 @@ from offshore_dl.training.stage1_final_phase import (
     FinalPhaseResume,
     run_stage1_final_phase,
 )
-from offshore_dl.training.trainer import Trainer
 from offshore_dl.training.stage1_rng_state import capture_rng_state, restore_rng_state
-from tests.stage1_final_resume_support import final_input, runner, seed
+from offshore_dl.training.trainer import Trainer
 from tests.fkmad_canonical_fixtures import hpo_section
+from tests.stage1_final_resume_support import final_input, runner, seed
 
 
 class Pause(Exception):
@@ -290,7 +290,7 @@ def test_subprocess_boundary_replay_matches_plain(tmp_path, boundary):
             str(root),
             *args,
         ]
-        result = subprocess.run(command, text=True, capture_output=True, timeout=60)
+        result = subprocess.run(command, check=False, text=True, capture_output=True, timeout=60)
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout
 
@@ -311,13 +311,13 @@ def test_subprocess_boundary_replay_matches_plain(tmp_path, boundary):
 def test_predicted_resume_repairs_sidecars_but_keeps_matching_artifacts(
     tmp_path, monkeypatch
 ):
-    from offshore_dl.training import stage1_final_phase as phase
     from offshore_dl.evaluation.three_w_campaign_registry import load_three_w_protocol
     from offshore_dl.evaluation.three_w_hpo_publication import RepositoryIdentity
+    from offshore_dl.training import stage1_final_phase as phase
     from tests.test_3w_prediction_producers import (
-        _golden_plan,
-        _golden_material,
         _arbitrary_claim_source,
+        _golden_material,
+        _golden_plan,
     )
 
     # Only repository cleanliness is external to this publication integration.
@@ -385,13 +385,13 @@ def test_predicted_resume_repairs_sidecars_but_keeps_matching_artifacts(
 def test_sidecar_failure_rolls_back_result_on_both_publication_paths(
     tmp_path, monkeypatch, route
 ):
-    from offshore_dl.training import stage1_final_phase as phase
     from offshore_dl.evaluation.three_w_campaign_registry import load_three_w_protocol
     from offshore_dl.evaluation.three_w_hpo_publication import RepositoryIdentity
+    from offshore_dl.training import stage1_final_phase as phase
     from tests.test_3w_prediction_producers import (
-        _golden_plan,
-        _golden_material,
         _arbitrary_claim_source,
+        _golden_material,
+        _golden_plan,
     )
 
     monkeypatch.setattr(phase, "require_repository_identity", lambda *args: None)
@@ -466,10 +466,10 @@ def test_sidecar_failure_rolls_back_result_on_both_publication_paths(
     ids=["type_error", "value_error"],
 )
 def test_metadata_parser_preserves_prediction_contract_error(value):
-    from offshore_dl.training.stage1_final_phase import _strict_json_object
     from offshore_dl.evaluation.three_w_prediction_contract import (
         PredictionContractError,
     )
+    from offshore_dl.training.stage1_final_phase import _strict_json_object
 
     with pytest.raises((TypeError, ValueError)) as serialization_error:
         json.dumps(value, allow_nan=False)

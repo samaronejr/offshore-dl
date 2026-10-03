@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
-import os
-import platform
-import threading
 import hashlib
 import json
-from pathlib import Path
+import os
+import platform
 import sys
+import threading
 import time
+from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import patch
 
 # Permit both direct script invocation and -m without relying on PYTHONPATH.
@@ -18,24 +18,33 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
-from omegaconf import OmegaConf
 import optuna
 import torch
+from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
+from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.evaluation.cv import HoldoutSplitter, StratifiedGroupKFoldSKLearn
 from offshore_dl.evaluation.scalar_metric import JsonObject
+from offshore_dl.training import stage1_segments
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.training.optuna_utils import run_hpo
+from offshore_dl.training.stage1_checkpoints import (
+    CheckpointIdentity,
+    CheckpointKind,
+    read_latest,
+)
 from offshore_dl.training.stage1_trial_accounting import Stage1OptimizationRequest
-from offshore_dl.training import stage1_segments
-from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, CheckpointKind, read_latest
-from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.utils.reproducibility import set_global_seed
 from scripts.run_optuna_hpo import _apply_best_params_to_final_eval
 from tests.stage1_fixture.fixture import (
-    SEARCH_SPACE, RunnerDataset, TinyClassificationDataset, TinyModel,
-    TrialContextObjective, make_cfg, scientific_projection,
+    SEARCH_SPACE,
+    RunnerDataset,
+    TinyClassificationDataset,
+    TinyModel,
+    TrialContextObjective,
+    make_cfg,
+    scientific_projection,
 )
 
 STUDY_NAME = "stage1-cpu-fixture"

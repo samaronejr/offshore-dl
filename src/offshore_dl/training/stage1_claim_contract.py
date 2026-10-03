@@ -14,6 +14,8 @@ from offshore_dl.campaigns.pin_conventions import canonical_digest
 from offshore_dl.evaluation.scalar_metric import JsonObject
 from offshore_dl.training.stage1_contract_primitives import (
     Stage1ClaimError as Stage1ClaimError,
+)
+from offshore_dl.training.stage1_contract_primitives import (
     stage1_contract_payload_sha256 as stage1_contract_payload_sha256,
 )
 

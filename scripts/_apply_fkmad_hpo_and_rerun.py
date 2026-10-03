@@ -22,11 +22,11 @@ from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     parse_json_value,
 )
-from offshore_dl.training.hpo_artifact_writer import existing_claim_grade_path
 from offshore_dl.training.hpo_apply_input import (
     prepare_exact_model_overrides,
     validate_exact_apply_result,
 )
+from offshore_dl.training.hpo_artifact_writer import existing_claim_grade_path
 from offshore_dl.training.hpo_result_schema import (
     ClaimGradeHpoResult,
     ResultContractError,

@@ -1,16 +1,15 @@
 """Factory setup shares the final failure latch, but not for resumable pauses."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
-
 
 COMMAND = [sys.executable, '-m', 'tests.stage1_factory_latch_qa']
 
@@ -18,7 +17,7 @@ COMMAND = [sys.executable, '-m', 'tests.stage1_factory_latch_qa']
 def process(root: Path, fault: str = 'none') -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [*COMMAND, '--root', str(root), '--factory-fault', fault],
-        capture_output=True, text=True, timeout=120,
+        check=False, capture_output=True, text=True, timeout=120,
         env={**os.environ, 'MLFLOW_ALLOW_FILE_STORE': 'true'},
     )
 
@@ -33,7 +32,7 @@ def protected_files(root: Path) -> dict[str, tuple[str, int]]:
 
 @pytest.mark.parametrize('exception_type', ['RuntimeError', 'ValueError', 'KeyboardInterrupt'])
 def test_final_input_factory_failure_latches_before_retry(tmp_path: Path, exception_type: str):
-    started = datetime.now(timezone.utc)
+    started = datetime.now(timezone(timedelta(0)))
     child = process(tmp_path, exception_type)
     latch_path = tmp_path / 'FAILED.json'
     assert latch_path.exists(), child.stdout + child.stderr
@@ -47,8 +46,8 @@ def test_final_input_factory_failure_latches_before_retry(tmp_path: Path, except
     latest = json.loads((tmp_path / 'LATEST').read_bytes())
     cursor = json.loads((tmp_path / 'checkpoints' / f"{latest['sequence']:06d}" / 'cursor.json').read_bytes())
     timestamp = datetime.fromisoformat(latch.pop('failed_utc'))
-    assert timestamp.tzinfo == timezone.utc
-    assert started <= timestamp <= datetime.now(timezone.utc)
+    assert timestamp.tzinfo == timezone(timedelta(0))
+    assert started <= timestamp <= datetime.now(timezone(timedelta(0)))
     assert latch == {
         'trial_number': cursor['best_trial_number'], 'phase': 'HPO_DONE',
         'exception_type': exception_type, 'message': 'injected_factory_failure',

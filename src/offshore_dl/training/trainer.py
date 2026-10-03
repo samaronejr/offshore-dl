@@ -28,17 +28,22 @@ from offshore_dl.data.feature_schema import (
     normalize_checkpoint_metadata,
     validate_checkpoint_metadata,
 )
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.aggregation import (
+    DirectMetricInput,
+    format_metric,
+    read_direct_metric,
+)
 from offshore_dl.evaluation.classification_evaluation import (
     batch_instance_id_values,
     instance_id_array,
 )
-from offshore_dl.evaluation._classification_score_math import (
-    macro_average_precision_statistics,
-)
 from offshore_dl.evaluation.classification_scores import (
     AucPrInputError,
-    validated_score_matrix,
     canonical_auc_pr_labels,
+    validated_score_matrix,
 )
 from offshore_dl.evaluation.event_detection import (
     EventDetectionInputError,
@@ -46,11 +51,6 @@ from offshore_dl.evaluation.event_detection import (
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import MetricPayload, metric_payload
-from offshore_dl.evaluation.aggregation import (
-    DirectMetricInput,
-    format_metric,
-    read_direct_metric,
-)
 from offshore_dl.models.base import (
     BaseModel,
     FixedFitBatch,

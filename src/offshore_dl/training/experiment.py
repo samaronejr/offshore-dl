@@ -19,8 +19,8 @@ from typing import (
     NotRequired,
     Protocol,
     TypeAlias,
-    TypeVar,
     TypedDict,
+    TypeVar,
     final,
 )
 
@@ -36,34 +36,37 @@ from offshore_dl.data.classification_transforms import (
     fit_classification_window_transform,
     normalize_classification_profile,
 )
-from offshore_dl.data.forecasting_transforms import (
-    FittedForecastingWindowTransform,
-    fit_forecasting_window_transform,
-    normalize_window_profile,
-)
 from offshore_dl.data.feature_schema import (
     FeatureSchema,
     FeatureSchemaContractError,
     append_feature_schema_channels,
 )
-from offshore_dl.evaluation.aggregation import CvAggregate, aggregate_scalar_fold_metrics
-from offshore_dl.evaluation.classification_evaluation import (
-    batch_instance_id_values,
-    instance_id_array,
-)
-from offshore_dl.evaluation.event_detection import (
-    EventDetectionInputError,
-    canonical_class_label_array,
-    require_canonical_instance_id_values,
+from offshore_dl.data.forecasting_transforms import (
+    FittedForecastingWindowTransform,
+    fit_forecasting_window_transform,
+    normalize_window_profile,
 )
 from offshore_dl.evaluation._classification_score_math import (
     macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate,
+    aggregate_scalar_fold_metrics,
+)
+from offshore_dl.evaluation.classification_evaluation import (
+    batch_instance_id_values,
+    instance_id_array,
 )
 from offshore_dl.evaluation.classification_scores import (
     AucPrInputError,
     ClassificationScoreArtifact,
     ClassificationScoreKind,
     validated_score_matrix,
+)
+from offshore_dl.evaluation.event_detection import (
+    EventDetectionInputError,
+    canonical_class_label_array,
+    require_canonical_instance_id_values,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import (
@@ -79,24 +82,24 @@ from offshore_dl.evaluation.three_w_prediction_builder import (
 )
 from offshore_dl.evaluation.three_w_prediction_contract import (
     ProbabilityRows,
-    ThreeWPredictionMetadata,
     ThreeWPredictionMaterial,
+    ThreeWPredictionMetadata,
 )
 from offshore_dl.models.base import BaseModel, FixedFitBatch, model_summary
 from offshore_dl.models.zero_shot_forecasting import RawTargetSubset, RawZeroShotModel
 from offshore_dl.training.numeric_health import NumericBoundary, NumericHealthError
+from offshore_dl.training.stage1_rng_state import capture_rng_state, restore_rng_state
 from offshore_dl.training.trainer import (
     CostResults,
-    FixedFitDataLoader,
     FixedEpochHistory,
+    FixedFitDataLoader,
+    ObservedTargetValues,
     Trainer,
     TrainingHistory,
-    ObservedTargetValues,
     observed_target_values,
     zero_cost_results,
 )
 from offshore_dl.utils.serialization import make_serializable_mapping
-from offshore_dl.training.stage1_rng_state import capture_rng_state, restore_rng_state
 
 _NormalizationTarget_co = TypeVar("_NormalizationTarget_co", covariant=True)
 _NormalizationMetadata_co = TypeVar("_NormalizationMetadata_co", covariant=True)

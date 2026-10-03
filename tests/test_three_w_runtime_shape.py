@@ -273,15 +273,14 @@ def test_cpu_mamba_isolation_cleans_cold_imports(
 
     # When: both real model modules are imported inside the CPU fixture scope.
     expected = pytest.raises(ForwardFailed) if forward_failed else nullcontext()
-    with expected:
-        with _cpu_mamba_dependencies():
-            entries = run_optuna_hpo._get_3w_models()
-            for module_name, class_name in _MAMBA_MODEL_IMPORTS:
-                module = sys.modules[f"offshore_dl.models.{module_name}"]
-                assert entries[module_name]["class"] is getattr(module, class_name)
-                assert getattr(models_package, module_name) is module
-            if forward_failed:
-                raise ForwardFailed
+    with expected, _cpu_mamba_dependencies():
+        entries = run_optuna_hpo._get_3w_models()
+        for module_name, class_name in _MAMBA_MODEL_IMPORTS:
+            module = sys.modules[f"offshore_dl.models.{module_name}"]
+            assert entries[module_name]["class"] is getattr(module, class_name)
+            assert getattr(models_package, module_name) is module
+        if forward_failed:
+            raise ForwardFailed
 
     # Then: even an exceptional exit restores the original absence of both imports.
     for module_name, class_name in _MAMBA_MODEL_IMPORTS:

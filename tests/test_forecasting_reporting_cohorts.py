@@ -16,18 +16,18 @@ COHORT = ["campaign_id", "preprocessing_profile", "evaluation_track"]
 
 
 def _row(**changes: JsonValue) -> JsonObject:
-    row: JsonObject = dict(
-        campaign_id="campaign_a", preprocessing_profile="A0_current_baseline",
-        evaluation_track="all_period", dataset="ganymede", horizon=7,
-        mode="multi_well", well="", model="lstm", status="ok",
-        claim_grade=None, validation_status="unreported",
-        consumer_validation_status="validated", mae=1.0, rmse=2.0,
-        mase=1.0, effective_mase=1.0, source_sha256="a" * 64,
-        selection_fingerprint="b" * 64, data_fingerprint="c" * 64,
-        preprocessing_fingerprint="d" * 64, split_fingerprint="e" * 64,
-        selected_wells='["well_a"]', split_contract='{"gap":0}',
-        metric_provenance='{"source":"test_metrics"}',
-    )
+    row: JsonObject = {
+        "campaign_id": "campaign_a", "preprocessing_profile": "A0_current_baseline",
+        "evaluation_track": "all_period", "dataset": "ganymede", "horizon": 7,
+        "mode": "multi_well", "well": "", "model": "lstm", "status": "ok",
+        "claim_grade": None, "validation_status": "unreported",
+        "consumer_validation_status": "validated", "mae": 1.0, "rmse": 2.0,
+        "mase": 1.0, "effective_mase": 1.0, "source_sha256": "a" * 64,
+        "selection_fingerprint": "b" * 64, "data_fingerprint": "c" * 64,
+        "preprocessing_fingerprint": "d" * 64, "split_fingerprint": "e" * 64,
+        "selected_wells": '["well_a"]', "split_contract": '{"gap":0}',
+        "metric_provenance": '{"source":"test_metrics"}',
+    }
     row.update(changes)
     return row
 

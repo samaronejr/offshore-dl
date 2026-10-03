@@ -11,9 +11,9 @@ from omegaconf import OmegaConf
 from torch.utils.data import Dataset
 from typing_extensions import override
 
+from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
 from offshore_dl.models.base import BaseModel
 from offshore_dl.training.experiment import ExperimentRunner
-from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
 
 
 class TinyDataset(Dataset[tuple[torch.Tensor, int, dict[str, str]]]):

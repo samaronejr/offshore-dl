@@ -6,7 +6,14 @@ import hashlib
 import json
 import operator
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, Protocol, SupportsIndex, TypeVar, final, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Protocol,
+    SupportsIndex,
+    TypeVar,
+    final,
+    runtime_checkable,
+)
 
 from torch.utils.data import Dataset
 from typing_extensions import override
@@ -15,7 +22,7 @@ if TYPE_CHECKING:
     from optuna import Study
 
 
-_SampleT = TypeVar("_SampleT", covariant=True)
+_SampleT_co = TypeVar("_SampleT_co", covariant=True)
 
 
 @runtime_checkable
@@ -24,7 +31,7 @@ class _InputImputer(Protocol):
 
 
 @final
-class ForecastingTrainPoolSubset(Dataset[_SampleT]):
+class ForecastingTrainPoolSubset(Dataset[_SampleT_co]):
     """A Subset-compatible view that maps imputer fits to source samples.
 
     Item access follows torch's Subset, including list and negative indexing.
@@ -37,7 +44,7 @@ class ForecastingTrainPoolSubset(Dataset[_SampleT]):
     until the experiment runner requests one for its training fold.
     """
 
-    def __init__(self, dataset: Dataset[_SampleT], indices: Sequence[int]) -> None:
+    def __init__(self, dataset: Dataset[_SampleT_co], indices: Sequence[int]) -> None:
         self.dataset = dataset
         self.indices = indices
         self._train_pool = frozenset(indices)
@@ -50,7 +57,7 @@ class ForecastingTrainPoolSubset(Dataset[_SampleT]):
         return len(self.indices)
 
     @override
-    def __getitem__(self, index: int | list[int] | slice) -> _SampleT:
+    def __getitem__(self, index: int | list[int] | slice) -> _SampleT_co:
         if isinstance(index, list):
             return self.dataset[[self.indices[i] for i in index]]
         return self.dataset[self.indices[index]]

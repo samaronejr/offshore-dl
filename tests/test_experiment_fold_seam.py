@@ -1,21 +1,31 @@
 """Real CPU training at the opt-in completed-fold boundary."""
 from __future__ import annotations
 
-from copy import deepcopy
 import inspect
+from copy import deepcopy
 from unittest.mock import Mock
 
 import optuna
 import pytest
 import torch
 
+import offshore_dl.training.optuna_objective as objective_module
 from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
 from offshore_dl.training.experiment import ExperimentRunner
-import offshore_dl.training.optuna_objective as objective_module
-from offshore_dl.training.stage1_rng_state import capture_rng_state, restore_rng_state, reconstruct_running_trial
+from offshore_dl.training.stage1_rng_state import (
+    capture_rng_state,
+    reconstruct_running_trial,
+    restore_rng_state,
+)
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable_mapping
-from tests.stage1_fixture.fixture import RunnerDataset, SEARCH_SPACE, TinyClassificationDataset, TinyModel, make_cfg
+from tests.stage1_fixture.fixture import (
+    SEARCH_SPACE,
+    RunnerDataset,
+    TinyClassificationDataset,
+    TinyModel,
+    make_cfg,
+)
 
 
 class BoundaryStop(RuntimeError):

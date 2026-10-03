@@ -19,7 +19,10 @@ from offshore_dl.campaigns.stage1_hpo_types import (
 )
 from offshore_dl.evaluation.prediction_artifact_io import parse_strict_object
 from offshore_dl.evaluation.scalar_metric import JsonValue
-from offshore_dl.training.hpo_result_schema import ResultContractError, parse_segmentation
+from offshore_dl.training.hpo_result_schema import (
+    ResultContractError,
+    parse_segmentation,
+)
 
 _GIT_ID: Final = re.compile(r"^[0-9a-f]{40}$")
 _RECEIPT_FIELDS: Final = {

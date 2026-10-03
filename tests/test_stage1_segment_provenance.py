@@ -68,7 +68,9 @@ def test_strictness_only_inside_lineage(mutation: str, code: str) -> None:
 
 def test_execution_snapshot_digest_excludes_operational_lineage() -> None:
     from offshore_dl.evaluation.three_w_effective_execution import (
-        effective_execution_payload, parse_effective_execution, registered_execution_identity,
+        effective_execution_payload,
+        parse_effective_execution,
+        registered_execution_identity,
     )
     snapshot = registered_execution_identity("configs/models/lstm.yaml", Path(__file__).resolve().parents[1])
     payload = effective_execution_payload(snapshot)
@@ -79,8 +81,14 @@ def test_execution_snapshot_digest_excludes_operational_lineage() -> None:
 
 @pytest.mark.parametrize("mismatch", [False, True])
 def test_campaign_receipts_retain_and_bind_same_lineage(tmp_path: Path, mismatch: bool) -> None:
-    from offshore_dl.campaigns.stage1_hpo_authority import load_federated_campaign, Stage1AuthorityError
-    from tests.stage1_hpo_federation_fixtures import build_federated_fixture, rewrite_manifest
+    from offshore_dl.campaigns.stage1_hpo_authority import (
+        Stage1AuthorityError,
+        load_federated_campaign,
+    )
+    from tests.stage1_hpo_federation_fixtures import (
+        build_federated_fixture,
+        rewrite_manifest,
+    )
     manifest_path, manifest = build_federated_fixture(tmp_path)
     rows = cast(list[JsonObject], manifest["artifacts"])
     row = next(row for row in rows if row["model"] == "lstm")

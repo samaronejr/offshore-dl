@@ -1,13 +1,9 @@
 """Task 7: real subprocess replay plus focused lifecycle fault injection."""
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import replace
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import random
 import signal
@@ -15,15 +11,26 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import optuna
 import pytest
 import torch
 
 from offshore_dl.training import stage1_segments as segments
-from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, CheckpointKind, read_latest
-from offshore_dl.training.stage1_claim_contract import Stage1ClaimError, Stage1StudyContract
+from offshore_dl.training.stage1_checkpoints import (
+    CheckpointIdentity,
+    CheckpointKind,
+    read_latest,
+)
+from offshore_dl.training.stage1_claim_contract import (
+    Stage1ClaimError,
+    Stage1StudyContract,
+)
 from offshore_dl.training.stage1_trial_accounting import inspect_stage1_study
 from tests.stage1_fixture.fixture import make_cfg
 
@@ -40,7 +47,7 @@ def fixture_process(root, *, stop=None, env=None, kill_trial=None, mode='segment
         command += ['--stop-after', stop]
     environment = {**os.environ, **(env or {})}
     if kill_trial is None:
-        process = subprocess.run(command, cwd=REPO, env=environment, capture_output=True,
+        process = subprocess.run(command, check=False, cwd=REPO, env=environment, capture_output=True,
                                  text=True, timeout=120)
         code, stdout, stderr = process.returncode, process.stdout, process.stderr
     else:
@@ -266,7 +273,7 @@ def test_objective_claim_error_latches_before_fail_and_blocks_restart(tmp_path, 
         raise error
     monkeypatch.setattr(Objective, '__call__', reject)
     monkeypatch.setattr(optuna.Study, 'tell', checked_tell)
-    started = datetime.now(timezone.utc)
+    started = datetime.now(timezone(timedelta(0)))
     caught = None
     result = None
     try:
@@ -280,7 +287,7 @@ def test_objective_claim_error_latches_before_fail_and_blocks_restart(tmp_path, 
         'trial_number': 0, 'phase': 'hpo', 'exception_type': 'Stage1ClaimError',
         'message': str(error), 'sequence': 0, 'failed_utc': latch['failed_utc'],
     }
-    assert started <= datetime.fromisoformat(latch['failed_utc']) <= datetime.now(timezone.utc)
+    assert started <= datetime.fromisoformat(latch['failed_utc']) <= datetime.now(timezone(timedelta(0)))
     assert tell_latches == [latch]
     assert caught is None and result is not None
     assert result.outcome == segments.SegmentOutcome.FAILED
@@ -301,7 +308,7 @@ def test_objective_claim_error_latches_before_fail_and_blocks_restart(tmp_path, 
 
 
 def test_k_rng_guard_and_replay(tmp_path, monkeypatch):
-    request, objective, _, run = setup(tmp_path)
+    _request, objective, _, run = setup(tmp_path)
     expected_rng = random.Random()
     expected_rng.setstate(random.getstate())
     original = optuna.Study.ask
@@ -368,7 +375,7 @@ def forbidden():
     raise AssertionError('rejected checkpoint admitted execution')
 raise SystemExit(run_segment_cli_lifecycle(request, forbidden, started=time.monotonic()))
 ''', str(request.campaign_root), json.dumps(rejected_request.identity.to_json())],
-            cwd=REPO, env={**os.environ, 'MLFLOW_ALLOW_FILE_STORE': 'true'},
+            check=False, cwd=REPO, env={**os.environ, 'MLFLOW_ALLOW_FILE_STORE': 'true'},
             capture_output=True, text=True, timeout=120)
         assert child.returncode == 4, child.stdout + child.stderr
         receipt, = (request.campaign_root / 'receipts').glob('*-rejected.json')
@@ -385,7 +392,7 @@ raise SystemExit(run_segment_cli_lifecycle(request, forbidden, started=time.mono
             rng_path.write_bytes(original_rng)
         request.stop_event.clear()
         recovered_request = replace(request, segment_id='recovered')
-        assert run_segment_cli_lifecycle(recovered_request, lambda: run(recovered_request),
+        assert run_segment_cli_lifecycle(recovered_request, lambda run=run, recovered_request=recovered_request: run(recovered_request),
                                          started=time.monotonic()) == 0
         assert objective.calls == calls + [(0, 1)]
         recovered = read_latest(request.campaign_root, request.identity)
@@ -403,7 +410,7 @@ def test_d_later_fold_native_prune(tmp_path):
                    'tests.stage1_fixture.run_later_prune', '--root', str(root)]
         if stop:
             command.append('--stop')
-        child = subprocess.run(command, cwd=REPO, env=os.environ.copy(),
+        child = subprocess.run(command, check=False, cwd=REPO, env=os.environ.copy(),
                                capture_output=True, text=True, timeout=120)
         receipt: dict[str, object] = {'command': command, 'returncode': child.returncode,
                    'stdout': child.stdout, 'stderr': child.stderr}
@@ -444,10 +451,11 @@ def test_d_later_fold_native_prune(tmp_path):
 
 
 def test_fresh_factory_and_best_trial_invariant(tmp_path, monkeypatch):
+    from omegaconf import OmegaConf
+
+    from offshore_dl.campaigns.pin_conventions import digest_of_text
     from offshore_dl.training import optuna_utils
     from offshore_dl.training.stage1_trial_accounting import Stage1OptimizationRequest
-    from offshore_dl.campaigns.pin_conventions import digest_of_text
-    from omegaconf import OmegaConf
     request, objective, _, _ = setup(tmp_path)
     config_yaml = OmegaConf.to_yaml(objective.base_cfg, resolve=True, sort_keys=True)
     request = replace(request, identity=replace(request.identity,

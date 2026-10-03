@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import inspect
-from time import perf_counter
 from collections.abc import Callable, Sequence, Sized
 from dataclasses import dataclass
+from time import perf_counter
 from typing import Any, Protocol, TypedDict, runtime_checkable
 
 from omegaconf import DictConfig, OmegaConf
 
+import offshore_dl.training.optuna_objective_metric as objective_metric
 from offshore_dl.evaluation.aggregation import CvAggregate, FoldResult
 from offshore_dl.training.optuna_trial_metrics import (
-    AggregateStage, TrialMetricContext, TrialWithCvAttrs,
-    reset_trial_metric_attrs, set_trial_aggregate_stage,
-    store_trial_cv_aggregate, store_trial_metric_snapshot,
+    AggregateStage,
+    TrialMetricContext,
+    TrialWithCvAttrs,
+    reset_trial_metric_attrs,
+    set_trial_aggregate_stage,
+    store_trial_cv_aggregate,
+    store_trial_metric_snapshot,
 )
-import offshore_dl.training.optuna_objective_metric as objective_metric
 from offshore_dl.training.trial_metric_provenance import CvMetricProvenance
 
 

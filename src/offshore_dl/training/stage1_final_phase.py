@@ -20,6 +20,13 @@ from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
+from offshore_dl.evaluation.prediction_artifact_io import (
+    atomic_write_nofollow,
+    prediction_artifact_receipt,
+    resolve_relative,
+    write_benchmark_witness,
+    write_prediction_artifact,
+)
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     is_json_object,
@@ -39,13 +46,6 @@ from offshore_dl.evaluation.three_w_hpo_publication import (
     bind_hpo_source_identity,
     require_repository_identity,
     validate_prediction_evidence_binding,
-)
-from offshore_dl.evaluation.prediction_artifact_io import (
-    atomic_write_nofollow,
-    prediction_artifact_receipt,
-    resolve_relative,
-    write_benchmark_witness,
-    write_prediction_artifact,
 )
 from offshore_dl.evaluation.three_w_identity import partition_alignment
 from offshore_dl.evaluation.three_w_prediction_builder import (

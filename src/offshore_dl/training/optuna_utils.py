@@ -3,18 +3,23 @@ from __future__ import annotations
 import json
 import logging
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
-from typing import NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
+from omegaconf import DictConfig
 from optuna import Study
 from optuna.samplers import BaseSampler
-from omegaconf import DictConfig
 
+from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     JsonValue,
     is_json_object,
     parse_json_value,
+)
+from offshore_dl.training.forecasting_hpo_subset import ForecastingTrainPoolSubset
+from offshore_dl.training.hpo_claim_parser import (
+    HpoClaimContractError,
+    parse_complete_trial_evidence,
 )
 from offshore_dl.training.optuna_invocation import (
     HpoTrialStateFields,
@@ -25,11 +30,6 @@ from offshore_dl.training.optuna_invocation import (
     start_optuna_invocation,
     trial_state_accounting,
 )
-from offshore_dl.training.hpo_claim_parser import (
-    HpoClaimContractError,
-    parse_complete_trial_evidence,
-)
-from offshore_dl.training.forecasting_hpo_subset import ForecastingTrainPoolSubset
 from offshore_dl.training.optuna_objective import OptunaObjective
 from offshore_dl.training.optuna_sampler import TrialNumberTPESampler
 from offshore_dl.training.optuna_trial_metrics import (
@@ -38,16 +38,18 @@ from offshore_dl.training.optuna_trial_metrics import (
     store_trial_cv_aggregate,
     trial_metric_summaries,
 )
-from offshore_dl.campaigns.pin_conventions import digest_of_text
-from offshore_dl.training.stage1_claim_contract import Stage1ClaimError, Stage1StudyContract
+from offshore_dl.training.stage1_claim_contract import (
+    Stage1ClaimError,
+    Stage1StudyContract,
+)
 
 if TYPE_CHECKING:
     from offshore_dl.training.stage1_segments import SegmentRequest, SegmentResult
 
 from offshore_dl.training.stage1_trial_accounting import (
     Stage1ClaimRun,
-    run_segmented_stage1_optimization,
     Stage1OptimizationRequest,
+    run_segmented_stage1_optimization,
     run_stage1_optimization,
     stage1_claim_run,
 )

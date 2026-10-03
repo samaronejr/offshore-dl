@@ -8,11 +8,17 @@ from offshore_dl.evaluation.artifact_purpose_guard import (
     reject_non_claim_artifact,
 )
 from offshore_dl.evaluation.scalar_metric import (
-    JsonObject, JsonValue, is_json_object, json_values_equal,
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    json_values_equal,
 )
 from offshore_dl.evaluation.three_w_effective_execution import parse_effective_execution
 from offshore_dl.evaluation.three_w_prediction_contract import PredictionContractError
-from offshore_dl.training.hpo_result_schema import ClaimGradeHpoResult, ResultContractError
+from offshore_dl.training.hpo_result_schema import (
+    ClaimGradeHpoResult,
+    ResultContractError,
+)
 
 _INTEGER_PARAMS = {
     "fkmad": frozenset({

@@ -35,16 +35,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for sweep_utils
 
+from sweep_utils import (
+    make_holdout as _make_holdout,
+    make_inner_cv as _make_inner_cv,
+    split_metadata as _split_metadata,
+    aggregate as _aggregate,
+    zero_shot_evaluate as _zero_shot_evaluate,
+    _unwrap_eval_result,
+    load_fm_class as _load_fm_class,
+    parse_horizons as _parse_horizons,
+)
+
 from offshore_dl.data.datasets import SPEBergDataset
 from offshore_dl.data.feature_schema import FeatureSchemaContractError
 from offshore_dl.data.forecasting_artifact_consumer import (
     direct_evaluation_claim as _direct_evaluation_claim,
-)
-from offshore_dl.data.forecasting_well_selection import (
-    ExperimentDatasetOptions,
-    RequestedWells,
-    build_forecasting_artifact_contract,
-    resolve_forecasting_well_selection,
 )
 from offshore_dl.data.forecasting_launcher_selection import (
     ForecastingLauncherNamespace,
@@ -55,13 +60,18 @@ from offshore_dl.data.forecasting_launcher_selection import (
     validate_existing_forecasting_artifact,
     validate_forecasting_plan_output_paths,
 )
-from offshore_dl.utils.config import load_merged_config
+from offshore_dl.data.forecasting_well_selection import (
+    ExperimentDatasetOptions,
+    RequestedWells,
+    build_forecasting_artifact_contract,
+    resolve_forecasting_well_selection,
+)
 from offshore_dl.evaluation.aggregation import (
     direct_metric_summary,
     format_direct_metrics,
 )
 from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
-from offshore_dl.utils.reproducibility import set_global_seed
+from offshore_dl.training.experiment import NestedRunResult
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.campaign import (
     CampaignMetadata,
@@ -72,21 +82,14 @@ from offshore_dl.utils.campaign import (
     track_filter_shutdowns,
     validate_zero_shot_preprocessing_metadata,
 )
+from offshore_dl.utils.config import load_merged_config
+from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
 from offshore_dl.utils.serialization import (
     make_serializable as _make_serializable,
-    make_serializable_mapping as _make_serializable_mapping,
 )
-from offshore_dl.training.experiment import NestedRunResult
-from sweep_utils import (
-    make_holdout as _make_holdout,
-    make_inner_cv as _make_inner_cv,
-    split_metadata as _split_metadata,
-    aggregate as _aggregate,
-    zero_shot_evaluate as _zero_shot_evaluate,
-    _unwrap_eval_result,
-    load_fm_class as _load_fm_class,
-    parse_horizons as _parse_horizons,
+from offshore_dl.utils.serialization import (
+    make_serializable_mapping as _make_serializable_mapping,
 )
 
 logging.basicConfig(

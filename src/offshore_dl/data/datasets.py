@@ -22,6 +22,13 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.data.base import BaseDataset
+from offshore_dl.data.feature_schema import (
+    IMPUTATION_POLICY,
+    FeatureSchema,
+    FeatureSchemaSpec,
+    FittedInputImputer,
+    build_feature_schema,
+)
 from offshore_dl.data.forecasting_target_scale import (
     ForecastingTargetContractError,
     ForecastWindowSpec,
@@ -38,13 +45,6 @@ from offshore_dl.data.forecasting_well_selection import (
     resolve_forecasting_well_selection,
     selected_well_paths,
 )
-from offshore_dl.data.feature_schema import (
-    IMPUTATION_POLICY,
-    FeatureSchema,
-    FeatureSchemaSpec,
-    FittedInputImputer,
-    build_feature_schema,
-)
 from offshore_dl.data.missingness import (
     MissingnessLayout,
     align_missingness_frame,
@@ -53,6 +53,11 @@ from offshore_dl.data.missingness import (
     profiled_imputation_batch,
     transform_profiled_values,
 )
+from offshore_dl.data.preprocess_3w import SENSOR_COLUMNS
+from offshore_dl.data.preprocessing_schema import (
+    PreprocessingContractError,
+    validate_preprocessing_config,
+)
 from offshore_dl.data.profiled_features import (
     Float32Matrix,
     ProfiledFeatureBlock,
@@ -60,11 +65,6 @@ from offshore_dl.data.profiled_features import (
     fit_profiled_feature_ranges,
     profiled_feature_block,
     transform_profiled_feature_block,
-)
-from offshore_dl.data.preprocess_3w import SENSOR_COLUMNS
-from offshore_dl.data.preprocessing_schema import (
-    PreprocessingContractError,
-    validate_preprocessing_config,
 )
 from offshore_dl.data.transforms import sliding_window_segmentation
 from offshore_dl.evaluation.three_w_identity import (

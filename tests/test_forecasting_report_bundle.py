@@ -14,7 +14,6 @@ import pytest
 
 from offshore_dl.analysis import forecasting_report_bundle as bundle
 
-
 CONTENTS = {
     "summary.csv": b"model,mae\nsynthetic,1\n",
     "nested/borda.json": b"{}\n",

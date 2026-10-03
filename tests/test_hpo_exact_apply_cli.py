@@ -16,7 +16,10 @@ from offshore_dl.evaluation.three_w_effective_execution import (
 )
 from offshore_dl.evaluation.three_w_prediction_contract import ConfigSourceIdentity
 from offshore_dl.training.hpo_artifact_writer import claim_grade_payload
-from offshore_dl.training.hpo_result_schema import ClaimGradeHpoResult, assess_hpo_model_result
+from offshore_dl.training.hpo_result_schema import (
+    ClaimGradeHpoResult,
+    assess_hpo_model_result,
+)
 from tests.fkmad_canonical_fixtures import canonical_hpo_result
 
 ROOT = Path(__file__).resolve().parents[1]

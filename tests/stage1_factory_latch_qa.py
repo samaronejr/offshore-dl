@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from contextlib import ExitStack
 from pathlib import Path
-import sys
 from unittest.mock import patch
 
 from offshore_dl.training import stage1_segments as segments

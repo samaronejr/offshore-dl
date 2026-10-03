@@ -1,21 +1,20 @@
 """Final-phase driver integration: every segment is a fresh interpreter."""
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
-from pathlib import Path
+import pickle
 import subprocess
 import sys
-import pickle
-import hashlib
-import fcntl
+from pathlib import Path
 from typing import cast
 
 import numpy as np
-from offshore_dl.evaluation.scalar_metric import JsonObject
-
 import pytest
 
+from offshore_dl.evaluation.scalar_metric import JsonObject
 
 COMMAND = [sys.executable, '-m', 'tests.stage1_final_segments_qa']
 RECEIPTS: list[dict[str, object]] = []
@@ -23,7 +22,7 @@ RECEIPTS: list[dict[str, object]] = []
 
 def process(root: Path, *args: str | Path, expected: int = 0) -> JsonObject:
     command = COMMAND + ['--root', str(root), *map(str, args)]
-    child = subprocess.run(command, capture_output=True, text=True, timeout=120,
+    child = subprocess.run(command, check=False, capture_output=True, text=True, timeout=120,
                            env={**os.environ, 'MLFLOW_ALLOW_FILE_STORE': 'true'})
     RECEIPTS.append({'command': command, 'returncode': child.returncode,
                      'stdout': child.stdout, 'stderr': child.stderr})
@@ -183,8 +182,12 @@ def test_authorized_failed_finalization_recovers_without_any_fit(tmp_path: Path,
     # segment was rejected as segmentation_disposition and publication died after
     # the science was already complete. This fixture publishes no config snapshot,
     # so the reader's field whitelist is the only complaint that may remain.
-    from offshore_dl.evaluation.three_w_effective_execution import parse_effective_execution
-    from offshore_dl.evaluation.three_w_prediction_contract import PredictionContractError
+    from offshore_dl.evaluation.three_w_effective_execution import (
+        parse_effective_execution,
+    )
+    from offshore_dl.evaluation.three_w_prediction_contract import (
+        PredictionContractError,
+    )
     with pytest.raises(PredictionContractError) as reader:
         parse_effective_execution(payload['effective_execution'])
     assert reader.value.code == 'fields'

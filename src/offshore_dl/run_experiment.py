@@ -96,7 +96,6 @@ from offshore_dl.training.forecasting_execution import (
     run_governed_forecasting,
     summarize_experiment_result,
 )
-from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.campaign import (
     CampaignMetadata,
     attach_campaign_metadata,
@@ -106,6 +105,7 @@ from offshore_dl.utils.campaign import (
     screening_result_metadata,
     track_filter_shutdowns,
 )
+from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
 

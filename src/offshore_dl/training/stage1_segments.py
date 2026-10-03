@@ -6,55 +6,79 @@ Signal handlers only set the shared event; all persistence happens here.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field, is_dataclass, replace
-from datetime import datetime, timezone
-from enum import Enum
 import errno
-from importlib import import_module
-from io import BytesIO
 import json
 import logging
 import math
 import os
-from pathlib import Path
 import pickle
 import random
 import signal
 import threading
 import time
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from importlib import import_module
+from io import BytesIO
+from pathlib import Path
 from typing import Literal, Protocol, TypeVar, cast, runtime_checkable
 
 import numpy as np
-from omegaconf import DictConfig
 import optuna
 import torch
+from omegaconf import DictConfig
 from optuna.trial import TrialState
 
 from offshore_dl.evaluation.aggregation import FoldResult
-from offshore_dl.evaluation.scalar_metric import JsonObject, parse_json_value, is_json_object
-from offshore_dl.training.experiment import FinalFitState, FoldResult as FinalFoldResult
-from offshore_dl.training.stage1_final_phase import (
-    FinalPhaseHooks, FinalPhaseInput, FinalPhaseResult, FinalPhaseResume, run_stage1_final_phase,
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    is_json_object,
+    parse_json_value,
 )
+from offshore_dl.training.experiment import FinalFitState
+from offshore_dl.training.experiment import FoldResult as FinalFoldResult
 from offshore_dl.training.hpo_atomic_writer import atomic_write_json
 from offshore_dl.training.optuna_invocation import (
-    HpoTrialStateFields, attribute_objective_to_invocation,
-    start_optuna_invocation, trial_state_accounting,
+    HpoTrialStateFields,
+    attribute_objective_to_invocation,
+    start_optuna_invocation,
+    trial_state_accounting,
 )
 from offshore_dl.training.optuna_objective import TrialResumeContext
 from offshore_dl.training.optuna_trial_metrics import reset_trial_metric_attrs
 from offshore_dl.training.stage1_checkpoints import (
-    CheckpointIdentity, CheckpointKind, Cursor, read_latest, restore_working_db, write_checkpoint,
+    CheckpointIdentity,
+    CheckpointKind,
+    Cursor,
+    read_latest,
+    restore_working_db,
+    write_checkpoint,
 )
 from offshore_dl.training.stage1_claim_contract import (
-    STAGE1_CONTRACT_ATTR, STAGE1_CONTRACT_SHA256_ATTR, STAGE1_GLOBAL_TARGET,
-    STAGE1_TRIAL_CONTRACT_ATTR, STAGE1_TRIAL_FOLDS, Stage1ClaimError, Stage1StudyContract,
+    STAGE1_CONTRACT_ATTR,
+    STAGE1_CONTRACT_SHA256_ATTR,
+    STAGE1_GLOBAL_TARGET,
+    STAGE1_TRIAL_CONTRACT_ATTR,
+    STAGE1_TRIAL_FOLDS,
+    Stage1ClaimError,
+    Stage1StudyContract,
+)
+from offshore_dl.training.stage1_final_phase import (
+    FinalPhaseHooks,
+    FinalPhaseInput,
+    FinalPhaseResult,
+    FinalPhaseResume,
+    run_stage1_final_phase,
 )
 from offshore_dl.training.stage1_rng_state import (
-    capture_rng_state, open_study_from_snapshot, pickle_sampler,
-    reconstruct_running_trial, restore_rng_state,
+    capture_rng_state,
+    open_study_from_snapshot,
+    pickle_sampler,
+    reconstruct_running_trial,
+    restore_rng_state,
 )
 
 
@@ -473,82 +497,81 @@ def run_segmented_stage1(
             if cursor.kind == CheckpointKind.PUBLISHED:
                 complete_state()
                 return outcome(SegmentOutcome.COMPLETE)
+            inp = final_input(outcome(SegmentOutcome.HPO_DONE)) if callable(final_input) else final_input
+            if inp.publication is None:
+                raise Stage1ClaimError('final_publication', 'Segmented final phase requires publication')
+            publication_path = inp.publication.output_path
             try:
-                inp = final_input(outcome(SegmentOutcome.HPO_DONE)) if callable(final_input) else final_input
-                if inp.publication is None:
-                    raise Stage1ClaimError('final_publication', 'Segmented final phase requires publication')
-                publication_path = inp.publication.output_path
-                try:
-                    folds = cast(list[FinalFoldResult], pickle.loads(final_components['final_folds.pkl'])) if cursor.final_next_fold else []
-                    fit = None
-                    predicted = None
-                    if cursor.kind == CheckpointKind.FINAL_FIT_DONE:
-                        fit = cast(FinalFitState, pickle.loads(final_components['final_fit_state.pkl']))
-                        weights = cast(dict[str, torch.Tensor], torch.load(
-                            BytesIO(final_components['final_model.pt']), weights_only=True, map_location='cpu'))
-                        fit = replace(fit, model_state_dict=weights)
-                    if cursor.kind == CheckpointKind.PREDICTED:
-                        predicted = cast(FinalPhaseResult, pickle.loads(final_components['predicted.pkl']))
-                except (KeyError, ValueError, TypeError, pickle.UnpicklingError, RuntimeError, EOFError) as error:
-                    raise Stage1ClaimError('checkpoint_corrupt', 'Invalid final-phase components') from error
-                resume = FinalPhaseResume(best_trial=cursor.best_trial_number,
-                    best_params=cursor.best_params, best_value=cursor.best_value,
-                    completed_final_fold_results=folds, restore_final_fit=fit, predicted=predicted)
+                folds = cast(list[FinalFoldResult], pickle.loads(final_components['final_folds.pkl'])) if cursor.final_next_fold else []
+                fit = None
+                predicted = None
+                if cursor.kind == CheckpointKind.FINAL_FIT_DONE:
+                    fit = cast(FinalFitState, pickle.loads(final_components['final_fit_state.pkl']))
+                    weights = cast(dict[str, torch.Tensor], torch.load(
+                        BytesIO(final_components['final_model.pt']), weights_only=True, map_location='cpu'))
+                    fit = replace(fit, model_state_dict=weights)
+                if cursor.kind == CheckpointKind.PREDICTED:
+                    predicted = cast(FinalPhaseResult, pickle.loads(final_components['predicted.pkl']))
+            except (KeyError, ValueError, TypeError, pickle.UnpicklingError, RuntimeError, EOFError) as error:
+                raise Stage1ClaimError('checkpoint_corrupt', 'Invalid final-phase components') from error
+            resume = FinalPhaseResume(best_trial=cursor.best_trial_number,
+                best_params=cursor.best_params, best_value=cursor.best_value,
+                completed_final_fold_results=folds, restore_final_fit=fit, predicted=predicted)
+            unit_started = time.monotonic()
+
+            def final_fold(index: int, results: list[FinalFoldResult], epochs: list[int]) -> None:
+                nonlocal last_final_fold, unit_started
+                last_final_fold = time.monotonic() - unit_started
+                final_components['final_folds.pkl'] = pickle.dumps(results)
+                persist(replace(cursor, kind=CheckpointKind.FINAL_CV_FOLD_DONE,
+                    final_next_fold=index + 1, final_fold_results=_fold_json(results), best_epochs=epochs))
+                admission(final_duration=last_final_fold if index + 1 < STAGE1_TRIAL_FOLDS else last_final_fit)
                 unit_started = time.monotonic()
 
-                def final_fold(index: int, results: list[FinalFoldResult], epochs: list[int]) -> None:
-                    nonlocal last_final_fold, unit_started
-                    last_final_fold = time.monotonic() - unit_started
-                    final_components['final_folds.pkl'] = pickle.dumps(results)
-                    persist(replace(cursor, kind=CheckpointKind.FINAL_CV_FOLD_DONE,
-                        final_next_fold=index + 1, final_fold_results=_fold_json(results), best_epochs=epochs))
-                    admission(final_duration=last_final_fold if index + 1 < STAGE1_TRIAL_FOLDS else last_final_fit)
-                    unit_started = time.monotonic()
+            def fitted(state: FinalFitState) -> None:
+                nonlocal last_final_fit
+                last_final_fit = time.monotonic() - unit_started
+                model_bytes = BytesIO()
+                torch.save(state.model_state_dict, model_bytes)
+                final_components['final_model.pt'] = model_bytes.getvalue()
+                final_components['final_fit_state.pkl'] = pickle.dumps(replace(state, model_state_dict={}))
+                persist(replace(cursor, kind=CheckpointKind.FINAL_FIT_DONE, final_fit_done=True))
+                admission(final_duration=0.0)
 
-                def fitted(state: FinalFitState) -> None:
-                    nonlocal last_final_fit
-                    last_final_fit = time.monotonic() - unit_started
-                    model_bytes = BytesIO()
-                    torch.save(state.model_state_dict, model_bytes)
-                    final_components['final_model.pt'] = model_bytes.getvalue()
-                    final_components['final_fit_state.pkl'] = pickle.dumps(replace(state, model_state_dict={}))
-                    persist(replace(cursor, kind=CheckpointKind.FINAL_FIT_DONE, final_fit_done=True))
-                    admission(final_duration=0.0)
+            def prediction(result: FinalPhaseResult) -> None:
+                from offshore_dl.evaluation.event_detection import (
+                    canonical_instance_id_array,
+                )
 
-                def prediction(result: FinalPhaseResult) -> None:
-                    from offshore_dl.evaluation.event_detection import canonical_instance_id_array
+                arrays = BytesIO()
+                nested = result.nested_result
+                if nested is None:
+                    raise Stage1ClaimError('final_prediction', 'Final evaluation did not retain predictions')
+                prediction_arrays = {
+                    key: canonical_instance_id_array(value) if key == 'test_instance_ids' else value
+                    for key, value in nested.items()
+                    if key.startswith('test_') and isinstance(value, np.ndarray)
+                }
+                np.savez(arrays, allow_pickle=False, **prediction_arrays)
+                final_components['predictions.npz'] = arrays.getvalue()
+                final_components['test_metrics.json'] = json.dumps(
+                    result.result['test_metrics'], default=_json_default, allow_nan=False).encode()
+                final_components['predicted.pkl'] = pickle.dumps(result)
+                persist(replace(cursor, kind=CheckpointKind.PREDICTED, prediction_ref='predictions.npz'))
+                admission(final_duration=0.0)
 
-                    arrays = BytesIO()
-                    nested = result.nested_result
-                    if nested is None:
-                        raise Stage1ClaimError('final_prediction', 'Final evaluation did not retain predictions')
-                    prediction_arrays = {
-                        key: canonical_instance_id_array(value) if key == 'test_instance_ids' else value
-                        for key, value in nested.items()
-                        if key.startswith('test_') and isinstance(value, np.ndarray)
-                    }
-                    np.savez(arrays, allow_pickle=False, **prediction_arrays)
-                    final_components['predictions.npz'] = arrays.getvalue()
-                    final_components['test_metrics.json'] = json.dumps(
-                        result.result['test_metrics'], default=_json_default, allow_nan=False).encode()
-                    final_components['predicted.pkl'] = pickle.dumps(result)
-                    persist(replace(cursor, kind=CheckpointKind.PREDICTED, prediction_ref='predictions.npz'))
-                    admission(final_duration=0.0)
+            def published(reference: JsonObject) -> None:
+                final_components['publication.json'] = json.dumps(reference, allow_nan=False).encode()
+                persist(replace(cursor, kind=CheckpointKind.PUBLISHED, publication_ref='publication.json'))
 
-                def published(reference: JsonObject) -> None:
-                    final_components['publication.json'] = json.dumps(reference, allow_nan=False).encode()
-                    persist(replace(cursor, kind=CheckpointKind.PUBLISHED, publication_ref='publication.json'))
-
-                if cursor.kind in (CheckpointKind.HPO_DONE, CheckpointKind.FINAL_CV_FOLD_DONE):
-                    admission(final_duration=last_final_fold if cursor.final_next_fold < STAGE1_TRIAL_FOLDS else last_final_fit)
-                else:
-                    admission(final_duration=0.0)
-                unit_started = time.monotonic()
-                final_result = run_stage1_final_phase(inp, resume=resume, hooks=FinalPhaseHooks(
-                    final_fold_checkpoint=final_fold, after_final_fit=fitted,
-                    after_prediction=prediction, after_published=published))
-            except SegmentPause:
-                raise
+            if cursor.kind in (CheckpointKind.HPO_DONE, CheckpointKind.FINAL_CV_FOLD_DONE):
+                admission(final_duration=last_final_fold if cursor.final_next_fold < STAGE1_TRIAL_FOLDS else last_final_fit)
+            else:
+                admission(final_duration=0.0)
+            unit_started = time.monotonic()
+            final_result = run_stage1_final_phase(inp, resume=resume, hooks=FinalPhaseHooks(
+                final_fold_checkpoint=final_fold, after_final_fit=fitted,
+                after_prediction=prediction, after_published=published))
             complete_state()
             return outcome(SegmentOutcome.COMPLETE)
 
@@ -606,7 +629,9 @@ def run_segmented_stage1(
                     completed = []
                 fold_started = time.monotonic()
 
-                def fold_checkpoint(fold_idx: int, results: list[FoldResult]) -> None:
+                def fold_checkpoint(
+                    fold_idx: int, results: list[FoldResult], *, trial: optuna.Trial = trial,
+                ) -> None:
                     nonlocal fold_started, max_campaign_fold, max_trial_fold
                     duration = time.monotonic() - fold_started
                     max_trial_fold = max(max_trial_fold, duration)
@@ -628,7 +653,10 @@ def run_segmented_stage1(
                 context = TrialResumeContext(completed, fold_checkpoint)
                 # The existing attribution wrapper intentionally takes one argument.
                 # Binding the seam preserves its exact per-invocation attr sequence.
-                def resumed_objective(current: optuna.Trial) -> float:
+                def resumed_objective(
+                    current: optuna.Trial, *, active: bool = active,
+                    context: TrialResumeContext = context,
+                ) -> float:
                     if not active:
                         reset_trial_metric_attrs(current)
                     return objective(current, resume=context)
@@ -644,11 +672,11 @@ def run_segmented_stage1(
                     duration = time.monotonic() - fold_started
                     max_trial_fold = max(max_trial_fold, duration)
                     max_campaign_fold = max(max_campaign_fold, duration)
-                    _ = _rng_guard(lambda: study.tell(trial, state=TrialState.PRUNED), cursor)
+                    _ = _rng_guard(lambda trial=trial: study.tell(trial, state=TrialState.PRUNED), cursor)
                 except SegmentPause:
                     raise
                 else:
-                    _ = _rng_guard(lambda: study.tell(trial, value), cursor)
+                    _ = _rng_guard(lambda trial=trial, value=value: study.tell(trial, value), cursor)
                 _after_step('told', trial.number)
                 terminal = [t.number for t in study.get_trials(deepcopy=False) if t.state.is_finished()]
                 done_cursor = replace(cursor, kind=CheckpointKind.TRIAL_DONE,
@@ -736,7 +764,7 @@ def run_segmented_stage1(
             'phase': 'hpo' if hpo else failed_cursor.kind.value if failed_cursor is not None else 'setup',
             'exception_type': type(error).__name__, 'message': str(error),
             'sequence': failed_cursor.sequence if failed_cursor is not None else 0,
-            'failed_utc': datetime.now(timezone.utc).isoformat(),
+            'failed_utc': datetime.now(timezone(timedelta(0))).isoformat(),
         })
         # Before setup succeeds there is no Study/Invocation for a SegmentResult.
         # Preserve the original failure, but never permit a later retry.

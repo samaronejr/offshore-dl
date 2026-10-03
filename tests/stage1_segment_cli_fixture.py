@@ -5,19 +5,23 @@ checkpoint, signal, receipt or publication behavior is mocked.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack
 import sys
+from contextlib import ExitStack
 from unittest.mock import patch
 
-from omegaconf import OmegaConf
 import torch
+from omegaconf import OmegaConf
 
-from scripts import run_optuna_hpo as cli
-from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.training import optuna_objective
+from offshore_dl.training.experiment import ExperimentRunner
+from scripts import run_optuna_hpo as cli
 from tests.stage1_fixture.fixture import (
-    SEARCH_SPACE, RunnerDataset, TinyClassificationDataset, TinyModel,
-    TrialContextObjective, make_cfg,
+    SEARCH_SPACE,
+    RunnerDataset,
+    TinyClassificationDataset,
+    TinyModel,
+    TrialContextObjective,
+    make_cfg,
 )
 
 

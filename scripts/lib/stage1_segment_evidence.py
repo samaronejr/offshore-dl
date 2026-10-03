@@ -5,15 +5,14 @@ The submitter records the exact rejection records covered by an owner restart.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import math
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-import hashlib
-import math
-import json
-import re
 from pathlib import Path
 from typing import cast
-
 
 BINDING_FIELDS = ('invocation_id', 'invocation_token_sha256', 'segment_id',
                   'scheduler_job_id', 'physical_sequence', 'started_utc')
@@ -174,8 +173,11 @@ def validate_invocation_generations(receipts: Sequence[Mapping[str, object]]) ->
     if len(set(segment_ids)) != len(segment_ids):
         raise ValueError('unresolved_segment: execution segment_id reused')
     generations.sort()
-    if any(p >= q or a >= b for (p, a), (q, b) in zip(generations, generations[1:])):
-        raise ValueError('unresolved_segment: execution generations are not strictly ordered')
+    for position in range(1, len(generations)):
+        p, a = generations[position - 1]
+        q, b = generations[position]
+        if p >= q or a >= b:
+            raise ValueError('unresolved_segment: execution generations are not strictly ordered')
 
 
 def reconcile_retained_claims(root: Path, state: Mapping[str, object],
@@ -296,7 +298,8 @@ def reconcile_retained_claims(root: Path, state: Mapping[str, object],
         raise ValueError('unresolved_segment: STATE checkpoint exceeds LATEST')
     executions = sorted((row for row in receipts if 'invocation_id' in row
                          and execution_ordinal(row)), key=execution_ordinal)
-    for previous, following in zip(executions, executions[1:]):
+    for position in range(1, len(executions)):
+        previous, following = executions[position - 1], executions[position]
         if previous['disposition'] != 'RUNNING' and 'checkpoint_after' in previous:
             if previous['checkpoint_after'] != following['checkpoint_before']:
                 raise ValueError('unresolved_segment: successive receipt checkpoint intervals disagree')

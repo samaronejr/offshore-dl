@@ -187,7 +187,9 @@ def build_summary(
                 reasons.append(f"artifact_purpose:{error}")
                 status = ValidationStatus.INVALID
         if require_segmented:
-            from offshore_dl.training.stage1_segment_lineage import validate_segment_lineage
+            from offshore_dl.training.stage1_segment_lineage import (
+                validate_segment_lineage,
+            )
             assert campaign_root is not None
             # An authority-digest failure can hide the payload from source-state
             # assessment. Read it only for additive diagnostics; never clear the

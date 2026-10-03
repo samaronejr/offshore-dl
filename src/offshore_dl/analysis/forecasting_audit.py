@@ -21,26 +21,31 @@ import numpy as np
 import pandas as pd
 from omegaconf import DictConfig, OmegaConf
 
+from offshore_dl.data.feature_schema import FeatureSchemaContractError
+from offshore_dl.data.forecasting_artifact_consumer import (
+    forecasting_purpose_provenances,
+    load_forecasting_artifact_for_consumer,
+)
+from offshore_dl.data.forecasting_well_selection import (
+    resolve_forecasting_well_selection,
+)
+from offshore_dl.data.preprocessing_schema import validate_preprocessing_config
 from offshore_dl.evaluation.aggregation import (
     MetricAvailability,
     MetricContainerInput,
     read_direct_metric,
+)
+from offshore_dl.evaluation.artifact_purpose_guard import (
+    ArtifactPurposeError,
+    reject_non_claim_artifact,
 )
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     is_json_object,
     parse_metric_json_object,
 )
-from offshore_dl.data.feature_schema import FeatureSchemaContractError
-from offshore_dl.data.forecasting_artifact_consumer import (
-    forecasting_purpose_provenances,
-    load_forecasting_artifact_for_consumer,
-)
-from offshore_dl.evaluation.artifact_purpose_guard import ArtifactPurposeError, reject_non_claim_artifact
-from offshore_dl.data.forecasting_well_selection import resolve_forecasting_well_selection
-from offshore_dl.data.preprocessing_schema import validate_preprocessing_config
-from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.campaign import CAMPAIGN_METADATA_KEYS, infer_result_context
+from offshore_dl.utils.config import load_merged_config
 
 DATASETS = ("ganymede", "spe_berg", "inner_mongolia", "volve")
 HORIZONS = (7, 14, 30, 90)

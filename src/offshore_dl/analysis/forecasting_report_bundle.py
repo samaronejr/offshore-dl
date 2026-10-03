@@ -13,7 +13,6 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-
 MANIFEST_NAME = "bundle_manifest.json"
 
 

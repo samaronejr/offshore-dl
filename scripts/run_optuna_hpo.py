@@ -21,22 +21,21 @@ from __future__ import annotations
 import argparse
 import errno
 import fcntl
-import secrets
-from uuid import uuid4
 import hashlib
 import json
 import logging
 import math
-import platform
-import subprocess
-import threading
 import os
+import platform
+import secrets
+import subprocess
 import sys
+import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
@@ -52,6 +51,7 @@ from typing import (
     assert_never,
     cast,
 )
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -60,27 +60,23 @@ import numpy as np
 import optuna
 from omegaconf import DictConfig, OmegaConf
 
-from scripts.lib.stage1_segment_evidence import (
-    binding_matches, campaign_evidence, execution_ordinal, owner_cancelled, required_counter,
-)
-from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, CheckpointKind, read_latest
-from offshore_dl.training.stage1_segments import (
-    SegmentRequest, SegmentResult, SegmentOutcome, SegmentPause,
-    is_segment_rejection, segment_signal_handlers, run_segmented_stage1,
-)
-
 from offshore_dl.campaigns.pin_conventions import digest_of_text
-from offshore_dl.training.stage1_final_phase import (
-    FinalEvaluationInput, FinalPhaseInput, FinalPhasePublication, run_stage1_final_phase,
-)
-from offshore_dl.utils.config import load_merged_config
 from offshore_dl.data import datasets as _datasets_module
 from offshore_dl.data.datasets import (
-    ThreeWDataset,
-    ThreeWFeatureDataset,
     GanymedeDataset,
     SPEBergDataset,
+    ThreeWDataset,
+    ThreeWFeatureDataset,
     VolveDataset,
+)
+from offshore_dl.evaluation.aggregation import (
+    FoldResult,
+    format_direct_metrics,
+    format_metric,
+    read_direct_metric,
+)
+from offshore_dl.evaluation.classification_evaluation import (
+    ClassificationObservations,
 )
 from offshore_dl.evaluation.cv import (
     GroupedExpandingWindowCV,
@@ -89,15 +85,22 @@ from offshore_dl.evaluation.cv import (
     StratifiedGroupKFoldSKLearn,
     resolve_cv_gap,
 )
-from offshore_dl.evaluation.classification_evaluation import (
-    ClassificationObservations,
-)
-from offshore_dl.models.tirex_classifier import (
-    fit_evaluate_random_forest_classification,
-)
 from offshore_dl.evaluation.event_detection import (
     canonical_class_label_array,
     canonical_instance_id_array,
+)
+from offshore_dl.evaluation.prediction_artifact_io import (
+    prediction_artifact_receipt,
+    resolve_relative,
+    write_benchmark_witness,
+    write_prediction_artifact,
+)
+from offshore_dl.evaluation.scalar_metric import (
+    JsonObject,
+    JsonValue,
+    is_json_object,
+    parse_json_value,
+    parse_metric_json_object,
 )
 from offshore_dl.evaluation.three_w_campaign_registry import (
     build_effective_execution_snapshot,
@@ -107,6 +110,11 @@ from offshore_dl.evaluation.three_w_campaign_registry import (
     load_three_w_protocol,
     member_spec,
 )
+from offshore_dl.evaluation.three_w_effective_execution import (
+    config_source_identity,
+    effective_execution_payload,
+    parse_effective_execution,
+)
 from offshore_dl.evaluation.three_w_hpo_publication import (
     bind_hpo_source_identity,
     capture_repository_identity,
@@ -114,12 +122,7 @@ from offshore_dl.evaluation.three_w_hpo_publication import (
     require_repository_identity,
     validate_prediction_evidence_binding,
 )
-from offshore_dl.evaluation.prediction_artifact_io import (
-    prediction_artifact_receipt,
-    resolve_relative,
-    write_benchmark_witness,
-    write_prediction_artifact,
-)
+from offshore_dl.evaluation.three_w_identity import partition_alignment
 from offshore_dl.evaluation.three_w_prediction_builder import (
     preserve_probability_columns,
     sorted_fold_prediction,
@@ -128,36 +131,17 @@ from offshore_dl.evaluation.three_w_prediction_builder import (
 )
 from offshore_dl.evaluation.three_w_prediction_contract import (
     CLASS_LABELS,
+    REQUIRED_MEMBER_NAMES,
     FoldValidationPrediction,
     OrdinaryThreeWPredictionEvidence,
-    ProbabilityRows,
     PredictionContractError,
-    REQUIRED_MEMBER_NAMES,
+    ProbabilityRows,
     ThreeWEnsembleProtocol,
     ThreeWPredictionMaterial,
 )
-from offshore_dl.evaluation.three_w_identity import partition_alignment
 from offshore_dl.evaluation.three_w_split_authority import (
     ThreeWProducerPlan,
     build_three_w_split_authority,
-)
-from offshore_dl.evaluation.aggregation import (
-    FoldResult,
-    format_direct_metrics,
-    format_metric,
-    read_direct_metric,
-)
-from offshore_dl.evaluation.scalar_metric import (
-    JsonObject,
-    JsonValue,
-    is_json_object,
-    parse_metric_json_object,
-    parse_json_value,
-)
-from offshore_dl.evaluation.three_w_effective_execution import (
-    config_source_identity,
-    effective_execution_payload,
-    parse_effective_execution,
 )
 from offshore_dl.evaluation.three_w_summary_receipt import build_selection_receipt
 from offshore_dl.evaluation.three_w_wire_payload import (
@@ -165,10 +149,57 @@ from offshore_dl.evaluation.three_w_wire_payload import (
     prediction_evidence_payload,
     witness_payload,
 )
+from offshore_dl.models.tirex_classifier import (
+    fit_evaluate_random_forest_classification,
+)
 from offshore_dl.training import forecasting_hpo_subset, optuna_objective_metric
 from offshore_dl.training.forecasting_search_space import (
     forecasting_search_space,
     search_space_sha256,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    PendingJsonPublication as _PendingJsonPublication,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    artifact_authority_exists as _artifact_authority_exists,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    atomic_write_json,
+    should_skip_existing,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    claim_grade_output_path as _claim_grade_output_path,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    claim_grade_payload as _claim_grade_payload,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    current_artifact_path as _current_artifact_path,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    diagnostic_error_path as _diagnostic_error_path,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    hpo_error_payload as _hpo_error_payload,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    path_component as _path_component,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    resolve_output_dir as _resolve_output_dir,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    result_dir as _result_dir,
+)
+from offshore_dl.training.hpo_artifact_writer import (
+    storage_safe as _storage_safe,
+)
+from offshore_dl.training.hpo_claim_parser import (
+    HpoClaimContractError,
+    parse_complete_trial_evidence,
+)
+from offshore_dl.training.hpo_random_forest_schema import (
+    random_forest_kwargs as _random_forest_kwargs,
 )
 from offshore_dl.training.hpo_result_schema import (
     HPO_SCHEMA_VERSION,
@@ -177,52 +208,29 @@ from offshore_dl.training.hpo_result_schema import (
     ValidationStatus,
     is_claim_grade_hpo_result,
 )
-from offshore_dl.training.hpo_summary_publication import (
-    SummaryPublication as _SummaryPublication,
-    complete_summary_row as _complete_summary_row,
-    diagnostic_summary_row as _diagnostic_summary_row,
-    publish_summary as _publish_summary,
-    skipped_summary_row as _skipped_summary_row,
+from offshore_dl.training.hpo_runtime_helpers import (
+    forecast_model_kwargs as _forecast_model_kwargs,
+)
+from offshore_dl.training.hpo_runtime_helpers import (
+    load_pytorch_deps as _load_pytorch_deps,
 )
 from offshore_dl.training.hpo_summary_integrity import (
     SummaryArtifact as _SummaryArtifact,
 )
-from offshore_dl.training.hpo_claim_parser import (
-    HpoClaimContractError,
-    parse_complete_trial_evidence,
+from offshore_dl.training.hpo_summary_publication import (
+    SummaryPublication as _SummaryPublication,
 )
-from offshore_dl.training.hpo_artifact_writer import (
-    PendingJsonPublication as _PendingJsonPublication,
-    artifact_authority_exists as _artifact_authority_exists,
-    claim_grade_output_path as _claim_grade_output_path,
-    claim_grade_payload as _claim_grade_payload,
-    current_artifact_path as _current_artifact_path,
-    diagnostic_error_path as _diagnostic_error_path,
-    hpo_error_payload as _hpo_error_payload,
-    path_component as _path_component,
-    resolve_output_dir as _resolve_output_dir,
-    result_dir as _result_dir,
-    storage_safe as _storage_safe, atomic_write_json, should_skip_existing,
+from offshore_dl.training.hpo_summary_publication import (
+    complete_summary_row as _complete_summary_row,
 )
-from offshore_dl.training.hpo_random_forest_schema import (
-    random_forest_kwargs as _random_forest_kwargs,
+from offshore_dl.training.hpo_summary_publication import (
+    diagnostic_summary_row as _diagnostic_summary_row,
 )
-from offshore_dl.training.hpo_runtime_helpers import (
-    forecast_model_kwargs as _forecast_model_kwargs,
-    load_pytorch_deps as _load_pytorch_deps,
+from offshore_dl.training.hpo_summary_publication import (
+    publish_summary as _publish_summary,
 )
-from offshore_dl.training.stage1_claim_contract import (
-    Stage1ClaimError,
-    Stage1ProtocolRequest,
-    Stage1StudyContract,
-    require_stage1_protocol,
-)
-from offshore_dl.training.stage1_trial_accounting import (
-    Stage1ClaimRun,
-    stage1_writer_lease,
-    Stage1OptimizationRequest,
-    run_stage1_optimization,
-    stage1_claim_run,
+from offshore_dl.training.hpo_summary_publication import (
+    skipped_summary_row as _skipped_summary_row,
 )
 from offshore_dl.training.optuna_trial_metrics import (
     AggregateStage,
@@ -233,13 +241,54 @@ from offshore_dl.training.optuna_trial_metrics import (
     store_trial_metric_snapshot,
 )
 from offshore_dl.training.optuna_utils import copy_trial_state_fields
+from offshore_dl.training.stage1_checkpoints import (
+    CheckpointIdentity,
+    CheckpointKind,
+    read_latest,
+)
+from offshore_dl.training.stage1_claim_contract import (
+    Stage1ClaimError,
+    Stage1ProtocolRequest,
+    Stage1StudyContract,
+    require_stage1_protocol,
+)
+from offshore_dl.training.stage1_final_phase import (
+    FinalEvaluationInput,
+    FinalPhaseInput,
+    FinalPhasePublication,
+    run_stage1_final_phase,
+)
+from offshore_dl.training.stage1_segments import (
+    SegmentOutcome,
+    SegmentPause,
+    SegmentRequest,
+    SegmentResult,
+    is_segment_rejection,
+    run_segmented_stage1,
+    segment_signal_handlers,
+)
+from offshore_dl.training.stage1_trial_accounting import (
+    Stage1ClaimRun,
+    Stage1OptimizationRequest,
+    run_stage1_optimization,
+    stage1_claim_run,
+    stage1_writer_lease,
+)
 from offshore_dl.utils.campaign import (
     attach_campaign_metadata,
     build_campaign_metadata,
     track_filter_shutdowns,
 )
+from offshore_dl.utils.config import load_merged_config
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.serialization import make_serializable as _make_serializable
+from scripts.lib.stage1_segment_evidence import (
+    binding_matches,
+    campaign_evidence,
+    execution_ordinal,
+    owner_cancelled,
+    required_counter,
+)
 
 if TYPE_CHECKING:
     from offshore_dl.training.optuna_utils import HpoResult
@@ -2936,7 +2985,7 @@ def _latch_segment_cli_failure(root: Path, error: BaseException) -> None:
             atomic_write_json(root / 'FAILED.json', {
                 'trial_number': None, 'phase': 'cli', 'sequence': None,
                 'exception_type': type(error).__name__, 'message': str(error),
-                'failed_utc': datetime.now(timezone.utc).isoformat(),
+                'failed_utc': datetime.now(timezone(timedelta(0))).isoformat(),
             })
         except OSError:
             # Preallocated before action(), under the campaign lease. Rename
@@ -3176,7 +3225,9 @@ def _run_segment_cli_lifecycle(
                                     if isinstance(token := old.get('terminal_token'), str) and token
                                     and hashlib.sha256(token.encode()).hexdigest() == pending.get('invocation_token_sha256')]
                         if pending.get('selected_outcome') == 'F':
-                            from offshore_dl.finalization_repair import load_finalization_repair
+                            from offshore_dl.finalization_repair import (
+                                load_finalization_repair,
+                            )
 
                             repair = load_finalization_repair(root)
                             if repair is not None and repair.acknowledges_failed_reserve(pending):
@@ -3227,7 +3278,7 @@ def _run_segment_cli_lifecycle(
                         'segment_id': request.segment_id,
                         'scheduler_job_id': request.scheduler_job_id, 'disposition': 'RUNNING',
                         'checkpoint_before': before, 'terminal_trials_before': terminal_before,
-                        'started_utc': datetime.now(timezone.utc).isoformat(),
+                        'started_utc': datetime.now(timezone(timedelta(0))).isoformat(),
                     }
                     batch_start_id = os.environ.pop('STAGE1_BATCH_START_ID', None)
                     if batch_start_id is not None:
@@ -3237,7 +3288,7 @@ def _run_segment_cli_lifecycle(
                         **restart_metadata,
                         'status': 'RUNNING', 'latest_sequence': before, 'segments_used': used,
                         'max_segments': request.max_segments, 'last_segment_id': request.segment_id,
-                        'updated_utc': datetime.now(timezone.utc).isoformat(),
+                        'updated_utc': datetime.now(timezone(timedelta(0))).isoformat(),
                     })
                     # Reserve a durable, allocation-free fallback BEFORE any
                     # admission. It is not a latch until a genuine failure owns
@@ -3262,7 +3313,7 @@ def _run_segment_cli_lifecycle(
                         'invocation_token_sha256': invocation_token_sha256,
                         'scheduler_job_id': request.scheduler_job_id,
                         'physical_sequence': used, 'started_utc': receipt['started_utc'],
-                        'reserved_utc': datetime.now(timezone.utc).isoformat(),
+                        'reserved_utc': datetime.now(timezone(timedelta(0))).isoformat(),
                         'selected_outcome': 'U',
                     })
                     slot = reserve_path.read_bytes().index(b'"selected_outcome": "U"') + len(b'"selected_outcome": "')
@@ -3376,7 +3427,7 @@ def _run_segment_cli_lifecycle(
                 'checkpoint_before': before, 'checkpoint_after': after,
                 'terminal_trials_before': terminal_before, 'terminal_trials_after': terminal_after,
                 'elapsed_seconds': time.monotonic() - started, 'exit_code': code,
-                'ended_utc': datetime.now(timezone.utc).isoformat(),
+                'ended_utc': datetime.now(timezone(timedelta(0))).isoformat(),
                 'stop_signal_received': request.stop_event.is_set(), 'error': error_text,
             })
             receipt['invocation_token_sha256'] = invocation_token_sha256
@@ -3402,7 +3453,7 @@ def _run_segment_cli_lifecycle(
                     **restart_metadata,
                     'status': status, 'latest_sequence': after, 'segments_used': used,
                     'max_segments': request.max_segments, 'last_segment_id': request.segment_id,
-                    'updated_utc': datetime.now(timezone.utc).isoformat(),
+                    'updated_utc': datetime.now(timezone(timedelta(0))).isoformat(),
                 })
             print(json.dumps(receipt, sort_keys=True), flush=True)
             return code
@@ -3480,7 +3531,7 @@ def _reject_segment_bootstrap(args: _Args, error: BaseException, started: float)
                     atomic_write_json(root / 'STATE.json', {
                         'status': receipt['disposition'], 'latest_sequence': None, 'segments_used': 0,
                         'max_segments': args.max_segments, 'last_segment_id': segment_id,
-                        'updated_utc': datetime.now(timezone.utc).isoformat(),
+                        'updated_utc': datetime.now(timezone(timedelta(0))).isoformat(),
                     })
             atomic_write_json(root / 'receipts' / f'segment-rejected-bootstrap-{uuid4()}-{segment_id}.json', receipt)
     except SegmentPause:
@@ -3532,7 +3583,10 @@ def _run_segment_cli(args: _Args, model_name: str, started: float) -> int:
         reserve_seconds=0, first_unit_reserve_seconds=args.first_unit_reserve_seconds,
         checkpoint_boundary=args.checkpoint_boundary, admission_factor=args.admission_factor,
     )
-    from offshore_dl.finalization_repair import FinalizationRepairError, load_finalization_repair
+    from offshore_dl.finalization_repair import (
+        FinalizationRepairError,
+        load_finalization_repair,
+    )
 
     try:
         repair = load_finalization_repair(args.campaign_root, campaign_id)
@@ -3820,6 +3874,7 @@ def main() -> None:
         try:
             exit_code = _run_segment_cli(args, models[0], segment_started)
         except BaseException as error:
+            logger.debug("Stage-1 bootstrap refused", exc_info=True)
             exit_code = _reject_segment_bootstrap(args, error, segment_started)
         raise SystemExit(exit_code)
     if args.dataset != "3w" and args.feature_variant != "standard":

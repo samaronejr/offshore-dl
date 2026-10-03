@@ -7,13 +7,13 @@ entry rather than replacing the loop, reports, RNG, sampler or pruning.
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
 import json
 import os
-from pathlib import Path
 import platform
 import threading
 import time
+from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import patch
 
 import optuna
@@ -22,15 +22,24 @@ from omegaconf import OmegaConf
 
 from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.evaluation.cv import StratifiedGroupKFoldSKLearn
-from offshore_dl.training import stage1_segments as segments, stage1_rng_state
+from offshore_dl.training import stage1_rng_state
+from offshore_dl.training import stage1_segments as segments
 from offshore_dl.training.experiment import ExperimentRunner
 from offshore_dl.training.stage1_checkpoints import CheckpointIdentity, read_latest
 from offshore_dl.training.stage1_claim_contract import Stage1StudyContract
-from offshore_dl.training.stage1_trial_accounting import Stage1ClaimRun, run_segmented_stage1_optimization
+from offshore_dl.training.stage1_trial_accounting import (
+    Stage1ClaimRun,
+    run_segmented_stage1_optimization,
+)
 from offshore_dl.utils.reproducibility import set_global_seed
 from tests.stage1_fixture.fixture import (
-    ACTIVE_TRIAL, SEARCH_SPACE, RunnerDataset, TinyClassificationDataset, TinyModel,
-    TrialContextObjective, make_cfg,
+    ACTIVE_TRIAL,
+    SEARCH_SPACE,
+    RunnerDataset,
+    TinyClassificationDataset,
+    TinyModel,
+    TrialContextObjective,
+    make_cfg,
 )
 from tests.stage1_fixture.run_fixture import canonical_json, ordered_trials
 
