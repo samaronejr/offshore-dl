@@ -88,8 +88,14 @@ from offshore_dl.training.trainer import (
 )
 from offshore_dl.utils.serialization import make_serializable_mapping
 
-_NormalizationTarget = TypeVar("_NormalizationTarget")
-_NormalizationMetadata = TypeVar("_NormalizationMetadata")
+_NormalizationTarget_co = TypeVar("_NormalizationTarget_co", covariant=True)
+_NormalizationMetadata_co = TypeVar("_NormalizationMetadata_co", covariant=True)
+
+
+class NormalizationSamples(Protocol[_NormalizationTarget_co, _NormalizationMetadata_co]):
+    def __getitem__(
+        self, index: int, /
+    ) -> tuple[torch.Tensor, _NormalizationTarget_co, _NormalizationMetadata_co]: ...
 
 if TYPE_CHECKING:
     from offshore_dl.evaluation.three_w_split_authority import ThreeWProducerPlan
@@ -300,9 +306,7 @@ class NormalizedSubset(Dataset):
 
     @staticmethod
     def compute_stats(
-        dataset: Dataset[
-            tuple[torch.Tensor, _NormalizationTarget, _NormalizationMetadata]
-        ],
+        dataset: NormalizationSamples[_NormalizationTarget_co, _NormalizationMetadata_co],
         indices: list[int],
         max_samples: int = 10000,
         feature_transform: Any | None = None,
