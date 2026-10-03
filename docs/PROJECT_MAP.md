@@ -23,9 +23,11 @@ and current verification rather than inferring integration from old PR status.
 | Workflow | Existing entrypoints | Configuration and protocol |
 | --- | --- | --- |
 | 3W classification | `python -m offshore_dl --help`; `scripts/run_production_3w.py`; `scripts/run_production_3w_features.py` | `configs/data/3w.yaml`, model YAMLs, explicit feature/window variants. Standard 720-window Stage 1 and Stage 2 variants remain separate. |
-| Classification HPO | `scripts/run_optuna_hpo.py`; `scripts/validate_hpo_3w_results.py` | Existing campaign, trial accounting, final-evaluation and artifact-admission contracts. Resume capabilities are listed by integration checkpoint in the record. |
+| Classification HPO | `scripts/run_optuna_hpo.py`; `scripts/validate_hpo_3w_results.py`; `scripts/slurm_3w_random_forest_cpu.sh` | Ordinary and resumable Stage-1 producer APIs; RF has its separate CPU claim route. Resume requires its declared grant/checkpoint identity; full segmented launcher acceptance remains blocked in the record. |
+| Stage-2 fixed CPU classification | `scripts/run_production_3w_features.py --stage2-fixed`; `scripts/validate_3w_stage2_results.py`; `scripts/submit_3w_stage2.sh` | Granted single-model RF route, deterministic cache and distinct fixed-result publication. Separate from resumable HPO; submission remains outside consolidation authorization. |
 | Forecasting | `scripts/run_production_{ganymede,volve,spe_berg,inner_mongolia}.py`; generic package entrypoint | Corresponding `configs/data/*.yaml`, model YAMLs, preprocessing profile, target scale, well selection, horizon and evaluation track. |
 | Forecasting reporting | `scripts/aggregate_forecasting_results.py`; `offshore_dl.analysis.forecasting_audit` | Validate each declared evidence cohort before comparison; name the metric family and retain source identities. |
+| Raw-history zero-shot forecasting | `scripts/run_zero_shot_evaluation.py`; `scripts/run_ganymede_ensemble.py`; `scripts/rescore_dl_physical.py` | Original model/evaluator pins, target-scale adapters and physical metrics. Synthetic acceptance does not certify external weights or original completed-DL numerical fidelity. |
 | CDF anomaly detection | `scripts/run_production_cdf.py`; existing package entrypoint | Retained CDF configuration and distinct reconstruction/forecast-error protocols. |
 
 These are navigation references, not authorization to run production or submit
@@ -41,6 +43,17 @@ Their implementation is in `data/forecasting_transforms.py`; the paired
 `test_forecasting_repair_profiles_a2.py` and `test_forecasting_repair_profiles_a3.py`
 exercise their separate contracts. `scripts/forecasting_repair_map.py` explicitly
 describes the historical A0/A1 diagnostic boundary; it is not an A2/A3 audit.
+
+Forecasting HPO uses its declared train-pool subset and MASE metric provenance.
+Its trial-number sampler is selected only for ordinary forecasting; governed
+Stage-1 classification keeps its seeded or authenticated restored TPE state.
+Audited forecasting launch/batch orchestration is still pending its verification
+environment. Stage-1 checkpoint/RNG storage, trial/final replay, producer and
+lineage validator are integrated. `--feature-variant` selects the declared 3W
+data configuration; governed split authority remains standard-only and a missing
+multiscale configuration refuses. Stage-2 shared/GPU HPO adapters and full
+segmented launchers remain pending. See the consolidation record for exact
+gates and external-data limitations. Existing entrypoint names remain supported.
 
 ## Experiment provenance
 
