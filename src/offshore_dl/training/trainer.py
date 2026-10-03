@@ -59,6 +59,7 @@ from offshore_dl.models.base import (
     ValidationStepResult,
     model_summary,
 )
+from offshore_dl.training.numeric_health import NumericBoundary, NumericHealthError
 
 logger = logging.getLogger(__name__)
 
@@ -546,24 +547,67 @@ class Trainer:
                 train_losses = []
                 for batch in train_loader:
                     batch = self._to_device(batch)
+                    features = batch[0]
+                    if model.fail_closed_numeric_health and not torch.isfinite(
+                        features
+                    ).all():
+                        raise NumericHealthError(
+                            NumericBoundary.NORMALIZED_INPUT,
+                            "features",
+                        )
                     optimizer.zero_grad()
                     loss = self._training_loss(model, batch)
                     if loss is None:
                         continue
-
-                    # Skip NaN batches — Mamba layers can produce rare
-                    # NaN losses from specific input/weight combinations.
-                    # Skipping prevents corrupting the entire model.
                     if torch.isnan(loss) or torch.isinf(loss):
+                        if model.fail_closed_numeric_health:
+                            raise NumericHealthError(
+                                NumericBoundary.INITIALIZED_LOSS,
+                                "loss",
+                            )
                         optimizer.zero_grad()
                         continue
 
                     torch.autograd.backward(loss)
+                    if model.fail_closed_numeric_health:
+                        for parameter_name, parameter in model.named_parameters():
+                            if parameter.grad is not None and not torch.isfinite(
+                                parameter.grad
+                            ).all():
+                                raise NumericHealthError(
+                                    NumericBoundary.GRADIENTS,
+                                    parameter_name,
+                                )
 
                     if gradient_clip_val > 0:
                         nn.utils.clip_grad_norm_(model.parameters(), gradient_clip_val)
 
                     optimizer.step()
+                    if model.fail_closed_numeric_health:
+                        for parameter_name, parameter in model.named_parameters():
+                            if not torch.isfinite(parameter).all():
+                                raise NumericHealthError(
+                                    NumericBoundary.POST_STEP_PARAMETERS,
+                                    parameter_name,
+                                )
+                        for parameter, state in optimizer.state.items():
+                            for state_name, state_value in state.items():
+                                if isinstance(
+                                    state_value,
+                                    torch.Tensor,
+                                ) and not torch.isfinite(state_value).all():
+                                    parameter_name = next(
+                                        (
+                                            name
+                                            for name, candidate in model.named_parameters()
+                                            if candidate is parameter
+                                        ),
+                                        "unknown_parameter",
+                                    )
+                                    raise NumericHealthError(
+                                        NumericBoundary.OPTIMIZER_STATE,
+                                        f"{parameter_name}.{state_name}",
+                                    )
 
                     # Step per-batch schedulers (OneCycleLR)
                     if scheduler and scheduler_per_batch:
@@ -590,6 +634,13 @@ class Trainer:
                         features, batch_targets, _metadata = batch
                         with torch.no_grad():
                             outputs = model.forward(features)
+                        if model.fail_closed_numeric_health and not torch.isfinite(
+                            outputs
+                        ).all():
+                            raise NumericHealthError(
+                                NumericBoundary.FOLD_LOGITS,
+                                "model_outputs",
+                            )
                         raw_score_values: NDArray[np.generic] = (
                             outputs.detach().cpu().numpy()
                         )
@@ -866,17 +917,63 @@ class Trainer:
                     dtype=(torch.float32 if targets.is_floating_point() else None),
                 )
                 batch: FixedFitBatch = (features, targets, metadata)
+                if model.fail_closed_numeric_health and not torch.isfinite(
+                    features
+                ).all():
+                    raise NumericHealthError(
+                        NumericBoundary.NORMALIZED_INPUT,
+                        "features",
+                    )
                 optimizer.zero_grad()
                 loss = self._training_loss(model, batch)
                 if loss is None:
                     continue
                 if torch.isnan(loss) or torch.isinf(loss):
+                    if model.fail_closed_numeric_health:
+                        raise NumericHealthError(
+                            NumericBoundary.INITIALIZED_LOSS,
+                            "loss",
+                        )
                     optimizer.zero_grad()
                     continue
                 torch.autograd.backward(loss)
+                if model.fail_closed_numeric_health:
+                    for parameter_name, parameter in model.named_parameters():
+                        if parameter.grad is not None and not torch.isfinite(
+                            parameter.grad
+                        ).all():
+                            raise NumericHealthError(
+                                NumericBoundary.GRADIENTS,
+                                parameter_name,
+                            )
                 if clip_value > 0:
                     _ = nn.utils.clip_grad_norm_(model.parameters(), clip_value)
                 optimizer.step()
+                if model.fail_closed_numeric_health:
+                    for parameter_name, parameter in model.named_parameters():
+                        if not torch.isfinite(parameter).all():
+                            raise NumericHealthError(
+                                NumericBoundary.POST_STEP_PARAMETERS,
+                                parameter_name,
+                            )
+                    for parameter, state in optimizer.state.items():
+                        for state_name, state_value in state.items():
+                            if isinstance(
+                                state_value,
+                                torch.Tensor,
+                            ) and not torch.isfinite(state_value).all():
+                                parameter_name = next(
+                                    (
+                                        name
+                                        for name, candidate in model.named_parameters()
+                                        if candidate is parameter
+                                    ),
+                                    "unknown_parameter",
+                                )
+                                raise NumericHealthError(
+                                    NumericBoundary.OPTIMIZER_STATE,
+                                    f"{parameter_name}.{state_name}",
+                                )
                 if scheduler is not None and scheduler_policy == "per_batch":
                     scheduler.step()
                 train_losses.append(float(loss.detach().cpu()))

@@ -82,6 +82,7 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
 )
 from offshore_dl.models.base import BaseModel, FixedFitBatch, model_summary
 from offshore_dl.models.zero_shot_forecasting import RawTargetSubset, RawZeroShotModel
+from offshore_dl.training.numeric_health import NumericBoundary, NumericHealthError
 from offshore_dl.training.trainer import (
     CostResults,
     FixedFitDataLoader,
@@ -1224,9 +1225,21 @@ class ExperimentRunner:
                 targets = None
             else:
                 features, targets, metadata = batch
+            if model.fail_closed_numeric_health and not torch.isfinite(features).all():
+                raise NumericHealthError(
+                    NumericBoundary.NORMALIZED_INPUT,
+                    "features",
+                )
             if task == "classification":
                 with torch.no_grad():
                     outputs = model.forward(features)
+                if model.fail_closed_numeric_health and not torch.isfinite(
+                    outputs
+                ).all():
+                    raise NumericHealthError(
+                        NumericBoundary.HELDOUT_LOGITS,
+                        "model_outputs",
+                    )
                 raw_score_values: NDArray[np.generic] = (
                     outputs.detach().cpu().numpy()
                 )
