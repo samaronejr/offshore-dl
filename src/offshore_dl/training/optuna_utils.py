@@ -7,6 +7,7 @@ from typing import Any
 from typing import NotRequired, TypedDict
 
 from optuna import Study
+from optuna.samplers import BaseSampler
 from omegaconf import DictConfig
 
 from offshore_dl.evaluation.scalar_metric import (
@@ -30,6 +31,7 @@ from offshore_dl.training.hpo_claim_parser import (
 )
 from offshore_dl.training.forecasting_hpo_subset import ForecastingTrainPoolSubset
 from offshore_dl.training.optuna_objective import OptunaObjective
+from offshore_dl.training.optuna_sampler import TrialNumberTPESampler
 from offshore_dl.training.optuna_trial_metrics import (
     TrialMetricSummary,
     aggregate_cv_fold_metrics,
@@ -87,6 +89,8 @@ def create_study(
     study_name: str,
     direction: str = "minimize",
     load_if_exists: bool = True,
+    *,
+    sampler: BaseSampler | None = None,
 ) -> Study:
     import optuna
 
@@ -108,14 +112,20 @@ def create_study(
     else:
         pruner = optuna.pruners.NopPruner()
 
+    selected_sampler = sampler if sampler is not None else optuna.samplers.TPESampler(seed=42)
     study = optuna.create_study(
         study_name=study_name,
         storage=storage,
         direction=direction,
         pruner=pruner,
         load_if_exists=load_if_exists,
-        sampler=optuna.samplers.TPESampler(seed=42),
+        sampler=selected_sampler,
     )
+    if (
+        isinstance(selected_sampler, TrialNumberTPESampler)
+        and study.user_attrs.get("sampler_provenance") != selected_sampler.provenance
+    ):
+        study.set_user_attr("sampler_provenance", selected_sampler.provenance)
 
     logger.info(
         "Optuna study created: %s (storage: %s, load_if_exists=%s)",
@@ -185,6 +195,11 @@ def run_hpo(
         study_name,
         direction=direction,
         load_if_exists=resume or stage1_claim is not None,
+        sampler=(
+            TrialNumberTPESampler(seed=42)
+            if isinstance(dataset, ForecastingTrainPoolSubset) and stage1_claim is None
+            else None
+        ),
     )
     if isinstance(dataset, ForecastingTrainPoolSubset):
         dataset.begin_hpo_invocation(study)
