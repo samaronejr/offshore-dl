@@ -32,12 +32,12 @@ fi
 # ── Run experiments with tracking ──
 log "=== Phase 1: 3W Feature Classification (with MLflow) ==="
 docker compose -f docker/docker-compose.yml run --rm train \
-    python scripts/run_production_3w_features.py --device cuda --use-mlflow 2>&1 | tail -20
+    python scripts/run_production_3w_features.py --device cuda 2>&1 | tail -20
 log "=== Phase 1 DONE ==="
 
 log "=== Phase 2: Ganymede Forecasting (with MLflow) ==="
 docker compose -f docker/docker-compose.yml run --rm train \
-    python scripts/run_production_ganymede.py --device cuda --use-mlflow 2>&1 | tail -20
+    python scripts/run_production_ganymede.py --device cuda 2>&1 | tail -20
 log "=== Phase 2 DONE ==="
 
 log "=== ALL MLFLOW TRACKED RUNS COMPLETE ==="
