@@ -33,6 +33,12 @@ CAMPAIGN_METADATA_KEYS = (
     "transform_fit_scope",
     "result_schema_version",
 )
+SCREENING_RESULT_METADATA = {
+    "claim_grade": False,
+    "screening_only": True,
+    "promotion_allowed": False,
+    "nonclaim_reason": "screening_only",
+}
 WELL_SELECTION_METADATA_KEYS = (
     "well_mode",
     "selected_wells",
@@ -95,6 +101,11 @@ def build_campaign_metadata(
         "transform_fit_scope": fit_scope,
         "result_schema_version": result_schema_version or DEFAULT_RESULT_SCHEMA_VERSION,
     }
+
+
+def screening_result_metadata(screening_only: bool) -> dict[str, JsonValue]:
+    """Return exact non-claim fields only for an explicit screening run."""
+    return dict(SCREENING_RESULT_METADATA) if screening_only else {}
 
 
 def campaign_enabled(metadata: CampaignMetadata | None) -> bool:
@@ -184,6 +195,8 @@ def attach_campaign_metadata(
                 mutable_result[key] = value
     if model_shape_metadata is not None:
         mutable_result["model_shape_metadata"] = dict(model_shape_metadata)
+    if metadata is not None and metadata.get("screening_only") is True:
+        mutable_result.update(SCREENING_RESULT_METADATA)
 
     if metadata is None or not campaign_enabled(metadata):
         return mutable_result

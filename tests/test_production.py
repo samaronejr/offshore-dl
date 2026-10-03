@@ -124,6 +124,7 @@ def _complete_forecasting_result(horizon: int = 7) -> dict[str, ContractValue]:
         "aggregate": {},
         "cost": {},
         "experiment_name": "test",
+        "model_shape_metadata": {"n_vars": 3},
         "n_folds": 1,
         "test_metrics": {"mae": 1.0},
         "n_train": 2,

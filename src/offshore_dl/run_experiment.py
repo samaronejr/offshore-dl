@@ -103,6 +103,7 @@ from offshore_dl.utils.campaign import (
     build_campaign_metadata,
     campaign_enabled,
     campaign_output_root,
+    screening_result_metadata,
     track_filter_shutdowns,
 )
 from offshore_dl.utils.reproducibility import set_global_seed
@@ -557,6 +558,7 @@ def run_and_save(
     dataset_kwargs: ExperimentDatasetOptions | None = None,
     campaign_metadata: CampaignMetadata | None = None,
     preprocessing_profile: str | None = None,
+    screening_only: bool = False,
 ) -> dict:
     """Run an experiment and save results to JSON.
 
@@ -572,6 +574,10 @@ def run_and_save(
     Returns:
         Results dict.
     """
+    effective_campaign_metadata = {
+        **dict(campaign_metadata or {}),
+        **screening_result_metadata(screening_only),
+    }
     runner, cfg = build_experiment(
         model_name=model_name,
         dataset_name=dataset_name,
@@ -591,7 +597,7 @@ def run_and_save(
     )
 
     output_root = resolve_results_dir(output_dir, for_write=True)
-    output_root = campaign_output_root(output_root, campaign_metadata)
+    output_root = campaign_output_root(output_root, effective_campaign_metadata)
     out_path = output_root / model_name / f"{dataset_name}.json"
     forecasting_artifact = None
     forecasting_dataset = None
@@ -611,7 +617,7 @@ def run_and_save(
             output_root,
             model_name,
             forecasting_dataset.get_metadata(),
-            campaign_metadata,
+            effective_campaign_metadata,
         )
         forecasting_metadata = forecasting_artifact.metadata(
             forecasting_dataset.get_metadata()
@@ -637,16 +643,28 @@ def run_and_save(
             )
         )
 
+    forecasting_model_shape = None
+    if forecasting_artifact is not None:
+        forecasting_model_shape = results["model_shape_metadata"]
+        if not isinstance(forecasting_model_shape, dict):
+            raise TypeError("forecasting result model_shape_metadata must be a mapping")
+
     # Make results JSON-serializable
     results = attach_campaign_metadata(
         results,
-        campaign_metadata,
+        effective_campaign_metadata,
         output_path=out_path,
         selection_metadata=(
             forecasting_metadata if forecasting_artifact is not None else None
         ),
         model_shape_metadata=(
-            runner._model_shape_metadata() if campaign_enabled(campaign_metadata) else None
+            forecasting_model_shape
+            if forecasting_artifact is not None
+            else (
+                runner._model_shape_metadata()
+                if campaign_enabled(effective_campaign_metadata)
+                else None
+            )
         ),
     )
     if forecasting_artifact is not None and forecasting_dataset is not None:
@@ -757,6 +775,11 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--screening-only",
+        action="store_true",
+        help="Stamp this forecasting artifact as non-claim screening evidence",
+    )
+    parser.add_argument(
         "--evaluation-track",
         default=None,
         choices=["all_period", "productive_filtered"],
@@ -813,6 +836,7 @@ def main() -> None:
         dataset_kwargs=ds_kwargs if ds_kwargs else None,
         campaign_metadata=campaign_metadata,
         preprocessing_profile=args.preprocessing_profile,
+        screening_only=args.screening_only,
     )
 
 

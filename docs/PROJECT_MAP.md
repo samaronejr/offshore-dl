@@ -34,6 +34,14 @@ See [scripts](../scripts/README.md), [configuration](../configs/README.md),
 [campaign contracts](campaigns.md), [environment pins](environment.md), and
 [CI partitions](ci-partitions.md).
 
+Forecasting supports the existing A0/A1 profiles, `A2_per_well_robust`
+(train-only per-well scaling and stable identity channels), and `A3_log_target`
+(nonnegative log1p training targets, inverse predictions and raw-scale metrics).
+Their implementation is in `data/forecasting_transforms.py`; the paired
+`test_forecasting_repair_profiles_a2.py` and `test_forecasting_repair_profiles_a3.py`
+exercise their separate contracts. `scripts/forecasting_repair_map.py` explicitly
+describes the historical A0/A1 diagnostic boundary; it is not an A2/A3 audit.
+
 ## Experiment provenance
 
 | Evidence family | Original identity and location | Interpretation |

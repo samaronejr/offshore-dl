@@ -64,9 +64,11 @@ from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
 from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.campaign import (
+    CampaignMetadata,
     attach_campaign_metadata,
     build_campaign_metadata,
     campaign_output_root,
+    screening_result_metadata,
     track_filter_shutdowns,
     validate_zero_shot_preprocessing_metadata,
 )
@@ -113,7 +115,7 @@ WELLS = list(
 )
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
-CAMPAIGN_METADATA = build_campaign_metadata()
+CAMPAIGN_METADATA: CampaignMetadata = build_campaign_metadata()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -146,7 +148,7 @@ def _run_trained_model(
         "horizon": horizon,
         "mode": mode,
         "filter_shutdowns": track_filter_shutdowns(
-            CAMPAIGN_METADATA.get("evaluation_track")
+            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
         ),
     }
     if well:
@@ -158,7 +160,7 @@ def _run_trained_model(
         max_epochs=max_epochs,
         device=device,
         dataset_kwargs=ds_kwargs,
-        preprocessing_profile=CAMPAIGN_METADATA.get("preprocessing_profile") or None,
+        preprocessing_profile=str(CAMPAIGN_METADATA.get("preprocessing_profile") or "") or None,
     )
 
     # Temporal holdout: last 20% as test
@@ -193,7 +195,7 @@ def _run_trained_model(
         CAMPAIGN_METADATA,
         output_path=out_path,
         selection_metadata=selection_metadata,
-        model_shape_metadata=runner._model_shape_metadata(),
+        model_shape_metadata=results["model_shape_metadata"],
     )
     complete_results = artifact.complete_result_payload(
         serialized_results, dataset.get_metadata(), out_path
@@ -248,7 +250,7 @@ def _run_fm_multi_well(
         horizon=horizon,
         mode="multi_well",
         filter_shutdowns=track_filter_shutdowns(
-            CAMPAIGN_METADATA.get("evaluation_track")
+            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
         ),
     )
     n_vars = dataset.n_vars
@@ -362,7 +364,7 @@ def _run_fm_per_well(
             mode="per_well",
             well_name=well,
             filter_shutdowns=track_filter_shutdowns(
-                CAMPAIGN_METADATA.get("evaluation_track")
+                str(CAMPAIGN_METADATA.get("evaluation_track") or "")
             ),
         )
 
@@ -644,6 +646,11 @@ def main() -> None:
         help="Optional forecasting preprocessing profile",
     )
     parser.add_argument(
+        "--screening-only",
+        action="store_true",
+        help="Stamp artifacts as non-claim screening evidence",
+    )
+    parser.add_argument(
         "--evaluation-track",
         default=None,
         choices=["all_period", "productive_filtered"],
@@ -670,11 +677,14 @@ def main() -> None:
     )
 
     base_results_dir = resolve_results_dir(args.results_dir, for_write=True)
-    CAMPAIGN_METADATA = build_campaign_metadata(
-        campaign_id=args.campaign_id,
-        preprocessing_profile=args.preprocessing_profile,
-        evaluation_track=args.evaluation_track,
-    )
+    CAMPAIGN_METADATA = {
+        **build_campaign_metadata(
+            campaign_id=args.campaign_id,
+            preprocessing_profile=args.preprocessing_profile,
+            evaluation_track=args.evaluation_track,
+        ),
+        **screening_result_metadata(args.screening_only),
+    }
     RESULTS_DIR = campaign_output_root(base_results_dir, CAMPAIGN_METADATA)
 
     # Sweep plan summary — helps SLURM array tasks confirm their slice.
@@ -754,7 +764,7 @@ def main() -> None:
                         mode=mode,
                         well_name=well,
                         filter_shutdowns=track_filter_shutdowns(
-                            CAMPAIGN_METADATA.get("evaluation_track")
+                            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
                         ),
                     ).split_identity
                 ),
@@ -781,7 +791,7 @@ def main() -> None:
                         mode="per_well",
                         well_name=well,
                         filter_shutdowns=track_filter_shutdowns(
-                            CAMPAIGN_METADATA.get("evaluation_track")
+                            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
                         ),
                     )
                     selection_metadata = artifact.validate(
@@ -915,8 +925,17 @@ def main() -> None:
                     "status": result_status,
                     "elapsed": round(elapsed, 1),
                     "test_metrics": metric_summary,
-                    "claim_grade": result.get("claim_grade", result_status == "ok"),
-                    "nonclaim_reason": result.get("nonclaim_reason"),
+                    **screening_result_metadata(args.screening_only),
+                    "claim_grade": (
+                        False
+                        if args.screening_only
+                        else result.get("claim_grade", result_status == "ok")
+                    ),
+                    "nonclaim_reason": (
+                        "screening_only"
+                        if args.screening_only
+                        else result.get("nonclaim_reason")
+                    ),
                 }
             )
             logger.info("✓ %s: %s (%.1fs)", run_label, metric_str, elapsed)
@@ -943,7 +962,7 @@ def main() -> None:
                     mode=mode,
                     well_name=well,
                     filter_shutdowns=track_filter_shutdowns(
-                        CAMPAIGN_METADATA.get("evaluation_track")
+                        str(CAMPAIGN_METADATA.get("evaluation_track") or "")
                     ),
                 )
                 serialized_stub = _make_serializable_mapping(stub)
