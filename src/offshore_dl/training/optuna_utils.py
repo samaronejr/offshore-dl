@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from typing import NotRequired, TypedDict
 
 from optuna import Study
@@ -38,7 +38,15 @@ from offshore_dl.training.optuna_trial_metrics import (
     store_trial_cv_aggregate,
     trial_metric_summaries,
 )
+from offshore_dl.campaigns.pin_conventions import digest_of_text
+from offshore_dl.training.stage1_claim_contract import Stage1ClaimError, Stage1StudyContract
+
+if TYPE_CHECKING:
+    from offshore_dl.training.stage1_segments import SegmentRequest, SegmentResult
+
 from offshore_dl.training.stage1_trial_accounting import (
+    Stage1ClaimRun,
+    run_segmented_stage1_optimization,
     Stage1OptimizationRequest,
     run_stage1_optimization,
     stage1_claim_run,
@@ -179,6 +187,7 @@ def run_hpo(
     forecasting_preprocessing_profile: str | None = None,
     classification_preprocessing_profile: str | None = None,
     convergence_stop: bool = True,
+    segment: SegmentRequest | None = None,
 ) -> HpoResult:
     started = perf_counter()
     trial_fit_s: list[float] = []
@@ -190,19 +199,6 @@ def run_hpo(
     patience = cfg.optuna.convergence_patience if hasattr(cfg, "optuna") else 20
     threshold = cfg.optuna.convergence_threshold if hasattr(cfg, "optuna") else 0.005
 
-    study = create_study(
-        cfg,
-        study_name,
-        direction=direction,
-        load_if_exists=resume or stage1_claim is not None,
-        sampler=(
-            TrialNumberTPESampler(seed=42)
-            if isinstance(dataset, ForecastingTrainPoolSubset) and stage1_claim is None
-            else None
-        ),
-    )
-    if isinstance(dataset, ForecastingTrainPoolSubset):
-        dataset.begin_hpo_invocation(study)
     objective = OptunaObjective(
         model_class=model_class,
         dataset=dataset,
@@ -217,6 +213,40 @@ def run_hpo(
     )
     setup_s = perf_counter() - started
 
+    segmented_result: SegmentResult | None = None
+    if segment is not None:
+        from offshore_dl.training.stage1_segments import SegmentOutcome
+
+        if stage1_claim is None:
+            raise Stage1ClaimError('segment_claim', 'Segmented HPO requires a Stage-1 claim')
+        contract = Stage1StudyContract.create(study_name, digest_of_text(stage1_claim.config_yaml))
+        segmented_result = run_segmented_stage1_optimization(
+            None, objective, Stage1ClaimRun.parse(stage1_claim, contract), segment,
+            direction=direction,
+        )
+        if segmented_result.outcome == SegmentOutcome.PAUSED:
+            if segmented_result.pause is None:
+                raise Stage1ClaimError('segment_outcome', 'Paused segment has no boundary')
+            raise segmented_result.pause
+        if segmented_result.outcome == SegmentOutcome.FAILED:
+            raise Stage1ClaimError('claim_failed', 'Segment failed; FAILED.json records the cause')
+        study = segmented_result.study
+    else:
+        study = create_study(
+            cfg,
+            study_name,
+            direction=direction,
+            load_if_exists=resume or stage1_claim is not None,
+            sampler=(
+                TrialNumberTPESampler(seed=42)
+                if isinstance(dataset, ForecastingTrainPoolSubset) and stage1_claim is None
+                else None
+            ),
+        )
+        if isinstance(dataset, ForecastingTrainPoolSubset):
+            dataset.begin_hpo_invocation(study)
+        setup_s = perf_counter() - started
+
     def run_attributed_optimization() -> HpoTrialStateFields:
         invocation = start_optuna_invocation(study)
         study.optimize(
@@ -227,7 +257,9 @@ def run_hpo(
         )
         return trial_state_accounting(study, invocation).serialized_fields()
 
-    if stage1_claim is not None:
+    if segmented_result is not None:
+        state_fields = segmented_result.state_fields
+    elif stage1_claim is not None:
         state_fields = run_stage1_optimization(
             study,
             objective,
@@ -241,6 +273,11 @@ def run_hpo(
         primary_metric,
     )
     best_trial = study.best_trial
+    if segmented_result is not None:
+        winner = segmented_result.cursor
+        if (best_trial.number != winner.best_trial_number
+                or best_trial.params != winner.best_params or best_trial.value != winner.best_value):
+            raise Stage1ClaimError("best_trial_mismatch", "Returned winner differs from durable HPO_DONE")
     best_value = best_trial.value
     if best_value is None:
         raise HpoClaimContractError(

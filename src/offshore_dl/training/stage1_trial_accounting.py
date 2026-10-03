@@ -9,10 +9,13 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from optuna import Study, Trial
 from optuna.trial import TrialState
+
+if TYPE_CHECKING:
+    from offshore_dl.training.stage1_segments import SegmentObjective, SegmentRequest, SegmentResult
 
 from offshore_dl.campaigns.pin_conventions import digest_of_text
 from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
@@ -177,6 +180,33 @@ def stage1_writer_lease(run: Stage1ClaimRun) -> Generator[None, None, None]:
     finally:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
+
+
+def run_segmented_stage1_optimization(
+    study: Study | None,
+    objective: SegmentObjective,
+    run: Stage1ClaimRun,
+    request: SegmentRequest,
+    *,
+    direction: str = 'minimize',
+) -> SegmentResult:
+    """Own one stable lease before opening/restoring any segmented database.
+
+    Unlike the plain route, callers pass no pre-opened study: the driver must
+    replace the working DB before constructing an RDBStorage connection pool.
+    The result carries that newly opened study along with serialized accounting.
+    """
+    from offshore_dl.training.stage1_segments import run_segmented_stage1
+
+    if study is not None:
+        raise Stage1ClaimError('segment_study', 'Segmented storage must not be pre-opened')
+    if run.requested_global_target != STAGE1_GLOBAL_TARGET:
+        raise Stage1ClaimError('global_target', f'expected {STAGE1_GLOBAL_TARGET}')
+    with stage1_writer_lease(run):
+        return run_segmented_stage1(
+            run.contract.study_name, run.storage_path, objective.base_cfg,
+            objective, run.contract, request, direction=direction,
+        )
 
 
 def run_stage1_optimization(

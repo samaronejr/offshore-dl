@@ -19,6 +19,10 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import errno
+import fcntl
+import secrets
+from uuid import uuid4
 import hashlib
 import json
 import logging
@@ -26,7 +30,7 @@ import os
 import sys
 import time
 import traceback
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib.util import find_spec
@@ -44,11 +48,21 @@ from typing import (
     cast,
 )
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
 import optuna
 from omegaconf import DictConfig, OmegaConf
+
+from scripts.lib.stage1_segment_evidence import (
+    binding_matches, campaign_evidence, execution_ordinal, owner_cancelled, required_counter,
+)
+from offshore_dl.training.stage1_checkpoints import CheckpointKind, read_latest
+from offshore_dl.training.stage1_segments import (
+    SegmentRequest, SegmentResult, SegmentOutcome, SegmentPause,
+    is_segment_rejection, segment_signal_handlers,
+)
 
 from offshore_dl.utils.config import load_merged_config
 from offshore_dl.data.datasets import (
@@ -189,6 +203,7 @@ from offshore_dl.training.hpo_runtime_helpers import (
 from offshore_dl.training.stage1_claim_contract import (
     Stage1ClaimError,
     Stage1ProtocolRequest,
+    Stage1StudyContract,
     require_stage1_protocol,
 )
 from offshore_dl.training.stage1_trial_accounting import (
@@ -2911,6 +2926,488 @@ def merge_summary(
             row["reasons"] = [f"{error.code}:{error.field}"]
             summary[model_name] = row
     return summary, expected_sources
+
+
+def _latch_segment_cli_failure(root: Path, error: BaseException) -> None:
+    # The driver normally owns the richer phase/trial latch. Cover failures in
+    # CLI setup/composition too, without overwriting an existing durable failure.
+    if isinstance(error, SegmentPause):
+        raise error
+    if not (root / 'FAILED.json').exists():
+        try:
+            atomic_write_json(root / 'FAILED.json', {
+                'trial_number': None, 'phase': 'cli', 'sequence': None,
+                'exception_type': type(error).__name__, 'message': str(error),
+                'failed_utc': datetime.now(timezone.utc).isoformat(),
+            })
+        except OSError:
+            # Preallocated before action(), under the campaign lease. Rename
+            # needs no new data blocks, unlike retrying the failed atomic write.
+            # The reserved record intentionally does not invent failure details.
+            logger.exception('Failure detail persistence failed; promoting reserved latch')
+            os.replace(root / f'.failure-reserve-{os.getpid()}.json', root / 'FAILED.json')
+            directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+
+def _segment_startup_error(error: BaseException) -> BaseException:
+    """Classify storage availability only at an unadmitted invocation boundary."""
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
+        return Stage1ClaimError('checkpoint_storage', str(error))
+    return error
+
+def run_segment_cli_lifecycle(
+    request: SegmentRequest, action: Callable[[], SegmentResult], *, started: float,
+) -> int:
+    """Shared real CLI/CPU-fixture receipt surface. LATEST alone proves completion.
+
+    The campaign lock fences operational receipts as well as setup; the driver's
+    existing study lease still fences the working SQLite DB through publication.
+    """
+    request.execution_admitted.clear()
+    request.execution_disposition.selected = None
+    request.execution_disposition.error = None
+    request.execution_disposition.terminal_recorded = False
+    disposition: JsonObject = {}
+    try:
+        return _run_segment_cli_lifecycle(request, action, disposition, started=started)
+    except BaseException as error:
+        # This region owns the entire invocation, including context teardown.
+        # Selected outcomes survive secondary persistence errors. Reporting needs
+        # stdout, not campaign disk; admission alone does not imply failure.
+        selected = request.execution_disposition.selected or disposition.get('disposition')
+        if isinstance(error, SegmentPause):
+            request.execution_disposition.select('PAUSED')
+            selected = 'PAUSED'
+        if selected in ('REJECTED', 'PAUSED'):
+            code = 4 if selected == 'REJECTED' else 0
+            disposition.update({'segment_id': request.segment_id, 'disposition': selected,
+                                'exit_code': code})
+            logger.exception('%s segment: disposition persistence deferred', selected)
+            print(json.dumps(disposition, sort_keys=True), flush=True)
+            return code
+        # Bootstrap has no request/phase information. An admitted failure must
+        # never cross that boundary as a secondary storage-availability error.
+        if request.execution_admitted.is_set() or selected == 'FAILED':
+            request.execution_disposition.select('FAILED')
+            try:
+                _latch_segment_cli_failure(request.campaign_root, error)
+            except OSError:
+                logger.exception('FAILED segment: failure latch persistence unavailable')
+            disposition.update({
+                'segment_id': request.segment_id, 'disposition': 'FAILED',
+                'exit_code': 3, 'error': str(error),
+                'elapsed_seconds': time.monotonic() - started,
+            })
+            logger.exception('FAILED segment: disposition persistence deferred')
+            print(json.dumps(disposition, sort_keys=True), flush=True)
+            return 3
+        raise
+    finally:
+        # Only this invocation's reserve may be removed. If even promotion failed,
+        # retain the pre-existing evidence of an unresolved invocation for retry.
+        owns_reserve = request.execution_disposition.record_admission is not None
+        request.execution_disposition.record_admission = None
+        request.execution_disposition.record_selection = None
+        failed = disposition.get('disposition') == 'FAILED'
+        try:
+            if owns_reserve and ((not failed and request.execution_disposition.terminal_recorded)
+                                 or (request.campaign_root / 'FAILED.json').exists()):
+                reserve = request.campaign_root / f'.failure-reserve-{os.getpid()}.json'
+                with (request.campaign_root / '.segment.lock').open('a') as lease:
+                    fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
+                    if reserve.exists():
+                        pending = parse_json_value(reserve.read_text())
+                        # Fence the full binding check and unlink against reuse.
+                        # A later pause still cannot erase a durable F.
+                        if (is_json_object(pending) and binding_matches(pending, disposition)
+                                and ((request.campaign_root / 'FAILED.json').exists()
+                                     or pending.get('selected_outcome') in ('U', 'P', 'R'))):
+                            reserve.unlink()
+        except OSError:
+            logger.exception('Segment failure reserve cleanup deferred')
+
+def _run_segment_cli_lifecycle(
+    request: SegmentRequest, action: Callable[[], SegmentResult], disposition: JsonObject,
+    *, started: float,
+) -> int:
+    # Consume the batch's one-child capability, or create a direct-CLI one.
+    # Only the commitment is durable before a resolving terminal outcome.
+    invocation_token = os.environ.pop('STAGE1_INVOCATION_TOKEN', None) or secrets.token_hex(32)
+    invocation_token_sha256 = hashlib.sha256(invocation_token.encode()).hexdigest()
+    root = request.campaign_root
+    root.mkdir(parents=True, exist_ok=True)
+    receipts = root / 'receipts'
+    receipts.mkdir(exist_ok=True)
+    state_path = root / 'STATE.json'
+    with (root / '.segment.lock').open('a') as lease:
+        try:
+            fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            receipt: JsonObject = {
+                'segment_id': request.segment_id, 'disposition': 'REJECTED',
+                'error': 'writer_exists', 'exit_code': 4,
+                'invocation_token_sha256': invocation_token_sha256,
+                'terminal_token': invocation_token,
+                'elapsed_seconds': time.monotonic() - started,
+                'checkpoint_before': None, 'checkpoint_after': None,
+                'terminal_trials_before': None, 'terminal_trials_after': None,
+                'stop_signal_received': False,
+            }
+            disposition.update(receipt)
+            atomic_write_json(receipts / f'segment-rejected-unreserved-{uuid4()}-{request.segment_id}.json', receipt)
+            print(json.dumps(receipt, sort_keys=True), flush=True)
+            return 4
+        used = 0
+        retained_cap = request.max_segments
+        before: int | None = None
+        after: int | None = None
+        terminal_before = 0
+        terminal_after = 0
+        status = 'REJECTED'
+        code = 4
+        error_text: str | None = None
+        receipt_path = receipts / f'segment-000001-{request.segment_id}.json'
+        receipt: JsonObject = {}
+        action_returned = False
+        restart_metadata: JsonObject = {}
+        with segment_signal_handlers(request.stop_event):
+            try:
+                try:
+                    state = parse_json_value(state_path.read_text()) if state_path.exists() else {}
+                except json.JSONDecodeError as error:
+                    raise Stage1ClaimError('segment_state', 'Invalid STATE JSON') from error
+                if not is_json_object(state):
+                    raise Stage1ClaimError('segment_state', 'STATE must be a JSON object')
+                for restart_key in ('rejection_restart', 'finalization_repair'):
+                    if restart_key in state:
+                        restart_metadata[restart_key] = state[restart_key]
+                try:
+                    if state_path.exists():
+                        if state.get('status') not in ('RUNNING', 'PAUSED', 'COMPLETE', 'FAILED', 'REJECTED'):
+                            raise ValueError('missing or invalid status')
+                        used = required_counter(state, 'segments_used', minimum=0)
+                        retained_cap = required_counter(state, 'max_segments')
+                except ValueError as error:
+                    raise Stage1ClaimError('segment_state', str(error)) from error
+                # A durable start receipt counts even if STATE was not replaced.
+                previous_receipts: list[tuple[Path, JsonObject]] = []
+                executed = 0
+                for path in receipts.glob('segment-*.json'):
+                    try:
+                        old = parse_json_value(path.read_text())
+                    except json.JSONDecodeError as error:
+                        raise Stage1ClaimError('segment_receipt', 'Invalid receipt JSON') from error
+                    if not is_json_object(old):
+                        raise Stage1ClaimError('segment_receipt', 'Invalid segment receipt')
+                    try:
+                        ordinal = execution_ordinal(old)
+                        # Only unbound batch/bootstrap records lack a physical
+                        # reservation. A child invocation must carry its own.
+                        reservation = (required_counter(old, 'physical_sequence')
+                                       if 'physical_sequence' in old or 'invocation_id' in old else ordinal)
+                    except ValueError as error:
+                        raise Stage1ClaimError('segment_receipt', str(error)) from error
+                    used = max(used, reservation)
+                    executed = max(executed, ordinal)
+                    previous_receipts.append((path, old))
+                receipt_path = receipts / f'segment-{used + 1:06d}-{request.segment_id}.json'
+                pending_reserves: list[JsonObject] = []
+                if not (root / 'FAILED.json').exists() and state.get('status') != 'FAILED':
+                    for reserve in root.glob('.failure-reserve-*.json'):
+                        pending = parse_json_value(reserve.read_text())
+                        if not is_json_object(pending):
+                            raise Stage1ClaimError('segment_receipt', 'Invalid unresolved invocation reserve')
+                        pending_reserves.append(pending)
+                loaded = read_latest(root, request.identity)
+                if loaded is not None:
+                    before = after = loaded.cursor.sequence
+                    terminal_before = terminal_after = len(loaded.cursor.terminal_trial_numbers)
+                    owners = [old for _, old in previous_receipts
+                              if old.get('segment_id') == loaded.cursor.segment_id
+                              and old.get('scheduler_job_id') == loaded.cursor.scheduler_job_id]
+                    if not (root / 'FAILED.json').exists() and state.get('status') != 'FAILED' and not any(
+                            old.get('execution_admitted') is True or (
+                                old.get('disposition') in ('PAUSED', 'COMPLETE')
+                                and type(old.get('checkpoint_after')) is int
+                                and old.get('checkpoint_after') == before) or (
+                                # A full disk can prevent both admission and end
+                                # receipt allocation. A bound durable pause fills
+                                # that gap only for the original unfinished start,
+                                # never for a conflicting/stale completion record.
+                                old.get('disposition') == 'RUNNING' and 'checkpoint_after' not in old
+                                and any(pending.get('selected_outcome') == 'P'
+                                        and binding_matches(pending, old)
+                                        for pending in pending_reserves))
+                            for old in owners):
+                        raise Stage1ClaimError('segment_receipt',
+                            'unrecorded_admission: LATEST has committed work without admission or completion '
+                            'evidence for its writer; preserve this root and obtain operator reconciliation '
+                            'before retrying; do not delete records or infer success from an absent failure latch')
+                if not (root / 'FAILED.json').exists() and state.get('status') != 'FAILED':
+                    # Mandatory shared completeness, not just a loop over the
+                    # reserves that happen to remain. Keep the existing LATEST
+                    # owner refusal above, but validate before recovery or action.
+                    try:
+                        _ = campaign_evidence(
+                            root, current_start=os.environ.get('STAGE1_BATCH_START_ID', ''),
+                            current_job=request.scheduler_job_id,
+                            current_name=os.environ.get('SLURM_JOB_NAME', ''),
+                        )
+                        if ((loaded is None or loaded.cursor.kind != CheckpointKind.PUBLISHED)
+                                and owner_cancelled(root, [old for _, old in previous_receipts])):
+                            raise ValueError('owner_cancelled: TERM ordering requires owner continuation')
+                        timing_path = root / 'CHECKPOINT_TIMING.json'
+                        if timing_path.exists():
+                            timing = parse_json_value(timing_path.read_text())
+                            contract = Stage1StudyContract.create(request.identity.study_name,
+                                                                  request.identity.config_sha256)
+                            if not is_json_object(timing) or timing.get('contract_sha256') != contract.sha256:
+                                raise ValueError('unresolved_segment: checkpoint timing contract differs')
+                    except ValueError as error:
+                        raise Stage1ClaimError('segment_receipt', str(error)) from error
+                    for pending in pending_reserves:
+                        # Public record identity is not terminal-writer authority.
+                        # Verify a preimage of the pre-admission commitment using
+                        # existing bytes only, even when no durable write is possible.
+                        # Legacy reserves without this binding remain unresolved.
+                        bound = [old for _, old in previous_receipts if binding_matches(pending, old)]
+                        resolved = [old for old in bound
+                                    if isinstance(token := old.get('terminal_token'), str) and token
+                                    and hashlib.sha256(token.encode()).hexdigest() == pending.get('invocation_token_sha256')]
+                        if pending.get('selected_outcome') == 'F':
+                            from offshore_dl.finalization_repair import load_finalization_repair
+
+                            repair = load_finalization_repair(root)
+                            if repair is not None and repair.acknowledges_failed_reserve(pending):
+                                continue
+                        if pending.get('selected_outcome') in ('P', 'R') and len(bound) == 1:
+                            continue  # This invocation's durable selection, not a subset binding.
+                        if pending.get('selected_outcome') != 'U' or not any(old.get('disposition') in ('PAUSED', 'COMPLETE', 'REJECTED') or (
+                                old.get('disposition') in ('LOST', 'KILLED_WALLTIME', 'KILLED_EXTERNAL')
+                                and old.get('exit_code') in (137, 139)) for old in resolved):
+                            raise Stage1ClaimError('segment_receipt',
+                                'unresolved_segment: an invocation reserve has no terminal or hard-death '
+                                'receipt; failure persistence may have been unavailable. Preserve all state '
+                                'and obtain operator reconciliation; absence of FAILED.json is not permission')
+                for path, old in previous_receipts:
+                    # A failed best-effort rejection rename leaves one truthful
+                    # receipt. Recover its name only after validating the history.
+                    if old.get('disposition') == 'REJECTED' and not path.name.startswith('segment-rejected-'):
+                        os.replace(path, receipts / ('segment-rejected-recovered-' + path.name))
+                    if old.get('disposition') == 'RUNNING':
+                        old['disposition'] = 'LOST'
+                        # LATEST bounds the lost writer's committed lineage;
+                        # its actual death time was not observed.
+                        old['checkpoint_after'] = before
+                        old['terminal_trials_after'] = terminal_before
+                        old['ended_utc'] = None
+                        old['elapsed_seconds'] = None
+                        atomic_write_json(path, old)
+                if state.get('status') == 'COMPLETE' and (loaded is None or loaded.cursor.kind != CheckpointKind.PUBLISHED):
+                    raise Stage1ClaimError('segment_outcome', 'COMPLETE requires PUBLISHED')
+                if state_path.exists() and state['max_segments'] != request.max_segments:
+                    raise Stage1ClaimError('segment_budget', 'max_segments differs from campaign budget')
+                if (root / 'FAILED.json').exists() or state.get('status') == 'FAILED':
+                    status, code = 'FAILED', 3
+                    error_text = 'claim_failed: Campaign failure is permanently latched'
+                elif loaded is not None and loaded.cursor.kind == CheckpointKind.PUBLISHED:
+                    status, code = 'COMPLETE', 0
+                elif used >= request.max_segments:
+                    status, code = 'PAUSED', 5
+                else:
+                    if any(old.get('segment_id') == request.segment_id and execution_ordinal(old)
+                           for _, old in previous_receipts):
+                        raise Stage1ClaimError('segment_receipt', 'execution segment_id must be unique')
+                    used += 1
+                    receipt = {
+                        'segment_sequence': executed + 1, 'physical_sequence': used,
+                        'invocation_id': str(uuid4()),
+                        'invocation_token_sha256': invocation_token_sha256,
+                        'segment_id': request.segment_id,
+                        'scheduler_job_id': request.scheduler_job_id, 'disposition': 'RUNNING',
+                        'checkpoint_before': before, 'terminal_trials_before': terminal_before,
+                        'started_utc': datetime.now(timezone.utc).isoformat(),
+                    }
+                    batch_start_id = os.environ.pop('STAGE1_BATCH_START_ID', None)
+                    if batch_start_id is not None:
+                        receipt['batch_start_id'] = batch_start_id
+                    atomic_write_json(receipt_path, receipt)
+                    atomic_write_json(state_path, {
+                        **restart_metadata,
+                        'status': 'RUNNING', 'latest_sequence': before, 'segments_used': used,
+                        'max_segments': request.max_segments, 'last_segment_id': request.segment_id,
+                        'updated_utc': datetime.now(timezone.utc).isoformat(),
+                    })
+                    # Reserve a durable, allocation-free fallback BEFORE any
+                    # admission. It is not a latch until a genuine failure owns
+                    # the invocation; rejection and SegmentPause never promote it.
+                    reserve_path = root / f'.failure-reserve-{os.getpid()}.json'
+                    if reserve_path.exists():
+                        # PIDs can repeat across nodes. The predecessor's bound
+                        # evidence was validated above; retain it before reusing
+                        # this invocation-local failure-promotion address.
+                        os.rename(reserve_path, root / f'.failure-reserve-retained-{uuid4()}.json')
+                        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            os.fsync(directory)
+                        finally:
+                            os.close(directory)
+                    atomic_write_json(reserve_path, {
+                        'trial_number': None, 'phase': 'cli', 'sequence': None,
+                        'exception_type': 'FailureDetailsUnavailable',
+                        'message': 'Execution failed; storage unavailable while recording details',
+                        'segment_id': request.segment_id,
+                        'invocation_id': receipt['invocation_id'],
+                        'invocation_token_sha256': invocation_token_sha256,
+                        'scheduler_job_id': request.scheduler_job_id,
+                        'physical_sequence': used, 'started_utc': receipt['started_utc'],
+                        'reserved_utc': datetime.now(timezone.utc).isoformat(),
+                        'selected_outcome': 'U',
+                    })
+                    slot = reserve_path.read_bytes().index(b'"selected_outcome": "U"') + len(b'"selected_outcome": "')
+                    durable_outcome = 'U'
+
+                    def record_selection(outcome: Literal['PAUSED', 'REJECTED', 'FAILED']) -> None:
+                        nonlocal durable_outcome
+                        value = {'PAUSED': 'P', 'REJECTED': 'R', 'FAILED': 'F'}[outcome]
+                        if durable_outcome in (value, 'F'):
+                            return
+                        # The atomic creation above fsynced these allocated bytes.
+                        # Never truncate/replace: one byte also avoids torn tokens.
+                        # ENOSPC-free overwrite requires a non-CoW filesystem;
+                        # fsync/write errors propagate, never claim durability.
+                        with reserve_path.open('r+b', buffering=0) as stream:
+                            # A signal may interrupt the prior call after its
+                            # write but before the cache update. F is irreversible.
+                            if os.pread(stream.fileno(), 1, slot) == b'F':
+                                value = 'F'
+                            if os.pwrite(stream.fileno(), value.encode('ascii'), slot) != 1:
+                                raise OSError(errno.EIO, 'Incomplete segment outcome write')
+                            os.fsync(stream.fileno())
+                        durable_outcome = value
+
+                    request.execution_disposition.record_selection = record_selection
+                    def record_admission() -> None:
+                        if receipt.get('execution_admitted') is not True:
+                            admitted = {**receipt, 'execution_admitted': True}
+                            atomic_write_json(receipt_path, admitted)
+                            receipt.update(admitted)
+
+                    request.execution_disposition.record_admission = record_admission
+                    result = action()
+                    action_returned = True
+                    if result.outcome == SegmentOutcome.PAUSED:
+                        request.execution_disposition.select('PAUSED')
+                        disposition.update({'disposition': 'PAUSED', 'exit_code': 0})
+                    elif result.outcome == SegmentOutcome.FAILED:
+                        request.execution_disposition.select('FAILED')
+                        disposition.update({'disposition': 'FAILED', 'exit_code': 3})
+                    loaded = read_latest(root, request.identity)
+                    if loaded is not None:
+                        after = loaded.cursor.sequence
+                        terminal_after = len(loaded.cursor.terminal_trial_numbers)
+                    if result.outcome == SegmentOutcome.COMPLETE:
+                        if loaded is None or loaded.cursor.kind != CheckpointKind.PUBLISHED:
+                            raise Stage1ClaimError('segment_outcome', 'COMPLETE requires PUBLISHED')
+                        status, code = 'COMPLETE', 0
+                    elif result.outcome == SegmentOutcome.PAUSED:
+                        status, code = 'PAUSED', 0
+                    elif result.outcome == SegmentOutcome.FAILED:
+                        status, code = 'FAILED', 3
+                    else:
+                        raise Stage1ClaimError('segment_outcome', 'HPO_DONE is invalid on the full CLI route')
+            except SegmentPause:
+                request.execution_disposition.select('PAUSED')
+                if not receipt:
+                    # No start reservation exists yet. Let bootstrap record the
+                    # pause outside execution lineage, without fabricating a
+                    # PAUSED execution row that lacks its required ordinal.
+                    raise
+                status, code = 'PAUSED', 0
+            except BaseException as caught_error:
+                selected = request.execution_disposition.selected or disposition.get('disposition')
+                error = (
+                    request.execution_disposition.error
+                    if request.execution_disposition.error is not None
+                    else caught_error
+                )
+                if not selected and not action_returned and not request.execution_admitted.is_set():
+                    error = _segment_startup_error(error)
+                error_text = str(error)
+                if selected == 'PAUSED':
+                    status, code = 'PAUSED', 0
+                elif selected == 'REJECTED' or (not selected and is_segment_rejection(error) and not action_returned
+                        and not request.execution_admitted.is_set()):
+                    # The driver shares its admission phase with composition;
+                    # outcome/producer validation after work is a runtime contract.
+                    request.execution_disposition.select('REJECTED')
+                    status, code = 'REJECTED', 4
+                else:
+                    # Open-ended failure branch: type/code lists apply ONLY to
+                    # rejections; arbitrary scientific and numeric errors latch.
+                    request.execution_disposition.select('FAILED')
+                    status, code = 'FAILED', 3
+                    disposition.update({'disposition': status, 'exit_code': code})
+                    _latch_segment_cli_failure(root, error)
+                    logger.exception('Segment execution failed')
+            disposition.update({'disposition': status, 'exit_code': code})
+            if status == 'PAUSED':
+                # Retain the selected pause through terminal receipt persistence.
+                # A hard death here must not turn it back into an unselected crash.
+                try:
+                    loaded = read_latest(root, request.identity)
+                    if loaded is not None:
+                        after = loaded.cursor.sequence
+                        terminal_after = len(loaded.cursor.terminal_trial_numbers)
+                except SegmentPause:
+                    # Authentication itself can yield. Retain the last already
+                    # authenticated cursor; never claim this read completed.
+                    logger.exception('Paused checkpoint authentication yielded')
+                except BaseException as error:
+                    error_text = str(error)
+                    logger.exception('Paused checkpoint authentication deferred')
+            if (root / 'FAILED.json').exists():
+                # A durable failure outranks rejection classification: this root
+                # cannot resume, regardless of the original exception's type.
+                status, code = 'FAILED', 3
+            receipt.update({
+                'segment_id': request.segment_id, 'disposition': status,
+                'checkpoint_before': before, 'checkpoint_after': after,
+                'terminal_trials_before': terminal_before, 'terminal_trials_after': terminal_after,
+                'elapsed_seconds': time.monotonic() - started, 'exit_code': code,
+                'ended_utc': datetime.now(timezone.utc).isoformat(),
+                'stop_signal_received': request.stop_event.is_set(), 'error': error_text,
+            })
+            receipt['invocation_token_sha256'] = invocation_token_sha256
+            if status in ('PAUSED', 'COMPLETE', 'REJECTED'):
+                receipt['terminal_token'] = invocation_token
+            disposition.update(receipt)
+            if status == 'REJECTED':
+                # Release execution lineage, never the physical reservation.
+                started_receipt = receipt_path if 'segment_sequence' in receipt else None
+                if started_receipt is not None:
+                    del receipt['segment_sequence']
+                disposition.update(receipt)
+                receipt_path = receipts / f'segment-rejected-{used:06d}-{uuid4()}-{request.segment_id}.json'
+                atomic_write_json(started_receipt or receipt_path, receipt)
+                if started_receipt is not None:
+                    os.replace(started_receipt, receipt_path)
+            else:
+                atomic_write_json(receipt_path, receipt)
+            request.execution_disposition.terminal_recorded = True
+            # A budget refusal must not replace the contract it just rejected.
+            if retained_cap == request.max_segments:
+                atomic_write_json(state_path, {
+                    **restart_metadata,
+                    'status': status, 'latest_sequence': after, 'segments_used': used,
+                    'max_segments': request.max_segments, 'last_segment_id': request.segment_id,
+                    'updated_utc': datetime.now(timezone.utc).isoformat(),
+                })
+            print(json.dumps(receipt, sort_keys=True), flush=True)
+            return code
 
 
 def main() -> None:

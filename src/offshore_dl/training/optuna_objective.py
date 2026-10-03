@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import inspect
 from time import perf_counter
-from collections.abc import Callable, Sized
+from collections.abc import Callable, Sequence, Sized
+from dataclasses import dataclass
 from typing import Any, Protocol, TypedDict, runtime_checkable
 
 from omegaconf import DictConfig, OmegaConf
@@ -37,6 +38,14 @@ class ObjectiveRunResult(TypedDict, total=False):
     planned_fold_count: int
 
 
+@dataclass(frozen=True)
+class TrialResumeContext:
+    """Saved fold prefix and the post-report checkpoint hook for a live trial."""
+
+    completed_fold_results: Sequence[FoldResult]
+    fold_checkpoint: Callable[[int, list[FoldResult]], None] | None
+
+
 @runtime_checkable
 class ObjectiveRunner(Protocol):
     def run(
@@ -44,6 +53,9 @@ class ObjectiveRunner(Protocol):
         experiment_name: str | None = None,
         use_mlflow: bool = True,
         fold_callback: Callable[[int, list[FoldResult]], None] | None = None,
+        *,
+        completed_fold_results: Sequence[FoldResult] | None = None,
+        fold_checkpoint: Callable[[int, list[FoldResult]], None] | None = None,
     ) -> ObjectiveRunResult: ...
 
 
@@ -66,8 +78,17 @@ class ObjectiveRunnerAdapter:
         *,
         use_mlflow: bool,
         fold_callback: Callable[[int, list[FoldResult]], None],
+        completed_fold_results: Sequence[FoldResult] | None = None,
+        fold_checkpoint: Callable[[int, list[FoldResult]], None] | None = None,
     ) -> ObjectiveRunResult:
-        return self._runner.run(use_mlflow=use_mlflow, fold_callback=fold_callback)
+        if completed_fold_results is None and fold_checkpoint is None:
+            return self._runner.run(use_mlflow=use_mlflow, fold_callback=fold_callback)
+        return self._runner.run(
+            use_mlflow=use_mlflow,
+            fold_callback=fold_callback,
+            completed_fold_results=completed_fold_results,
+            fold_checkpoint=fold_checkpoint,
+        )
 
 
 class OptunaObjective:
@@ -99,8 +120,11 @@ class OptunaObjective:
     OPTIMIZER_PARAMS = {"lr", "weight_decay"}
     TRAINING_PARAMS = {"batch_size", "max_epochs", "scheduler", "gradient_clip_val"}
 
-    def __call__(self, trial: ObjectiveTrial) -> float:
-        reset_trial_metric_attrs(trial)
+    def __call__(
+        self, trial: ObjectiveTrial, *, resume: TrialResumeContext | None = None,
+    ) -> float:
+        if resume is None:
+            reset_trial_metric_attrs(trial)
         kwargs = dict(self.model_kwargs)
         created_cfg = OmegaConf.create(OmegaConf.to_container(self.base_cfg, resolve=True))
         if not isinstance(created_cfg, DictConfig):
@@ -150,6 +174,10 @@ class OptunaObjective:
                 msg = "Objective CV strategy must expose planned splits"
                 raise TypeError(msg)
             planned_fold_count = len(self.cv_strategy.get_splits(len(self.dataset)))
+            if resume is not None:
+                saved_planned_fold_count = getattr(trial, "user_attrs", {}).get("planned_fold_count")
+                if saved_planned_fold_count is not None and saved_planned_fold_count != planned_fold_count:
+                    raise ValueError("Saved planned fold count does not match CV splits")
             fold_callback = self._make_fold_callback(trial, planned_fold_count)
             fold_started = perf_counter()
 
@@ -164,8 +192,12 @@ class OptunaObjective:
             results: ObjectiveRunResult = runner.run_with_callback(
                 use_mlflow=False,
                 fold_callback=timed_fold_callback,
+                completed_fold_results=None if resume is None else resume.completed_fold_results,
+                fold_checkpoint=None if resume is None else resume.fold_checkpoint,
             )
         else:
+            if resume is not None:
+                raise TypeError("Trial resume requires runner fold-callback support")
             results = runner.run(use_mlflow=False)
         fold_results = results.get("fold_results")
         if fold_results is not None:

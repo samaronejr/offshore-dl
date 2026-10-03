@@ -824,6 +824,9 @@ class ExperimentRunner:
         experiment_name: str | None = None,
         use_mlflow: bool = True,
         fold_callback: Callable[[int, list[RunFoldResult]], None] | None = None,
+        *,
+        completed_fold_results: Sequence[RunFoldResult] | None = None,
+        fold_checkpoint: Callable[[int, list[RunFoldResult]], None] | None = None,
     ) -> RunResult:
         """Run the full experiment across CV folds.
 
@@ -833,6 +836,10 @@ class ExperimentRunner:
             fold_callback: Optional callback invoked after each completed fold
                 with ``(fold_idx, cumulative_fold_results)``. HPO uses this to
                 report intermediate values and prune weak trials.
+            completed_fold_results: Saved contiguous prefix of completed folds.
+                These folds are aggregated but never rerun or reported again.
+            fold_checkpoint: Called with cumulative results after the callback
+                accepts each new fold. Hook exceptions propagate to the caller.
 
         Returns:
             Dict with 'fold_results' (list of per-fold dicts),
@@ -843,6 +850,15 @@ class ExperimentRunner:
             mlflow_available = _setup_mlflow(self.cfg)
 
         splits = self.cv_strategy.get_splits(len(self.dataset))
+        if completed_fold_results is not None or fold_checkpoint is not None:
+            planned_fold_count = getattr(
+                self.cv_strategy, "n_folds",
+                getattr(self.cv_strategy, "n_splits", len(splits)),
+            )
+            if planned_fold_count != len(splits):
+                raise ValueError("Planned fold count does not match CV splits")
+            if completed_fold_results is not None and len(completed_fold_results) > len(splits):
+                raise ValueError("Completed fold count exceeds CV splits")
 
         if len(splits) == 0:
             logger.error(
@@ -875,8 +891,11 @@ class ExperimentRunner:
             ds_name = type(self.dataset).__name__
             experiment_name = f"{prefix}/{model_name}/{ds_name}"
 
-        fold_results: list[RunFoldResult] = []
-        all_costs: list[CostResults] = []
+        fold_results: list[RunFoldResult] = list(completed_fold_results or ())
+        all_costs: list[CostResults] = [
+            fold["cost"] for fold in fold_results if "cost" in fold
+        ]
+        next_fold = len(fold_results)
 
         parent_run = None
         mlflow = None
@@ -895,6 +914,8 @@ class ExperimentRunner:
 
         try:
             for fold_idx, (train_idx, val_idx) in enumerate(splits):
+                if fold_idx < next_fold:
+                    continue
                 logger.info("═══ Fold %d/%d ═══", fold_idx + 1, len(splits))
 
                 fold_result = self._run_fold(
@@ -910,6 +931,8 @@ class ExperimentRunner:
                     all_costs.append(fold_result["cost"])
                 if fold_callback is not None:
                     fold_callback(fold_idx, fold_results)
+                if fold_checkpoint is not None:
+                    fold_checkpoint(fold_idx, fold_results)
 
         finally:
             if parent_run and mlflow:
