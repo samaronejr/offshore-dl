@@ -26,9 +26,22 @@ import os
 import sys
 import time
 import traceback
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from importlib.util import find_spec
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, TypedDict
+from types import ModuleType
+from typing import (
+    TYPE_CHECKING,
+    Final,
+    Literal,
+    Protocol,
+    TypeAlias,
+    TypedDict,
+    assert_never,
+    cast,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -111,6 +124,7 @@ from offshore_dl.evaluation.aggregation import (
 )
 from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
+    JsonValue,
     is_json_object,
     parse_metric_json_object,
     parse_json_value,
@@ -184,6 +198,7 @@ from offshore_dl.utils.serialization import make_serializable as _make_serializa
 
 if TYPE_CHECKING:
     from offshore_dl.training.optuna_utils import HpoResult
+    from offshore_dl.utils.campaign import CampaignPayloadValue
 
 __all__ = ("_forecast_model_kwargs", "should_skip_existing")
 
@@ -202,6 +217,22 @@ A2_DUAL_BRANCH_PROFILE: Final = "a2_dual_branch_raw_plus_preprocessed"
 A2_BRANCH_MODE: Final = "raw_plus_preprocessed"
 A3_SINGLE_BRANCH_CAMPAIGN_PREFIX: Final = "fkmad-a3-single-branch"
 A3_BRANCH_MODE: Final = "single"
+ThreeWNeuralModelName: TypeAlias = Literal[
+    "lstm",
+    "deeponet",
+    "patchtst",
+    "convtimenet",
+    "mambasl",
+    "fkmad",
+]
+THREE_W_NEURAL_MODEL_NAMES: Final[tuple[ThreeWNeuralModelName, ...]] = (
+    "lstm",
+    "deeponet",
+    "patchtst",
+    "convtimenet",
+    "mambasl",
+    "fkmad",
+)
 
 
 class _RandomForestObjectiveTrial(TrialWithCvAttrs, Protocol):
@@ -236,6 +267,7 @@ class _Args(argparse.Namespace):
     trial_folds: int | None = None
     resume: bool = False
     final_eval: bool = True
+    runtime_shape_preflight: bool = False
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -278,12 +310,10 @@ def _load_3w_feature_dataset_for_hpo(
 ) -> ThreeWFeatureDataset:
     """Load 3W statistical features with an HPO-safe memory profile.
 
-    The default 3W config keeps raw instance DataFrames in memory.  That is
-    convenient for interactive training but too large for the lab GPU
-    partition: Stage-1 HPO array tasks were killed while pre-computing
-    descriptors.  For HPO we cache only raw float arrays during descriptor
-    extraction, then release those raw caches because the feature dataset serves
-    pre-computed ``(14, 27)`` matrices afterwards.
+    HPO disables raw DataFrame retention while the wrapper streams compact
+    profiled windows into its descriptor cache. Lifecycle release verifies and
+    preserves compact profiled state required by later fold-local imputer fits;
+    it clears only wrapped DataFrames, which are normally already absent here.
     """
     if prediction_only:
         root = canonical_repository_root()
@@ -427,9 +457,9 @@ def _split_metadata(
     n_test: int,
     n_cv_folds: int,
     n_trial_folds: int | None = None,
-) -> dict:
+) -> dict[str, int | str]:
     """Build common split metadata for result artifacts."""
-    meta = {
+    meta: dict[str, int | str] = {
         "n_train": int(n_train),
         "n_test": int(n_test),
         "n_cv_folds": int(n_cv_folds),
@@ -566,7 +596,7 @@ def _forecast_split_metadata(
     n_test: int,
     n_cv_folds: int,
     n_trial_folds: int | None = None,
-) -> dict:
+) -> dict[str, int | str]:
     """Build forecasting split metadata with active horizon/gap policy."""
     data_cfg = _cfg_get(cfg, "data")
     policy = _cfg_get(data_cfg, "cv_gap_policy", "causal_horizon")
@@ -1010,6 +1040,181 @@ def claim_three_w_model_kwargs(
     return kwargs
 
 
+def bind_three_w_runtime_shape(
+    model_kwargs: JsonObject,
+    *,
+    n_vars: int,
+    window_size: int,
+) -> JsonObject:
+    bound_kwargs = dict(model_kwargs)
+    bound_kwargs.update({"n_vars": n_vars, "window_size": window_size})
+    return bound_kwargs
+
+
+def convtimenet_geometry_metadata(model_kwargs: JsonObject) -> JsonObject:
+    from offshore_dl.models.convtimenet import compute_patch_geometry
+
+    def required_int(name: str) -> int:
+        value = model_kwargs.get(name)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ResultContractError(
+                "invalid_convtimenet_geometry",
+                name,
+                "expected integer",
+            )
+        return value
+
+    dw_ks = model_kwargs.get("dw_ks")
+    if not isinstance(dw_ks, list) or not all(
+        isinstance(value, int) and not isinstance(value, bool) for value in dw_ks
+    ):
+        raise ResultContractError(
+            "invalid_convtimenet_geometry",
+            "dw_ks",
+            "expected integer list",
+        )
+    geometry = compute_patch_geometry(
+        required_int("window_size"),
+        required_int("patch_size"),
+        required_int("patch_stride"),
+    )
+    return {
+        "input_seq_len": geometry.input_seq_len,
+        "patch_size": geometry.patch_size,
+        "patch_stride": geometry.patch_stride,
+        "pad_len": geometry.pad_len,
+        "padded_len": geometry.padded_len,
+        "patch_count": geometry.patch_count,
+        "dw_ks": list(dw_ks),
+    }
+
+
+@contextmanager
+def _three_w_shape_preflight_models() -> Iterator[dict[str, _ModelEntry]]:
+    entries = _get_3w_models()
+    if all(name in entries for name in THREE_W_NEURAL_MODEL_NAMES):
+        yield entries
+        return
+    if "mamba_ssm" in sys.modules or find_spec("mamba_ssm") is not None:
+        yield entries
+        return
+
+    import torch
+    from torch import nn
+
+    class _ShapeOnlyMamba(nn.Module):
+        def __init__(self, **_kwargs: float | bool | str | None) -> None:
+            super().__init__()
+
+        def forward(self, value: torch.Tensor) -> torch.Tensor:
+            return value
+
+    class _MambaModule(ModuleType):
+        Mamba: type[nn.Module] = _ShapeOnlyMamba
+
+    def _shape_only_scan(
+        *,
+        u: torch.Tensor,
+        **_kwargs: torch.Tensor | bool | None,
+    ) -> torch.Tensor:
+        return u
+
+    class _ScanModule(ModuleType):
+        selective_scan_fn = staticmethod(_shape_only_scan)
+
+    mamba = _MambaModule("mamba_ssm")
+    mamba.__path__ = []
+    ops = ModuleType("mamba_ssm.ops")
+    ops.__path__ = []
+    scan = _ScanModule("mamba_ssm.ops.selective_scan_interface")
+    dependency_modules = {
+        "mamba_ssm": mamba,
+        "mamba_ssm.ops": ops,
+        "mamba_ssm.ops.selective_scan_interface": scan,
+    }
+    sys.modules.update(dependency_modules)
+    try:
+        yield _get_3w_models()
+    finally:
+        for module_name in (
+            *dependency_modules,
+            "offshore_dl.models.fkmad",
+            "offshore_dl.models.mambasl",
+        ):
+            sys.modules.pop(module_name, None)
+
+
+def run_three_w_runtime_shape_preflight() -> JsonObject:
+    import torch
+    from torch import nn
+
+    _ = torch.manual_seed(42)
+    with _three_w_shape_preflight_models() as entries:
+        entries = dict(entries)
+    missing = [name for name in THREE_W_NEURAL_MODEL_NAMES if name not in entries]
+    if missing:
+        raise ResultContractError(
+            "shape_preflight_model_unavailable",
+            "models",
+            ",".join(missing),
+        )
+
+    synthetic = torch.randn(2, 14, 81)
+    model_results: JsonObject = {}
+    for model_name in THREE_W_NEURAL_MODEL_NAMES:
+        entry = entries[model_name]
+        model_kwargs = bind_three_w_runtime_shape(
+            entry["kwargs"],
+            n_vars=81,
+            window_size=14,
+        )
+        model = entry["class"](**model_kwargs)
+        match model:
+            case nn.Module() as typed_model:
+                pass
+            case invalid_model:
+                raise ResultContractError(
+                    "shape_preflight_invalid_model",
+                    model_name,
+                    type(invalid_model).__name__,
+                )
+        match model_name:
+            case "fkmad":
+                typed_model.add_module(
+                    "mamba_layers",
+                    nn.ModuleList([nn.Identity()]),
+                )
+            case "mambasl":
+                typed_model.add_module("mamba", nn.Identity())
+            case "lstm" | "deeponet" | "patchtst" | "convtimenet":
+                pass
+            case unreachable:
+                assert_never(unreachable)
+        typed_model.eval()
+        with torch.no_grad():
+            output = typed_model(synthetic)
+        output_shape: list[JsonValue] = [
+            int(dimension) for dimension in output.shape
+        ]
+        finite = bool(torch.isfinite(output).all())
+        if output_shape != [2, 10] or not finite:
+            raise ResultContractError(
+                "shape_preflight_forward_failed",
+                model_name,
+                f"shape={output_shape},finite={finite}",
+            )
+        model_result: JsonObject = {
+            "finite": finite,
+            "output_shape": output_shape,
+        }
+        model_results[model_name] = model_result
+    return {
+        "status": "pass",
+        "input_shape": [2, 14, 81],
+        "models": model_results,
+    }
+
+
 def _probability_rows(value: object, field: str) -> ProbabilityRows:
     matrix = np.asarray(value, dtype=np.float64)
     if matrix.ndim != 2:
@@ -1139,6 +1344,11 @@ def run_3w_hpo(
         )
         if prediction_plan is not None
         else entry["kwargs"]
+    )
+    base_model_kwargs = bind_three_w_runtime_shape(
+        base_model_kwargs,
+        n_vars=int(dataset.n_vars),
+        window_size=int(dataset.window_size),
     )
 
     # Holdout split for final evaluation
@@ -1316,6 +1526,13 @@ def run_3w_hpo(
         retrain_history = {}
         preprocessing_metadata = None
         model_shape_metadata = None
+
+    if model_name == "convtimenet":
+        geometry_metadata = convtimenet_geometry_metadata(best_kwargs)
+        model_shape_metadata = {
+            **(model_shape_metadata or {}),
+            **geometry_metadata,
+        }
 
     serialized_trials = parse_json_value(
         json.dumps(hpo_result.get("trials", []), allow_nan=False)
@@ -1982,7 +2199,7 @@ def run_ganymede_hpo(
     force: bool = False,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
-) -> dict:
+) -> dict[str, object]:
     """Run HPO for a Ganymede model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
@@ -2138,7 +2355,7 @@ def run_spe_berg_hpo(
     force: bool = False,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
-) -> dict:
+) -> dict[str, object]:
     """Run HPO for a SPE BERG model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
@@ -2294,7 +2511,7 @@ def run_volve_hpo(
     force: bool = False,
     preprocessing_profile: str | None = None,
     evaluation_track: str | None = None,
-) -> dict:
+) -> dict[str, object]:
     """Run HPO for a Volve model at a specific horizon."""
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
@@ -2592,6 +2809,11 @@ def main() -> None:
         action="store_true",
         help="Resume existing campaign Optuna studies instead of requiring fresh storage",
     )
+    parser.add_argument(
+        "--runtime-shape-preflight",
+        action="store_true",
+        help="Construct and forward all six neural 3W models at the loaded feature shape, then exit",
+    )
     final_eval_group = parser.add_mutually_exclusive_group()
     final_eval_group.add_argument(
         "--final-eval",
@@ -2645,6 +2867,17 @@ def main() -> None:
     models = args.models or default_models
     if args.trial_folds is not None and args.trial_folds < 2:
         parser.error("--trial-folds must be >= 2")
+    if args.runtime_shape_preflight:
+        if args.dataset != "3w":
+            parser.error("--runtime-shape-preflight requires --dataset 3w")
+        print(
+            json.dumps(
+                run_three_w_runtime_shape_preflight(),
+                allow_nan=False,
+                sort_keys=True,
+            )
+        )
+        return
 
     output_dir = _resolve_output_dir(args.output_dir)
     campaign_id = args.campaign_id
@@ -2898,7 +3131,11 @@ def main() -> None:
                 result, prediction_material = result
             elapsed = time.time() - start
 
-            attach_campaign_metadata(result, campaign_metadata, output_path=out_path)
+            attach_campaign_metadata(
+                cast("Mapping[str, CampaignPayloadValue]", result),
+                campaign_metadata,
+                output_path=out_path,
+            )
             serialized_result = _make_serializable(result)
             execution_snapshot = None
             targets_canonical_json = None

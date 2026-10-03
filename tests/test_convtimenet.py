@@ -13,23 +13,19 @@ Test organisation (5 classes):
 5. TestConvTimeNetImport                  — package-level import via __init__
 """
 
-import sys
-from pathlib import Path
+from itertools import product
 
 import pytest
 import torch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-
-from offshore_dl.models.convtimenet import (  # noqa: E402
+from offshore_dl.models.base import model_summary
+from offshore_dl.models.convtimenet import (
+    BoxCoder,
+    ConvTimeNet_backbone,
     ConvTimeNetModel,
     DeformablePatch,
-    BoxCoder,
     _ConvEncoderLayer,
-    ConvTimeNet_backbone,
 )
-from offshore_dl.models.base import model_summary  # noqa: E402
 
 CUDA_AVAILABLE = torch.cuda.is_available()
 CUDA_SKIP = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA not available")
@@ -138,6 +134,45 @@ class TestConvTimeNetClassificationFeatures:
         out = model(x)
         assert torch.isfinite(out).all(), "Output contains NaN or Inf on feature input"
 
+    @pytest.mark.parametrize(
+        ("patch_size", "patch_stride", "dw_ks"),
+        list(product(
+            (4, 8, 16),
+            (2, 4, 8),
+            ([3, 5, 7], [7, 13, 19], [19, 29, 37]),
+        )),
+    )
+    def test_governed_patch_geometry_forwards_finitely(
+        self,
+        patch_size: int,
+        patch_stride: int,
+        dw_ks: list[int],
+    ) -> None:
+        model = ConvTimeNetModel(
+            task="classification",
+            n_vars=81,
+            n_classes=10,
+            window_size=14,
+            d_model=8,
+            d_ff=16,
+            patch_size=patch_size,
+            patch_stride=patch_stride,
+            dw_ks=dw_ks,
+            dropout=0.0,
+        )
+        model.eval()
+
+        with torch.no_grad():
+            output = model(torch.randn(2, 14, 81))
+
+        geometry = model.patch_geometry
+        assert geometry.padded_len >= patch_size
+        assert (geometry.padded_len - patch_size) % patch_stride == 0
+        assert geometry.patch_count >= 1
+        assert geometry.pad_len >= 0
+        assert output.shape == (2, 10)
+        assert torch.isfinite(output).all()
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 3. Sub-module isolation tests
@@ -164,6 +199,50 @@ class TestConvTimeNetSubModules:
         assert out.shape[0] == 2
         assert out.shape[1] == 64
         assert out.shape[2] == patch.patch_count
+
+    @pytest.mark.parametrize(
+        ("seq_len", "patch_size", "stride", "expected"),
+        [
+            (14, 8, 4, (2, 16, 3)),
+            (720, 8, 4, (0, 720, 179)),
+            (14, 16, 2, (2, 16, 1)),
+        ],
+    )
+    def test_patch_geometry_preserves_legacy_cases_and_covers_short_inputs(
+        self,
+        seq_len: int,
+        patch_size: int,
+        stride: int,
+        expected: tuple[int, int, int],
+    ) -> None:
+        patch = DeformablePatch(
+            in_feats=3,
+            out_feats=8,
+            seq_len=seq_len,
+            patch_size=patch_size,
+            stride=stride,
+        )
+
+        assert (patch.pad_len, patch.padded_len, patch.patch_count) == expected
+
+    @pytest.mark.parametrize(
+        ("seq_len", "patch_size", "stride"),
+        [(0, 8, 4), (14, 0, 4), (14, 8, 0)],
+    )
+    def test_patch_geometry_rejects_non_positive_dimensions(
+        self,
+        seq_len: int,
+        patch_size: int,
+        stride: int,
+    ) -> None:
+        with pytest.raises(ValueError, match="must be positive"):
+            DeformablePatch(
+                in_feats=3,
+                out_feats=8,
+                seq_len=seq_len,
+                patch_size=patch_size,
+                stride=stride,
+            )
 
     def test_boxcoder_anchor_generation(self):
         """BoxCoder anchors must have shape (1, 2, patch_count) and be finite."""

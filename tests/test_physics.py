@@ -39,20 +39,24 @@ def test_physics_feature_extractor_is_deterministic() -> None:
 
 
 def test_threew_feature_dataset_release_inner_cache() -> None:
-    """Feature HPO can drop raw caches after descriptor pre-computation."""
-
+    # Given: descriptor extraction has left a disposable DataFrame cache.
     class DummyInner:
         def __init__(self) -> None:
-            self._data_cache = {"instance": object()}
-            self._feature_cache = {"instance": np.zeros((4, 2), dtype=np.float32)}
+            self._data_cache: dict[str, int] = {"instance": 1}
+            self._profiled_feature_cache: dict[str, int] = {"instance": 1}
+            self._windows = [{"file": "instance"}]
 
     dataset = ThreeWFeatureDataset.__new__(ThreeWFeatureDataset)
     dataset._inner = DummyInner()
+    profiled_cache = dataset._inner._profiled_feature_cache
 
+    # When: the feature dataset releases disposable inner state.
     dataset.release_inner_cache()
 
+    # Then: compact profiled state remains and no transformed cache is required.
     assert dataset._inner._data_cache == {}
-    assert dataset._inner._feature_cache == {}
+    assert dataset._inner._profiled_feature_cache is profiled_cache
+    assert not hasattr(dataset._inner, "_feature_cache")
 
 
 def test_threew_physics_dataset_concatenates_features(monkeypatch) -> None:

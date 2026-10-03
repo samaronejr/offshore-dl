@@ -42,6 +42,7 @@ from offshore_dl.data.feature_schema import (
     IMPUTATION_POLICY,
     FeatureSchema,
     FeatureSchemaSpec,
+    FittedInputImputer,
     build_feature_schema,
 )
 from offshore_dl.data.missingness import (
@@ -51,6 +52,14 @@ from offshore_dl.data.missingness import (
     fit_profiled_input_imputer,
     profiled_imputation_batch,
     transform_profiled_values,
+)
+from offshore_dl.data.profiled_features import (
+    Float32Matrix,
+    ProfiledFeatureBlock,
+    ProfiledFeatureRange,
+    fit_profiled_feature_ranges,
+    profiled_feature_block,
+    transform_profiled_feature_block,
 )
 from offshore_dl.data.preprocess_3w import SENSOR_COLUMNS
 from offshore_dl.data.preprocessing_schema import (
@@ -499,11 +508,12 @@ class ThreeWDataset(BaseDataset):
         self._max_instances_per_class = max_instances_per_class
 
         # Build instance index
-        self._instances: list[dict] = []
+        self._instances: list[dict[str, object]] = []
         self._windows: list[_ThreeWWindow] = []
         self._data_cache: dict[str, pd.DataFrame] = {}
-        self._feature_cache: dict[str, np.ndarray] = {}
-        self._profiled_feature_cache: dict[str, np.ndarray] = {}
+        self._profiled_feature_cache: dict[str, ProfiledFeatureBlock] = {}
+        self._input_imputer: FittedInputImputer | None = None
+        self.overflow_imputed_count = 0
         self.imputation_metadata: list[dict[str, ContractValue]] = []
         self.source_tree_kind: SourceTreeKind = "processed"
         self._source_root = Path()
@@ -566,14 +576,18 @@ class ThreeWDataset(BaseDataset):
                 if df is None:
                     continue
 
-                values = self._extract_features(df)
-                self._profiled_feature_cache[str(pf)] = self._extract_profiled_features(df)
+                profiled = self._extract_profiled_features(df)
+                self._profiled_feature_cache[str(pf)] = profiled
+                self.overflow_imputed_count += profiled.overflow_imputed_count
 
                 # Use folder-level class_id as the window label, including
                 # pre-fault prefixes. Do not switch to per-timestep class
                 # columns, which include transient states like 101+.
                 windows = sliding_window_segmentation(
-                    values, self.window_size, self.window_stride, labels=None
+                    profiled.values,
+                    self.window_size,
+                    self.window_stride,
+                    labels=None,
                 )
 
                 for raw_window in windows:
@@ -601,15 +615,8 @@ class ThreeWDataset(BaseDataset):
                         }
                     )
 
-                # Cache strategy: feature arrays are always needed for
-                # __getitem__ window slicing.
-                # - cache_in_memory=True: cache DataFrames (legacy) — feature
-                #   cache populated lazily on first __getitem__ hit.
-                # - cache_in_memory=False: cache feature arrays eagerly here
-                #   (~8 GB vs ~17 GB DataFrames), skip DataFrame cache.
                 if self._cache_in_memory:
                     self._data_cache[str(pf)] = df
-                self._feature_cache[str(pf)] = values
 
         logger.info(
             "ThreeWDataset: %d windows from %d class directories, w=%d, s=%d",
@@ -630,53 +637,49 @@ class ThreeWDataset(BaseDataset):
             logger.error("Failed to load %s: %s", path, e)
             return None
 
-    def _extract_features(self, df: pd.DataFrame) -> np.ndarray:
-        """Extract profiled sensor inputs without inventing measurements.
-
-        Nonfinite base values remain nonfinite until the runner fits the input
-        imputer on its training split. Missing and absent indicators remain
-        finite and preserve the recorded state throughout that fit boundary.
-        """
-        profiled = self._extract_profiled_features(df)
-        _ = profiled_imputation_batch(profiled, self.missingness_layout)
-        return profiled.astype(np.float32, copy=False)
-
-    def _extract_profiled_features(self, df: pd.DataFrame) -> np.ndarray:
+    def _extract_profiled_features(self, df: pd.DataFrame) -> ProfiledFeatureBlock:
         expected = frozenset(self.missingness_layout.ordered_columns)
         feature_columns = [column for column in df.columns if column in expected]
         aligned = align_missingness_frame(
             df.loc[:, feature_columns],
             self.base_sensor_columns,
         )
-        return np.asarray(
-            aligned.loc[:, self.missingness_layout.ordered_columns],
-            dtype=np.float64,
-        )
+        return profiled_feature_block(aligned, self.missingness_layout)
+
+    def _unimputed_feature_array(
+        self,
+        block: ProfiledFeatureBlock,
+    ) -> Float32Matrix:
+        width = len(self.missingness_layout.base_columns)
+        assembled = np.empty((block.values.shape[0], width * 3), dtype=np.float32)
+        assembled[:, :width] = block.values
+        assembled[:, width : 2 * width] = block.missing_mask
+        assembled[:, 2 * width :] = block.absent_mask
+        if np.any(np.isinf(assembled)):
+            raise PreprocessingContractError(
+                "nonfinite_model_input",
+                "assembled",
+                "overflow must be governed before float32 assembly",
+            )
+        return assembled
 
     def fit_input_imputer_for_samples(self, sample_indices: list[int]) -> None:
-        rows: list[np.ndarray] = []
+        ranges: list[ProfiledFeatureRange] = []
         for sample_index in sample_indices:
             window = self._windows[sample_index]
             profiled = self._profiled_feature_cache[window["file"]]
-            rows.append(profiled[window["start"] : window["end"]])
-        if not rows:
+            ranges.append((profiled, window["start"], window["end"]))
+        if not ranges:
             raise PreprocessingContractError(
                 "empty_training_rows",
                 "train_input_imputation.fit_scope",
                 "expected training windows only",
             )
-        imputer = fit_profiled_input_imputer(
-            np.concatenate(rows, axis=0),
+        imputer = fit_profiled_feature_ranges(
+            ranges,
             self.missingness_layout,
         )
-        self._feature_cache = {
-            path: transform_profiled_values(
-                values,
-                self.missingness_layout,
-                imputer,
-            ).astype(np.float32, copy=False)
-            for path, values in self._profiled_feature_cache.items()
-        }
+        self._input_imputer = imputer
         self.imputation_metadata = [
             {
                 "feature_name": channel.feature_name,
@@ -703,25 +706,56 @@ class ThreeWDataset(BaseDataset):
         self,
         index: int,
     ) -> tuple[torch.Tensor, ThreeWPredictionMetadata]:
-        w = self._windows[index]
-
-        # Load data — use feature cache to avoid re-extracting every call
-        file_path = w["file"]
-        if file_path in self._feature_cache:
-            features = self._feature_cache[file_path]
+        window_block, metadata = self._profiled_window_item(index)
+        if self._input_imputer is None:
+            window_data = self._unimputed_feature_array(window_block)
         else:
-            if file_path in self._data_cache:
-                df = self._data_cache[file_path]
-            else:
-                df = self._load_instance(Path(file_path))
-                if self._cache_in_memory:
-                    self._data_cache[file_path] = df
-            features = self._extract_features(df)
-            if self._cache_in_memory:
-                self._feature_cache[file_path] = features
-        window_data = features[w["start"] : w["end"]]
+            window_data = transform_profiled_feature_block(
+                window_block,
+                self.missingness_layout,
+                self._input_imputer,
+            )
+        if np.any(~np.isfinite(window_data)):
+            raise PreprocessingContractError(
+                "nonfinite_model_input",
+                "prediction_item",
+                "assembled model input must contain only finite values",
+            )
 
-        tensor = torch.from_numpy(window_data)  # [w, n_vars]
+        return torch.from_numpy(window_data), metadata
+
+    def descriptor_item(
+        self,
+        index: int,
+    ) -> tuple[Float32Matrix, ThreeWPredictionMetadata]:
+        """Return the descriptor-extraction input for one window.
+
+        Descriptors are precomputed before any fold-local imputer exists, so no
+        imputer is consulted and unobserved base values stay NaN. That is the
+        historical policy: ``extract_window_features`` propagates NaN through
+        every statistic and zeroes the resulting descriptors in its own output
+        guard, so an unobserved channel contributes an all-zero descriptor
+        column. Filling the input instead would silently rewrite descriptors for
+        every window carrying ordinary missingness.
+
+        This is deliberately not the model-input boundary. ``prediction_item``
+        keeps that role and still rejects NaN or infinity.
+        """
+        window_block, metadata = self._profiled_window_item(index)
+        return self._unimputed_feature_array(window_block), metadata
+
+    def _profiled_window_item(
+        self,
+        index: int,
+    ) -> tuple[ProfiledFeatureBlock, ThreeWPredictionMetadata]:
+        w = self._windows[index]
+        profiled = self._profiled_feature_cache[w["file"]]
+        window_block = ProfiledFeatureBlock(
+            profiled.values[w["start"] : w["end"]],
+            profiled.missing_mask[w["start"] : w["end"]],
+            profiled.absent_mask[w["start"] : w["end"]],
+            0,
+        )
         metadata: ThreeWPredictionMetadata = {
             "well_id": w["well_id"],
             "class_id": w["class_id"],
@@ -732,8 +766,7 @@ class ThreeWDataset(BaseDataset):
             "source_tree_kind": self.source_tree_kind,
             "source_relative_path": w["source_relative_path"],
         }
-
-        return tensor, metadata
+        return window_block, metadata
 
     def target_item(self, index: int) -> int:
         window = self._windows[index]
@@ -759,6 +792,12 @@ class ThreeWDataset(BaseDataset):
         for w in self._windows:
             cls = w["class_id"]
             class_counts[cls] = class_counts.get(cls, 0) + 1
+        profiled_cache_nbytes = sum(
+            block.values.nbytes
+            + block.missing_mask.nbytes
+            + block.absent_mask.nbytes
+            for block in self._profiled_feature_cache.values()
+        )
 
         return {
             "class": "ThreeWDataset",
@@ -770,6 +809,14 @@ class ThreeWDataset(BaseDataset):
             "sensor_columns": self.sensor_columns,
             "feature_columns": list(self.feature_columns),
             "feature_schema_hash": self.feature_schema.feature_schema_hash,
+            "profiled_cache_entry_count": len(self._profiled_feature_cache),
+            "profiled_cache_nbytes": profiled_cache_nbytes,
+            "descriptor_cache_entry_count": 0,
+            "descriptor_cache_sample_shape": [],
+            "descriptor_cache_dtype": None,
+            "descriptor_cache_nbytes": 0,
+            "transformed_window_cache_nbytes": 0,
+            "overflow_imputed_count": self.overflow_imputed_count,
         }
 
 
@@ -832,8 +879,8 @@ class ThreeWFeatureDataset(BaseDataset):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             for i in range(n):
-                raw_tensor, meta = self._inner.prediction_item(i)
-                self._feature_cache[i] = extract_window_features(raw_tensor.numpy())
+                descriptor_input, meta = self._inner.descriptor_item(i)
+                self._feature_cache[i] = extract_window_features(descriptor_input)
                 if not prediction_only:
                     self._labels[i] = self._inner.target_item(i)
                 self._metadata.append(meta)
@@ -848,24 +895,22 @@ class ThreeWFeatureDataset(BaseDataset):
         )
 
     def release_inner_cache(self) -> None:
-        """Drop wrapped raw 3W caches after feature pre-computation.
+        """Clear only wrapped DataFrames after descriptor precomputation.
 
-        ``ThreeWFeatureDataset`` serves its own pre-computed statistical
-        descriptor cache from ``self._feature_cache``.  The wrapped
-        ``ThreeWDataset`` may still retain large raw DataFrame/array caches that
-        are useful only while descriptors are being built.  HPO jobs can call
-        this after initialization to reclaim RAM before training starts.
-
-        This method intentionally clears only the wrapped dataset caches; it
-        does not touch this feature dataset's descriptor cache.
+        Compact profiled blocks and the window index remain intact because
+        every later fold-local imputer fit requires them. Incomplete compact
+        state is rejected before any cache is cleared.
         """
-        data_cache = getattr(self._inner, "_data_cache", None)
-        if data_cache is not None:
-            data_cache.clear()
-
-        feature_cache = getattr(self._inner, "_feature_cache", None)
-        if feature_cache is not None:
-            feature_cache.clear()
+        if any(
+            window["file"] not in self._inner._profiled_feature_cache
+            for window in self._inner._windows
+        ):
+            raise PreprocessingContractError(
+                "required_profiled_cache",
+                "release_inner_cache",
+                "compact profiled state is required for fold-local fitting",
+            )
+        self._inner._data_cache.clear()
 
     def __getitem__(
         self,
@@ -900,9 +945,20 @@ class ThreeWFeatureDataset(BaseDataset):
 
     def get_metadata(self) -> dict:
         meta = self._inner.get_metadata()
+        descriptor_cache_nbytes = sum(array.nbytes for array in self._feature_cache)
+        descriptor_shape = (
+            list(self._feature_cache[0].shape) if self._feature_cache else []
+        )
+        descriptor_dtype = (
+            str(self._feature_cache[0].dtype) if self._feature_cache else None
+        )
         meta["class"] = "ThreeWFeatureDataset"
         meta["n_features"] = self.n_features
         meta["original_window_size"] = self._inner.window_size
+        meta["descriptor_cache_entry_count"] = len(self._feature_cache)
+        meta["descriptor_cache_sample_shape"] = descriptor_shape
+        meta["descriptor_cache_dtype"] = descriptor_dtype
+        meta["descriptor_cache_nbytes"] = descriptor_cache_nbytes
         return meta
 
 
