@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+from time import perf_counter
 from collections.abc import Callable, Sized
 from typing import Any, Protocol, TypedDict, runtime_checkable
 
@@ -81,6 +82,7 @@ class OptunaObjective:
         search_space: dict | None = None,
         forecasting_preprocessing_profile: str | None = None,
         classification_preprocessing_profile: str | None = None,
+        trial_fit_s: list[float] | None = None,
     ) -> None:
         objective_metric.validate_declared_objective_metric(primary_metric)
         self.model_class = model_class
@@ -92,6 +94,7 @@ class OptunaObjective:
         self.search_space = search_space or {}
         self.forecasting_preprocessing_profile = forecasting_preprocessing_profile
         self.classification_preprocessing_profile = classification_preprocessing_profile
+        self.trial_fit_s = trial_fit_s
 
     OPTIMIZER_PARAMS = {"lr", "weight_decay"}
     TRAINING_PARAMS = {"batch_size", "max_epochs", "scheduler", "gradient_clip_val"}
@@ -147,9 +150,20 @@ class OptunaObjective:
                 msg = "Objective CV strategy must expose planned splits"
                 raise TypeError(msg)
             planned_fold_count = len(self.cv_strategy.get_splits(len(self.dataset)))
+            fold_callback = self._make_fold_callback(trial, planned_fold_count)
+            fold_started = perf_counter()
+
+            def timed_fold_callback(fold_idx: int, folds: list[FoldResult]) -> None:
+                nonlocal fold_started
+                # Includes fold preprocessing, fitting and validation, but not Optuna I/O.
+                if self.trial_fit_s is not None:
+                    self.trial_fit_s.append(perf_counter() - fold_started)
+                fold_callback(fold_idx, folds)
+                fold_started = perf_counter()
+
             results: ObjectiveRunResult = runner.run_with_callback(
                 use_mlflow=False,
-                fold_callback=self._make_fold_callback(trial, planned_fold_count),
+                fold_callback=timed_fold_callback,
             )
         else:
             results = runner.run(use_mlflow=False)

@@ -80,6 +80,7 @@ def _mase_fold(value: float, denominator_source: str) -> FoldResult:
             "mase_aggregation": "group_weighted",
             "mase_denominator_source": denominator_source,
             "mase_valid": True,
+            "mase_unavailable_reason": None,
             "mase_warning": "",
             "mase_seasonal_period": 1,
             "mase_uses_y_train": True,

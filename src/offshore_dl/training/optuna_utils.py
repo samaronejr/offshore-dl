@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+from time import perf_counter
 from typing import Any
-from typing import NotRequired
+from typing import NotRequired, TypedDict
 
 from optuna import Study
 from omegaconf import DictConfig
@@ -27,6 +28,7 @@ from offshore_dl.training.hpo_claim_parser import (
     HpoClaimContractError,
     parse_complete_trial_evidence,
 )
+from offshore_dl.training.forecasting_hpo_subset import ForecastingTrainPoolSubset
 from offshore_dl.training.optuna_objective import OptunaObjective
 from offshore_dl.training.optuna_trial_metrics import (
     TrialMetricSummary,
@@ -55,7 +57,18 @@ __all__ = [
 ]
 
 
+class HpoTiming(TypedDict):
+    setup_s: float
+    dataset_build_s: float
+    trial_fit_s: list[float]
+    final_eval_s: float
+    total_s: float
+
+
 class HpoResult(HpoTrialStateFields):
+    n_trials_requested: int
+    converged_early: bool
+    timing: HpoTiming
     best_trial: NotRequired[int]
     best_params: JsonObject
     best_value: float
@@ -148,12 +161,15 @@ def run_hpo(
     resume: bool = True,
     forecasting_preprocessing_profile: str | None = None,
     classification_preprocessing_profile: str | None = None,
+    convergence_stop: bool = True,
 ) -> HpoResult:
+    started = perf_counter()
+    trial_fit_s: list[float] = []
     if study_name is None:
         study_name = f"{model_class.__name__}_{type(dataset).__name__}"
 
     if n_trials is None:
-        n_trials = cfg.optuna.n_trials_min if hasattr(cfg, "optuna") else 10
+        n_trials = int(cfg.optuna.n_trials_min) if hasattr(cfg, "optuna") else 10
     patience = cfg.optuna.convergence_patience if hasattr(cfg, "optuna") else 20
     threshold = cfg.optuna.convergence_threshold if hasattr(cfg, "optuna") else 0.005
 
@@ -163,6 +179,8 @@ def run_hpo(
         direction=direction,
         load_if_exists=resume,
     )
+    if isinstance(dataset, ForecastingTrainPoolSubset):
+        dataset.begin_hpo_invocation(study)
     objective = OptunaObjective(
         model_class=model_class,
         dataset=dataset,
@@ -173,14 +191,17 @@ def run_hpo(
         search_space=search_space,
         forecasting_preprocessing_profile=forecasting_preprocessing_profile,
         classification_preprocessing_profile=classification_preprocessing_profile,
+        trial_fit_s=trial_fit_s,
     )
+    setup_s = perf_counter() - started
 
     def run_attributed_optimization() -> HpoTrialStateFields:
         invocation = start_optuna_invocation(study)
         study.optimize(
             attribute_objective_to_invocation(objective, invocation),
             n_trials=n_trials,
-            callbacks=[convergence_callback(patience, threshold)],
+            callbacks=[convergence_callback(patience, threshold)] if convergence_stop else [],
+            catch=(RuntimeError,),
         )
         return trial_state_accounting(study, invocation).serialized_fields()
 
@@ -210,6 +231,19 @@ def run_hpo(
 
     return {
         **state_fields,
+        "n_trials_requested": n_trials,
+        # Pruned and failed trials consume attempts too; COMPLETE count is not a budget.
+        "converged_early": (
+            convergence_stop and state_fields["n_trials_started_this_run"] < n_trials
+        ),
+        "timing": {
+            "setup_s": setup_s,
+            # These stages occur outside run_hpo and are measured by its CLI callers.
+            "dataset_build_s": 0.0,
+            "trial_fit_s": trial_fit_s,
+            "final_eval_s": 0.0,
+            "total_s": perf_counter() - started,
+        },
         "best_trial": best_trial.number,
         "best_params": best_params_value,
         "best_value": best_value,

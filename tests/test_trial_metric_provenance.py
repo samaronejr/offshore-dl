@@ -13,11 +13,16 @@ from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 
 from offshore_dl.evaluation.aggregation import CvAggregate, FoldResult, JsonValue
+from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.training.optuna_objective import OptunaObjective
 from offshore_dl.training.optuna_trial_metrics import (
     aggregate_cv_fold_metrics, trial_metric_summaries,
 )
-from offshore_dl.training.trial_metric_provenance import MetricProvenanceContractError
+from offshore_dl.training.trial_metric_provenance import (
+    MetricProvenanceContractError,
+    build_cv_metric_provenance,
+)
+from offshore_dl.training.trial_metric_provenance_schema import parse_cv_metric_provenance
 
 
 EXPECTED_GROUPED_TRAIN_PROVENANCE = {
@@ -43,6 +48,8 @@ EXPECTED_GROUPED_TRAIN_PROVENANCE = {
     "mase_scale_n_consistent": True,
     "mase_definition_schema_version_values": [1],
     "mase_definition_schema_version_consistent": True,
+    "mase_unavailable_reason_values": [""],
+    "mase_unavailable_reason_consistent": True,
     "consistent_across_folds": True,
 }
 
@@ -67,6 +74,7 @@ def _grouped_train_mase_metrics(error_scale: float) -> dict[str, JsonValue]:
         "mase_aggregation": "group_weighted",
         "mase_denominator_source": "grouped_train",
         "mase_valid": True,
+        "mase_unavailable_reason": None,
         "mase_warning": "",
         "mase_seasonal_period": 1,
         "mase_uses_y_train": True,
@@ -74,6 +82,109 @@ def _grouped_train_mase_metrics(error_scale: float) -> dict[str, JsonValue]:
         "mase_scale_n": 8,
         "mase_definition_schema_version": 1,
     }
+
+
+@pytest.mark.parametrize("reason", [None, "mase_nonfinite_or_unavailable"])
+def test_mase_unavailable_reason_builds_and_reloads_provenance(
+    reason: str | None,
+) -> None:
+    metrics = _grouped_train_mase_metrics(1.0)
+    metrics["mase_valid"] = reason is None
+    metrics["mase_unavailable_reason"] = reason
+    if reason is not None:
+        metrics["mase"] = None
+        metrics["mase_warning"] = reason
+
+    provenance = build_cv_metric_provenance([{"metrics": metrics}], "mae")
+
+    assert provenance["mase_unavailable_reason_values"] == [reason or ""]
+    assert provenance["mase_unavailable_reason_consistent"] is True
+    assert provenance["consistent_across_folds"] is True
+    assert parse_cv_metric_provenance(provenance) == provenance
+    json.dumps(provenance, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [("future_reason", "unknown_value"), (True, "invalid_type"), (1, "invalid_type")],
+)
+def test_mase_unavailable_reason_rejects_unrecognized_values(
+    value: JsonValue, code: str,
+) -> None:
+    metrics = _grouped_train_mase_metrics(1.0)
+    metrics["mase_unavailable_reason"] = value
+
+    with pytest.raises(MetricProvenanceContractError) as raised:
+        build_cv_metric_provenance([{"metrics": metrics}], "mae")
+
+    assert raised.value.code == code
+    assert raised.value.field == "mase_unavailable_reason"
+
+
+def test_other_unknown_mase_fields_still_fail_closed() -> None:
+    metrics = _grouped_train_mase_metrics(1.0)
+    metrics["mase_future_reason"] = None
+
+    with pytest.raises(MetricProvenanceContractError) as raised:
+        build_cv_metric_provenance([{"metrics": metrics}], "mae")
+
+    assert raised.value.code == "unknown_provenance_field"
+    assert raised.value.field == "mase_future_reason"
+
+
+def test_missing_mase_reason_is_not_normalized_as_present_none() -> None:
+    first = _grouped_train_mase_metrics(1.0)
+    second = _grouped_train_mase_metrics(2.0)
+    del second["mase_unavailable_reason"]
+
+    provenance = build_cv_metric_provenance(
+        [{"metrics": first}, {"metrics": second}], "mae",
+    )
+
+    assert provenance["mase_unavailable_reason_values"] == [""]
+    assert provenance["mase_unavailable_reason_consistent"] is False
+    assert provenance["consistent_across_folds"] is False
+
+
+@pytest.mark.parametrize("valid_mase", [True, False])
+def test_real_forecasting_metrics_complete_first_optuna_fold_callback(
+    monkeypatch: pytest.MonkeyPatch, valid_mase: bool,
+) -> None:
+    targets = np.array([1.0, 2.0, 3.0, 4.0])
+    metrics = MetricRegistry.compute_forecasting(
+        targets + 0.5,
+        targets,
+        seasonal_period=1,
+        order=np.arange(targets.size) if valid_mase else None,
+    )
+    reason = None if valid_mase else "mase_nonfinite_or_unavailable"
+    assert metrics["mase_valid"] is valid_mase
+    assert metrics["mase_unavailable_reason"] == reason
+    _install_replay_runner(monkeypatch, [{"metrics": metrics}])
+    objective = OptunaObjective(
+        model_class=type("NoTrainingModel", (), {}),
+        dataset=_SizedDataset(),
+        cv_strategy=_PlannedCv(1),
+        base_cfg=OmegaConf.create({}),
+        model_kwargs={"task": "forecasting"},
+        primary_metric="mae",
+    )
+    study = optuna.create_study(direction="minimize")
+
+    study.optimize(objective, n_trials=1)
+
+    trial = study.trials[0]
+    assert trial.state is optuna.trial.TrialState.COMPLETE
+    assert trial.value == 0.5
+    assert trial.intermediate_values == {0: 0.5}
+    assert trial.user_attrs["cv_metric_provenance"]["mase_unavailable_reason_values"] == [
+        reason or "",
+    ]
+    summary = trial_metric_summaries(study)[0]
+    assert "cv_metric_provenance" in summary
+    assert summary["cv_metric_provenance"] == (
+        trial.user_attrs["cv_metric_provenance"]
+    )
 
 
 def test_mase_score_characterization_uses_producer_shaped_fold_payload() -> None:
@@ -259,6 +370,10 @@ def test_consistent_mase_provenance_survives_sqlite_reload(
         ("mase_denominator_sample_size", 7, "inconsistent_provenance", "mase", "mase_denominator_sample_size"),
         ("mase_scale_n", 7, "inconsistent_provenance", "mase", "mase_scale_n"),
         (
+            "mase_unavailable_reason", "mase_nonfinite_or_unavailable",
+            "inconsistent_provenance", "mase", "mase_unavailable_reason",
+        ),
+        (
             "mase_definition_schema_version",
             2,
             "unsupported_schema_version",
@@ -335,6 +450,7 @@ def test_failed_two_fold_mase_reload_replaces_partial_provenance_with_invalid_sn
         ("mase_uses_y_train", False),
         ("mase_denominator_sample_size", 7),
         ("mase_scale_n", 7),
+        ("mase_unavailable_reason", "mase_nonfinite_or_unavailable"),
         ("mase_definition_schema_version", 2),
     ],
 )

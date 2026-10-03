@@ -117,6 +117,7 @@ def test_pruned_mase_trial_preserves_partial_provenance_and_fold_counts(
         "mase_aggregation": "group_weighted",
         "mase_denominator_source": "grouped_train",
         "mase_valid": True,
+        "mase_unavailable_reason": None,
         "mase_warning": "",
         "mase_seasonal_period": 1,
         "mase_uses_y_train": True,
