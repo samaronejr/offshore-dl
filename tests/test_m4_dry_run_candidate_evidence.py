@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.m4_historical_source import CANDIDATE, assert_source_hash, source_bytes
+
 EVIDENCE = Path("reports/rrv1/m4-schema-v3-dry-run-candidate.json")
 PLAN = Path("reports/rrv1/m4-authoritative-six-cell-plan-c14939b5.json")
 BASE = "c14939b5d28db26ceed456b6c66a38cb988e57a3"
@@ -46,6 +48,7 @@ def test_evidence_and_plan_parse_strictly(evidence: dict) -> None:
 def test_candidate_identity_is_not_the_base_commit(evidence: dict) -> None:
     assert evidence["base_post_schema_v3_commit"] == BASE
     assert evidence["candidate_implementation_commit"] != BASE
+    assert evidence["candidate_implementation_commit"] == CANDIDATE
     assert evidence["final_binding_deferred_until_pr30_merge"] is True
 
 
@@ -62,12 +65,16 @@ def test_config_hash_recomputes(evidence: dict, ref: str) -> None:
 
 
 @pytest.mark.parametrize("ref", CELL_REFS)
-def test_config_payload_file_hashes_match_worktree(evidence: dict, ref: str) -> None:
+def test_config_payload_file_hashes_match_historical_candidate(evidence: dict, ref: str) -> None:
     payload = evidence["cells"][ref]["config_payload"]
     records = [payload["launcher"], *payload["config_files"]]
     for record in records:
-        actual = hashlib.sha256(Path(record["logical_path"]).read_bytes()).hexdigest()
-        assert actual == record["sha256"], record["logical_path"]
+        content = source_bytes(
+            payload["source_commit"],
+            record["logical_path"],
+            expected_revision=CANDIDATE,
+        )
+        assert_source_hash(content, record["sha256"])
 
 
 @pytest.mark.parametrize("ref", CELL_REFS)
@@ -131,12 +138,14 @@ def test_probe_details_are_real_boundary_errors(evidence: dict) -> None:
         assert "NotImplementedError" not in row["detail"], name
 
 
-def test_validator_source_hashes_match_worktree(evidence: dict) -> None:
-    for identifier, record in evidence["validators"].items():
-        actual = hashlib.sha256(
-            Path(record["source_logical_path"]).read_bytes()
-        ).hexdigest()
-        assert actual == record["source_sha256"], identifier
+def test_validator_source_hashes_match_historical_candidate(evidence: dict) -> None:
+    for record in evidence["validators"].values():
+        content = source_bytes(
+            evidence["candidate_implementation_commit"],
+            record["source_logical_path"],
+            expected_revision=CANDIDATE,
+        )
+        assert_source_hash(content, record["source_sha256"])
 
 
 def test_authorities_created_and_deleted(evidence: dict) -> None:

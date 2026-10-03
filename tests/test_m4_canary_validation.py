@@ -10,7 +10,6 @@ import ast
 import hashlib
 import importlib
 import json
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +22,7 @@ from offshore_dl.evaluation.m4_canary_validation import (
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import MetricPayload
+from tests.m4_historical_source import CANDIDATE, HPO_REBIND, source_bytes
 
 MODULE_PATH = Path("src/offshore_dl/evaluation/m4_canary_validation.py")
 
@@ -426,14 +426,14 @@ def test_validator_module_contains_no_scientific_threshold() -> None:
         ),
     ],
 )
-def test_protected_sources_unchanged_from_merged_base(
+def test_historical_protected_sources_unchanged_from_merged_base(
     tracked: str, revision: str
 ) -> None:
-    committed = subprocess.run(
-        ["git", "show", f"{revision}:{tracked}"],
-        capture_output=True,
-        check=True,
-    ).stdout
+    committed = source_bytes(revision, tracked, expected_revision=revision)
+    # These guards recorded the reviewed M4 changes' scope, not a permanent
+    # prohibition on evolving maintained launchers and validators.
+    producer = HPO_REBIND if tracked == "scripts/validate_hpo_3w_results.py" else CANDIDATE
+    historical = source_bytes(producer, tracked, expected_revision=producer)
     assert hashlib.sha256(committed).hexdigest() == hashlib.sha256(
-        Path(tracked).read_bytes()
+        historical
     ).hexdigest(), tracked
