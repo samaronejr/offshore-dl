@@ -6,7 +6,8 @@ Specification: `CODEX_OFFSHORE_DL_CONSOLIDATION_PLAN.md` and
 `CODEX_OFFSHORE_DL_IMPLEMENTATION_APPROVAL.md`, supplied in Documents.
 Phase 0 was accepted; its 45-branch/57-worktree inventory is the initial
 snapshot, not a new audit obligation. Only bounded freshness checks preceded
-implementation. GitHub main remains the approved full base below.
+implementation. The last read-only GitHub snapshot resolved to the approved
+full base below; the continuation described at the end checks local authority.
 
 - Base: `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`.
 - Integration: `integrate/offshore-dl-consolidation-20261003`, at
@@ -21,8 +22,8 @@ Bounded registration freshness after code integration: 49 local branch refs
 and 59 registered worktrees, comprising the accepted 45/57 snapshot plus the
 three rescue refs, one integration branch, integration worktree and baseline.
 The earlier protected/unknown dispositions are retained; this count is not a
-new dirty-content or execution-dependency audit. Read-only GitHub main still
-resolves to the approved base.
+new dirty-content or execution-dependency audit. That earlier read-only GitHub
+snapshot resolved to the approved base; it was not refreshed for this follow-up.
 
 Other branch targets, worktrees, indexes, environments and processes are outside
 the write scope. Ports use immutable Git objects. Remote writes, cleanup,
@@ -501,3 +502,500 @@ independent restoration, dirty-content, container-retention and remote-job gaps
 remain open. The eventual target is integration, classification, forecasting and
 temporary maintenance working areas, without a deletion quota or permanent
 divergent task branches.
+
+## Continuation: exact environment proposal and independent work
+
+This checkpoint follows `docs/consolidation-next-steps.md` and the owner's
+bounded continuation request. **No environment was created or installed into.**
+The audited forecasting launch bundle is still held. Neither its absence nor
+its remaining historical gates was converted into a pass or dependency skip.
+Checkpoint 9 remains deferred. The original Phase-0 audit, integration, base
+worktree and completed commits were reused.
+
+### Current local authority and source reconciliation
+
+The clean starting integration HEAD was
+`b4b127bc8f8a7e51946df033e59274be6a2a6032`, tree
+`d92bb3ee4d30d83e6c18f4ac05f47710eb789cb8`. Its changes after the fully exercised
+`9395ac94b37c7575a1ed64f14eba4f67bb556969` were documentation only. The independent
+lint repair below adds commit **`4f45f7513dada88c7dc24c921a0f3e5fc12ae491`**, tree
+`fe3d8b61be4c293e16087fd502c5640928017b1f`. That is this checkpoint's frozen
+current-source revision; a later record-only commit does not extend its runtime
+verification to a different implementation.
+
+The existing clean detached baseline remains
+`/tmp/offshore-dl-consolidation-20261003/base` at
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, tree
+`8deb9a7b840be332b0018d73df988d7f6b6e21e7`. Older local `main` remains
+`1add9dfab61366e3c4038b460e1fd7b415fc8bb5`. All three rescue targets still match
+their full original identities above. No worktree was recreated or removed and
+no earlier commit was rewritten. Remote metadata was not re-audited.
+
+The retained audited source tip is
+`5c97f2da55d64a9805443a394060dfd359c1ddda`. The inclusive capability comparison
+starts at `f2daf1cf5b55735a35f10a03453f77e5be782c73^`, rather than silently
+omitting that first commit. The byte map covers 66 affected/source-closure
+paths: 41 absent, two byte-identical and 23 differing. These are byte
+dispositions, not scientific equivalence or a count of missing capabilities.
+
+| Shared source at the audited tip | Original Git blob | Current Git blob at `4f45f751` |
+| --- | --- | --- |
+| `scripts/run_optuna_hpo.py` | `a54d0ca4ee9f42a5c9cb2013c4abea3281ad2428` | `0ccb7074c69843abd880286c54fd0917a5d6f5fd` |
+| `src/offshore_dl/training/experiment.py` | `25af98951366a9b6b7ed5276db4ed02eccd2776e` | `1479a02047e88464168bed75e1da596f8be9f192` |
+| `src/offshore_dl/training/forecasting_hpo_subset.py` | `2420872e153a40fb7b4354a43e2532a1d8384bc9` | `248ba1b3d688d62858b391befe1b2a324b9646c9` |
+| `src/offshore_dl/training/optuna_objective.py` | `d2393ba714cebf7742662aab763019e18d261d5f` | `fe22e1e36f284168cb4ccda0ec7282147e99797a` |
+| `src/offshore_dl/training/optuna_utils.py` | `724c5ac12c08da0e7058ea7c79ca4eed7878eee8` | `84874e3fd52a5719a1d9be3f438f425bb9f9b9aa` |
+| `src/offshore_dl/training/optuna_sampler.py` | `23537e3004d05b8860b23183ff5e3a6bc51c306d` | Same original blob; reuse |
+| `src/offshore_dl/training/hpo_batch_admission.py` | `07cabf53de9372a55cf10c980a80da5fbd7e7859` | Absent; dependent code remains held |
+
+The existing subset module also lacks original `cumulative_imputer_fits` and
+`_FitTrial` behavior. Preserve the integrated classification, RAM, Stage-1 and
+forecasting behavior when reconciling these seams. Existing sampler, invocation
+and recording-dataset infrastructure can be reused. Do not replay the range's
+shared files wholesale. The 40 launch/test/fixture paths are all absent at both
+starting and current integration revisions; 28 existed before the named range,
+so copying only its added/modified paths would omit required prerequisites.
+
+Full paths, original/current blobs and SHA256 values are in
+[source-identities.json](../.omo/evidence/consolidation-continuation/env-proposal/source-identities.json),
+SHA256 `c5b5d2b58b4b76a2bcbd842326252a4393d791d8e9331094a5bb662c45b58e0e`.
+The separate immutable 40-path map records original file modes as well; it is
+inspection material, not an executable deployment or integrated code.
+
+### Proposed separate CPU environment: identity and preservation
+
+**Approval is requested only for this concrete new environment and its bounded
+verification.** Existing package pins, both borrowed environments and their
+editable installations, repository dependency/lock files and scientific evidence
+remain unchanged. No existing pin needs to change according to the checks below.
+
+| Item | Exact proposed or measured identity |
+| --- | --- |
+| New destination | `/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003`; `lexists` false at preparation |
+| New selected interpreter | `/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python` |
+| Existing creation interpreter | `/home/samarone/.local/share/uv/python/cpython-3.11.14-linux-x86_64-gnu/bin/python3.11` |
+| Interpreter version | CPython `3.11.14 (main, Feb 12 2026, 00:42:50) [Clang 21.1.4 ]` |
+| Interpreter binary SHA256 | `6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944` |
+| ABI/platform | `cpython-311-x86_64-linux-gnu`, Linux x86_64, glibc 2.39 |
+| Original CPU lock | [requirements/cpu.lock.txt](../requirements/cpu.lock.txt), 140 exact version pins plus one TiRex VCS pin |
+| Original lock SHA256 | `31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea`; unchanged in both source arms |
+| Copy source | `/home/samarone/Documents/final_msc_prh-rrv1-ram-phases1-3/.venv/lib/python3.11/site-packages` |
+| Installer | Existing `/home/samarone/.local/bin/uv`, version `0.10.6`, SHA256 `1cec0cda74b129b3e15ed7ff80d0ce303c5e3446cd0dbc47675e908052587419` |
+| Fresh installer cache | `.omo/evidence/consolidation-continuation/env-proposal/uv-cache` under the integration checkout; absent at preparation |
+| Fresh short test root | `/tmp/odl-fhpo-cpu-20261003`; absent at preparation; per-group basetemp must also be absent |
+
+Both borrowed interpreters freshly report that same Python/binary identity and
+all 141 original lock entries match. Both parent/fresh-child probes import
+`offshore_dl` from the integration source and both lack `jsonschema`.
+
+The complete [original-identities.json](../.omo/evidence/consolidation-continuation/env-proposal/original-identities.json)
+has SHA256 `2a3d3ead2db89fe60a48f42ed7779206b37ad14c8a74ae61d162aa0dfd374a6f`.
+It includes every installed distribution occurrence, canonical name/version,
+metadata path/file/hash, Requires-Python, Requires-Dist, direct-URL JSON/hash,
+interpreter, lock requirement, editable hook and `pyvenv.cfg` identity for both
+borrowed environments. Thus the full existing package identities are available,
+including those outside the original lock:
+
+- RAM: 145 distinct names / 146 occurrences. Outside the 141 lock names are
+  `basedpyright==1.39.10`, `nodejs-wheel-binaries==24.19.0`, `ruff==0.16.4` and
+  `offshore-dl==0.1.0`. The second offshore-dl occurrence is original source
+  egg-info exposed by its existing editable hook, not a second version.
+- Resume: 147 distinct names / occurrences. Outside the lock are
+  `build==1.6.0`, `pip==26.2.1`, `pyproject-hooks==1.2.0`,
+  `setuptools==84.0.0`, `wheel==0.48.0`, and editable `offshore-dl==0.1.0`.
+  These are not substituted into the proposed RAM-derived environment.
+- TiRex is `tirex-ts==1.4.2`, from `https://github.com/NX-AI/tirex`, with both
+  requested revision and installed commit
+  `2226da4c9fa298ff34ad5af05369851674d622e5`. Its direct-URL SHA256 is
+  `2d1336ceff121b217b447279a3e525f1f8905221a5e897218e3d1e403e02148c`.
+- RAM's editable URL stays
+  `file:///home/samarone/Documents/final_msc_prh-rrv1-ram-phases1-3`;
+  resume's stays `file:///home/samarone/Documents/rrv1-3w-hpo-resume-worktree`.
+  Neither is reinstalled or rebound.
+
+The proposal copies actual installed RAM package bytes into a new venv rather
+than resolving/downloading/building the original package set again. Its complete
+49,922-file snapshot contains 2,024,178,938 bytes and no symlinks; snapshot SHA256
+is `35faa77df57afcd066ab3dcdbb3184a7c50cdd03d74de1fb24e7bd82a16972f2`.
+Approximately 85.8 GB was free at inspection. Creation rechecks source membership,
+every file hash and sufficient free space, then uses physical copies, with no
+hardlinks to borrowed files. Original wheel/source URLs for ordinary installed
+packages are not recoverable from all installed metadata; the input identity
+here is the measured installed-file snapshot, not an invented wheel provenance.
+
+RAM has no pip/setuptools/wheel distributions to bootstrap. Use stdlib
+`venv --without-pip --copies` and the already present, hash-identified UV
+executable. Existing copied editable-hook bytes still append RAM's source path;
+the new environment is deliberately not advertised as a portable source install.
+Each test arm explicitly binds `PYTHONPATH=<arm>/src:<arm>` and proves actual
+parent/child import roots. It still depends on the retained base interpreter and
+original editable source metadata. This is not an independent restore certificate
+or permission to retire either borrowed working area.
+
+### Four exact additional wheels and compatibility
+
+Only default `jsonschema` dependencies are requested. The mandatory test uses
+`Draft202012Validator` without `FormatChecker`; optional format extras are not
+part of its original contract. These are the exact compatible binary inputs:
+
+| Distribution | Exact wheel | Bytes | SHA256 |
+| --- | --- | ---: | --- |
+| [jsonschema 4.26.0](https://pypi.org/project/jsonschema/4.26.0/) | `jsonschema-4.26.0-py3-none-any.whl` | 90,630 | `d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce` |
+| [jsonschema-specifications 2025.9.1](https://pypi.org/project/jsonschema-specifications/2025.9.1/) | `jsonschema_specifications-2025.9.1-py3-none-any.whl` | 18,437 | `98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe` |
+| [referencing 0.37.0](https://pypi.org/project/referencing/0.37.0/) | `referencing-0.37.0-py3-none-any.whl` | 26,766 | `381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231` |
+| [rpds-py 0.30.0](https://pypi.org/project/rpds-py/0.30.0/) | `rpds_py-0.30.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` | 390,828 | `33f559f3104504506a44bb666b93a33f5d33133765b0c216a5bf2f1e1503af89` |
+
+Exact distribution sources, also retained in `compatibility.json`:
+
+```text
+https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl
+https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
+https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl
+https://files.pythonhosted.org/packages/f8/1e/372195d326549bb51f0ba0f2ecb9874579906b97e08880e7a65c3bef1a99/rpds_py-0.30.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+```
+
+Preparation retrieved only each exact PyPI release JSON and these four wheels
+(526,661 wheel bytes) into the owned proposal cache, read ZIP metadata and
+verified actual bytes against PyPI's published SHA256 values. No wheel was
+extracted, imported, built or installed. No global package/model cache, GitHub
+VCS checkout, PyTorch index, dataset or remote machine was accessed for retrieval.
+If the retained cache is unavailable later, retrieve exactly these URLs into a
+new owned wheelhouse and verify the same hashes; do not resolve newer versions.
+
+| Active requirement from the four wheels | Exact selected satisfaction |
+| --- | --- |
+| jsonschema: `attrs>=22.2.0` | Original `attrs==26.1.0`, unchanged |
+| jsonschema: `jsonschema-specifications>=2023.03.6` | Additional `2025.9.1` |
+| jsonschema: `referencing>=0.28.4` | Additional `0.37.0` |
+| jsonschema: `rpds-py>=0.25.0` | Additional `0.30.0` |
+| specifications: `referencing>=0.31.0` | Additional `0.37.0` |
+| referencing: `attrs>=22.2.0`, `rpds-py>=0.7.0` | Original `26.1.0`; additional `0.30.0` |
+| referencing: `typing-extensions>=4.4.0` on Python <3.13 | Original `typing-extensions==4.16.0`, unchanged |
+| rpds-py | No further runtime dependencies |
+
+Requires-Python is >=3.10 for jsonschema/referencing/rpds-py and >=3.9 for
+specifications. The original packages' Python constraints also accept 3.11.14.
+Packaging's actual CPython/Linux tags accept all four selected wheels, including
+the rpds CPython 3.11 native extension. All original version pins and the TiRex
+VCS identity match. The RAM-derived default-extra, current-platform metadata graph contains
+302 active requirement occurrences with zero existing or proposed conflicts;
+all eight new-related requirements are satisfied without changing an existing
+pin. Optional extra environments are not claimed validated by this comparison.
+
+[compatibility.json](../.omo/evidence/consolidation-continuation/env-proposal/compatibility.json)
+has SHA256 `14d13d03646903410c4a2ce224440350c26a6da5b4e5ec6d5c4f4a5f9b65e12b`.
+These are static metadata/tag results; native loading, real validator behavior,
+test collection and subprocess behavior remain unexecuted until approval.
+Any newly observed pin conflict must halt the affected action with the exact
+requirement/installed version, rather than trigger an upgrade.
+
+An independent bounded read-only review verified the four cached wheel bytes,
+release/ZIP metadata, closure, VCS/interpreter/UV identities and final guard/
+command consistency. It identified two proposal defects that were repaired
+before handoff: atomic exclusive destination/cache reservations and explicit
+optimization refusal. The final reviewed proposal has no remaining substantive
+defect in that scope; this is readiness for approval, not runtime acceptance.
+
+### Exact future creation commands and runtime gates
+
+The reviewed proposal scripts are fresh verification artifacts, not new
+repository infrastructure. Their complete bodies are linked here:
+
+- [create_environment.py](../.omo/evidence/consolidation-continuation/env-proposal/create_environment.py),
+  SHA256 `eab51921c3401f1e02a1ffa278d836a191dba79fb8a88fd11cae8f8b210ef0e6`.
+- [runtime_preflight.py](../.omo/evidence/consolidation-continuation/env-proposal/runtime_preflight.py),
+  SHA256 `80309dc9d3e8786c67b88a76cfd9465777d6e524f8e9e2d9545c0a099bc14af4`.
+- [exact-commands.json](../.omo/evidence/consolidation-continuation/env-proposal/exact-commands.json),
+  SHA256 `3ed3708bd5c67dcca450335dca9102725264987cff72b058f3d9740369af9e35`:
+  exact argv, cwd, environment, unset keys and timeout per baseline/candidate
+  preflight and common regression arm.
+
+**Proposed only; do not execute before the owner's environment approval:**
+
+```bash
+/home/samarone/.local/share/uv/python/cpython-3.11.14-linux-x86_64-gnu/bin/python3.11 -I -B /home/samarone/Documents/offshore-dl-consolidation-20261003/.omo/evidence/consolidation-continuation/env-proposal/create_environment.py --execute-after-approval
+```
+
+That single command first refuses an occupied destination/cache, changed
+original identity/lock/interpreter/installer, changed copy-source membership or
+bytes, insufficient disk space, changed wheel/hash requirements, or a source
+change after `4f45f751` in `src/scripts/tests/requirements/pyproject.toml`.
+It atomically reserves the destination and fresh cache names, rechecks their
+ownership/emptiness before first writes, creates the new venv, checks that its
+site-packages is empty and copies the original package files physically. Its
+exact installation step is:
+
+```bash
+/home/samarone/.local/bin/uv --no-config --cache-dir /home/samarone/Documents/offshore-dl-consolidation-20261003/.omo/evidence/consolidation-continuation/env-proposal/uv-cache pip install --python /home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python --no-python-downloads --offline --no-index --find-links /home/samarone/Documents/offshore-dl-consolidation-20261003/.omo/evidence/consolidation-continuation/env-proposal/wheelhouse --only-binary :all: --no-deps --require-hashes --link-mode copy --requirements /home/samarone/Documents/offshore-dl-consolidation-20261003/.omo/evidence/consolidation-continuation/env-proposal/additions.requirements.txt
+```
+
+Do not run that installation separately before the guarded copy step or repeat
+it after the creation helper. The extra requirements file contains exactly:
+
+```text
+jsonschema==4.26.0 --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
+jsonschema-specifications==2025.9.1 --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe
+referencing==0.37.0 --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
+rpds-py==0.30.0 --hash=sha256:33f559f3104504506a44bb666b93a33f5d33133765b0c216a5bf2f1e1503af89
+```
+
+The command uses an explicit clean installer environment and disables network,
+index/config discovery, Python downloads, source builds and dependency
+resolution. Afterwards it checks every original copied file, both borrowed
+metadata/editable/config identities, RAM source membership/hashes and the lock
+again. A partial failure is reported and retained for inspection; it does not
+overwrite/reuse/remove a partially created environment or alter original pins.
+These flags are present in the installed UV help and documented in the
+[UV CLI reference](https://docs.astral.sh/uv/reference/cli/#uv-pip-install);
+venv's seed/copy controls are in the
+[Python venv documentation](https://docs.python.org/3.11/library/venv.html).
+
+Before either new-environment test arm, execute the manifest's preflight with
+that arm's absolute `PYTHONPATH`, CPU/offline/no-bytecode settings, one numerical
+thread and owned cache/MPL/MLflow paths. Unset inherited Python-home, coverage
+startup, `PYTHONOPTIMIZE` and pytest override variables. The preflight also
+refuses optimization with a non-assert guard, so its identity assertions cannot
+silently disappear. It requires the exact new
+executable/prefix, every original version plus precisely the four new names,
+selected checkout roots for package/data/experiment/Optuna modules, new-env
+locations for all schema/native modules, CPU-only Torch 2.5.1+cpu, real positive
+and negative Draft202012Validator behavior, and an exactly matching fresh
+`sys.executable` child. It does not substitute its small schema probe for the
+mandatory receipt suite. Expected distinct package count is 149; the original
+editable source metadata remains visible separately.
+
+The initial bounded common regression is the same two filenames in the existing
+base and integration worktrees:
+
+```text
+<new-python> -B -m pytest -p no:cacheprovider -q tests/test_hpo_forecasting.py tests/test_trial_metric_provenance.py --basetemp=/tmp/odl-fhpo-cpu-20261003/<arm>-common --junitxml=<proposal>/<arm>-common.xml
+```
+
+The manifest expands all placeholders and sets 120-second preflight and
+180-second common-regression bounds per arm. Base has four forecasting-HPO and
+seven metric-provenance test functions; candidate has four and twelve. Preserve
+the additional cases and report actual parameter expansion/results rather than
+forcing equal counts. These synthetic tests use fake runners and temporary
+Optuna/SQLite records, not actual HPO/training. New-env outcomes are reported
+separately from the earlier old-env 860/2,198 comparison.
+
+### Held forecasting launch: exact future selection and remaining inputs
+
+The [FHPO preparation report](../.omo/evidence/consolidation-continuation/fhpo-test-plan/report.md)
+and [test-plan.json](../.omo/evidence/consolidation-continuation/fhpo-test-plan/test-plan.json)
+(SHA256 `9eb087e2ce05b263c0843ed0a00900d255adc15c59a91510166b2ee374b72808`)
+contain all 19 test module paths, every selector, original parameter expressions,
+source modes/blobs/hashes, input prerequisites, and complete collect/run argv.
+This is a finite audited family, not a repository-wide audit. None was imported,
+collected or executed during preparation. AST expansion estimates 323 functions
+and 620 cases; these are not passing or collected-test counts.
+
+After approved environment verification and the already-approved source closure
+has been reconciled into a frozen candidate, the six synthetic groups are:
+
+| Group | Exact scope / AST estimate |
+| --- | --- |
+| Mandatory schema | Entire `tests/test_fhpo_manifest_and_receipt.py`, 49 |
+| Synthetic main | Exact safe module/function selectors in `synthetic_commands`, 467 |
+| Batch host | Entire `tests/test_fhpo_batch_host.py`, 16, separate fresh process |
+| Batch lifecycle | Entire `tests/test_fhpo_batch_lifecycle.py`, 24, separate fresh process |
+| Batch integration | Entire `tests/test_fhpo_batch_integration.py`, 19 |
+| Batch training fixture | Entire `tests/test_fhpo_batch_training.py`, one synthetic three-worker race |
+
+The mandatory receipt suite remains original blob
+`939f059732c0a650d913f3f49a1c1426804a4792`, SHA256
+`25ad8498804f68bafb2930c0bbf7a0be1851ec9ea05f99b96c7c5adf581f0878`.
+Its 77 required fields, 37 independent missing-study-field negatives, eight
+planned-cell paths and real SQLite/heredoc producer checks remain intact. There
+is no `additionalProperties:false` restriction in that original schema. Do not
+tighten it, stub validation, exclude cases or add dependency skips.
+
+Resolve the plan's `VERIFY_PYTHON` to the exact new interpreter, `CANDIDATE` to
+the existing integration checkout, `SHORT_TMP` to `/tmp/odl-fhpo-cpu-20261003`
+and `ARTIFACTS` to the proposal's new `fhpo-results` directory. Keep each
+basetemp absent/owned. Place new-env `bin` first on PATH so original `python3`
+shebangs agree with `sys.executable`; record actual pytest-child and spawn-worker
+imports too. Clear inherited `BASH_ENV`, `ENV`, pytest overrides and unrelated
+`SBATCH_`, `SLURM_`, `FHPO_` values before fixture setup. Preserve the original
+PATH-local scheduler fakes and SIF-gate refusals; reaching real scheduler,
+container, GPU, network or producer training is a safety failure.
+
+Host/lifecycle tests signal their own processes; isolate their pytest invocations.
+Batch fixtures use three owned CPU workers, short Unix-socket paths and real
+temporary SQLite/admission IPC with integer-index recording, not model fitting.
+Retain original participants/timeouts/cleanup assertions. Use a maximum 1,800
+seconds for this finite future family, stop on introduced failures and retain
+owned outputs. Any timeout or missing dependency is a reported incomplete gate.
+
+Separately, 24 historical read-only cases have their exact 21 original
+JSON/empty-DB objects available. Their four selectors are in the plan. Bind
+historical source checks to their original Git objects, freeze artifact bytes
+before/after and keep current-code regression imports on the candidate. Twenty
+other original-artifact cases remain unrun, not skipped or passed:
+
+- Eleven staging cases need original local `forecasting-hpo-v1.bundle`
+  (SHA256 `4fbc073ba38d8dc158b720de820a9e511a37e978283e1b7d016da5d07c9d157e`,
+  producer `a4b8cb87e31f959c5d612ca31d0917f3dbd1bb97`) or
+  `forecasting-hpo-v2.bundle`
+  (`9d11e70dc51082e388be40f71f571d839c33693e6967ac8775abd43ae9b8c1c8`,
+  producer `e34dd06ff609bf883f0095c8f5964adeb356b8c3`). Neither is supplied at
+  its original `reports/forecasting_repair/sd2/` path by the inspected Git trees.
+- `test_fhpo_manifest.py::test_campaign_contract_and_input_identities` also
+  requires v2 and 13 original processed parquet identities. The seven config
+  hashes already match; real data cannot be regenerated or fabricated here.
+- Seven closure cases require original C1/C2/R7/R8 campaign, receipts, SQLite
+  and accounting bytes at the exact paths in `artifact-prerequisites.json`.
+- `test_fhpo_historical_artifacts.py::test_reference_screening_receipt_is_not_hpo`
+  requires original `results/fsd2-20260914T120704Z/receipts/cell-00.attempt-1.json`.
+
+Those inputs were not searched in mutable forecasting areas or remote machines
+as part of this bounded preparation. A successful environment and selected
+synthetic results cannot close these gates. Full audited acceptance still means
+all 19 modules without exclusions once exact inputs and safe distribution are
+available. No launch/batch acceptance or integration is claimed at this handoff.
+
+### Original task-13 helper search: completed, provenance still held
+
+The bounded read-only search found a 5,351-byte, mode-0664 candidate at:
+
+```text
+/home/samarone/Documents/rrv1-3w-hpo-resume-worktree/.omo/evidence/resumable-3w-hpo-sdumont2/task-13/reproduce-storage-blocker.py
+```
+
+Present SHA256 is
+`e54eb718946f4b74600c01a4ca734d1045f9f30f3fc3a49d52f0ca613079d623`.
+The Stage-2 equivalent is only an absolute symlink to it; protected primary's
+exact path is absent. It is ignored/untracked, absent from immutable `b5800be0`
+and `aaef15fc`, with no reachable path history found. Its current hash is not an
+independent original-source identity.
+
+AST-extracted CHILD exactly matches the adjacent mutable receipt's serialized
+`-c` bytes, SHA256
+`8cad3519d4a139c9ad62fcb8bf8bb1b9e5afc48c75af54465cd27899f04cc0d3`.
+Adjacent trace/baseline records corroborate context but do not supply a full
+helper checksum. The original caller names the dependency without its checksum.
+Three documented archives had their original expected archive hashes verified
+and all 33/2,793/2,793 member headers inspected without extraction; no helper
+member was present. Two are identical copies, not independent versions.
+The finite ledger records 57 exact checks: 30 reads, 24 ENOENT and three
+nonrecursive listings, with no permission denial. No home-wide/unreachable-object
+search or remote access was performed.
+
+Static safety review found CHILD's zero-capacity mock and forbidden training
+guard; it can still create temporary fixture/SQLite/checkpoint records and its
+current fixture closure needs review before execution. The full helper would
+select an original hardcoded environment, run its plain fixture and overwrite
+historical task-13 evidence. Neither helper nor CHILD was executed or restored.
+Candidate hash/mode/mtime remained unchanged.
+
+The precise blocker is **independent original full-file identity plus approved,
+fresh-checkout source distribution**, rather than absence of every local copy.
+This does not block the separate CPU proposal. The 106-case segmented lifecycle
+family and its shared/GPU adapters remain held. Details and archive/path
+identities: [task13-search/report.md](../.omo/evidence/consolidation-continuation/task13-search/report.md).
+
+### Completed independent lint commit and verification
+
+Source mapping: previously exercised `9395ac94` / documentation successor
+`b4b127bc` to **`4f45f7513dada88c7dc24c921a0f3e5fc12ae491`**. Exactly five
+files changed:
+
+- `src/offshore_dl/training/stage1_claim_contract.py`: direct public bindings
+  to the same primitives through a private module alias, removing two PLC0414.
+- `scripts/run_production_ganymede.py`, `scripts/run_production_inner_mongolia.py`,
+  `scripts/run_production_spe_berg.py`, `scripts/run_production_volve.py`: the same
+  unqualified `sweep_utils` module plus eight identical local helper bindings
+  per writer, removing four I001. Existing monkeypatch/import seams remain.
+
+No test/config/policy/dependency edit, new export list, wrapper, exception-class
+or message change, frozen-test edit, or broad suppression was used. Fresh
+before/after parent and child probes preserve public name/descriptor sets,
+signatures, the two public primitive aliases, all 32 writer helper identities
+and the original module key/file.
+
+The unchanged borrowed RAM interpreter ran these five existing files with
+CPU/offline/no-bytecode flags and owned basetemp/JUnit: preflight 10,
+segment-contract 11, producer-protocol 16, launcher-help two and production
+recovery four: **43 passed, zero failed/skipped**, 14.68 seconds. All four actual
+repository-cwd `--help` routes pass. Scoped Ruff (five source plus five tests)
+falls 31→25 with exactly six removals. Scoped basedpyright remains 144 errors /
+159 warnings: 140/155 exact inherited contexts and four/four inherited module/
+private-helper contexts, with zero introduced signatures. The recorded broader
+Ruff scope freshly falls **154→148**, solely those six removals; 135 inherited
+findings and 13 held contract-sensitive findings remain. `git diff --check` passes.
+
+The remaining 12 TRY004 are `stage1_segment_evidence.py` lines
+234/244/261/391/405/437/484/649/652/656, `aggregate_forecasting_results.py:456`
+and `sweep_utils.py:253`. B010 remains at
+`tests/test_stage1_segment_contract.py:206`. Their ValueError classes/messages,
+refusal handlers and original FrozenInstanceError negative probe were preserved.
+No broad typing cleanup occurred. The earlier whole cross-track outcomes belong
+to `9395ac94`; that full suite was not repeated for this five-file import repair.
+
+Exact commands, static context matching, final source hashes and JUnit:
+[lint-review/implementation/verification.md](../.omo/evidence/consolidation-continuation/lint-review/implementation/verification.md).
+The worker receipt predates root's commit; root's final recorded-scope Ruff
+check and commit above are the authoritative completion update.
+
+### Checkpoint 9: compact decisions, no implementation
+
+The [detailed immutable comparison](../.omo/evidence/consolidation-continuation/scientific-decisions/decision-comparison.md)
+and [exact file/test mapping](../.omo/evidence/consolidation-continuation/scientific-decisions/immutable-mapping.json)
+(mapping SHA256 `46bfe011eab535d8b252f12b7aa1747cecce2ba5e867fc4956671cdfa6af2429`)
+retain original deltas, old-artifact implications, every affected path and exact
+test nodes. They were read-only prepared at `b4b127bc`; this checkpoint changed
+only the documented import bindings in four writers and the unrelated claim
+reexport, not these disputed behaviors. No decision test/probe was executed.
+
+| Disputed contract | Compatibility / separate choice | Exact current adaptation scope and focused future tests |
+| --- | --- | --- |
+| R31A physical CV identity (`a075cd1321c46421215be38aba207687f8c84408`) | Current count/index/arbitrary-string records remain readable under current checks. Canonical dataset/well/window identity cannot truthfully be derived from aggregate counts or row aliases. Choosing strict CV identity changes claim populations and uncapped direct-FM eligibility; retain original evidence and decide legacy inspection versus eligibility explicitly. | Original 12 implementation paths listed below plus current `data/forecasting_fold_evidence.py`; original seven test/fixture paths in the exact mapping. Run all six `test_forecasting_canonical_identity_r31.py` functions and current profile/final-result/classification/MASE regressions. Add focused row/prediction/target/mask/governance reorder alignment and old-artifact refusal cases before any future port. |
+| R31B versus R32 tuple completion (`490f47b9...` / `ed16fba2...`, full identities above) | Both reject incomplete persisted claim tuples. R31B fills missing producer fields from status; R32 requires explicit producer tuples too. Old status-only artifacts lose claim/reuse eligibility, and old producer callers additionally break under R32. Do not invent historical claim provenance. | R31B: aggregator, artifact consumer, artifact contract and current `analysis/forecasting_audit.py` (four implementation paths). Combined R32: those plus ensemble, four production writers and `training/forecasting_execution.py` (ten). Preserve original status-claim tests; exercise each omitted field at producer and consumer boundaries, the full allowed/contradictory matrix, nonreuse/ranking exclusion and current final-result/ensemble/skip identity tests. |
+| R32 all-invalid aggregation publication | Historical quarantine renames existing summary outputs. Maintained CLI publishes a new diagnostic TAR outside preserved inputs and refuses an occupied destination. Choose diagnostic inventory-only new bundle or fail before new publication; touching prior evidence is a distinct excluded operation. | `scripts/aggregate_forecasting_results.py`, eligibility reconciliation in `src/offshore_dl/analysis/forecasting_audit.py`, existing `tests/test_forecasting_report_bundle.py` and `tests/test_aggregate_forecasting_results.py`. Reuse `analysis/forecasting_report_bundle.py`; do not replace its create-new publisher. Test all-invalid/empty inputs, prior/input byte preservation, explicit expected membership and cohort separation. |
+| R31C rollback ownership (`a2df25019ecfbaf8341431a6a0bd819cd3f74dd8`) | Metric/JSON/CSV schemas stay the same, but a newer writer retains the public name and recovery/error states change. Linux libc/kernel/filesystem support is part of the decision. Original import-time missing `renameat2` symbol is not covered by ENOSYS/EINVAL callable tests. | Only `src/offshore_dl/utils/atomic_output.py` and `tests/test_atomic_output_r21.py`; preserve all original 22 source test functions and current fsync/path-swap/descriptor/race assertions. Add isolated missing-libc-symbol import and exact retained-file-state gates. Do not conflate this utility with the report-bundle publisher. |
+| R33A/B/C dirty alternatives | All three refs still resolve to R32 `ed16fba2...`, with no distinct immutable committed variant. Names do not settle authority/publication/summary contracts. | No honest new exact patch/test scope can be inferred without a separately supplied immutable delta and provenance. Dirty variants remain preserved and were not collected or ported. |
+
+R31A's exact current implementation paths are:
+
+```text
+scripts/run_ganymede_lightgbm.py
+scripts/run_production_ganymede.py
+scripts/run_production_inner_mongolia.py
+scripts/run_production_spe_berg.py
+scripts/run_production_volve.py
+scripts/sweep_utils.py
+src/offshore_dl/data/datasets.py
+src/offshore_dl/data/forecasting_artifact_validation.py
+src/offshore_dl/data/forecasting_result_evidence.py
+src/offshore_dl/data/forecasting_sample_identity.py
+src/offshore_dl/data/ganymede_lightgbm_artifact.py
+src/offshore_dl/training/experiment.py
+src/offshore_dl/data/forecasting_fold_evidence.py
+```
+
+Preserve current A2 observation masks/counts, A3 prediction-governance and metric
+witness schemas, fit/profile evidence and shared missingness behavior under any
+later approved alternative. These choices are not lint cleanup or automatic
+missing-commit ports. R21/R23/R25/R27/Todo-16 dispositions above remain pending.
+
+### Handoff and stop boundary
+
+Completed: exact local source freshness, the six-finding local commit and its
+bounded verification, finite helper provenance/safety search, exact pinned CPU
+environment proposal, immutable future FHPO selection and compact scientific
+comparisons. Fresh receipts remain ignored under
+`.omo/evidence/consolidation-continuation/`; they do not modify historical evidence.
+
+Next authorized implementation can continue after **approval of this specific
+environment creation** and a successful new-env preflight. Then reconcile the
+already-approved missing launch/admission/imputer code in small local commits,
+using current-source regression separately from original-source/artifact gates.
+No introduced failure can be bypassed or stacked beneath dependent work.
+
+Precise remaining blockers: installation approval and real new-env validation;
+missing launch source closure; twenty original FHPO artifact cases; independent
+task-13 full-helper identity/distribution and dependent 3W lifecycle; the original
+audit-spec/data/model acceptance inputs already listed; explicit checkpoint-9
+choices; and backup/restore/job dependencies before any retirement. Remote
+writes, repository dependency/lock changes, scientific evidence changes, experiment launches,
+PR operations and branch/worktree cleanup remain outside this approval.
