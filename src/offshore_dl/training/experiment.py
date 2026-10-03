@@ -10,6 +10,8 @@ import logging
 import numbers
 import os
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -86,6 +88,7 @@ from offshore_dl.training.numeric_health import NumericBoundary, NumericHealthEr
 from offshore_dl.training.trainer import (
     CostResults,
     FixedFitDataLoader,
+    FixedEpochHistory,
     Trainer,
     TrainingHistory,
     ObservedTargetValues,
@@ -93,6 +96,7 @@ from offshore_dl.training.trainer import (
     zero_cost_results,
 )
 from offshore_dl.utils.serialization import make_serializable_mapping
+from offshore_dl.training.stage1_rng_state import capture_rng_state, restore_rng_state
 
 _NormalizationTarget_co = TypeVar("_NormalizationTarget_co", covariant=True)
 _NormalizationMetadata_co = TypeVar("_NormalizationMetadata_co", covariant=True)
@@ -188,6 +192,25 @@ class FinalFitMetadata(TypedDict):
     validation_used: bool
     epochs_run: int
     final_train_loss: float | None
+
+
+# The resume seam retains the complete prediction-bearing fold, not only metrics.
+FoldResult: TypeAlias = RunFoldResult
+
+
+@dataclass(frozen=True)
+class FinalFitState:
+    """Trusted checkpoint payload captured after fitting, before held-out iteration."""
+
+    model_state_dict: Mapping[str, torch.Tensor]
+    retrain_history: FixedEpochHistory | None
+    retrain_metadata: FinalFitMetadata
+    retrain_feature_transform: FeatureTransform | None
+    mean: torch.Tensor | None
+    std: torch.Tensor | None
+    input_imputer_state: dict[str, object]
+    class_weights: torch.Tensor | None
+    rng_state: bytes
 
 
 class MetricFold(TypedDict):
@@ -913,6 +936,12 @@ class ExperimentRunner:
         experiment_name: str | None = None,
         use_mlflow: bool = False,
         prediction_plan: ThreeWProducerPlan | None = None,
+        *,
+        completed_final_fold_results: Sequence[FoldResult] | None = None,
+        final_fold_checkpoint: Callable[[int, list[FoldResult], list[int]], None] | None = None,
+        after_final_fit: Callable[[FinalFitState], None] | None = None,
+        restore_final_fit: FinalFitState | None = None,
+        after_prediction: Callable[[JsonObject], None] | None = None,
     ) -> NestedRunResult:
         """Nested evaluation: inner CV on training pool → retrain → test.
 
@@ -988,8 +1017,16 @@ class ExperimentRunner:
             len(test_indices),
         )
 
-        cv_fold_results: list[RunFoldResult] = []
-        best_epochs: list[int | float | None] = []
+        cv_fold_results = list(completed_final_fold_results or ())
+        if len(cv_fold_results) > len(inner_splits) or any(
+            fold["fold_idx"] != index for index, fold in enumerate(cv_fold_results)
+        ):
+            raise ValueError("completed final folds must be a contiguous prefix")
+        if restore_final_fit is not None and len(cv_fold_results) != len(inner_splits):
+            raise ValueError("restored final fit requires every completed final fold")
+        best_epochs: list[int | float | None] = [
+            fold["history"]["best_epoch"] for fold in cv_fold_results
+        ]
         parent_run_ctx = None
         parent_run = None
 
@@ -1009,6 +1046,8 @@ class ExperimentRunner:
             mlflow.log_param("n_cv_folds", len(inner_splits))
 
         for fold_idx, (local_train, local_val) in enumerate(inner_splits):
+            if fold_idx < len(cv_fold_results):
+                continue
             logger.info("── Inner fold %d/%d ──", fold_idx + 1, len(inner_splits))
             if prediction_plan is not None:
                 global_train = local_train
@@ -1027,6 +1066,11 @@ class ExperimentRunner:
             )
             cv_fold_results.append(fold_result)
             best_epochs.append(fold_result["history"]["best_epoch"])
+            if final_fold_checkpoint is not None:
+                final_fold_checkpoint(
+                    fold_idx, list(cv_fold_results),
+                    [int(epoch) for epoch in best_epochs if epoch is not None],
+                )
 
         cv_aggregate = self._aggregate_folds(
             cv_fold_results,
@@ -1055,11 +1099,33 @@ class ExperimentRunner:
             "fit_input_imputer_for_samples",
             None,
         )
-        if callable(fit_input_imputer):
+        if callable(fit_input_imputer) and restore_final_fit is None:
             fit_input_imputer(train_pool_list)
 
+        class_weights: torch.Tensor | None = None
         retrain_metadata: FinalFitMetadata
-        if model is not None:
+        if restore_final_fit is not None:
+            state = restore_final_fit
+            if any(not torch.isfinite(value).all() for value in state.model_state_dict.values()):
+                raise ValueError("restored final state dict contains nonfinite tensors")
+            retrain_feature_transform = deepcopy(state.retrain_feature_transform)
+            mean, std = state.mean, state.std
+            retrain_history = deepcopy(state.retrain_history)
+            retrain_metadata = deepcopy(state.retrain_metadata)
+            is_zero_shot = retrain_metadata["fit_mode"] == "zero_shot_no_fit"
+            if retrain_metadata["train_pool_size"] != len(train_pool_list):
+                raise ValueError("restored final fit training pool differs")
+            for name, value in state.input_imputer_state.items():
+                setattr(self.dataset, name, deepcopy(value))
+            model = self._construct_model(
+                self._model_kwargs_for_feature_transform(retrain_feature_transform)
+            )
+            class_weights = state.class_weights
+            if class_weights is not None:
+                model.set_class_weights(class_weights)
+            _ = model.load_state_dict(state.model_state_dict, strict=True)
+            _ = model.to(trainer.device)
+        elif model is not None:
             retrain_feature_transform = None
             mean, std = None, None
             _ = model.to(trainer.device)
@@ -1148,6 +1214,26 @@ class ExperimentRunner:
                 ),
             }
 
+        if after_final_fit is not None and restore_final_fit is None:
+            # ThreeWFeatureDataset keeps a fitted imputer; forecasting datasets
+            # materialize its output in _arrays. Preserve either without refitting.
+            imputer_attributes = ("_input_imputer", "imputation_metadata")
+            if callable(fit_input_imputer) and not hasattr(self.dataset, "_input_imputer"):
+                imputer_attributes += ("_arrays",)
+            after_final_fit(FinalFitState(
+                model_state_dict=deepcopy(model.state_dict()),
+                retrain_history=deepcopy(retrain_history),
+                retrain_metadata=deepcopy(retrain_metadata),
+                retrain_feature_transform=deepcopy(retrain_feature_transform),
+                mean=deepcopy(mean), std=deepcopy(std),
+                input_imputer_state={
+                    name: deepcopy(getattr(self.dataset, name))
+                    for name in imputer_attributes if hasattr(self.dataset, name)
+                },
+                class_weights=deepcopy(class_weights),
+                rng_state=capture_rng_state(),
+            ))
+
         if mlflow is not None and retrain_history is not None:
             for epoch, train_loss in enumerate(retrain_history["train_loss"]):
                 mlflow.log_metric("retrain_train_loss", train_loss, step=epoch)
@@ -1216,6 +1302,10 @@ class ExperimentRunner:
         )
         prediction_negative_count = 0
         evaluation_offset = 0
+        # Construct model and loader objects first. The iterator itself consumes
+        # Torch RNG even with shuffle=False, and must be created AFTER restore.
+        if restore_final_fit is not None:
+            restore_rng_state(restore_final_fit.rng_state)
         for batch_idx, batch in enumerate(test_loader, start=1):
             batch = tuple(
                 t.to(eval_device) if isinstance(t, torch.Tensor) else t for t in batch
@@ -1541,6 +1631,11 @@ class ExperimentRunner:
             evidence = test_metrics.get("forecasting_metric_evidence")
             if isinstance(evidence, dict):
                 result["forecasting_metric_evidence"] = evidence
+        if after_prediction is not None:
+            # Fold checkpoints retain their typed score artifacts separately.
+            after_prediction(make_serializable_mapping({
+                key: value for key, value in result.items() if key != "cv_fold_results"
+            }))
         if prediction_plan is not None:
             result["prediction_material"] = self.three_w_prediction_material(
                 prediction_plan,
