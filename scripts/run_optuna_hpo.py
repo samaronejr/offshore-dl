@@ -716,8 +716,20 @@ def _apply_best_params_to_final_eval(
 
 def _get_3w_models() -> dict[str, _ModelEntry]:
     """Build 3W model registry (lazy, imports PyTorch models)."""
+    from offshore_dl.models.convtran import ConvTranModel
+
     deps = _load_pytorch_deps()
     models: dict[str, _ModelEntry] = {
+        "convtran": {
+            "class": ConvTranModel,
+            "config": "configs/models/convtran.yaml",
+            "kwargs": {
+                "task": "classification",
+                "n_vars": 27,
+                "window_size": 14,
+                "n_classes": 10,
+            },
+        },
         "lstm": {
             "class": deps["LSTMModel"],
             "config": "configs/models/lstm.yaml",
@@ -1021,6 +1033,22 @@ def model_search_space(config_path: str) -> JsonObject:
             config_path,
             "expected JSON object",
         )
+    if model_cfg.model.get("name") == "convtran":
+        from inspect import Parameter, signature
+
+        from offshore_dl.models.convtran import ConvTranModel
+        from offshore_dl.training.optuna_objective import OptunaObjective
+
+        # ConvTran accepts **kwargs for compatibility but does not consume them.
+        # Reject dead dimensions before Optuna starts, without changing other spaces.
+        constructor_params = {
+            name for name, parameter in signature(ConvTranModel).parameters.items()
+            if parameter.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+        }
+        supported = constructor_params | OptunaObjective.TRAINING_PARAMS
+        unknown = set(parsed) - supported
+        if unknown:
+            raise ValueError(f"Unknown ConvTran search parameters: {sorted(unknown)}")
     return parsed
 
 
@@ -1289,6 +1317,18 @@ def _strict_json_object(value: object, field: str) -> JsonObject:
 # ═══════════════════════════════════════════════════════════════════
 
 
+def _load_3w_trial_config(paths: tuple[str, ...], device: str, *, governed: bool) -> DictConfig:
+    """One scientific configuration recipe for ordinary and segmented routes."""
+    cfg = load_merged_config(*paths)
+    cfg.training.max_epochs = 50
+    cfg.training.batch_size = 64
+    cfg.device = device
+    cfg.training.scheduler = cfg.model.training.scheduler if governed else 'cosine'
+    cfg.training.checkpoint_metric = 'f1_macro'
+    cfg.training.checkpoint_mode = 'max'
+    return cfg
+
+
 def run_3w_hpo(
     model_name: str,
     n_trials: int,
@@ -1352,21 +1392,11 @@ def run_3w_hpo(
     search_space = model_search_space(config_path)
     logger.info("  Search space: %s", list(search_space.keys()))
 
-    cfg = load_merged_config(
-        base_config_path,
-        data_config_path,
-        config_path,
+    cfg = _load_3w_trial_config(
+        (base_config_path, data_config_path, config_path),
+        device,
+        governed=prediction_plan is not None,
     )
-    cfg.training.max_epochs = 50  # shorter per trial for HPO
-    cfg.training.batch_size = 64
-    cfg.device = device
-    cfg.training.scheduler = (
-        cfg.model.training.scheduler
-        if prediction_plan is not None
-        else "cosine"
-    )
-    cfg.training.checkpoint_metric = "f1_macro"
-    cfg.training.checkpoint_mode = "max"
     study_name = _campaign_study_name(
         "3w",
         model_name,
@@ -3534,6 +3564,7 @@ def main() -> None:
             "fkmad",
             "mambasl",
             "convtimenet",
+            "convtran",
         }
         default_models = _load_model_manifest() or [
             "lstm",
@@ -3543,6 +3574,7 @@ def main() -> None:
             "fkmad",
             "mambasl",
             "convtimenet",
+            "convtran",
         ]
     elif args.dataset == "spe_berg":
         # Valid SPE BERG models
