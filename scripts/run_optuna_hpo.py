@@ -42,6 +42,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import (
     TYPE_CHECKING,
+    Any,
     Final,
     Literal,
     NotRequired,
@@ -73,6 +74,7 @@ from offshore_dl.training.stage1_final_phase import (
     FinalEvaluationInput, FinalPhaseInput, FinalPhasePublication, run_stage1_final_phase,
 )
 from offshore_dl.utils.config import load_merged_config
+from offshore_dl.data import datasets as _datasets_module
 from offshore_dl.data.datasets import (
     ThreeWDataset,
     ThreeWFeatureDataset,
@@ -153,6 +155,7 @@ from offshore_dl.evaluation.scalar_metric import (
     parse_json_value,
 )
 from offshore_dl.evaluation.three_w_effective_execution import (
+    config_source_identity,
     effective_execution_payload,
     parse_effective_execution,
 )
@@ -295,6 +298,10 @@ class _Stage1DispatchKwargs(TypedDict):
     stage1_claim: NotRequired[bool]
 
 
+class _FeatureVariantKwargs(TypedDict):
+    feature_variant: NotRequired[str]
+
+
 class _Args(argparse.Namespace):
     dataset: str = ""
     models: list[str] | None = None
@@ -317,6 +324,7 @@ class _Args(argparse.Namespace):
     runtime_shape_preflight: bool = False
     stage1_claim: bool = False
     stage1_segmented: bool = False
+    feature_variant: str = "standard"
     campaign_root: Path | None = None
     segment_walltime_seconds: int | None = None
     max_segments: int | None = None
@@ -361,9 +369,42 @@ def _build_three_w_prediction_plan(
     ).producer
 
 
+def _resolve_3w_feature_variant(
+    feature_variant: str,
+) -> tuple[type, str]:
+    """Map a feature variant to its dataset class and data config path.
+
+    The variant vocabulary is the feature-cache registry's, so the HPO driver
+    and the cache can never disagree about which config a name selects. A
+    variant whose data config is absent (a retired variant) refuses with a
+    typed error before any dataset work.
+
+    The import is lazy: fixture subprocesses bind ``offshore_dl`` to the
+    installed package before this module's ``sys.path`` prepend runs, so a
+    top-level import would make this driver unimportable there.
+    """
+    from offshore_dl.data.feature_cache import FeatureCacheError, variant_spec
+
+    spec = variant_spec(feature_variant)
+    config_path = canonical_repository_root() / spec.config
+    if not config_path.is_file():
+        raise FeatureCacheError(
+            f"data config for feature variant {spec.name!r} not found: "
+            f"{config_path}"
+        )
+    dataset_class = getattr(_datasets_module, spec.dataset, None)
+    if dataset_class is None:
+        raise FeatureCacheError(
+            f"dataset class {spec.dataset!r} for feature variant "
+            f"{spec.name!r} is not available"
+        )
+    return dataset_class, spec.config
+
+
 def _load_3w_feature_dataset_for_hpo(
     *,
     prediction_only: bool = False,
+    feature_variant: str = "standard",
 ) -> ThreeWFeatureDataset:
     """Load 3W statistical features with an HPO-safe memory profile.
 
@@ -372,20 +413,27 @@ def _load_3w_feature_dataset_for_hpo(
     preserves compact profiled state required by later fold-local imputer fits;
     it clears only wrapped DataFrames, which are normally already absent here.
     """
+    dataset_class, config_relative = _resolve_3w_feature_variant(feature_variant)
+    kwargs: dict[str, Any] = {}
+    if prediction_only and issubclass(dataset_class, ThreeWFeatureDataset):
+        kwargs["prediction_only"] = True
     if prediction_only:
         root = canonical_repository_root()
-        dataset = ThreeWFeatureDataset(
-            root / "configs/data/3w.yaml",
+        dataset = dataset_class(
+            root / config_relative,
             base_config=root / "configs/base.yaml",
             cache_in_memory=False,
-            prediction_only=True,
+            **kwargs,
         )
     else:
-        dataset = ThreeWFeatureDataset(
-            "configs/data/3w.yaml",
+        dataset = dataset_class(
+            config_relative,
             cache_in_memory=False,
+            **kwargs,
         )
-    dataset.release_inner_cache()
+    release = getattr(dataset, "release_inner_cache", None)
+    if release is not None:
+        release()
     return dataset
 
 
@@ -1364,8 +1412,17 @@ def run_3w_hpo(
     stage1_claim: bool = False,
     segment: SegmentRequest | None = None,
     final_publication: FinalPhasePublication | None = None,
+    feature_variant: str = "standard",
 ) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial] | SegmentResult:
     """Run HPO for a 3W model, optionally through durable final publication."""
+    if prediction_plan is not None and feature_variant != "standard":
+        raise PredictionContractError(
+            "feature_variant",
+            model_name,
+            "the governed 3W split authority binds configs/data/3w.yaml; "
+            "a non-standard feature variant would record a standard dataset "
+            "fingerprint",
+        )
     if stage1_claim or segment is not None:
         require_stage1_protocol(
             Stage1ProtocolRequest(
@@ -1404,11 +1461,17 @@ def run_3w_hpo(
         if prediction_plan is not None
         else "configs/base.yaml"
     )
-    data_config_path = (
-        str(canonical_repository_root() / "configs/data/3w.yaml")
-        if prediction_plan is not None
-        else "configs/data/3w.yaml"
+    _dataset_class, data_config_relative = _resolve_3w_feature_variant(
+        feature_variant
     )
+    data_config_path = (
+        str(canonical_repository_root() / data_config_relative)
+        if prediction_plan is not None
+        else data_config_relative
+    )
+    data_config_sha256 = config_source_identity(
+        canonical_repository_root(), data_config_relative
+    ).sha256
     search_space = model_search_space(config_path)
     logger.info("  Search space: %s", list(search_space.keys()))
 
@@ -1445,10 +1508,13 @@ def run_3w_hpo(
         else None
     )
 
+    dataset_kwargs: dict[str, Any] = (
+        {} if feature_variant == "standard" else {"feature_variant": feature_variant}
+    )
     dataset = (
-        _load_3w_feature_dataset_for_hpo(prediction_only=True)
+        _load_3w_feature_dataset_for_hpo(prediction_only=True, **dataset_kwargs)
         if prediction_plan is not None
-        else _load_3w_feature_dataset_for_hpo()
+        else _load_3w_feature_dataset_for_hpo(**dataset_kwargs)
     )
     logger.info("  3W loaded: %d samples", len(dataset))
     base_model_kwargs = (
@@ -1537,6 +1603,8 @@ def run_3w_hpo(
             ),
             branch_mode=branch_mode, preprocessing_profile=preprocessing_profile,
             prediction_plan=prediction_plan, final_eval=final_eval,
+            feature_variant=feature_variant,
+            data_config_sha256=data_config_sha256,
         ), publication=final_publication)
 
     if segment is not None:
@@ -1623,6 +1691,7 @@ def run_3w_rf_hpo(
     preprocessing_profile: str | None = None,
     prediction_plan: ThreeWProducerPlan | None = None,
     stage1_claim: bool = False,
+    feature_variant: str = "standard",
 ) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial]:
     """Run sklearn Random Forest HPO for 3W classification.
 
@@ -1631,6 +1700,14 @@ def run_3w_rf_hpo(
     and maximizes mean f1_macro.  After the study completes, the best params
     are used to retrain on the full training pool and evaluate on held-out test.
     """
+    if prediction_plan is not None and feature_variant != "standard":
+        raise PredictionContractError(
+            "feature_variant",
+            "random_forest",
+            "the governed 3W split authority binds configs/data/3w.yaml; "
+            "a non-standard feature variant would record a standard dataset "
+            "fingerprint",
+        )
     if stage1_claim:
         require_stage1_protocol(
             Stage1ProtocolRequest(
@@ -1671,20 +1748,29 @@ def run_3w_rf_hpo(
         if prediction_plan is not None
         else Path("configs/base.yaml")
     )
-    data_config_path = (
-        repository_root / "configs/data/3w.yaml"
-        if prediction_plan is not None
-        else Path("configs/data/3w.yaml")
+    _dataset_class, data_config_relative = _resolve_3w_feature_variant(
+        feature_variant
     )
+    data_config_path = (
+        repository_root / data_config_relative
+        if prediction_plan is not None
+        else Path(data_config_relative)
+    )
+    data_config_sha256 = config_source_identity(
+        repository_root, data_config_relative
+    ).sha256
     search_space = model_search_space(str(rf_config_path))
     base_arch = model_architecture(str(rf_config_path))
     logger.info("  RF search space: %s", list(search_space.keys()))
 
     # Load dataset and extract numpy arrays
+    dataset_kwargs: dict[str, Any] = (
+        {} if feature_variant == "standard" else {"feature_variant": feature_variant}
+    )
     dataset = (
-        _load_3w_feature_dataset_for_hpo(prediction_only=True)
+        _load_3w_feature_dataset_for_hpo(prediction_only=True, **dataset_kwargs)
         if prediction_plan is not None
-        else _load_3w_feature_dataset_for_hpo()
+        else _load_3w_feature_dataset_for_hpo(**dataset_kwargs)
     )
     n = len(dataset)
     logger.info("  3W loaded: %d samples", n)
@@ -1987,6 +2073,8 @@ def run_3w_rf_hpo(
             "split_metadata": split_metadata,
             "baseline_kwargs": base_arch,
             "best_kwargs": final_kwargs,
+            "feature_variant": feature_variant,
+            "data_config_sha256": data_config_sha256,
         }
         return diagnostic_result
 
@@ -2144,6 +2232,8 @@ def run_3w_rf_hpo(
         "split_metadata": split_metadata,
         "baseline_kwargs": base_arch,
         "best_kwargs": final_kwargs,
+        "feature_variant": feature_variant,
+        "data_config_sha256": data_config_sha256,
     }
     if prediction_plan is None:
         return result
@@ -3414,8 +3504,18 @@ def _run_segment_cli(args: _Args, model_name: str, started: float) -> int:
     campaign_id = args.campaign_id
     assert campaign_id is not None
     governed = model_name in REQUIRED_MEMBER_NAMES
+    _dataset_class, data_config_relative = _resolve_3w_feature_variant(
+        args.feature_variant
+    )
+    if governed and args.feature_variant != 'standard':
+        raise Stage1ClaimError(
+            'segment_identity',
+            'the governed 3W split authority binds configs/data/3w.yaml; '
+            'a non-standard feature variant would record a standard dataset '
+            'fingerprint',
+        )
     config_path = member_spec(model_name).config_relative_path if governed else _get_3w_models()[model_name]['config']
-    paths = ('configs/base.yaml', 'configs/data/3w.yaml', config_path)
+    paths = ('configs/base.yaml', data_config_relative, config_path)
     if governed:
         paths = tuple(str(canonical_repository_root() / path) for path in paths)
     cfg = _load_3w_trial_config(paths, args.device, governed=governed)
@@ -3449,6 +3549,9 @@ def _run_segment_cli(args: _Args, model_name: str, started: float) -> int:
                 or not loaded_repair.cursor.final_fit_done):
             raise Stage1ClaimError('checkpoint_identity', 'Repair may only finish an already trained model')
 
+    feature_kwargs: _FeatureVariantKwargs = (
+        {} if args.feature_variant == 'standard' else {'feature_variant': args.feature_variant})
+
     def execute() -> SegmentResult:
         from offshore_dl.training.stage1_segment_lineage import build_segment_lineage
         protocol = load_three_w_protocol() if governed else None
@@ -3471,6 +3574,7 @@ def _run_segment_cli(args: _Args, model_name: str, started: float) -> int:
             storage_dir=args.storage_dir, trial_folds=args.trial_folds, final_eval=args.final_eval,
             preprocessing_profile=args.preprocessing_profile, prediction_plan=plan,
             stage1_claim=True, segment=request,
+            **feature_kwargs,
             final_publication=FinalPhasePublication(
                 output_path=output_path, model_name=model_name, dataset='3w',
                 campaign_summary_path=summary_path, campaign_metadata=metadata,
@@ -3511,6 +3615,16 @@ def main() -> None:
     )
     parser.add_argument(
         "--horizon", default="h7", help="Ganymede horizon (h7/h14/h30/h90)"
+    )
+    parser.add_argument(
+        "--feature-variant",
+        default="standard",
+        choices=["standard", "wavelet", "physics", "multiscale"],
+        help=(
+            "3W feature variant: selects the data config and dataset class "
+            "(standard=configs/data/3w.yaml). Scientific identity, pinned by "
+            "the selected data-config SHA-256."
+        ),
     )
     parser.add_argument(
         "--n-trials", type=int, default=30, help="Number of Optuna trials per model"
@@ -3708,9 +3822,18 @@ def main() -> None:
         except BaseException as error:
             exit_code = _reject_segment_bootstrap(args, error, segment_started)
         raise SystemExit(exit_code)
+    if args.dataset != "3w" and args.feature_variant != "standard":
+        parser.error("--feature-variant applies only to --dataset 3w")
+    if args.dataset == "3w" and args.feature_variant != "standard":
+        # Resolve (and refuse absent configs) before any dataset work so a
+        # retired variant fails fast instead of mid-campaign. The standard
+        # path performs no new check: it must resolve exactly as before.
+        _resolve_3w_feature_variant(args.feature_variant)
     if args.runtime_shape_preflight:
         if args.dataset != "3w":
             parser.error("--runtime-shape-preflight requires --dataset 3w")
+        if args.feature_variant != "standard":
+            parser.error("--runtime-shape-preflight covers the standard feature set only")
         print(
             json.dumps(
                 run_three_w_runtime_shape_preflight(),
@@ -3799,6 +3922,16 @@ def main() -> None:
         for model_name in models
         if model_name in REQUIRED_MEMBER_NAMES
     )
+    if (
+        args.dataset == "3w"
+        and args.final_eval
+        and eligible_members
+        and args.feature_variant != "standard"
+    ):
+        parser.error(
+            "--feature-variant requires non-governed models: the governed 3W "
+            "split authority binds configs/data/3w.yaml"
+        )
     if args.dataset == "3w" and args.final_eval and eligible_members:
         for model_name in eligible_members:
             _ = load_registered_model_class(model_name)
@@ -3829,6 +3962,12 @@ def main() -> None:
     had_errors = False
     stage1_dispatch: _Stage1DispatchKwargs = (
         {"stage1_claim": True} if args.stage1_claim else {}
+    )
+    # The standard variant keeps the pre-flag call signature byte-identical.
+    feature_variant_dispatch: _FeatureVariantKwargs = (
+        {}
+        if args.feature_variant == "standard"
+        else {"feature_variant": args.feature_variant}
     )
     for model_name in models:
         source_path = _result_path(
@@ -3913,6 +4052,7 @@ def main() -> None:
                         preprocessing_profile=args.preprocessing_profile,
                         prediction_plan=prediction_plan,
                         **stage1_dispatch,
+                        **feature_variant_dispatch,
                     )
                 else:
                     result = run_3w_hpo(
@@ -3932,6 +4072,7 @@ def main() -> None:
                             else None
                         ),
                         **stage1_dispatch,
+                        **feature_variant_dispatch,
                     )
             elif args.dataset == "spe_berg":
                 result = run_spe_berg_hpo(

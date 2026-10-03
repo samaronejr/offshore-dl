@@ -157,6 +157,10 @@ class FinalEvaluationInput:
     prediction_plan: ThreeWProducerPlan | None = None
     final_eval: bool = True
     use_mlflow: bool = True
+    # Scientific identity of the selected 3W feature variant; recorded in the
+    # result payload so the data-config pin is auditable per run.
+    feature_variant: str | None = None
+    data_config_sha256: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -448,6 +452,10 @@ def _evaluate(
         "baseline_kwargs": inp.base_model_kwargs,
         "best_kwargs": best_kwargs,
     }
+    if inp.feature_variant is not None:
+        result["feature_variant"] = inp.feature_variant
+    if inp.data_config_sha256 is not None:
+        result["data_config_sha256"] = inp.data_config_sha256
     material = None
     if inp.prediction_plan is not None and inp.final_eval:
         if nested_result is None:
