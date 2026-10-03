@@ -36,6 +36,11 @@ from offshore_dl.training.optuna_trial_metrics import (
     store_trial_cv_aggregate,
     trial_metric_summaries,
 )
+from offshore_dl.training.stage1_trial_accounting import (
+    Stage1OptimizationRequest,
+    run_stage1_optimization,
+    stage1_claim_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +55,7 @@ __all__ = [
     "copy_trial_state_fields",
     "create_study",
     "run_hpo",
+    "run_stage1_optimization",
     "start_optuna_invocation",
     "store_trial_cv_aggregate",
     "trial_state_accounting",
@@ -159,6 +165,7 @@ def run_hpo(
     study_name: str | None = None,
     direction: str = "minimize",
     resume: bool = True,
+    stage1_claim: Stage1OptimizationRequest | None = None,
     forecasting_preprocessing_profile: str | None = None,
     classification_preprocessing_profile: str | None = None,
     convergence_stop: bool = True,
@@ -177,7 +184,7 @@ def run_hpo(
         cfg,
         study_name,
         direction=direction,
-        load_if_exists=resume,
+        load_if_exists=resume or stage1_claim is not None,
     )
     if isinstance(dataset, ForecastingTrainPoolSubset):
         dataset.begin_hpo_invocation(study)
@@ -205,7 +212,14 @@ def run_hpo(
         )
         return trial_state_accounting(study, invocation).serialized_fields()
 
-    state_fields = run_attributed_optimization()
+    if stage1_claim is not None:
+        state_fields = run_stage1_optimization(
+            study,
+            objective,
+            stage1_claim_run(study, stage1_claim),
+        )
+    else:
+        state_fields = run_attributed_optimization()
     trial_summaries = trial_metric_summaries(study)
     _ = parse_complete_trial_evidence(
         parse_json_value(json.dumps(trial_summaries, allow_nan=False)),
@@ -231,10 +245,14 @@ def run_hpo(
 
     return {
         **state_fields,
-        "n_trials_requested": n_trials,
+        "n_trials_requested": (
+            stage1_claim.requested_global_target if stage1_claim is not None else n_trials
+        ),
         # Pruned and failed trials consume attempts too; COMPLETE count is not a budget.
         "converged_early": (
-            convergence_stop and state_fields["n_trials_started_this_run"] < n_trials
+            stage1_claim is None
+            and convergence_stop
+            and state_fields["n_trials_started_this_run"] < n_trials
         ),
         "timing": {
             "setup_s": setup_s,

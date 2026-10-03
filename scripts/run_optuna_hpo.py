@@ -36,6 +36,7 @@ from typing import (
     TYPE_CHECKING,
     Final,
     Literal,
+    NotRequired,
     Protocol,
     TypeAlias,
     TypedDict,
@@ -185,6 +186,16 @@ from offshore_dl.training.hpo_runtime_helpers import (
     forecast_model_kwargs as _forecast_model_kwargs,
     load_pytorch_deps as _load_pytorch_deps,
 )
+from offshore_dl.training.stage1_claim_contract import (
+    Stage1ClaimError,
+    Stage1ProtocolRequest,
+    require_stage1_protocol,
+)
+from offshore_dl.training.stage1_trial_accounting import (
+    Stage1OptimizationRequest,
+    run_stage1_optimization,
+    stage1_claim_run,
+)
 from offshore_dl.training.optuna_trial_metrics import (
     AggregateStage,
     TrialMetricContext,
@@ -255,6 +266,10 @@ _ModelEntry = TypedDict(
 
 
 
+class _Stage1DispatchKwargs(TypedDict):
+    stage1_claim: NotRequired[bool]
+
+
 class _Args(argparse.Namespace):
     dataset: str = ""
     models: list[str] | None = None
@@ -275,6 +290,7 @@ class _Args(argparse.Namespace):
     resume: bool = False
     final_eval: bool = True
     runtime_shape_preflight: bool = False
+    stage1_claim: bool = False
 
 
 def _utc_campaign_id(prefix: str = "hpo") -> str:
@@ -434,10 +450,10 @@ def _configure_optuna_storage(
     *,
     resume: bool,
     force: bool,
-) -> None:
+) -> str | None:
     """Set a campaign-scoped SQLite storage path on the config."""
     if storage_dir is None:
-        return
+        return None
     storage_path = Path(storage_dir)
     storage_path.mkdir(parents=True, exist_ok=True)
     db_path = storage_path / f"{storage_key}.db"
@@ -455,7 +471,9 @@ def _configure_optuna_storage(
             f"Optuna storage exists for {storage_key}: {db_path}. "
             "Pass --resume to continue it or --force to replace it."
         )
-    OmegaConf.update(cfg, "optuna.storage", f"sqlite:///{db_path}", merge=True)
+    storage_uri = f"sqlite:///{db_path}"
+    OmegaConf.update(cfg, "optuna.storage", storage_uri, merge=True)
+    return storage_uri
 
 
 def _split_metadata(
@@ -1269,8 +1287,19 @@ def run_3w_hpo(
     final_eval: bool = True,
     preprocessing_profile: str | None = None,
     prediction_plan: ThreeWProducerPlan | None = None,
+    stage1_claim: bool = False,
 ) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial]:
     """Run HPO for a 3W model."""
+    if stage1_claim:
+        require_stage1_protocol(
+            Stage1ProtocolRequest(
+                n_trials,
+                trial_folds,
+                final_eval,
+                resume,
+                force,
+            )
+        )
     from offshore_dl.training.experiment import ExperimentRunner
     from offshore_dl.training.optuna_utils import run_hpo
 
@@ -1329,12 +1358,27 @@ def run_3w_hpo(
         campaign_id=campaign_id,
         preprocessing_profile=preprocessing_profile,
     )
-    _configure_optuna_storage(
+    storage_uri = _configure_optuna_storage(
         cfg,
         storage_dir,
         study_name,
         resume=resume,
         force=force,
+    )
+    if stage1_claim and storage_uri is None:
+        raise Stage1ClaimError(
+            "sqlite_required",
+            "Stage-1 claim mode requires persistent SQLite storage",
+        )
+    stage1_optimization = (
+        Stage1OptimizationRequest(
+            storage_uri,
+            OmegaConf.to_yaml(cfg, resolve=True, sort_keys=True),
+            n_trials,
+            resume,
+        )
+        if stage1_claim
+        else None
     )
 
     dataset = (
@@ -1420,6 +1464,7 @@ def run_3w_hpo(
         study_name=study_name,
         direction="maximize",
         resume=resume,
+        stage1_claim=stage1_optimization,
         classification_preprocessing_profile=preprocessing_profile,
     )
 
@@ -1654,6 +1699,7 @@ def run_3w_rf_hpo(
     final_eval: bool = True,
     preprocessing_profile: str | None = None,
     prediction_plan: ThreeWProducerPlan | None = None,
+    stage1_claim: bool = False,
 ) -> dict[str, object] | tuple[dict[str, object], ThreeWPredictionMaterial]:
     """Run sklearn Random Forest HPO for 3W classification.
 
@@ -1662,6 +1708,16 @@ def run_3w_rf_hpo(
     and maximizes mean f1_macro.  After the study completes, the best params
     are used to retrain on the full training pool and evaluate on held-out test.
     """
+    if stage1_claim:
+        require_stage1_protocol(
+            Stage1ProtocolRequest(
+                n_trials,
+                trial_folds,
+                final_eval,
+                resume,
+                force,
+            )
+        )
     registered_model_class: type[object] | None = None
     if prediction_plan is not None:
         registered_model_class = load_registered_model_class("random_forest")
@@ -1899,12 +1955,22 @@ def run_3w_rf_hpo(
     study_name = (
         f"3w_random_forest_{campaign_id}" if campaign_id else "3w_random_forest"
     )
-    _configure_optuna_storage(
+    storage_uri = _configure_optuna_storage(
         cfg,
         storage_dir,
         study_name,
         resume=resume,
         force=force,
+    )
+    stage1_optimization = (
+        Stage1OptimizationRequest(
+            storage_uri,
+            OmegaConf.to_yaml(cfg, resolve=True, sort_keys=True),
+            n_trials,
+            resume,
+        )
+        if stage1_claim
+        else None
     )
     from offshore_dl.training.optuna_utils import (
         HpoTrialStateFields,
@@ -1920,7 +1986,7 @@ def run_3w_rf_hpo(
         cfg,
         study_name=study_name,
         direction="maximize",
-        load_if_exists=resume,
+        load_if_exists=resume or stage1_claim,
     )
 
     def run_attributed_optimization() -> HpoTrialStateFields:
@@ -1931,7 +1997,14 @@ def run_3w_rf_hpo(
         )
         return trial_state_accounting(study, invocation).serialized_fields()
 
-    state_fields = run_attributed_optimization()
+    if stage1_optimization is not None:
+        state_fields = run_stage1_optimization(
+            study,
+            objective,
+            stage1_claim_run(study, stage1_optimization),
+        )
+    else:
+        state_fields = run_attributed_optimization()
     trial_summaries = trial_metric_summaries(study)
     _ = parse_complete_trial_evidence(
         parse_json_value(json.dumps(trial_summaries, allow_nan=False)),
@@ -2240,7 +2313,7 @@ def run_ganymede_hpo(
         preprocessing_profile=preprocessing_profile,
         evaluation_track=evaluation_track,
     )
-    _configure_optuna_storage(
+    _ = _configure_optuna_storage(
         cfg,
         storage_dir,
         study_name,
@@ -2431,7 +2504,7 @@ def run_spe_berg_hpo(
         preprocessing_profile=preprocessing_profile,
         evaluation_track=evaluation_track,
     )
-    _configure_optuna_storage(
+    _ = _configure_optuna_storage(
         cfg,
         storage_dir,
         study_name,
@@ -2622,7 +2695,7 @@ def run_volve_hpo(
         preprocessing_profile=preprocessing_profile,
         evaluation_track=evaluation_track,
     )
-    _configure_optuna_storage(
+    _ = _configure_optuna_storage(
         cfg,
         storage_dir,
         study_name,
@@ -2932,6 +3005,11 @@ def main() -> None:
         action="store_true",
         help="Construct and forward all six neural 3W models at the loaded feature shape, then exit",
     )
+    _ = parser.add_argument(
+        "--stage1-claim",
+        action="store_true",
+        help="Run the exact governed 3W Stage-1 claim protocol",
+    )
     final_eval_group = parser.add_mutually_exclusive_group()
     final_eval_group.add_argument(
         "--final-eval",
@@ -2985,6 +3063,25 @@ def main() -> None:
     models = args.models or default_models
     if args.trial_folds is not None and args.trial_folds < 2:
         parser.error("--trial-folds must be >= 2")
+    if args.stage1_claim:
+        if args.dataset != "3w":
+            parser.error("--stage1-claim requires --dataset 3w")
+        if len(models) != 1:
+            parser.error("--stage1-claim requires exactly one model writer")
+        if args.force and args.resume:
+            parser.error("--force cannot be combined with Stage-1 resume")
+        if args.force:
+            parser.error("--force cannot replace immutable Stage-1 claim storage")
+        if args.resume:
+            parser.error("Stage-1 resume requires an owner-authorized route")
+        if args.n_trials != 30:
+            parser.error("--stage1-claim requires global target --n-trials 30")
+        if args.trial_folds is None:
+            args.trial_folds = 5
+        if args.trial_folds != 5:
+            parser.error("--stage1-claim requires --trial-folds 5")
+        if not args.final_eval:
+            parser.error("--stage1-claim requires final evaluation")
     if args.runtime_shape_preflight:
         if args.dataset != "3w":
             parser.error("--runtime-shape-preflight requires --dataset 3w")
@@ -3104,6 +3201,9 @@ def main() -> None:
     summary: JsonObject = {}
     expected_sources: dict[str, Path] = {}
     had_errors = False
+    stage1_dispatch: _Stage1DispatchKwargs = (
+        {"stage1_claim": True} if args.stage1_claim else {}
+    )
     for model_name in models:
         source_path = _result_path(
             output_dir,
@@ -3186,6 +3286,7 @@ def main() -> None:
                         final_eval=args.final_eval,
                         preprocessing_profile=args.preprocessing_profile,
                         prediction_plan=prediction_plan,
+                        **stage1_dispatch,
                     )
                 else:
                     result = run_3w_hpo(
@@ -3204,6 +3305,7 @@ def main() -> None:
                             if model_name in REQUIRED_MEMBER_NAMES
                             else None
                         ),
+                        **stage1_dispatch,
                     )
             elif args.dataset == "spe_berg":
                 result = run_spe_berg_hpo(
