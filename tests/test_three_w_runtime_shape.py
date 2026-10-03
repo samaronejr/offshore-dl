@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import ModuleType
 
@@ -63,20 +65,19 @@ class _SelectiveScanModule(ModuleType):
     selective_scan_fn: Callable[..., torch.Tensor] = staticmethod(_selective_scan_fn)
 
 
-def _evict_mambasl_import_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delitem(
-        sys.modules,
-        "offshore_dl.models.mambasl",
-        raising=False,
-    )
+_MAMBA_MODEL_IMPORTS = (("fkmad", "FKMADModel"), ("mambasl", "MambaSLModel"))
+
+
+def _evict_mamba_import_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     models_package = sys.modules.get("offshore_dl.models")
-    if models_package is not None:
-        monkeypatch.delattr(models_package, "mambasl", raising=False)
-        monkeypatch.delattr(models_package, "MambaSLModel", raising=False)
+    for module_name, class_name in _MAMBA_MODEL_IMPORTS:
+        monkeypatch.delitem(sys.modules, f"offshore_dl.models.{module_name}", raising=False)
+        if models_package is not None:
+            monkeypatch.delattr(models_package, module_name, raising=False)
+            monkeypatch.delattr(models_package, class_name, raising=False)
 
 
-@pytest.fixture(autouse=True)
-def _stub_cpu_mamba_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_cpu_mamba_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
     # Given: hosted CPU tests need shape-preserving stand-ins for CUDA-only kernels.
     mamba = _MambaDependencyModule("mamba_ssm")
     mamba.__path__ = []
@@ -92,9 +93,33 @@ def _stub_cpu_mamba_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
         "mamba_ssm.ops.selective_scan_interface",
         scan,
     )
-    _evict_mambasl_import_cache(monkeypatch)
+    # Both models bind their optional dependencies at import time.
+    _evict_mamba_import_cache(monkeypatch)
 
     # Then: model constructors and shape-sensitive forward paths remain real.
+
+
+@contextmanager
+def _cpu_mamba_dependencies() -> Generator[None, None, None]:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _install_cpu_mamba_dependencies(monkeypatch)
+        try:
+            yield
+        finally:
+            # Imports are not monkeypatch operations: remove new stub-bound modules
+            # and aliases before the context restores any pre-existing cache state.
+            models_package = sys.modules.get("offshore_dl.models")
+            for module_name, class_name in _MAMBA_MODEL_IMPORTS:
+                _ = sys.modules.pop(f"offshore_dl.models.{module_name}", None)
+                if models_package is not None:
+                    _ = models_package.__dict__.pop(module_name, None)
+                    _ = models_package.__dict__.pop(class_name, None)
+
+
+@pytest.fixture(autouse=True)
+def _stub_cpu_mamba_dependencies() -> Iterator[None]:
+    with _cpu_mamba_dependencies():
+        yield
 
 
 def _prediction_plan() -> ThreeWProducerPlan:
@@ -192,6 +217,77 @@ def test_three_w_runtime_shape_overrides_static_kwargs_and_forwards_finitely(
     _assert_effective_shape(model_name, typed_model)
     assert output.shape == (2, 10)
     assert torch.isfinite(output).all()
+
+
+@pytest.mark.parametrize("prediction_plan", [None, _prediction_plan()], ids=["none", "present"])
+def test_cpu_mamba_isolation_with_preloaded_fkmad(
+    monkeypatch: pytest.MonkeyPatch,
+    prediction_plan: ThreeWProducerPlan | None,
+) -> None:
+    # Given: collection has already bound a CUDA-only dependency in the real model.
+    class PreloadedMamba(_IdentityMamba):
+        def forward(self, value: torch.Tensor) -> torch.Tensor:
+            raise RuntimeError("preloaded Mamba dependency reached CPU forward")
+
+    models_package = importlib.import_module("offshore_dl.models")
+    preloaded = importlib.import_module("offshore_dl.models.fkmad")
+    monkeypatch.setattr(preloaded, "Mamba", PreloadedMamba)
+    monkeypatch.setattr(models_package, "FKMADModel", preloaded.FKMADModel, raising=False)
+    dependency_modules = {
+        name: sys.modules[name]
+        for name in (
+            "mamba_ssm",
+            "mamba_ssm.ops",
+            "mamba_ssm.ops.selective_scan_interface",
+        )
+    }
+
+    # When: the same CPU isolation used by the autouse fixture encloses a real forward.
+    with _cpu_mamba_dependencies():
+        test_three_w_runtime_shape_overrides_static_kwargs_and_forwards_finitely(
+            "fkmad", prediction_plan,
+        )
+        isolated = importlib.import_module("offshore_dl.models.fkmad")
+        assert isolated is not preloaded
+        assert isolated.Mamba is _IdentityMamba
+
+    # Then: no stub-bound replacement survives and collection-time aliases are restored.
+    assert sys.modules["offshore_dl.models.fkmad"] is preloaded
+    assert models_package.fkmad is preloaded
+    assert models_package.FKMADModel is preloaded.FKMADModel
+    assert preloaded.Mamba is PreloadedMamba
+    assert all(sys.modules[name] is module for name, module in dependency_modules.items())
+
+
+@pytest.mark.parametrize("forward_failed", [False, True], ids=["normal", "exception"])
+def test_cpu_mamba_isolation_cleans_cold_imports(
+    monkeypatch: pytest.MonkeyPatch,
+    forward_failed: bool,
+) -> None:
+    # Given: neither optional model has a cached module or package export.
+    models_package = importlib.import_module("offshore_dl.models")
+    _evict_mamba_import_cache(monkeypatch)
+
+    class ForwardFailed(Exception):
+        pass
+
+    # When: both real model modules are imported inside the CPU fixture scope.
+    expected = pytest.raises(ForwardFailed) if forward_failed else nullcontext()
+    with expected:
+        with _cpu_mamba_dependencies():
+            entries = run_optuna_hpo._get_3w_models()
+            for module_name, class_name in _MAMBA_MODEL_IMPORTS:
+                module = sys.modules[f"offshore_dl.models.{module_name}"]
+                assert entries[module_name]["class"] is getattr(module, class_name)
+                assert getattr(models_package, module_name) is module
+            if forward_failed:
+                raise ForwardFailed
+
+    # Then: even an exceptional exit restores the original absence of both imports.
+    for module_name, class_name in _MAMBA_MODEL_IMPORTS:
+        assert f"offshore_dl.models.{module_name}" not in sys.modules
+        assert module_name not in vars(models_package)
+        assert class_name not in vars(models_package)
 
 
 def test_required_member_names_source_bytes_remain_unchanged() -> None:

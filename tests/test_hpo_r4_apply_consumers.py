@@ -7,11 +7,35 @@ import sys
 from pathlib import Path
 
 import pytest
+from omegaconf import OmegaConf
 
 from offshore_dl.evaluation.scalar_metric import JsonObject
 from tests.fkmad_canonical_fixtures import canonical_hpo_result
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_mambasl_apply_cli_is_directly_executable(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [str(ROOT / "scripts/_apply_mambasl_hpo_and_rerun.py"), "--help"],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": os.pathsep.join(
+                (str(Path(sys.executable).parent), os.environ["PATH"])
+            ),
+            "PYTHONPATH": str(ROOT / "src"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "CUDA_VISIBLE_DEVICES": "",
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def _claim(d_model: int) -> JsonObject:
@@ -137,3 +161,101 @@ def test_apply_consumers_require_latest_claim_grade_artifact(
         assert f'"d_model": {expected_d_model}' in completed.stdout
     else:
         assert "claim-grade" in completed.stderr
+
+
+@pytest.mark.parametrize("model", ["fkmad", "mambasl"])
+@pytest.mark.parametrize("layout", ["current", "repeated_names", "search_space_first"])
+@pytest.mark.parametrize("params_kind", ["architecture", "lr_small", "lr_decimal"])
+def test_apply_consumers_preserve_yaml_sections(
+    tmp_path: Path,
+    model: str,
+    layout: str,
+    params_kind: str,
+) -> None:
+    artifact, yaml_path, production, _, _ = _write_inputs(tmp_path, model)
+    script_name = f"_apply_{model}_hpo_and_rerun.py"
+    entry_point = tmp_path / "scripts" / script_name
+    entry_point.write_bytes((ROOT / "scripts" / script_name).read_bytes())
+    production.write_bytes(
+        b'raise AssertionError("production must not run with --skip-rerun")\n'
+        + production.read_bytes()
+    )
+    params: JsonObject
+    if params_kind == "lr_small":
+        params = {"lr": 0.0008}
+    elif params_kind == "lr_decimal":
+        params = {"lr": 0.002}
+    elif model == "fkmad":
+        params = {
+            "d_model": 128, "d_state": 16, "n_fourier_freqs": 12,
+            "fourier_rank": 64, "n_mamba_layers": 3, "dropout": 0.3,
+            "gamma_z_init": 2.5,
+        }
+    else:
+        params = {
+            "d_model": 128, "d_state": 32, "d_ff": 512, "d_conv": 4,
+            "expand": 2, "n_heads": 2, "dropout": 0.2,
+        }
+    claim = canonical_hpo_result(
+        "f1_macro",
+        trial_values=(0.7, 0.8),
+        final_cv_values=(0.72, 0.82),
+        best_params=params,
+        test_metrics={"f1_macro": 0.75},
+        n_train=80,
+        n_test=20,
+    )
+    artifact_bytes = json.dumps(claim, allow_nan=False).encode()
+    artifact.write_bytes(artifact_bytes)
+    yaml_text = (ROOT / "configs" / "models" / f"{model}.yaml").read_text()
+    prefix, marker, search_space = yaml_text.partition("  optuna_search_space:")
+    assert marker
+    search_space_text = marker + search_space
+    if layout == "search_space_first":
+        architecture, training_marker, training = prefix.partition("  training:")
+        assert training_marker
+        yaml_text = architecture + search_space_text + "\n" + training_marker + training
+    elif layout == "repeated_names":
+        repeated = "".join(f"    {name}: 999\n" for name in params)
+        yaml_text = yaml_text.replace(
+            "  architecture:\n", "  audit:\n" + repeated + "\n  architecture:\n", 1
+        )
+        yaml_text += "\nother:\n  architecture:\n" + repeated + "  training:\n    lr: 999\n"
+    before = OmegaConf.create(yaml_text)
+    expected_yaml = yaml_text
+    for name, value in params.items():
+        assert isinstance(value, (int, float))
+        section = "training" if name == "lr" else "architecture"
+        old_value = OmegaConf.select(before, f"model.{section}.{name}")
+        old_line = f"    {name}: {old_value}\n"
+        assert expected_yaml.count(old_line) == 1
+        rendered = (
+            f"{float(value):.10e}" if name == "lr" and value < 0.001 else str(value)
+        )
+        expected_yaml = expected_yaml.replace(old_line, f"    {name}: {rendered}\n", 1)
+    yaml_path.write_text(yaml_text)
+
+    completed = subprocess.run(
+        [sys.executable, str(entry_point), "--skip-rerun"],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(ROOT / "src"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "CUDA_VISIBLE_DEVICES": "",
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    updated_yaml = yaml_path.read_text()
+    assert search_space_text in updated_yaml
+    assert updated_yaml == expected_yaml
+    assert OmegaConf.load(yaml_path) == OmegaConf.create(expected_yaml)
+    assert artifact.read_bytes() == artifact_bytes
+    compile(production.read_text(), str(production), "exec")

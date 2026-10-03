@@ -12,6 +12,7 @@ from offshore_dl.analysis.forecasting_pareto import (
 
 def _row(profile: str, track: str, *, mae: float, rmse: float, mase: float, r2: float = 0.5):
     return {
+        "status": "ok",
         "dataset": "ganymede",
         "horizon": 7,
         "mode": "multi_well",

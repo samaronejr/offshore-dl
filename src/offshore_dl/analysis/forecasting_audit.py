@@ -8,6 +8,7 @@ experiment protocol changes are considered.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -32,8 +33,10 @@ from offshore_dl.evaluation.scalar_metric import (
 )
 from offshore_dl.data.feature_schema import FeatureSchemaContractError
 from offshore_dl.data.forecasting_artifact_consumer import (
+    forecasting_purpose_provenances,
     load_forecasting_artifact_for_consumer,
 )
+from offshore_dl.evaluation.artifact_purpose_guard import ArtifactPurposeError, reject_non_claim_artifact
 from offshore_dl.data.forecasting_well_selection import resolve_forecasting_well_selection
 from offshore_dl.data.preprocessing_schema import validate_preprocessing_config
 from offshore_dl.utils.config import load_merged_config
@@ -68,6 +71,10 @@ TRAINED_MODELS = frozenset({"lstm", "deeponet", "patchtst", "tcn"})
 FM_MODELS = frozenset({"chronos", "timesfm", "tirex"})
 AD_HOC_MODELS = frozenset({"chronos_finetuned", "ensemble_stack"})
 DEFAULT_FORECAST_MODELS = tuple(sorted(TRAINED_MODELS | FM_MODELS))
+COHORT_COLUMNS = ["campaign_id", "preprocessing_profile", "evaluation_track"]
+RESULT_IDENTITY_COLUMNS = [
+    *COHORT_COLUMNS, "dataset", "horizon", "mode", "well", "model",
+]
 GroupScalar: TypeAlias = str | int | float | bool | None
 GroupKey: TypeAlias = GroupScalar | tuple[GroupScalar, ...]
 
@@ -476,17 +483,23 @@ def collect_result_records(
             "model": context["model"],
             **parsed,
             "file_path": str(path),
+            "source_sha256": None,
+            "purpose_validation_status": "not_loaded",
+            "purpose_rejection_reason": "",
         }
         cfg = load_merged_config(
             "configs/base.yaml", CONFIG_PATHS[str(parsed["dataset"])]
         )
         try:
-            data, identity = load_forecasting_artifact_for_consumer(cfg, path)
+            source = path.read_bytes()
+            row["source_sha256"] = hashlib.sha256(source).hexdigest()
+            data, identity = load_forecasting_artifact_for_consumer(cfg, path, source_bytes=source)
         except (FeatureSchemaContractError, ValueError, OSError) as exc:
             row.update(
                 {
                     "status": "malformed",
                     "raw_status": "malformed",
+                    "consumer_validation_status": "invalid",
                     "reason": f"{type(exc).__name__}: {exc}",
                 }
             )
@@ -505,6 +518,17 @@ def collect_result_records(
             }
         )
 
+        try:
+            for provenance in forecasting_purpose_provenances(data, path, results_dir):
+                reject_non_claim_artifact(
+                    data, "forecasting_aggregation", provenance, legacy_pre_smoke=True,
+                )
+        except ArtifactPurposeError as exc:
+            row["purpose_validation_status"] = "invalid"
+            row["purpose_rejection_reason"] = f"{type(exc).__name__}: {exc}"
+        else:
+            row["purpose_validation_status"] = "validated"
+
         context = infer_result_context(path, results_dir, data)
         row["model"] = context["model"]
         for key in CAMPAIGN_METADATA_KEYS:
@@ -522,6 +546,11 @@ def collect_result_records(
             {
                 "status": status,
                 "raw_status": raw_status,
+                "claim_grade": data.get("claim_grade"),
+                "validation_status": data.get("validation_status", "unreported"),
+                "consumer_validation_status": (
+                    "validated" if raw_status == "ok" else "identity_only"
+                ),
                 "reason": data.get("reason", ""),
                 "n_train": data.get("n_train"),
                 "n_test": data.get("n_test"),
@@ -549,12 +578,18 @@ def collect_result_rows(results_dir: Path | None = None) -> pd.DataFrame:
 
 def build_coverage_audit(
     results_dir: Path | None = None,
-    summary_csv: Path = Path("results/forecasting_summary.csv"),
+    summary_csv: Path | None = None,
+    *,
+    result_rows: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Classify expected forecasting artifacts as ok/unavailable/missing/etc."""
     results_dir = resolve_results_dir(results_dir)
     scenarios = load_expected_scenarios()
-    actual = collect_result_rows(results_dir)
+    actual = _with_cohorts(
+        collect_result_rows(results_dir) if result_rows is None else result_rows
+    )
+    if actual.empty:
+        actual = actual.reindex(columns=[*RESULT_IDENTITY_COLUMNS, "status"])
     discovered_models = set(actual["model"].dropna().astype(str)) if not actual.empty else set()
     expected_models = sorted(set(DEFAULT_FORECAST_MODELS) | discovered_models)
 
@@ -562,19 +597,27 @@ def build_coverage_audit(
     for model in expected_models:
         for scenario in scenarios.to_dict("records"):
             expected_rows.append({"model": model, **scenario, "expected": True})
-    expected = pd.DataFrame(expected_rows)
+    cohorts = actual[COHORT_COLUMNS].drop_duplicates()
+    if cohorts.empty:
+        cohorts = pd.DataFrame([{key: "" for key in COHORT_COLUMNS}])
+    expected = pd.DataFrame(expected_rows).merge(cohorts, how="cross")
 
-    merge_keys = ["model", "dataset", "horizon", "mode", "well"]
-    coverage = expected.merge(actual, on=merge_keys, how="outer", suffixes=("", "_actual"))
+    merge_keys = RESULT_IDENTITY_COLUMNS
+    coverage = expected.merge(
+        actual, on=merge_keys, how="outer", suffixes=("", "_actual"),
+        validate="one_to_many",
+    )
     coverage["expected"] = coverage["expected"].fillna(False).astype(bool)
     coverage["status"] = coverage["status"].fillna("missing")
     coverage["file_path"] = coverage.get("file_path", pd.Series(dtype=str)).fillna("")
 
+    summary_csv = summary_csv or results_dir / "forecasting_summary.csv"
     if summary_csv.exists():
-        summary = pd.read_csv(summary_csv)
-        summary["well"] = summary["well"].fillna("").astype(str)
-        summary = summary[[*merge_keys, "status"]].rename(columns={"status": "summary_status"})
-        coverage = coverage.merge(summary, on=merge_keys, how="left")
+        summary = _with_cohorts(pd.read_csv(summary_csv))
+        summary = _select_columns(summary, [*merge_keys, "status"]).rename(
+            columns={"status": "summary_status"}
+        )
+        coverage = coverage.merge(summary, on=merge_keys, how="left", validate="many_to_one")
         coverage["in_forecasting_summary_csv"] = coverage["summary_status"].notna()
     else:
         coverage["summary_status"] = ""
@@ -613,7 +656,11 @@ def build_coverage_audit(
     for column in columns:
         if column not in coverage.columns:
             coverage[column] = None if column in METRICS else ""
-    return coverage[columns].sort_values(["dataset", "horizon", "mode", "well", "model"])
+    columns = [*COHORT_COLUMNS, *columns, *(
+        key for key in actual.columns
+        if key not in columns and key not in COHORT_COLUMNS and not key.startswith("_")
+    )]
+    return _sort_frame(_select_columns(coverage, columns), RESULT_IDENTITY_COLUMNS)
 
 
 def denominator_source_for(
@@ -652,20 +699,19 @@ def select_mase_audit_candidates(result_rows: pd.DataFrame, worst_n: int = 25) -
         empty["row_type"] = pd.Series(dtype=str)
         return empty
 
-    selected: dict[tuple[Any, ...], set[str]] = {}
-    key_cols = ["model", "dataset", "horizon", "mode", "well"]
+    result_rows = _with_cohorts(result_rows).reset_index(drop=True)
+    selected: dict[int, set[str]] = {}
 
     def mark(frame: pd.DataFrame, reason: str) -> None:
-        for row in frame[key_cols].itertuples(index=False, name=None):
-            selected.setdefault(row, set()).add(reason)
+        for position in frame.index:
+            selected.setdefault(int(position), set()).add(reason)
 
-    ok = _select_rows(
-        result_rows,
-        _map_series(_series(result_rows, "status"), _is_ok_status),
-    ).copy()
+    eligible = _eligibility_mask(result_rows)
+    ok = _select_rows(result_rows, eligible).copy()
     finite = _select_rows(ok, _finite_metric_mask(_series(ok, "mase")))
     if not finite.empty:
-        mark(finite.sort_values("mase", ascending=False).head(worst_n), "worst_finite_mase")
+        for _cohort, group in _group_frames(finite, COHORT_COLUMNS):
+            mark(group.sort_values("mase", ascending=False).head(worst_n), "worst_finite_mase")
 
     zero_nonzero = _select_rows(
         ok,
@@ -691,26 +737,70 @@ def select_mase_audit_candidates(result_rows: pd.DataFrame, worst_n: int = 25) -
             ),
         ),
     )
-    for _dataset, group in _group_frames(normal, "dataset"):
+    for _dataset, group in _group_frames(normal, [*COHORT_COLUMNS, "dataset"]):
         controls.append(_nearest_to_median(group, "mase", 3))
     if controls:
         mark(pd.concat(controls), "normal_control")
 
-    unavailable = result_rows[~result_rows["status"].eq("ok")]
-    mark(unavailable, "unavailable_or_non_ok")
+    mark(_select_rows(result_rows, ~eligible), "unavailable_or_non_ok")
 
     rows = []
-    indexed = result_rows.set_index(key_cols, drop=False)
-    for key, reasons in selected.items():
-        if key not in indexed.index:
-            continue
-        hit = indexed.loc[key]
-        if isinstance(hit, pd.DataFrame):
-            hit = hit.iloc[0]
-        row = hit.to_dict()
+    for position, reasons in selected.items():
+        row = result_rows.iloc[position].to_dict()
         row["row_type"] = ";".join(sorted(reasons))
         rows.append(row)
-    return pd.DataFrame(rows).sort_values(["dataset", "horizon", "mode", "well", "model"])
+    if not rows:
+        return result_rows.head(0).assign(row_type="")
+    return pd.DataFrame(rows).sort_values(RESULT_IDENTITY_COLUMNS)
+
+
+def _with_cohorts(frame: pd.DataFrame) -> pd.DataFrame:
+    """Keep the historical blank cohort separate from every explicit cohort."""
+    frame = frame.copy()
+    for column in [*COHORT_COLUMNS, "well"]:
+        if column not in frame:
+            frame[column] = ""
+        frame[column] = _series(frame, column).fillna("").astype(str)
+    return frame
+
+
+def _eligible_evidence(row: Mapping[str, Any]) -> bool:
+    claim = row.get("claim_grade")
+    validity = row.get("validation_status")
+    # CSV missing values remain unreported, not affirmative claim-grade flags.
+    claim_missing = claim is None or (isinstance(claim, float) and math.isnan(claim))
+    validity_missing = validity is None or (
+        isinstance(validity, float) and math.isnan(validity)
+    )
+    return (
+        row.get("status") == "ok"
+        and (claim is True or claim_missing)
+        and (validity_missing or validity in ("unreported", "complete"))
+        and row.get("consumer_validation_status", "validated") == "validated"
+        and row.get("purpose_validation_status", "validated") == "validated"
+    )
+
+
+def _eligibility_mask(frame: pd.DataFrame) -> pd.Series:
+    return pd.Series(
+        [_eligible_evidence(row) for row in frame.to_dict("records")],
+        index=frame.index, dtype=bool,
+    )
+
+
+def eligible_result_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """Select evidence eligible for comparisons without changing claim metadata."""
+    return _select_rows(frame, _eligibility_mask(frame)).copy()
+
+
+def _ranking_rows(frame: pd.DataFrame, metric_col: str) -> pd.DataFrame:
+    frame = _with_cohorts(frame)
+    if frame.empty:
+        return frame
+    if frame.duplicated(subset=RESULT_IDENTITY_COLUMNS).any():
+        raise ValueError("Duplicate forecasting cohort/model/scenario identities")
+    usable = _eligibility_mask(frame) & _finite_metric_mask(_series(frame, metric_col))
+    return _select_rows(frame, usable).copy()
 
 
 def _metric_scalar(value: MetricContainerInput) -> float | None:
@@ -761,16 +851,24 @@ def _select_rows(frame: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
     return selected
 
 
+def _select_columns(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    selected = frame[columns]
+    if not isinstance(selected, pd.DataFrame):
+        raise TypeError("expected column selection to return a DataFrame")
+    return selected
+
+
 def _sort_frame(
     frame: pd.DataFrame,
     columns: str | list[str],
     *,
     na_position: Literal["first", "last"] | None = None,
+    ascending: bool | list[bool] = True,
 ) -> pd.DataFrame:
     sorted_frame = (
-        frame.sort_values(columns, na_position=na_position)
+        frame.sort_values(columns, na_position=na_position, ascending=ascending)
         if na_position is not None
-        else frame.sort_values(columns)
+        else frame.sort_values(columns, ascending=ascending)
     )
     if not isinstance(sorted_frame, pd.DataFrame):
         raise TypeError("expected DataFrame.sort_values to return a DataFrame")
@@ -864,7 +962,7 @@ def _rank_metric(series: pd.Series) -> pd.Series:
 
 
 def _model_mase_summary(frame: pd.DataFrame) -> pd.DataFrame:
-    aggregated = frame.groupby("model").agg(
+    aggregated = frame.groupby([*COHORT_COLUMNS, "model"], dropna=False).agg(
         scenario_count=("scenario_mase", "count"),
         mean_mase=("scenario_mase", "mean"),
         median_mase=("scenario_mase", "median"),
@@ -972,7 +1070,7 @@ def audit_mase_denominators(
         if is_json_object(test_metrics):
             metric_payloads.append(("test", test_metrics))
         elif status == "ok":
-            metric_payloads.append(("test", {}))
+            metric_payloads.append(("test", candidate))
 
         raw_folds = data.get("cv_fold_results")
         folds = raw_folds if isinstance(raw_folds, list) else []
@@ -1007,8 +1105,12 @@ def audit_mase_denominators(
             inferred_naive_mae = _stored_naive_from_metrics(mae, stored_mase)
             raw_naive_mae: float | None = None
             recomputed_mase: float | None = None
-            recompute_error = ""
-            if recompute_raw and status == "ok" and mae is not None:
+            recompute_error = (
+                "cohort_specific_raw_recompute_unsupported"
+                if recompute_raw and any(candidate.get(key) for key in COHORT_COLUMNS)
+                else ""
+            )
+            if recompute_raw and _eligible_evidence(candidate) and mae is not None and not recompute_error:
                 try:
                     raw_value = denominator_computer.naive_mae(
                         str(candidate["dataset"]),
@@ -1037,6 +1139,8 @@ def audit_mase_denominators(
                 recompute_error,
             )
             classification = _classification(source, flags, recomputed_mase)
+            if status == "ok" and not _eligible_evidence(candidate):
+                classification = "ineligible_evidence"
             delta = (
                 recomputed_mase - stored_mase
                 if recomputed_mase is not None and stored_mase is not None
@@ -1044,6 +1148,7 @@ def audit_mase_denominators(
             )
             records.append(
                 {
+                    **{key: value for key, value in candidate.items() if not key.startswith("_")},
                     "dataset": candidate.get("dataset"),
                     "model": model,
                     "horizon": candidate.get("horizon"),
@@ -1114,8 +1219,13 @@ def audit_mase_denominators(
         "evidence_path",
         "recompute_error",
     ]
-    return pd.DataFrame(records, columns=columns).sort_values(
-        ["dataset", "horizon", "mode", "well_or_group", "model", "fold_or_split"],
+    frame = _with_cohorts(pd.DataFrame(records))
+    columns = [*COHORT_COLUMNS, *columns, *(
+        key for key in frame.columns if key not in columns and key not in COHORT_COLUMNS
+    )]
+    return _sort_frame(
+        _select_columns(frame, columns),
+        [*COHORT_COLUMNS, "dataset", "horizon", "mode", "well_or_group", "model", "fold_or_split"],
         na_position="last",
     )
 
@@ -1137,8 +1247,11 @@ def add_recomputed_test_mase(
         row["effective_mase_source"] = (
             "stored_mase" if stored_mase is not None else "unavailable"
         )
-        row["recompute_error"] = ""
-        if row.get("status") == "ok" and mae is not None:
+        row["recompute_error"] = (
+            "cohort_specific_raw_recompute_unsupported"
+            if any(row.get(key) for key in COHORT_COLUMNS) else ""
+        )
+        if _eligible_evidence(row) and mae is not None and not row["recompute_error"]:
             try:
                 naive_value = denominator_computer.naive_mae(
                     str(row["dataset"]),
@@ -1170,80 +1283,52 @@ def compute_weighted_mase_summary(
     result_rows: pd.DataFrame,
     metric_col: str = "effective_mase",
 ) -> pd.DataFrame:
-    """Compute MASE summary with per-well rows collapsed inside scenarios.
+    """Collapse wells, then rank scenarios and summarize models within cohorts.
 
-    Primary scenario key is dataset × horizon × mode. For ``per_well`` mode,
-    each model receives one scenario value: the mean MASE across wells available
-    for that model in that scenario. Cross-scenario summaries therefore do not
-    let datasets with many wells dominate the aggregate.
+    Dataset x horizon x mode scenarios retain equal cross-dataset weight inside
+    each campaign/profile/track cohort. The historical treatment of scenarios
+    with fewer than two models is applied independently to each cohort.
     """
-    if result_rows.empty:
-        return pd.DataFrame(
-            columns=["model", "scenario_count", "mean_mase", "median_mase", "mean_rank"]
-        )
-
-    work = result_rows.copy()
-    work = _select_rows(
-        work,
-        _map_series(_series(work, "status"), _is_ok_status),
-    )
-    work = _select_rows(work, _finite_metric_mask(_series(work, metric_col)))
+    work = _ranking_rows(result_rows, metric_col)
     if work.empty:
-        return pd.DataFrame(
-            columns=["model", "scenario_count", "mean_mase", "median_mase", "mean_rank"]
-        )
-
+        return pd.DataFrame(columns=pd.Index([
+            *COHORT_COLUMNS, "model", "scenario_count", "mean_mase", "median_mase", "mean_rank",
+        ]))
+    scenario_columns = [*COHORT_COLUMNS, "dataset", "horizon", "mode"]
     scenario_values = _group_metric_mean(
-        work,
-        ["dataset", "horizon", "mode", "model"],
-        metric_col,
-        "scenario_mase",
+        work, [*scenario_columns, "model"], metric_col, "scenario_mase",
     )
-
-    ranks = []
-    for scenario, group_frame in _group_frames(
-        scenario_values, ["dataset", "horizon", "mode"]
-    ):
-        valid = _select_rows(
-            group_frame,
-            _finite_metric_mask(_series(group_frame, "scenario_mase")),
-        ).copy()
-        if len(valid) < 2:
-            continue
-        valid["scenario_rank"] = _rank_metric(_series(valid, "scenario_mase"))
-        scenario_parts = scenario if isinstance(scenario, tuple) else (scenario,)
-        valid["scenario_key"] = "|".join(map(str, scenario_parts))
-        ranks.append(valid)
-    if ranks:
-        ranked = pd.concat(ranks, ignore_index=True)
-    else:
-        ranked = scenario_values.copy()
-        ranked["scenario_rank"] = None
-        ranked["scenario_key"] = ""
-
-    summary = _model_mase_summary(ranked)
+    summaries = []
+    for _cohort, cohort_frame in _group_frames(scenario_values, COHORT_COLUMNS):
+        ranks = []
+        for _scenario, group in _group_frames(cohort_frame, scenario_columns):
+            valid = _select_rows(
+                group, _finite_metric_mask(_series(group, "scenario_mase")),
+            ).copy()
+            if len(valid) < 2:
+                continue
+            valid["scenario_rank"] = _rank_metric(_series(valid, "scenario_mase"))
+            ranks.append(valid)
+        if ranks:
+            ranked = pd.concat(ranks, ignore_index=True)
+        else:
+            ranked = cohort_frame.copy()
+            ranked["scenario_rank"] = float("nan")
+        summaries.append(_model_mase_summary(ranked))
     return _sort_frame(
-        summary,
-        ["mean_rank", "mean_mase", "model"],
+        pd.concat(summaries, ignore_index=True),
+        [*COHORT_COLUMNS, "mean_rank", "mean_mase", "model"],
         na_position="last",
     )
 
 
 def scenario_level_mase(result_rows: pd.DataFrame, metric_col: str = "effective_mase") -> pd.DataFrame:
-    work = _select_rows(
-        result_rows,
-        _map_series(_series(result_rows, "status"), _is_ok_status),
-    ).copy()
-    work = _select_rows(work, _finite_metric_mask(_series(work, metric_col)))
+    work = _ranking_rows(result_rows, metric_col)
+    columns = [*COHORT_COLUMNS, "dataset", "horizon", "mode", "model"]
     if work.empty:
-        return pd.DataFrame()
-    scenario_values = _group_metric_mean(
-        work,
-        ["dataset", "horizon", "mode", "model"],
-        metric_col,
-        "scenario_mase",
-    )
-    return _sort_frame(scenario_values, ["dataset", "horizon", "mode", "model"])
+        return pd.DataFrame(columns=pd.Index([*columns, "scenario_mase"]))
+    scenario_values = _group_metric_mean(work, columns, metric_col, "scenario_mase")
+    return _sort_frame(scenario_values, columns)
 
 
 def _markdown_table(df: pd.DataFrame, max_rows: int = 20, float_digits: int = 4) -> str:
@@ -1273,16 +1358,18 @@ def _markdown_table(df: pd.DataFrame, max_rows: int = 20, float_digits: int = 4)
 
 
 def write_coverage_report(coverage: pd.DataFrame, out_path: Path) -> None:
+    coverage = _with_cohorts(coverage)
     status_counts = coverage["status"].value_counts(dropna=False).reset_index()
     status_counts.columns = ["status", "count"]
-    grouped = (
-        coverage.groupby(["dataset", "status"]).size().reset_index(name="count")
-        .sort_values(["dataset", "status"])
-    )
-    unavailable = coverage[coverage["status"].eq("unavailable")]
-    unavailable_sample = unavailable[
-        ["model", "dataset", "horizon", "mode", "well", "reason"]
-    ].drop_duplicates()
+    group_columns = [*COHORT_COLUMNS, "dataset", "status"]
+    counts = coverage.groupby(group_columns).size()
+    if not isinstance(counts, pd.Series):
+        raise TypeError("expected coverage counts to be a Series")
+    grouped = _sort_frame(counts.reset_index(name="count"), group_columns)
+    unavailable = _select_rows(coverage, _series(coverage, "status").eq("unavailable"))
+    unavailable_sample = _select_columns(unavailable,
+        [*COHORT_COLUMNS, "model", "dataset", "horizon", "mode", "well", "reason"]
+    ).drop_duplicates()
 
     content = f"""# Forecasting Coverage Audit
 
@@ -1313,11 +1400,17 @@ def write_mase_table_proposal(
     audited_rows: pd.DataFrame,
     out_path: Path,
 ) -> None:
-    deltas = audited_rows[np.isfinite(audited_rows["delta"].astype(float))].copy()
+    audited_rows = _with_cohorts(audited_rows)
+    deltas = _select_rows(
+        audited_rows, _finite_metric_mask(_series(audited_rows, "delta"))
+    ).copy()
     if not deltas.empty:
-        deltas["abs_delta"] = deltas["delta"].abs()
-        deltas = deltas.sort_values("abs_delta", ascending=False)
+        deltas["abs_delta"] = _series(deltas, "delta").abs()
+        deltas = _sort_frame(deltas,
+            [*COHORT_COLUMNS, "abs_delta"], ascending=[True, True, True, False]
+        )
     largest_delta_cols = [
+        *COHORT_COLUMNS,
         "model",
         "dataset",
         "horizon",
@@ -1336,9 +1429,11 @@ def write_mase_table_proposal(
 ## Policy
 
 - Primary metric: MASE.
-- Primary scenario key: dataset × horizon × mode.
-- Per-well rows are averaged inside each dataset × horizon × mode scenario before cross-scenario aggregation.
+- Cohort key: campaign_id × preprocessing_profile × evaluation_track. Cohorts are never ranked together.
+- Primary scenario key within a cohort: dataset × horizon × mode.
+- Per-well rows are averaged inside each scenario before cross-dataset aggregation within its cohort.
 - Stored MASE and recomputed raw-train MASE are both retained; `effective_mase` uses recomputed raw-train denominators where available.
+- Raw recomputation is unavailable for explicit cohorts: the historical reconstructor does not bind their split/preprocessing identities.
 
 ## Cross-scenario summary using stored MASE
 
@@ -1350,7 +1445,7 @@ def write_mase_table_proposal(
 
 ## Largest audited MASE changes
 
-    {_markdown_table(deltas[largest_delta_cols], max_rows=25)}
+    {_markdown_table(_select_columns(deltas, largest_delta_cols), max_rows=25)}
 
 ## Draft table outputs
 
@@ -1437,22 +1532,26 @@ def write_pivot_recommendation(
         & (recomputed["delta"].abs() > 0.25)
     ]
 
-    merged = original_summary[["model", "mean_rank"]].rename(
+    rank_keys = [*COHORT_COLUMNS, "model"]
+    original_summary = _with_cohorts(original_summary)
+    effective_summary = _with_cohorts(effective_summary)
+    merged = _select_columns(original_summary, [*rank_keys, "mean_rank"]).rename(
         columns={"mean_rank": "stored_mean_rank"}
     ).merge(
-        effective_summary[["model", "mean_rank"]].rename(
+        _select_columns(effective_summary, [*rank_keys, "mean_rank"]).rename(
             columns={"mean_rank": "effective_mean_rank"}
         ),
-        on="model",
+        on=rank_keys,
         how="outer",
+        validate="one_to_one",
     )
     merged["rank_delta"] = merged["effective_mean_rank"] - merged["stored_mean_rank"]
+    merged["abs_rank_delta"] = _series(merged, "rank_delta").abs()
     merged = merged.sort_values(
-        "rank_delta",
-        key=lambda s: s.abs(),
-        ascending=False,
+        [*COHORT_COLUMNS, "abs_rank_delta"],
+        ascending=[True, True, True, False],
         na_position="last",
-    )
+    ).drop(columns="abs_rank_delta")
 
     content = f"""# Forecasting Pivot Recommendation
 
@@ -1490,11 +1589,11 @@ Escalate to controlled reruns only for rows where repaired MASE cannot be recomp
 
 
 def write_wide_mase(result_rows: pd.DataFrame, metric_col: str, out_path: Path) -> None:
-    pivot = result_rows.pivot_table(
-        index=["dataset", "horizon", "mode", "well"],
+    work = _ranking_rows(result_rows, metric_col)
+    pivot = work.pivot(
+        index=[*COHORT_COLUMNS, "dataset", "horizon", "mode", "well"],
         columns="model",
         values=metric_col,
-        aggfunc="first",
     )
     pivot.to_csv(out_path)
 
@@ -1510,7 +1609,7 @@ def run_audit(
     resolved_results_dir = resolve_results_dir(results_dir)
 
     result_rows = collect_result_rows(resolved_results_dir)
-    coverage = build_coverage_audit(resolved_results_dir)
+    coverage = build_coverage_audit(resolved_results_dir, result_rows=result_rows)
     denominator_computer = RawDenominatorComputer()
     audited_rows = audit_mase_denominators(
         result_rows,

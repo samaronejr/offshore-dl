@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -13,7 +14,9 @@ from offshore_dl.data.forecasting_well_selection import (
     build_forecasting_artifact_contract,
     resolve_forecasting_result_identity,
 )
+from offshore_dl.evaluation.artifact_purpose_guard import ArtifactProvenance, ArtifactPurposeError
 from offshore_dl.evaluation.scalar_metric import is_json_object, parse_json_value
+from offshore_dl.utils.campaign import infer_result_context
 
 
 class ForecastingArtifactStatus(StrEnum):
@@ -67,12 +70,41 @@ def parse_forecasting_artifact_status(
         ) from exc
 
 
+def forecasting_purpose_provenances(
+    payload: Mapping[str, ContractValue], path: Path, results_root: Path,
+) -> list[ArtifactProvenance]:
+    """Keep path and declared campaigns independent for the canonical guard.
+
+    Reporting metadata may override inferred labels, but cannot erase smoke
+    provenance. Check resolved paths too, so aliases cannot grant legacy status.
+    """
+    campaigns = [payload.get("campaign_id")]
+    nested = payload.get("campaign")
+    if isinstance(nested, dict):
+        campaigns.append(nested.get("campaign_id"))
+    provenances: list[ArtifactProvenance] = []
+    for source in dict.fromkeys((path, path.resolve())):
+        root = results_root if source == path else results_root.resolve()
+        inferred = infer_result_context(source, root)["campaign_id"]
+        for campaign in [inferred, *campaigns]:
+            if campaign is not None and not isinstance(campaign, str):
+                raise ArtifactPurposeError("artifact provenance campaign_id must be a string or None")
+            provenances.append({"source_path": source, "campaign_id": campaign})
+    return provenances
+
+
 def load_forecasting_artifact_for_consumer(
     cfg: DictConfig,
     path: Path,
+    *,
+    source_bytes: bytes | None = None,
 ) -> tuple[dict[str, ContractValue], ForecastingResultIdentity]:
     """Load exact-identity forecasting evidence and validate successful payloads."""
-    value = parse_json_value(path.read_text(encoding="utf-8"))
+    value = parse_json_value(
+        path.read_text(encoding="utf-8")
+        if source_bytes is None
+        else source_bytes.decode("utf-8")
+    )
     if not is_json_object(value):
         raise FeatureSchemaContractError(
             "invalid_result_payload",
