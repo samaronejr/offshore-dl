@@ -16,8 +16,13 @@ concurrency:
 env:
   # Python 3.11 is mandatory: the timesfm extra does not support Python 3.12.
   PYTHON_VERSION: "3.11"
-  # Keep this at workflow scope so every pytest invocation sees the package.
-  PYTHONPATH: src
+  # Absolute roots also cover pytest children that collect in temporary checkouts.
+  PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}
+  PYTEST_PLUGINS: scripts.ci.pytest_execution_policy
+  OFFSHORE_DL_TEST_EXECUTION_POLICY: synthetic-cpu
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  CUDA_VISIBLE_DEVICES: ""
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
