@@ -1,20 +1,25 @@
 # Bounded local consolidation record
 
 **Latest status — 2026-10-04:** Existing [PR #36](https://github.com/samaronejr/offshore-dl/pull/36)
-remains draft at published `ecf387a8618a2d3f255de72d5208f0ff09918873`.
-New local source checkpoint `25e20345d418f3531aff90166ec974affb92187d`
-repairs only the three primitive UP031 expressions with actual-path
-regressions. Measured Ruff 0.16.3 disposition is 135 repaired, 273 accepted
-exceptions, zero unresolved additions; the unchanged delta passes locally.
-**Publication is held:** diagnostic run `37219697853` was active at the
-bounded status read. Its new Stage-1/TiRex/resolution JUnit is not yet verified;
-the three old Stage-1 mismatches remain unexplained. The older 6,861-pass
-measurement belongs to run `37191215380` at `99c6032`, not this new run.
-No push, PR body update, cancellation, dispatch or rerun occurs while held.
-The verification environment/extension and shard count 685 remain accepted.
-Start with the [tracked review package](consolidation-review.md),
-[exact lint disposition](consolidation-lint-disposition.json) and
-[latest entry](#three-primitive-formatting-repairs-and-protected-diagnostic-run-2026-10-04).
+remains draft; its last verified publication is
+`7671bfadf9664e6247309809e49eb3bda9fb80fd`. New local executable checkpoint
+`f47213f55e1997478c717683a5511b7ce6c5fc05`, tree
+`a5c567c1c79db857bb11901211e60b5c5b1e366e`, adds sampler-only observation and
+separate supplemental replay evidence. All 90 local parameters and both
+authenticated current endpoint RNG states match; three supplemental replay
+scenarios pass. **Hosted numerical causality and the three required frozen
+oracle cases remain unresolved. Publication is held:** protected run
+`37229738932` at `7671bfad` was active at its one status read,
+`2026-10-04T20:18:34Z`; its completed originals are not retained here.
+Completed run `37219697853` belongs to `ecf387a` and has 6,868 passes / 121
+non-successful nodes / 35 skips / zero collection errors. Its original ZIP,
+members, diagnostics and derived comparison remain unchanged. The old
+6,861-pass result remains bound to `37191215380` at `99c6032`.
+No publication, PR body update, cancellation, dispatch or rerun occurs in
+this local checkpoint. The accepted environment/extension, shard count 685
+and prior 135 repaired / 273 excepted / zero unresolved lint disposition
+are not reopened. Start with the [tracked review package](consolidation-review.md)
+and [latest entry](#stage-1-sampler-diagnosis-and-supplemental-replay-2026-10-04).
 Earlier environment/source blockers below are retained checkpoint history;
 their current dispositions are stated in these latest records.
 
@@ -2497,3 +2502,329 @@ the before-seven XML/source hashes, after-94 and safety-27 XML/result files,
 selected-node protocol, exact-byte source proof, raw/enforced Ruff reports,
 type output/attribution and active-run observation. They remain ignored
 operational evidence; no `.omo` file is force-added.
+
+## Stage-1 sampler diagnosis and supplemental replay (2026-10-04)
+
+### Source authority and preserved original evidence
+
+Starting publication `7671bfadf9664e6247309809e49eb3bda9fb80fd`, tree
+`05e8bceab230d14faf991b61df1f3dd2e5ce7319`, base
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, is preserved. Earlier accepted
+`25e20345d418f3531aff90166ec974affb92187d` and `7671bfad` commits are not
+amended. New executable checkpoint `f47213f55e1997478c717683a5511b7ce6c5fc05`
+has tree `a5c567c1c79db857bb11901211e60b5c5b1e366e`; the accompanying record
+commit changes only these two existing Markdown records relative to it.
+The entire new range includes diagnostic code/tests and a CI step, and must
+not be described as documentation-only.
+
+| Local commit | Exact file scope | Claim |
+| --- | --- | --- |
+| `03f02451079a36ff39fb80c2b714d076570446c9` | `scripts/ci/stage1_sampler_probe.py`, `scripts/ci/_stage1_sampler_observation.py`, `tests/stage1_fixture/sampler_history.json`, `tests/test_stage1_sampler_probe.py` | Reviewed sampler-only replay and private observation; no model construction or training. |
+| `fbef01f2a505ca29e53138a09e7baae67e6353de` | `scripts/ci/stage1_same_runtime_replay.py`, `tests/test_stage1_supplemental_replay.py` | Separate current-runtime evidence through existing tiny-fixture interruption helpers. |
+| `f47213f55e1997478c717683a5511b7ce6c5fc05` | `.github/workflows/ci.yml`, `tests/test_stage1_sampler_diagnostic_workflow.py` | One bounded hosted observation step before unchanged required measurement; local only. |
+
+The retained original is run **37219697853**, attempt **1**, source
+`ecf387a8618a2d3f255de72d5208f0ff09918873`, tree
+`4c2b33e6fcfbc216e5dc74a061a09b6abe857b8c`, artifact **11312129128**.
+Original ZIP SHA256
+`efab8c79d56a5bfd32875f8f7c5cdfc057b00fb9cb2e1f9601126657d1957a8d`
+matches GitHub's recorded digest. The ZIP, original receipt/JUnit/log/verdict,
+all member hashes, three diagnostic exports and the original derived
+`stage1-first-divergence.json` are verified unchanged. The derived comparison
+SHA256 is `e9cf2e4b43f734389c6d641301ca6f150734b344e2b72d09b0dd41722eb15c31`.
+They remain under the existing ignored
+[publication evidence](../.omo/evidence/consolidation-up031-publication-20261004/).
+
+Its actual result is **6,868 passes / 121 non-successful nodes / 35 skips /
+zero collection errors**. The exact 121 identities are 74 execution-policy
+refusals, 27 recorded baseline failures, 17 original-input/data requirements
+and three Stage-1 setup errors. JUnit records 44 failures and 77 errors;
+this remains failing acceptance. The original exported setup errors are:
+
+- `tests/test_stage1_trial_segments.py::test_a_b_multisegment_and_sigkill`
+- `tests/test_stage1_trial_segments.py::test_c_tell_checkpoint_crash`
+- `tests/test_stage1_trial_segments.py::test_d_pruned_resume_and_l_last_fold`
+
+Both `tests/test_zero_shot.py::TestTiRexWrapper::test_forecasting_forward_shape`
+and `::test_anomaly_forward_shape` pass in that JUnit, as does
+`tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context`.
+This is completed hosted evidence at `ecf387a`, not a new execution of their
+previously accepted repairs or a receipt renamed to the current source.
+
+### Six exact parameter differences
+
+The local retained trace is
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`;
+the original hosted trace is
+`f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4`.
+The trace's first differing field names `hpo_trials.json`; following its
+artifact hash into canonical trial content gives the first actual difference
+at **`/11/params/lr`**. Canonical trial bytes are derived from the uploaded
+trace, not presented as a separately recovered original HPO file. Structural
+trial identity, terminal states, observations and winner match. Six parameter
+values differ; all other parameters match.
+
+| Trial / parameter | Local decimal | Hosted decimal | Local binary64 hex | Hosted binary64 hex | ULP distance |
+| --- | --- | --- | --- | --- | ---: |
+| 11 / lr | 0.07321173243252596 | 0.07321173243252597 | `0x1.2be010c7b3006p-4` | `0x1.2be010c7b3007p-4` | 1 |
+| 15 / dropout | 0.0053328014399816465 | 0.005332801439981619 | `0x1.5d7d8fc7e1630p-8` | `0x1.5d7d8fc7e1610p-8` | 32 |
+| 19 / lr | 0.09818226878189118 | 0.0981822687818913 | `0x1.9227921771e30p-4` | `0x1.9227921771e39p-4` | 9 |
+| 20 / dropout | 0.15337320300512391 | 0.1533732030051239 | `0x1.3a1bbad7eb0fcp-3` | `0x1.3a1bbad7eb0fbp-3` | 1 |
+| 28 / lr | 0.05334649804498266 | 0.05334649804498267 | `0x1.b503b70eb2d1ap-5` | `0x1.b503b70eb2d1bp-5` | 1 |
+| 29 / dropout | 0.4438872354180711 | 0.44388723541807107 | `0x1.c68a601cee0c3p-2` | `0x1.c68a601cee0c2p-2` | 1 |
+
+Absolute differences use the original parsed binary64 pair; relative
+difference is `abs(hosted-local)/abs(local)`. ULP distance is the unsigned
+binary64 bit-pattern distance for these positive finite values. It is not
+uniformly one ULP.
+
+| Trial / parameter | Absolute difference | Relative difference | Distribution / actual suggestion position | Before persistence / JSON |
+| --- | ---: | ---: | --- | --- |
+| 11 / lr | 1.3877787807814457e-17 | 1.895568831212214e-16 | Float [0.001, 0.1], log=true / 1 | Local sampler return matches reference; original hosted return unobserved. |
+| 15 / dropout | 2.7755575615628914e-17 | 5.204689491631333e-15 | Float [0.0, 0.5], log=false / 3 | Same local proof / hosted gap. |
+| 19 / lr | 1.249000902703301e-16 | 1.2721247107030265e-15 | Float [0.001, 0.1], log=true / 1 | Same local proof / hosted gap. |
+| 20 / dropout | 2.7755575615628914e-17 | 1.809675684656703e-16 | Float [0.0, 0.5], log=false / 3 | Same local proof / hosted gap. |
+| 28 / lr | 6.938893903907228e-18 | 1.3007215390326534e-16 | Float [0.001, 0.1], log=true / 1 | Same local proof / hosted gap. |
+| 29 / dropout | 5.551115123125783e-17 | 1.2505687661636668e-16 | Float [0.0, 0.5], log=false / 3 | Same local proof / hosted gap. |
+
+Actual insertion/suggestion order is **lr -> hidden -> dropout**. The middle
+distribution is Int [4, 16], step=1, log=false; its integer results do not
+differ. Fresh local direct sampler-return observations precede Optuna
+storage and equal the local reference. Both observed/unwrapped SQLite rows,
+read-only reopened storage and JSON round trips keep the same bits for all
+90 values. The old hosted originals only expose persisted artifact content;
+**a cross-runtime difference before persistence is not yet established**.
+
+The original scientific nested projection matches SHA256
+`68e7343c85cef825371472b481cbf8d0f3453e0be19a16b5b9de757dea8b1ac0`.
+Five separate `/cv_fold_results/{0..4}/cost/wall_time_seconds` fields are
+local **0.03**, hosted **0.07**. These are measured-cost differences, not
+parameter/RNG differences. The existing projection, frozen oracle, exact
+equality and measured-cost treatment are unchanged.
+
+### Reduced replay, sampler-state equivalence and observations
+
+The probe uses the existing approved CPython **3.11.14** at
+`/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`,
+binary SHA256 `6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`.
+Installed Optuna **4.9.0**, NumPy **2.3.5** and Torch **2.5.1+cpu** are reused
+without reinstalling or rebinding. Actual module paths, installed Optuna
+source hashes, native NumPy module hash, build information and CPU dispatch
+are recorded in the probe process. Locally the CPU is Ryzen 9 7950X,
+NumPy reports its existing SIMD dispatch and Torch reports AVX512; these
+observations do not establish causality. The probe imports Torch to verify
+the installed CPU backend and record its configuration, without altering
+thread/deterministic flags or constructing any model.
+
+The fixture actually uses ordinary `TPESampler(seed=42)`, all other defaults,
+not forecasting's `TrialNumberTPESampler`. The observed settings are startup
+10, 24 EI candidates, multivariate=false, constant_liar=false and no
+constraints. A fresh owned SQLite study reproduces all thirty trials through
+native `Study.optimize`, seeded TPE and default MedianPruner. It suggests in
+the real insertion order, then reports the recorded intermediate values and
+calls native `should_prune` in fold order, returns the recorded completed
+value or prunes exactly at the retained terminal step. All terminal values,
+intermediate observations, states and native pruning decisions match.
+Installed `after_trial` runs before terminal storage; the additional
+read-only observer callback records after persistence. No production
+scientific callback is replaced.
+
+The transcript retains original trace/source identities and labels itself
+diagnostic. Sampler RNG state is **reconstructed through complete seeded
+sequential replay**, directly observed by read-only state inspection, and
+**not restored from authenticated historical RNG evidence**. Injecting
+completed trials into a reseeded sampler is not used. The reduced probe first
+reproduces all **90 local parameter bits**, including the six differing pairs.
+
+An additional independent endpoint comparison authenticates the newly owned
+tiny-fixture checkpoint via existing latest/manifest/component validation,
+then reads only its verified sampler component. It has thirty terminal trials
+and the exact ordinary TPE class. Both final MT19937 states match the reduced
+probe: TPE SHA256
+`0d4f43d22c6af74fe6dc2fb06efe059ab25486f793edc62317784e7ec6d2173d`,
+startup SHA256
+`98a27ad74ebdc79ce96d39c9721e92351eb2d18c7feff6ae01ec2a27fb4d8441`.
+This authenticates a **current owned** component, not historical state;
+intermediate historical state equivalence remains unverified.
+
+Private observational namespaces retain installed function code, numerical
+dtypes, operation order and return objects. Scoped RNG proxies call the
+actual draw once, record state before/after, then return it unchanged.
+Private Parzen/mixture/truncated-normal/erf copies observe the six implicated
+sampling paths, transformations, densities/acquisition, selected candidates
+and direct returned bits. Shared/global NumPy, math and Optuna functions,
+global RNGs, precision, scientific inputs and production defaults are not
+modified. Observed and unwrapped full histories, boundary RNG states and
+outputs are equal, with native persistence/JSON round trips unchanged.
+
+The frozen local stream has **4,978 events / 1,810,349 uncompressed bytes**,
+SHA256 `0f5dec088257501645f42006ca38bb203f4acd59920ee08f7b4bc6a60dfe8381`.
+It includes 90 uniform and 60 choice calls, recording array draws and actual
+order rather than claiming 150 scalar random samples. Selected candidate
+indices for the six pairs are respectively **10, 0, 13, 21, 4, 14**. Both
+source-controlled copies and full source-to-stream bindings received a
+bounded read-only review with no blocking finding. Native primitive internals
+are observed at their exact input/output boundary, not rewritten or presumed
+causal. Runtime/source/observation data remain in new owned locations.
+
+### Supplemental replay and focused verification
+
+The separate CLI uses the unchanged existing tiny fixture and ordinary
+interruption scenario helpers. It generates a fresh current-runtime plain
+trial section in an owned location and passes it explicitly to the three
+scenario callables. It neither invokes nor monkeypatches the original pytest
+`plain` fixture or its frozen trace assertion. Reports explicitly state
+`historical_frozen_oracle_evaluated=false`, `required_original_tests_satisfied=false`
+and `scientific_acceptance=false`; these are not passing results for the
+three original pytest node IDs or their baseline obligations.
+
+All three actual scenarios pass: multisegment/SIGKILL, tell/checkpoint crash,
+and pruned-resume/last-fold. Their exact trial sections equal the new
+uninterrupted execution: **30 trials numbered 0..29, 23 COMPLETE, seven
+PRUNED, winner 0**, no unfinished trial or extra allocation. Existing helper
+assertions preserve pruning, winner, identity/state, final-fold execution and
+completed-rerun allocation checks. Section SHA256 is
+`c44b511fb9d64f635a328b8078ea3e42c96fe56eef6df11fe090713156653498`.
+The actual thirteen fixture subprocess receipts, streams and outputs remain
+in `/tmp/offshore-dl-stage1-supplemental-20261004`. Parent and fresh preflight
+child interpreter/package/module/source identities agree. Actual fixture
+subprocess executable, source roots, controls and timeout bindings are
+separately retained; preflight-child observations are not relabelled as
+historical failing-child observations.
+
+| Separate local selection | Actual outcome | Retained receipt |
+| --- | --- | --- |
+| Probe, supplemental-path and workflow tests plus existing workflow context | 53 passes, no failure/error/skip | `focused-final.xml` |
+| Existing execution-safety, hosted policy, comparison and artifact-shard tests | 82 passes, no failure/error/skip | `shared-safety-policy.xml` |
+| Existing checkpoint/RNG negatives and replay checks | Eight passes, no failure/error/skip | `replay-negatives.xml` |
+| Final diagnostic-input byte binding | 12 probe passes, no failure/error/skip; reduced probe succeeds with identical numerical stream/RNG | `probe-unit-final-input.xml`, `diagnostic-input-final-byte-verification.json` |
+| Final workflow shell after bounded kill-grace setting | Four passes, no failure/error/skip | `workflow-bound-final.xml` |
+| Ruff 0.16.3, six new Python files | Zero diagnostics, exit 0 | `ruff-new-scope.stdout` |
+| basedpyright 1.39.9, six new Python files | Zero errors / 223 warnings, exit 1 | `typing-new-scope.stdout` |
+
+The eight existing cases are five selected segment tests
+`test_k_rng_guard_and_replay`, `test_malformed_checkpoint_and_foreign_identity`,
+`test_g_authenticated_running`, `test_fresh_factory_and_best_trial_invariant`,
+`test_d_later_fold_native_prune`, plus three RNG tests
+`test_trial_boundary_bit_identical`, `test_fold_boundary_bit_identical_without_phantom_trial`
+and `test_fresh_sampler_negative_control_diverges_after_startup`. Their
+negative behavior and exact replay checks pass. The focused and final
+12/four selections overlap; they are not summed. None establishes model,
+historical-input or full scientific acceptance.
+
+Final probe/observer SHA256 are respectively
+`78600502f0e0c01f3621fde40511dbd7d7d7869e90305c953d50b6c296c327ce` and
+`64e213230be03815934b74dc33bbcbae125b3f816dc99dd7a8cd6f8171e9fa45`.
+The initially frozen transcript SHA256
+`77de8e62729ae7be1194d696ba6ce990be56f51ed802e51e13d982c90485b5de`
+is retained in its original receipts. Removing one blank EOF line from this
+new diagnostic input produces final SHA256
+`59159d30e26e150ed51aa2e32b6537f7e3e0887a52b6e7dcb3b59bdeec90a1a6`;
+parsed input equality, a new exact-source probe, twelve focused cases and
+the unchanged observation/RNG stream verify that final binding. New report
+SHA256 is `29353ca2b12c98d562834ee707133e12dbcb6fb5f2514952a18474716dd37306`.
+Prior report `e6491dcb5bccd47ee4ea75c61265ea8b2738b3e88b833e9e7f9f90088b9dd93f`
+and receipts remain unchanged rather than renamed. No scientific fixture,
+historical input or accepted earlier commit is normalized.
+
+Unsuccessful attempts remain visible: the first probe completed storage but
+diagnostic JSON rejected a NumPy boolean; the observer records its native
+pruning decision as a Python boolean without changing sampling/pruning.
+The first final-byte orchestration attempt requested a nonexistent `observed`
+report key after its probe and twelve tests had passed. Its script/command
+receipts and failure description remain; a separate read-only completion
+checks the actual report schema without rerunning successful commands.
+Scoped typing warnings and unavailable YAML LSP are retained, with actual
+YAML parsing/workflow tests succeeding. No suppression or environment install
+is used to close these diagnostics.
+
+### Exact execution and hosted diagnostic boundary
+
+Recorded commands execute from the existing integration checkout with
+explicit `PYTHONPATH=<integration>/src:<integration>`,
+`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, empty `CUDA_VISIBLE_DEVICES`,
+`OFFSHORE_DL_TEST_EXECUTION_POLICY=synthetic-cpu`, `PYTHONDONTWRITEBYTECODE=1`,
+single-thread OMP/OpenBLAS/MKL controls and `PIP_NO_INDEX=1`.
+Pytest uses `PYTEST_PLUGINS=scripts.ci.pytest_execution_policy` and new owned
+basetemp/JUnit outputs. The approved absolute interpreter executes:
+
+```text
+python -m scripts.ci.stage1_sampler_probe --destination /tmp/offshore-dl-stage1-sampler-20261004-final-input
+python -m scripts.ci.stage1_same_runtime_replay --destination /tmp/offshore-dl-stage1-supplemental-20261004
+```
+
+Here `python` identifies the absolute executable above, not an unresolved
+shell alias. Full executed argv/environment/hash bindings are in command
+receipts. Those destinations now contain preserved results and are not
+reused; both CLIs refuse occupied destinations. No packages, environments or
+original CPU/GPU/execution lock bytes change.
+
+One local workflow step runs the same reviewed sampler-only probe in a
+separate installed baseline-job interpreter process before the unchanged
+required measurement. It has a **60-second timeout plus five-second kill
+grace**, emits exact exit code/stdout/stderr under the existing evidence
+directory and retains partial owned outputs through the existing upload.
+No model/data retrieval, objective training or extra platform is involved.
+Only the diagnostic uses `continue-on-error`; required measurement conditions,
+ordinary selection, timeouts, verdict evaluation and upload remain unchanged.
+The local workflow tests prove raw 0/17/124 handling and that diagnostic
+failure cannot substitute for or prevent the required measurement. A
+successful diagnostic cannot override a required failing case. No hosted
+execution of this new step is claimed.
+
+Protected automatic run **37229738932**, attempt 1, tested HEAD `7671bfad`,
+tree `05e8bceab230d14faf991b61df1f3dd2e5ce7319`, was read **once** at
+`2026-10-04T20:18:34Z`: **in_progress**, no conclusion. The retained snapshot
+explicitly records that tool display truncated unrelated metadata; it is
+not labelled a complete original GitHub response. No further status polling,
+cancellation, dispatch, rerun or push occurs. Completed new artifact digest,
+JUnit, receipt, log, verdict and diagnostic bytes remain unavailable in
+this checkpoint. No future/background completion is asserted.
+
+### Conclusion, precise gap and publication hold
+
+**Demonstrated:** exact local reduced-sampler parameter/history/pruning
+fidelity, equality of instrumented/unwrapped numerical outputs and RNGs,
+matching authenticated current full-fixture endpoint states, unchanged local
+persistence/JSON bits and exact supplemental same-runtime replay.
+**Not demonstrated:** the operation causing the old hosted difference,
+cross-runtime RNG equivalence at every boundary, hosted pre-persistence
+bits, independent historical RNG restoration or scientific correctness.
+No bounded production/fixture defect is established and no causal repair,
+production-arithmetic change or acceptance-policy migration is made.
+
+The first paired observed difference remains artifact content
+`/11/params/lr`. There is no paired hosted internal stream from which to
+name a first differing RNG draw, numerical transform or candidate selection.
+The prepared probe supplies that stream at an exact same input/source binding.
+Compare hosted input/order and both RNG states first, then numerical function
+inputs/outputs, candidate arrays/densities/selection and direct returned bits,
+then storage/serialization. Platform truncated-normal/log/exp/erf arithmetic
+is a plausible hypothesis; different sampler state/history/order remains
+unexcluded. The local storage round-trip proof narrows only the local arm.
+Do not claim Python version, CPU dispatch or arithmetic as causal from
+environment identities alone or repeat the completed unrelated contrasts.
+
+Local publication remains held pending completion and unchanged-original
+artifact retention for run `37229738932`. Once actually available, the
+existing conditional authorization permits one non-force update/body edit
+after remote authority and effective automatic-route checks; no publication
+or PR edit is performed here. PR #36 stays draft/private and PR #35 unchanged.
+The existing engineering/scientific CI separation remains
+[proposal only](consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership).
+Original three Stage-1 required nodes and frozen equality remain required;
+supplemental agreement does not satisfy them. The 27 inherited failures,
+74 real-weight refusals, asset requirements, eight original-input gates,
+task-13 provenance/distribution, checkpoint 9, evidence seals and deferred
+lifecycle/retirement scopes retain their individual obligations.
+
+New detailed receipts and analysis are under
+[consolidation-stage1-numerical-20261004](../.omo/evidence/consolidation-stage1-numerical-20261004/):
+`numerical-checkpoint-analysis.json`,
+`current-sampler-checkpoint-equivalence.json`,
+`diagnostic-input-final-byte-verification.json`, command/source/runtime hashes,
+JUnit, streams, failed attempts, scoped tool outputs and the single active-run
+snapshot. Actual probe/replay databases, diagnostic output bytes and original
+archives remain in their owned locations. Only the compact diagnostic input
+and scoped source/tests/records are tracked; no `.omo` file or bulk evidence
+is force-added.

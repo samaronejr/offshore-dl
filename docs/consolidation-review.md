@@ -11,17 +11,25 @@ is verified separately. It preserves automatic test selection and refuses
 unauthorized real weights before loading. The publication descendant includes
 executable CI/test changes; its earlier scientific receipts are not renamed.
 
-**Current local checkpoint: three primitive formatting repairs.** Source
-`25e20345d418f3531aff90166ec974affb92187d`, tree
-`ac83f8bf258512aa269e889547c6608279c80414`, continues from published
-`ecf387a8618a2d3f255de72d5208f0ff09918873` without rewriting prior commits.
-Measured Ruff 0.16.3 accounting is **135 repaired / 273 excepted / zero
-unresolved additions**. The main-relative delta passes locally; current raw
-inventory retains all 273 exceptions. The existing draft PR remains at the
-published checkpoint. **Publication is held:** protected diagnostic run
-`37219697853` was active at the bounded status read. Its new original JUnit,
-Stage-1 diagnostic bytes and TiRex/resolution outcomes have not been verified.
-No push, body update, cancellation, dispatch or rerun is performed while held.
+**Current local checkpoint: sampler diagnosis and supplemental replay.**
+Executable source `f47213f55e1997478c717683a5511b7ce6c5fc05`, tree
+`a5c567c1c79db857bb11901211e60b5c5b1e366e`, descends from the accepted
+published `7671bfadf9664e6247309809e49eb3bda9fb80fd` without rewriting it.
+The reduced ordinary-TPE probe matches all 90 local parameters and the
+authenticated current tiny-fixture endpoint RNG states. Three supplemental
+same-runtime interruption scenarios pass. **The hosted numerical cause and
+the original three frozen-oracle cases remain unresolved.** The full
+[six-difference table and receipts](consolidation-record.md#stage-1-sampler-diagnosis-and-supplemental-replay-2026-10-04)
+separate direct observations, reconstructed state and acceptance claims.
+
+**Publication remains held:** protected run `37229738932`, attempt 1, at
+`7671bfad` was `in_progress` at the one status read, `2026-10-04T20:18:34Z`.
+Its completed originals have not been retained in this checkpoint. These
+commits and the bounded hosted diagnostic step remain local; there is no
+push, PR body update, cancellation, dispatch, rerun or background-completion
+claim. The last verified publication remains private draft PR #36 at
+`7671bfad`. Accepted lint disposition remains 135 repaired / 273 excepted /
+zero unresolved additions; this pass does not reopen those findings.
 
 **Earlier: focused failure repair and lint disposition**, continuing existing
 draft [PR #36](https://github.com/samaronejr/offshore-dl/pull/36) from
@@ -44,7 +52,94 @@ is now implemented using its exact four wheel identities. Original CPU/GPU
 execution locks and production pins remain unchanged. The proposal's earlier
 separate-job design and commands are explicitly retained as superseded history.
 
+## Sampler-only diagnosis and supplemental replay
+
+The preserved completed hosted artifact is run `37219697853`, attempt 1,
+source `ecf387a8618a2d3f255de72d5208f0ff09918873`, tree
+`4c2b33e6fcfbc216e5dc74a061a09b6abe857b8c`, artifact `11312129128`.
+Its original ZIP SHA256
+`efab8c79d56a5bfd32875f8f7c5cdfc057b00fb9cb2e1f9601126657d1957a8d`
+matches GitHub metadata and remains unchanged, as do its members, exports and
+derived comparison. It records **6,868 passes / 121 non-successful nodes /
+35 skips / zero collection errors**: 74 policy refusals, 27 recorded baseline
+failures, 17 asset cases and three Stage-1 frozen-plain-fixture setup errors.
+The two TiRex nodes and the declared sweep baseline-resolution node passed.
+These outcomes belong to `ecf387a`, separately from the old 6,861-pass run
+at `99c6032` and the still-unresolved protected run at `7671bfad`.
+
+Six parameter differences are 1, 32, 9, 1, 1 and 1 ULP in trial order
+11/lr, 15/dropout, 19/lr, 20/dropout, 28/lr and 29/dropout. Their original
+decimal values, binary64 hex, absolute/relative differences and distribution/
+suggestion order are in the record. The first actual artifact-content
+difference is `/11/params/lr`; the original scientific nested projection
+matches, while five measured wall-time fields differ separately.
+
+[The reduced probe](../scripts/ci/stage1_sampler_probe.py) uses installed
+Optuna 4.9.0, NumPy 2.3.5, ordinary `TPESampler(seed=42)` and the actual
+MedianPruner/defaults. [Its transcript](../tests/stage1_fixture/sampler_history.json)
+is a derived diagnostic input, not a historical artifact or replacement
+objective. Full native sequential replay reproduces the recorded intermediate
+observations, pruning, terminal states, suggestion order and all 90 parameter
+bits. It does not insert completed trials and reseed. Instrumented and
+unwrapped outputs and both RNGs agree; current local pre-persistence returns,
+SQLite persistence/reopen and JSON round trips preserve all parameter bits.
+Both final RNG states also equal an authenticated newly owned tiny-fixture
+checkpoint. Historical RNG state is not authenticated, and old hosted
+pre-persistence returns were not exported.
+
+[Private observation](../scripts/ci/_stage1_sampler_observation.py) records
+4,978 events: RNG state/draw order, distribution transformations, candidates,
+density/acquisition selection, returns and round trips. It delegates numerical
+operations once through private function namespaces without changing shared
+NumPy/math/Optuna functions or precision. No models are constructed or trained
+by this probe. **Platform arithmetic remains a hypothesis.** A paired hosted
+internal stream is still needed to distinguish an operation difference from
+different state/history/order. Local persistence identity does not establish
+hosted persistence identity.
+
+[The supplemental path](../scripts/ci/stage1_same_runtime_replay.py) runs the
+existing tiny fixture in owned outputs and reuses its interruption helpers.
+Fresh uninterrupted and all three resumed trial sections agree exactly:
+30 terminal trials, 23 COMPLETE / 7 PRUNED, winner 0, no unfinished or extra
+allocation, including last-fold/pruning checks. The original plain fixture,
+three pytest nodes, frozen hash and exact assertion remain unchanged and
+are not satisfied by these diagnostic results. Parent and fresh preflight
+child imports were verified; fixture subprocess bindings are recorded
+separately. Eight existing checkpoint/RNG negative and replay cases pass.
+
+Local selections remain separate: **53 focused passes**, **82 safety/policy/
+comparison/shard passes**, **eight replay/checkpoint passes**. A final newline
+normalization of the new transcript has **12 probe passes** and an identical
+replayed numerical/RNG observation stream. The final bounded workflow step has
+**four passes**, overlapping the earlier focused selection; totals are not
+summed. New-source Ruff 0.16.3 has zero diagnostics. Scoped basedpyright 1.39.9
+reports zero errors / 223 warnings and exits 1; this is not a clean typecheck.
+Initial unsuccessful operational attempts and their original bytes remain
+available alongside successful receipts.
+
+One local CI step runs the same reviewed probe in the baseline job's installed
+interpreter before the unchanged required measurement, with a 60-second
+timeout and five-second kill grace. Its stdout, stderr, exact exit and owned
+outputs use the existing artifact upload. Only the non-acceptance diagnostic
+step continues on error; the required measurement and verdict remain
+independent and unchanged. Synthetic shell sentinels preserve exits 0/17/124.
+Hosted execution is unobserved until a later authorized publication; success
+cannot override a required failing case. Publication still requires protected
+run completion, original artifact retention and remote/effective-route checks.
+
+This checkpoint demonstrates local probe fidelity and supplemental replay,
+not a causal production repair, historical reproduction, policy migration or
+scientific acceptance. Reuse the existing
+[proposal only](#proposal-only-engineering-ci-and-scientific-acceptance-ownership).
+All asset/model, eight original-input, task-13, checkpoint-9 and deferred
+lifecycle obligations remain open. Detailed local originals and receipts are
+not included merely by publishing this tracked summary.
+
 ## Three primitive formatting repairs and protected diagnostic run
+
+This retained section records the earlier local status before publication of
+`7671bfad` and retention of completed run `37219697853`. Its active-run cutoff
+is historical; the current status and completed evidence are stated above.
 
 Only three expressions in
 `scripts/forecasting_hpo_sd2_launch/fhpo_tools.py` change. `position` in
