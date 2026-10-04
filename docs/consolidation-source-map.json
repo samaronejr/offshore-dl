@@ -1,0 +1,296 @@
+{
+  "schema": "offshore_dl.consolidation_review_source_map.v1",
+  "scope": "Final forecasting/shared46-path checkpoint plus reused4-file infrastructure, recovered15-input and required25-object manifests. Earlier capability mappings remain in docs/consolidation-record.md; this is not a replacement provenance map for all252main-relative paths.",
+  "tested_head": "215b10886f990c08a8361df859c001c35af83d83",
+  "tested_tree": "f10704656f9a15ee8b50c5a47c17cc6b58382b45",
+  "source_checkpoint": "16130f4bae11384adf10322aa13933103197718d",
+  "source_tree": "cf2d7f677b51440129deb645285582b2048594cb",
+  "docs_only_direct_child": true,
+  "source_to_tested_docs_paths": [
+    "docs/PROJECT_MAP.md",
+    "docs/consolidation-record.md",
+    "scripts/README.md"
+  ],
+  "non_document_tree_manifest": {
+    "algorithm": "SHA256 over Git ls-tree lines excluding docs/ and .md paths, in Git order, joined by LF with trailing LF",
+    "sha256": "fbb7b1ea0ae4ef9cc9c83dc7eaf59fb0557dc42456d2c025cf9584fbf25762e8",
+    "entry_count": 1501,
+    "source_checkpoint_equal": true
+  },
+  "baseline": {
+    "head": "3d2cee59ae8a06e1f4630c8508cd36174d55f03e",
+    "tree": "8deb9a7b840be332b0018d73df988d7f6b6e21e7",
+    "worktree": "/tmp/offshore-dl-consolidation-20261003/base"
+  },
+  "integration": {
+    "branch": "integrate/offshore-dl-consolidation-20261003",
+    "worktree": "/home/samarone/Documents/offshore-dl-consolidation-20261003",
+    "main_relative_commit_count": 38,
+    "main_relative_changed_paths": 252,
+    "main_relative_python_paths": 224,
+    "base_existing_python_paths": 57,
+    "added_python_paths": 167,
+    "completed_commits": [
+      "301cbda6992612acf8e32712783f3414eed03dab",
+      "ae6904ac036b50793628441d489b96f4edc1be45",
+      "1970e0b9967bb172f154c8f59d5917464f12574a",
+      "c00bae9b71a282edf2cba52e241266e9e7aaeac6",
+      "6a168392874f6edabef873feeee370338108b0e7",
+      "c63f0fd5ebdc0ad8a75c29def59b10c5da779815",
+      "96f543934863f7db8dcbd6b1e55c5043d76eba1e",
+      "2a01585940d614f3c19ce18d753977dc38a66b2e",
+      "18f87fe11b31b8eeb58c4ee4b67e9011e9559817",
+      "dbef96f5803ad1282a97a86954c623495ca61540",
+      "ce72c3ffcef975bdeade19322a9b01ade744f8e3",
+      "2867acd052e63163b332711b91bb52e97fb2e472",
+      "0504dcfd7905edd139d6ddf8e28172ae0fa21646",
+      "cfaa361c29d5aded743de5ea0b724ac471388c09",
+      "c5f0d1beb1938948adb50eb5359a123410633f03",
+      "3fd2119201d81c7af2cad41b727e3d5cb95f2df9",
+      "949306905e9f0f5844699e8c88747ea4ed0b004c",
+      "edb8e9c7421b62460f59b7cda679c9e3b1831dcf",
+      "edeeedef6a2f0c8418fd40824eca9ce153b68f48",
+      "c1c54148c4e562397ef41a84fa60099c4938e47c",
+      "6bb74b4b9964b1a3162daceddff773cab2553012",
+      "fcf01bd2fd08a402130f823a7dd43005e14c30fc",
+      "ad6dd21b8498e858fc1e8f325889ebe34636110f",
+      "763ef1f28f6229c1a2e4356ecbdc08f5189c0faf",
+      "57b4f63c63700d59ab80fe52521a14405fb1b962",
+      "b5b142e1fbfc6963466cc1038d2b8228d228b492",
+      "9395ac94b37c7575a1ed64f14eba4f67bb556969",
+      "51fb77b5d2c961a83e3870da7624f6cd53d761be",
+      "b4b127bc8f8a7e51946df033e59274be6a2a6032",
+      "4f45f7513dada88c7dc24c921a0f3e5fc12ae491",
+      "e1c099feed5bd870cb4c2b7de66e04ad743b3fb4",
+      "3e116b9712905bbb411acd1739fc6676fd3f5bdc",
+      "71a9a0d7998dfca37b9b747456d071ab24cd9882",
+      "6d3dba4e2b0b56cde115279b058ff0d4bce4790b",
+      "f3f73da106686ddc67da65c2c38da90998cfa6f8",
+      "c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea",
+      "16130f4bae11384adf10322aa13933103197718d",
+      "215b10886f990c08a8361df859c001c35af83d83"
+    ]
+  },
+  "mapping_columns": [
+    "path",
+    "disposition",
+    "original_commit",
+    "original_blob",
+    "original_sha256",
+    "integrated_blob",
+    "integrated_sha256",
+    "mode",
+    "last_checkpoint_commit"
+  ],
+  "mapping": [
+    ["src/offshore_dl/training/forecasting_hpo_subset.py","shared_reconciliation","5c97f2da55d64a9805443a394060dfd359c1ddda","2420872e153a40fb7b4354a43e2532a1d8384bc9","d1cbf0c691b39f25a91ad17730cb73cb9c97e7287c0ac965a82f66db3583e9e2","dda0d02f10cf05b6f95875ae752b21eb484e23bf","424f2fbbeeb255c9e91147605451b9f07b4f7b8ed2ffd47abde2ad49aa5da13f","100644","71a9a0d7998dfca37b9b747456d071ab24cd9882"],
+    ["src/offshore_dl/training/hpo_batch_admission.py","shared_reconciliation","5c97f2da55d64a9805443a394060dfd359c1ddda","07cabf53de9372a55cf10c980a80da5fbd7e7859","b4bfcef4e2d60624fcdad2c763301736e10aaa940246fad6918cb781df7cdd8d","35e3c20adfa13134964d280c6d947e519928600b","4232d0eaeb6fa5383b6b4845147b91bb42a05dc92d5b7930d9e5a94a0302021a","100644","71a9a0d7998dfca37b9b747456d071ab24cd9882"],
+    ["src/offshore_dl/training/optuna_objective.py","shared_reconciliation","5c97f2da55d64a9805443a394060dfd359c1ddda","d2393ba714cebf7742662aab763019e18d261d5f","7d40f15f717c2d8311197ef9df0290ad0d08db0797e14e495c5140ec28edcb9b","b17ce3e9b2e38da76f5ee22ba4ca444462277723","b8a3c1006e69e1efb6251cae057ec7ed7b5d438fce16947f2ee594ddd8f4466e","100644","71a9a0d7998dfca37b9b747456d071ab24cd9882"],
+    ["src/offshore_dl/training/optuna_utils.py","shared_reconciliation","5c97f2da55d64a9805443a394060dfd359c1ddda","724c5ac12c08da0e7058ea7c79ca4eed7878eee8","7e170453c74b82dc968940992c1578c17a47e08fb09d6c81264d8988efe15740","b1f65c6c272b940777e38a0e2459480289e690da","2a44c442fbc2fbf84df337b619a97eff164b6a822badd8379aab11b94966f78a","100644","71a9a0d7998dfca37b9b747456d071ab24cd9882"],
+    ["tests/test_forecasting_hpo_subset.py","shared_reconciliation","5c97f2da55d64a9805443a394060dfd359c1ddda","a684cf695e81737a42f241938acaa9baa7629c15","f36d462b40f4255df55564c92c5129b3f617efff1a609e654dd49c92879cc644","afb19c565b1dcca2cec44380a37ea65a823b8fde","a57695c8452e83c79d9b0c7b0853de107f79c5bdbf3a20027bd09bb7311aed94","100644","71a9a0d7998dfca37b9b747456d071ab24cd9882"],
+    ["tests/test_forecasting_batch_admission.py","integration_test",null,null,null,"4312350cccb2bcb69afebde1cb69b7619ee3bbd2","f03b418cdbcfd41e03eb3056644ec5fd3155c6d86ba59c18892556f8c8d2926d","100644","71a9a0d7998dfca37b9b747456d071ab24cd9882"],
+    ["scripts/forecasting_hpo_sd2_launch/README.md","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","a26ccb12e6eaa0ca788f2b71d084cf9fbbf0c84b","d212edb80b8ca032f3f5c04c161c308da3746a1315d03ec26693253096afa746","a26ccb12e6eaa0ca788f2b71d084cf9fbbf0c84b","d212edb80b8ca032f3f5c04c161c308da3746a1315d03ec26693253096afa746","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/advance_campaign.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","69612d2ec1dff676a8844e1b4648ea9926781fd9","a301279c9cce87195c99776a5fb58115b281f2394439e3e5843ae9644d5bd041","69612d2ec1dff676a8844e1b4648ea9926781fd9","a301279c9cce87195c99776a5fb58115b281f2394439e3e5843ae9644d5bd041","100755","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/amend_campaign.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","dd27c7ef26b2b65d8d503863a86e0e6b6b1c7b19","6d1869cb16d1522eddbfa706c886c2d9a245ae06e86468e234950af74df55fd7","dd27c7ef26b2b65d8d503863a86e0e6b6b1c7b19","6d1869cb16d1522eddbfa706c886c2d9a245ae06e86468e234950af74df55fd7","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/array_override.md","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","7171ff8463049ae72cfdcf6cb64d3e6aa86ea316","56f3972473b920ae84aa258904351e6c33f5aa91dd6a9832605c386a952ad410","7171ff8463049ae72cfdcf6cb64d3e6aa86ea316","56f3972473b920ae84aa258904351e6c33f5aa91dd6a9832605c386a952ad410","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/campaign.json","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","e17aaaa89cfe9493d0a98c5a1452c78ac72c8ad2","2ecec539a6f70e3c0ac104f7fac60e3cb5b037c6eb043c094caecde4b18c68be","e17aaaa89cfe9493d0a98c5a1452c78ac72c8ad2","2ecec539a6f70e3c0ac104f7fac60e3cb5b037c6eb043c094caecde4b18c68be","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["scripts/forecasting_hpo_sd2_launch/campaign_check.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","5811bdd9bdd94480eef7b76756304928fc8f6001","7e0be8eb9ef8315a2f445ebd09e6e286baa292391fb280f521f2cfb5abb26e75","5811bdd9bdd94480eef7b76756304928fc8f6001","7e0be8eb9ef8315a2f445ebd09e6e286baa292391fb280f521f2cfb5abb26e75","100644","f3f73da106686ddc67da65c2c38da90998cfa6f8"],
+    ["scripts/forecasting_hpo_sd2_launch/closure_report.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","6826c3a62e68f394172da6887248813e94d798e1","0a08f9a2c1e8f728828e33d54015826668c4172b995ca8ceb1314fbf5acd1aa8","6826c3a62e68f394172da6887248813e94d798e1","0a08f9a2c1e8f728828e33d54015826668c4172b995ca8ceb1314fbf5acd1aa8","100644","f3f73da106686ddc67da65c2c38da90998cfa6f8"],
+    ["scripts/forecasting_hpo_sd2_launch/fhpo_tools.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","2d02f43f55fe1750c5377dde57e940dbaee53292","876a6ffe2ea4e69a3e42ba5922e4ecb2d55fabaae62787739202abd5a6685722","2d02f43f55fe1750c5377dde57e940dbaee53292","876a6ffe2ea4e69a3e42ba5922e4ecb2d55fabaae62787739202abd5a6685722","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["scripts/forecasting_hpo_sd2_launch/generate_manifest.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","2f33e83e36c63ffec00e8b69836f399205ff367f","48dce3c5a5cceb702dbc4cc3b6f57b11404662536b9b7ee887d45167d2ce24d6","2f33e83e36c63ffec00e8b69836f399205ff367f","48dce3c5a5cceb702dbc4cc3b6f57b11404662536b9b7ee887d45167d2ce24d6","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["scripts/forecasting_hpo_sd2_launch/gpu_gate.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","367dfd962db7c32c2a7d1edb7179b1e87d2e1389","bce8e51d76ef6ead3e16cba826c95b1e95b9c0e41df0ccf5e3a3ad91e7ab602b","367dfd962db7c32c2a7d1edb7179b1e87d2e1389","bce8e51d76ef6ead3e16cba826c95b1e95b9c0e41df0ccf5e3a3ad91e7ab602b","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/hpo_batch.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","2c32e08a543f26c958fedc09a4d2d8b61aeab033","b72c6342fa81ea9912c98dd8ba4f380edee92cfc72a8ee671cd80a2282b216de","2c32e08a543f26c958fedc09a4d2d8b61aeab033","b72c6342fa81ea9912c98dd8ba4f380edee92cfc72a8ee671cd80a2282b216de","100755","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["scripts/forecasting_hpo_sd2_launch/hpo_batch_worker.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","d55b15845e10765d8a480d7fdc2b65bd9d15b274","74c1ddfe15bbf869f0c9370c5cc2f20281807937e26f6fa94f72534d81d2f5d9","d55b15845e10765d8a480d7fdc2b65bd9d15b274","74c1ddfe15bbf869f0c9370c5cc2f20281807937e26f6fa94f72534d81d2f5d9","100755","16130f4bae11384adf10322aa13933103197718d"],
+    ["scripts/forecasting_hpo_sd2_launch/hpo_batch_worker.sh","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","ad45447618ca2d71ab406f38c32ee14f8ab48f8e","d403048b23d57a9355815a3692fe1162e8f0bf88bbfbf537e42ff190813170a7","ad45447618ca2d71ab406f38c32ee14f8ab48f8e","d403048b23d57a9355815a3692fe1162e8f0bf88bbfbf537e42ff190813170a7","100755","16130f4bae11384adf10322aa13933103197718d"],
+    ["scripts/forecasting_hpo_sd2_launch/manifest.json","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","65210947d9c6bd6b4ccbe670ee70a05b8c2a0e95","1cd1a1a48b61e329987c156f15f07841e3e6002e90629b82968c1dba1cacaa59","65210947d9c6bd6b4ccbe670ee70a05b8c2a0e95","1cd1a1a48b61e329987c156f15f07841e3e6002e90629b82968c1dba1cacaa59","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["scripts/forecasting_hpo_sd2_launch/prepare_batch_campaign.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","1fc29b141fc75019e77b3fe7f195fa50ae7ddb2d","48e7eb495fcfe236f9de59fd708473b4a974f03c64e2671a57b391e9cc2c14b6","1fc29b141fc75019e77b3fe7f195fa50ae7ddb2d","48e7eb495fcfe236f9de59fd708473b4a974f03c64e2671a57b391e9cc2c14b6","100755","16130f4bae11384adf10322aa13933103197718d"],
+    ["scripts/forecasting_hpo_sd2_launch/slurm_hpo_batch.sh","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","b4bd402b7ce618b0f9402f5d035bfce513e657ab","f3f2f6d61979f314876543cb31d31a218747e5d973d434a286972b26833153a7","b4bd402b7ce618b0f9402f5d035bfce513e657ab","f3f2f6d61979f314876543cb31d31a218747e5d973d434a286972b26833153a7","100755","16130f4bae11384adf10322aa13933103197718d"],
+    ["scripts/forecasting_hpo_sd2_launch/slurm_hpo_cell.sh","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","d209f68fc2165f0bc02ea6514946b5907fff4a46","4c7e3895074d6fff292cd3edc079b1b5cf58856c41e89c1d4f2fec962f10bbec","d209f68fc2165f0bc02ea6514946b5907fff4a46","4c7e3895074d6fff292cd3edc079b1b5cf58856c41e89c1d4f2fec962f10bbec","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/source_gate.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","1aa0267bde867450d16b6d3af372f813420d52b5","27b473027f4edc2022515aebc3988e28fb8437801375680aace2f3d88388ddba","1aa0267bde867450d16b6d3af372f813420d52b5","27b473027f4edc2022515aebc3988e28fb8437801375680aace2f3d88388ddba","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/stage_campaign_root.sh","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","9f395cd24f56d2c8596c36bf9256586141fcf105","cae6afb68e9919ea1d481c210b1268df2cab352dd965af3d1fd8f2d2f0c58dcc","9f395cd24f56d2c8596c36bf9256586141fcf105","cae6afb68e9919ea1d481c210b1268df2cab352dd965af3d1fd8f2d2f0c58dcc","100755","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["scripts/forecasting_hpo_sd2_launch/submit_hpo_cells.sh","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","ec65bfd0203bf20aba16663cf2f1525cef9dc0d7","0c4c7f2058f78435da93442d507797e69f11376b6cdfe7e7ef14073cf1129302","ec65bfd0203bf20aba16663cf2f1525cef9dc0d7","0c4c7f2058f78435da93442d507797e69f11376b6cdfe7e7ef14073cf1129302","100755","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/fixtures/fhpo_submitter_cell.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","330d7885e20136b43c763ce3f49d0ca8cf679e81","7ab417ab2519d153f2ccdd3b43ff54d77bc250e60454a71aa0aa20f14d897816","330d7885e20136b43c763ce3f49d0ca8cf679e81","7ab417ab2519d153f2ccdd3b43ff54d77bc250e60454a71aa0aa20f14d897816","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_advance.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","ff3f4c04dcaceaa30998efcfb085f9d0024fa27e","8eb4b807e2a233e5426cf64461c1dc707541a48b55920759b5d40bd39f03bda2","ff3f4c04dcaceaa30998efcfb085f9d0024fa27e","8eb4b807e2a233e5426cf64461c1dc707541a48b55920759b5d40bd39f03bda2","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_amendment.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","15d8a0f62e62e35f1998cf196a5aea8b41825874","0413f63afe3741472a7b6f8ea9b6c8a994501008f1b712a9726fdd284e4459eb","15d8a0f62e62e35f1998cf196a5aea8b41825874","0413f63afe3741472a7b6f8ea9b6c8a994501008f1b712a9726fdd284e4459eb","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_array_override.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","0142d34fcee236d9fcb21547d4b13186d94f58fe","cf9a054b54e17c3ca6f6aef0ab6861c35645bb921f179872c38cf616217ead61","0142d34fcee236d9fcb21547d4b13186d94f58fe","cf9a054b54e17c3ca6f6aef0ab6861c35645bb921f179872c38cf616217ead61","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_batch.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","eecbe21564933fc55bc99f346dff62b79df3439d","c6cf9d94e0037b9f262b99644815072eb8be8096fd65306b24afbc7796b793a7","eecbe21564933fc55bc99f346dff62b79df3439d","c6cf9d94e0037b9f262b99644815072eb8be8096fd65306b24afbc7796b793a7","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["tests/test_fhpo_batch_host.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","e5def657e19ed6a6057bd36dcd32867649da1539","3f1d02b73db16c1e8d62929f89c1bdc7262ab084aad25ae7a6347e0cdcf37f7c","e5def657e19ed6a6057bd36dcd32867649da1539","3f1d02b73db16c1e8d62929f89c1bdc7262ab084aad25ae7a6347e0cdcf37f7c","100644","16130f4bae11384adf10322aa13933103197718d"],
+    ["tests/test_fhpo_batch_integration.py","explicit_fixture_adaptation","5c97f2da55d64a9805443a394060dfd359c1ddda","1baa0fa9f37bae791aa448e5cc825b28a33d5d4a","fa3ddb956c618fad612b01a84f0644251b291f8b6834d25022df6b3b0150818a","9e4b74531acfee33d30514f0dd1685f3b79dd88e","1097ad70e7d07fc734b2bac3653b02b8212a07b82743641db511dcd351e69038","100644","16130f4bae11384adf10322aa13933103197718d"],
+    ["tests/test_fhpo_batch_lifecycle.py","explicit_fixture_adaptation","5c97f2da55d64a9805443a394060dfd359c1ddda","25e302ebacbc82d5c80a3227344b2c6bb1258964","612e3dff318bb0289621b9f00c577a8c596366098975e2f7382eaa0e05551266","3405f86ebd6743a20aba0d6f65157dc7727d59dd","f85a2fd1fe996d2596edf2eddb1713744f145ddb374d84b72cdad1f38de2a377","100644","16130f4bae11384adf10322aa13933103197718d"],
+    ["tests/test_fhpo_batch_training.py","explicit_fixture_adaptation","5c97f2da55d64a9805443a394060dfd359c1ddda","609707564824ae8d7f12840d613bf20ada9ef4c4","a18b237ab87efae5dde4ebee3cb015aac8b1cbacafd7d897f46c3d36145c8ab6","3b548f07a516836fa34cbf0d8c1e7bc476389776","12e53f5f43978e92302ec98208a9f09a838c20f907b17aecb0c3365362199586","100644","16130f4bae11384adf10322aa13933103197718d"],
+    ["tests/test_fhpo_campaign_check.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","c97f86f4c4d87c5d7cbd35b3a2a36122ce0bbbce","c389f69664a1dd63aee7d7bc092b17cc8029ffcdd2bd4b6cf296030d9c2ec1f0","c97f86f4c4d87c5d7cbd35b3a2a36122ce0bbbce","c389f69664a1dd63aee7d7bc092b17cc8029ffcdd2bd4b6cf296030d9c2ec1f0","100644","f3f73da106686ddc67da65c2c38da90998cfa6f8"],
+    ["tests/test_fhpo_cell_script.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","f1ed0bfda5601a233d9a07834adae5519f079086","dbac2700f8205cf3072be40b2751cc60992090c5a507c863d865d2b89f2fd096","f1ed0bfda5601a233d9a07834adae5519f079086","dbac2700f8205cf3072be40b2751cc60992090c5a507c863d865d2b89f2fd096","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_closure_report.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","513842eb24d7ce4bc77d97a487b8e87297e6a08e","07b30267c891aec5f4e83c6f404d8783a3dd2bbbd8102fa442336ff37c75b05a","513842eb24d7ce4bc77d97a487b8e87297e6a08e","07b30267c891aec5f4e83c6f404d8783a3dd2bbbd8102fa442336ff37c75b05a","100644","f3f73da106686ddc67da65c2c38da90998cfa6f8"],
+    ["tests/test_fhpo_historical_artifacts.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","4da8194098b64d40d48e4da55b59da4e515c45d2","3feb375c9098b33418fd3dd509aee6ac18f35773697aa89442436cae63fe634b","4da8194098b64d40d48e4da55b59da4e515c45d2","3feb375c9098b33418fd3dd509aee6ac18f35773697aa89442436cae63fe634b","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["tests/test_fhpo_independent.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","e27df10657bb931089e2e6cdd3052040b22c1ecb","e538c952c2be6d4870dfe14c69ee590a34d0f3d68323203ad10217821ff392d6","e27df10657bb931089e2e6cdd3052040b22c1ecb","e538c952c2be6d4870dfe14c69ee590a34d0f3d68323203ad10217821ff392d6","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_manifest.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","fd2ef769d027158d6129ea37a0ebeeafe1f85163","e27539888c05d7d7179d8fd5621fa804935bf575c778daf316ba7cf1f8821268","fd2ef769d027158d6129ea37a0ebeeafe1f85163","e27539888c05d7d7179d8fd5621fa804935bf575c778daf316ba7cf1f8821268","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"],
+    ["tests/test_fhpo_manifest_and_receipt.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","939f059732c0a650d913f3f49a1c1426804a4792","25ad8498804f68bafb2930c0bbf7a0be1851ec9ea05f99b96c7c5adf581f0878","939f059732c0a650d913f3f49a1c1426804a4792","25ad8498804f68bafb2930c0bbf7a0be1851ec9ea05f99b96c7c5adf581f0878","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_stage_time.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","ce0ad3f570c79df99a00466aed1fa53808373a90","b292d4146beb2d9eb8d8d341bfa6b04cae72ff7151fc4f3ac2b86609f3b19504","ce0ad3f570c79df99a00466aed1fa53808373a90","b292d4146beb2d9eb8d8d341bfa6b04cae72ff7151fc4f3ac2b86609f3b19504","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_staging.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","0b81b58c80038b1b10a4f93282d1e017d320037c","2c85c619857f8b9642849af02259e90ede4a556d5e96313e34a2c95170b1743e","0b81b58c80038b1b10a4f93282d1e017d320037c","2c85c619857f8b9642849af02259e90ede4a556d5e96313e34a2c95170b1743e","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_submitter.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","c5e7b15f5d3fbf85202c9be5c7c597e475a642aa","2698878cfdeb2a6ea5bc841de122b4ee2e5210413622646f04b0232014ac53d9","c5e7b15f5d3fbf85202c9be5c7c597e475a642aa","2698878cfdeb2a6ea5bc841de122b4ee2e5210413622646f04b0232014ac53d9","100644","c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea"],
+    ["tests/test_fhpo_tools.py","byte_exact_port","5c97f2da55d64a9805443a394060dfd359c1ddda","a401af19add13ee478e86648f70f0bc9eb568da0","d31a12df942a7ae01a7af070d04a8b131158b3e3d247bd75f5c9a0071556c4de","a401af19add13ee478e86648f70f0bc9eb568da0","d31a12df942a7ae01a7af070d04a8b131158b3e3d247bd75f5c9a0071556c4de","100644","6d3dba4e2b0b56cde115279b058ff0d4bce4790b"]
+  ],
+  "reuse_columns": [
+    "path",
+    "pre_port_revision",
+    "integrated_blob",
+    "sha256"
+  ],
+  "reused": [
+    ["src/offshore_dl/training/experiment.py","e1c099feed5bd870cb4c2b7de66e04ad743b3fb4","1479a02047e88464168bed75e1da596f8be9f192","680b27322787a28f89ff799afdef6b431c136cda0c8f08e7ea35dd455f1b34e9"],
+    ["scripts/run_optuna_hpo.py","e1c099feed5bd870cb4c2b7de66e04ad743b3fb4","0ccb7074c69843abd880286c54fd0917a5d6f5fd","29aad3f6d3788c9eef3871eade71db1c32925fae370b1a8d15272ecd47fc619a"],
+    ["src/offshore_dl/training/optuna_sampler.py","e1c099feed5bd870cb4c2b7de66e04ad743b3fb4","23537e3004d05b8860b23183ff5e3a6bc51c306d","63cc3a0ae5360f05f0abb153f2eb9c036f79720a46fa12e8d00fd0936e729712"],
+    ["src/offshore_dl/training/optuna_invocation.py","e1c099feed5bd870cb4c2b7de66e04ad743b3fb4","c604b61a83b1751cfcfdf15ef051e8f8b7524b7e","118e814bfd9048facc2bd42d00688737a95a53bfecdfbb644c7e4c89222b8885"]
+  ],
+  "original_input_columns": [
+    "relative_path",
+    "bytes",
+    "sha256",
+    "independent_authority",
+    "protected_origin",
+    "owned_copy"
+  ],
+  "verified_original_inputs": [
+    ["reports/forecasting_repair/sd2/forecasting-hpo-v1.bundle",40839102,"4fbc073ba38d8dc158b720de820a9e511a37e978283e1b7d016da5d07c9d157e","5c97f2da55d64a9805443a394060dfd359c1ddda:tests/test_fhpo_staging.py","/home/samarone/Documents/final_msc_prh-forecasting-preprocessing/reports/forecasting_repair/sd2/forecasting-hpo-v1.bundle","/tmp/offshore-dl-original-inputs-20261003-finalization/reports/forecasting_repair/sd2/forecasting-hpo-v1.bundle"],
+    ["reports/forecasting_repair/sd2/forecasting-hpo-v2.bundle",40840374,"9d11e70dc51082e388be40f71f571d839c33693e6967ac8775abd43ae9b8c1c8","5c97f2da55d64a9805443a394060dfd359c1ddda:tests/test_fhpo_staging.py","/home/samarone/Documents/final_msc_prh-forecasting-preprocessing/reports/forecasting_repair/sd2/forecasting-hpo-v2.bundle","/tmp/offshore-dl-original-inputs-20261003-finalization/reports/forecasting_repair/sd2/forecasting-hpo-v2.bundle"],
+    ["data/processed/ganymede/49_22-Z01Z.parquet",1888491,"a833fa99214c51358c93b0029cac191f35b63c7bfe389fe7fe3a4b6f5bda6d27","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z01Z.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z01Z.parquet"],
+    ["data/processed/ganymede/49_22-Z02Z.parquet",2296729,"a19c33c3e387b89fb5f079ed4c443943d6a59467cba8d27f64ef10fff7377394","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z02Z.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z02Z.parquet"],
+    ["data/processed/ganymede/49_22-Z04.parquet",2848547,"47025e333d5d3f71363171567e71a8808e9fb29147b6e6d8fec308e06e142629","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z04.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z04.parquet"],
+    ["data/processed/ganymede/49_22-Z05Z.parquet",2430180,"b14db5f2f887b532e2e3ff023932742eca725479defd834467e89c2aa7331ed6","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z05Z.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z05Z.parquet"],
+    ["data/processed/ganymede/49_22-Z06.parquet",2573365,"164360bffbb799ef92f84a988a8941ec6062e08a68b88d4c69747198e20c6361","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z06.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z06.parquet"],
+    ["data/processed/ganymede/49_22-Z07.parquet",2426944,"a153eff3a27ea9fabc6a953cffa90fab2a8f35ea976af66dfa855802bee0480b","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z07.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z07.parquet"],
+    ["data/processed/ganymede/49_22-Z08.parquet",1433372,"ce78cbc9a4f73ac89173a9f5ce20c850c5e449c2479f17b02565a4ef79293921","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/ganymede/49_22-Z08.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/ganymede/49_22-Z08.parquet"],
+    ["data/processed/volve/NO_15_9-F-11_H.parquet",796362,"3e66ba82fa9d915c3231d949ef4957fd4c4b409225a1d31696280abc5933f8c6","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/volve/NO_15_9-F-11_H.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/volve/NO_15_9-F-11_H.parquet"],
+    ["data/processed/volve/NO_15_9-F-12_H.parquet",2010735,"dcd73743fc7c5a5fb69374512ee8a0d9f25b7c1e4ff91b43b5cd451343c9ac3c","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/volve/NO_15_9-F-12_H.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/volve/NO_15_9-F-12_H.parquet"],
+    ["data/processed/volve/NO_15_9-F-14_H.parquet",1987879,"aa21d2b13d3f19383b23c06a5125401b4dc7fd542e8d17943dc7b8f257c72ead","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/volve/NO_15_9-F-14_H.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/volve/NO_15_9-F-14_H.parquet"],
+    ["data/processed/volve/NO_15_9-F-15_D.parquet",650689,"139149cf5b26e44398112036c7653a976e3087324ec62cda6a8404a96b795483","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/volve/NO_15_9-F-15_D.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/volve/NO_15_9-F-15_D.parquet"],
+    ["data/processed/volve/NO_15_9-F-1_C.parquet",469949,"a0fe48fdf7edbff8d4bc6a259eb420942b1a14db214b1fc0130efa2e0c73a808","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/volve/NO_15_9-F-1_C.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/volve/NO_15_9-F-1_C.parquet"],
+    ["data/processed/volve/NO_15_9-F-5_AH.parquet",120065,"b81100619de6d82678f209a4b2f2daf2c0384535c6d60f826c0a825b0358a7ce","5c97f2da55d64a9805443a394060dfd359c1ddda:scripts/forecasting_hpo_sd2_launch/campaign.json","/home/samarone/Documents/final_msc_prh-rrv1-main/data/processed/volve/NO_15_9-F-5_AH.parquet","/tmp/offshore-dl-original-inputs-20261003-finalization/data/processed/volve/NO_15_9-F-5_AH.parquet"]
+  ],
+  "m4_object_columns": [
+    "pin",
+    "path",
+    "blob",
+    "sha256"
+  ],
+  "m4_required_objects": [
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","scripts/run_production_3w_features.py","f7e38ea604f64373d78bf9f77f19b8ad78488851","8b80b52c89a84fde9277edd5505dae00c7d6ac5d9320cf503d799ee6b8662df6"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/base.yaml","1d3e57eb2d90443d77cb3d19d19cc73dd4e86660","7af5b22e8baa17f488bda3f5f2bc572a28103c468c65c24a05da415d6ad1b524"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/data/3w.yaml","96f5a727fb2cf9d44280a77e41529eb05bb2d97a","450666eabb03c2ccb091efbf7292d927ff834d84fd828635a9ad84511d52bb34"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/models/random_forest.yaml","64c080d50adb99580027648be5dc1086b07cd33b","a9f75091ec4dd9720a243afc4158b25ab37d827416565a33b8839aa22a324063"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/models/convtimenet.yaml","7a77fd3956c383bc9c3c9c9639f36939d07162d8","3923e6a184eb8602e147699f24f55977fb9a3ef91e4f5c7aaf12d2b5a5443175"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","scripts/run_production_cdf.py","bfcc81347d7e484ea59890ab1e46f1892dd97231","319b438c9a80adc76e314de404fa3c19b95a27007ddd1b551009225b2ad2794d"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/data/cdf.yaml","409e0571fc923242165f8ae1ecc5a2dec22c7997","1d07dfdcd2cd66fe8bd4a70cbfc96b021b6fd82ea022f4517ee0f82f74a74ce9"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/models/lstm.yaml","04a48bd948968bca610a9d9d010a3657ea2c6bc8","b43119dc056d0878a5852d54d741bbd90d3aaf22ceb5dd6e42a64f60775ed5df"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","scripts/run_production_ganymede.py","9d700c5097f025ab2d9b9d333a7a4242564e722d","b67066b1787fa69f2825aa06313fc7f9b498cf9dd22b6f1b2ee690e68c68774a"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/data/ganymede.yaml","7d1711e1f54935526331362884a17f0695859b47","097e6b233a4e031177bde596d4bb34f24cf83b078f7a57dd9c9ff60eafe9429c"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","scripts/run_production_volve.py","16b82f7db2a3df742de1f999329a5a5001fb297a","976f2387b0e13f3ca58bd0f0736e051b27fb6050a9e239d5e4fdf24608190ba9"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","configs/data/volve.yaml","87550cc37d1bd0493251649065c26dd1d2e84732","74571cc6fbaba21a852f60085a1daef3375333d220a2d11daffb213b2ef4c8b2"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","src/offshore_dl/data/forecasting_artifact_validation.py","d4633863823c29453f64d1850a89fedd57012a4f","f2a3d5bba00136bfd067b5a84c98545f9b4a5fb24fcf46d55ac64ed0158aa5a4"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","src/offshore_dl/evaluation/m4_canary_validation.py","63c172c66121aea83eb10c3c02b273e4b0a68db3","774fd06a8e655b7e186cd9eb8382a4bdc8f9c307d2a2f1466f6017d29f683558"],
+    ["e4b03de0a16030eae57e5417e198e860b69341ec","src/offshore_dl/data/forecasting_artifact_validation.py","d4633863823c29453f64d1850a89fedd57012a4f","f2a3d5bba00136bfd067b5a84c98545f9b4a5fb24fcf46d55ac64ed0158aa5a4"],
+    ["e4b03de0a16030eae57e5417e198e860b69341ec","src/offshore_dl/evaluation/m4_canary_validation.py","63c172c66121aea83eb10c3c02b273e4b0a68db3","774fd06a8e655b7e186cd9eb8382a4bdc8f9c307d2a2f1466f6017d29f683558"],
+    ["575e4686936c5fc3335d126a042e95548817e79d","scripts/validate_hpo_3w_results.py","33e6482a1534f29f756f72b9491f5b2021cc2371","e97b6040e98b0e7e215798d699df86052c5fec178c25bb3bca496cffb5b0b7c9"],
+    ["8c66094380ad0f19792dd207015f9b71e8fe659c","scripts/validate_hpo_3w_results.py","33e6482a1534f29f756f72b9491f5b2021cc2371","e97b6040e98b0e7e215798d699df86052c5fec178c25bb3bca496cffb5b0b7c9"],
+    ["c14939b5d28db26ceed456b6c66a38cb988e57a3","src/offshore_dl/data/forecasting_artifact_validation.py","d4633863823c29453f64d1850a89fedd57012a4f","f2a3d5bba00136bfd067b5a84c98545f9b4a5fb24fcf46d55ac64ed0158aa5a4"],
+    ["c14939b5d28db26ceed456b6c66a38cb988e57a3","scripts/run_production_3w_features.py","f7e38ea604f64373d78bf9f77f19b8ad78488851","8b80b52c89a84fde9277edd5505dae00c7d6ac5d9320cf503d799ee6b8662df6"],
+    ["c14939b5d28db26ceed456b6c66a38cb988e57a3","scripts/run_production_cdf.py","bfcc81347d7e484ea59890ab1e46f1892dd97231","319b438c9a80adc76e314de404fa3c19b95a27007ddd1b551009225b2ad2794d"],
+    ["c14939b5d28db26ceed456b6c66a38cb988e57a3","src/offshore_dl/training/experiment.py","fbee4a3a6e16c004277f28f4063b1887c3b1f405","f2dc48dda2be6803e8c2364db9b36910f9bd7be8d8fbd36c1b0ef91b4c0833bf"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","src/offshore_dl/training/experiment.py","fbee4a3a6e16c004277f28f4063b1887c3b1f405","f2dc48dda2be6803e8c2364db9b36910f9bd7be8d8fbd36c1b0ef91b4c0833bf"],
+    ["c14939b5d28db26ceed456b6c66a38cb988e57a3","src/offshore_dl/evaluation/metrics.py","a52a668a58fcb85a5fa1de1d93393ff77a3b55fb","e194c00a6bbde4ad3cd7f67ea4d060cb6d1f0ed3f559968d5c8151c6409b6b93"],
+    ["c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4","src/offshore_dl/evaluation/metrics.py","a52a668a58fcb85a5fa1de1d93393ff77a3b55fb","e194c00a6bbde4ad3cd7f67ea4d060cb6d1f0ed3f559968d5c8151c6409b6b93"]
+  ],
+  "m4_retention": {
+    "published_carrier": {
+      "branch": "work/resumable-3w-hpo-sdumont2",
+      "sha": "b5800be082cb2b1d5e3cf6df53ffa91cc199b219",
+      "current_github_branch_sha_confirmed": true,
+      "local_head_and_remote_tracking_match": true,
+      "metadata_sha256": "f9442c37b8ffdb46f4c84b4bcefb9d4d5fb09f689ec342b57774a9425d4bc6f3"
+    },
+    "pins": {
+      "575e4686936c5fc3335d126a042e95548817e79d": {
+        "tree": "78fe65d76473394ffaf61614c69f484370d96fc0",
+        "ancestor_of_published_carrier": true,
+        "ancestor_of_authoritative_main": false,
+        "ancestor_of_integration": false
+      },
+      "8c66094380ad0f19792dd207015f9b71e8fe659c": {
+        "tree": "9ebbc0f8815ab854b13c23acf966f294f9bc2515",
+        "ancestor_of_published_carrier": false,
+        "ancestor_of_authoritative_main": true,
+        "ancestor_of_integration": true
+      },
+      "c14939b5d28db26ceed456b6c66a38cb988e57a3": {
+        "tree": "9862b4207bde4988e0480a94d9e732396985ac81",
+        "ancestor_of_published_carrier": true,
+        "ancestor_of_authoritative_main": false,
+        "ancestor_of_integration": false
+      },
+      "c342ca75bead46a0bc0e15ff08ee1aeb19a8f5a4": {
+        "tree": "fb0934dc57a96e4a0520fc992ba0e48ff3166042",
+        "ancestor_of_published_carrier": true,
+        "ancestor_of_authoritative_main": false,
+        "ancestor_of_integration": false
+      },
+      "e4b03de0a16030eae57e5417e198e860b69341ec": {
+        "tree": "fea0cf1b31fb1d63e5591df2ef23e859df75d060",
+        "ancestor_of_published_carrier": true,
+        "ancestor_of_authoritative_main": false,
+        "ancestor_of_integration": false
+      }
+    },
+    "limitation": "Current branch metadata plus local immutable ancestry proves a presently published retention carrier. No fresh clone/fetch was performed. A full all-branches fetch including this retained branch plus main is sufficient by reachability; full single-branch integration ancestry or a shallow checkout is not equivalent."
+  },
+  "verification_environment": {
+    "python": "/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python",
+    "version": "CPython3.11.14",
+    "binary_sha256": "6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944",
+    "original_cpu_lock_sha256": "31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea",
+    "additional_wheels": [
+      {
+        "name": "jsonschema",
+        "version": "4.26.0",
+        "filename": "jsonschema-4.26.0-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl",
+        "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
+      },
+      {
+        "name": "jsonschema-specifications",
+        "version": "2025.9.1",
+        "filename": "jsonschema_specifications-2025.9.1-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl",
+        "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe"
+      },
+      {
+        "name": "referencing",
+        "version": "0.37.0",
+        "filename": "referencing-0.37.0-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl",
+        "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231"
+      },
+      {
+        "name": "rpds-py",
+        "version": "0.30.0",
+        "filename": "rpds_py-0.30.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "url": "https://files.pythonhosted.org/packages/f8/1e/372195d326549bb51f0ba0f2ecb9874579906b97e08880e7a65c3bef1a99/rpds_py-0.30.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "sha256": "33f559f3104504506a44bb666b93a33f5d33133765b0c216a5bf2f1e1503af89"
+      }
+    ]
+  },
+  "prior_map": {
+    "path": ".omo/evidence/consolidation-environment-execution/final-preservation/integration.json",
+    "sha256": "69f88d44f01debb34bbb8db2d1c122c06f228a04c0b6ec0f31537cfd918fc63b",
+    "tracked": false,
+    "preserved": true
+  },
+  "receipt_roots": [
+    ".omo/evidence/consolidation-environment-execution",
+    ".omo/evidence/consolidation-finalization-20261003"
+  ],
+  "limits": [
+    "This compact tracked map is a review artifact, not a new historical receipt or an artifact repin.",
+    "Ignored detailed receipts and owned input copies remain local; Git tracking this summary does not publish or independently back them up.",
+    "Subsequent finalization commits may change only the explicitly documented review/record files; tested executable sources must remain byte/mode-identical to tested_head."
+  ]
+}

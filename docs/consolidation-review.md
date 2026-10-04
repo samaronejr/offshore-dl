@@ -1,0 +1,280 @@
+# Local consolidation review package
+
+The accepted local environment and forecasting source/synthetic checkpoint are
+preserved. This finalization recovered and verified twelve additional
+original-input cases and measured the final integrated sources against the
+existing baseline. **Full historical forecasting validation, hosted CI and
+complete repository consolidation remain unaccepted. Merge readiness is held.**
+
+Detailed earlier checkpoints remain in
+[consolidation-record.md](consolidation-record.md). The new
+[tracked source map](consolidation-source-map.json) contains exact donor and
+integrated identities, recovered input hashes and required historical objects.
+The separate [verification-only CI proposal](consolidation-verification-proposal.md)
+is documentation only; no dependency, lock or workflow change was applied.
+
+## Final source and environment identities
+
+| Identity | Exact value |
+| --- | --- |
+| Integration | `integrate/offshore-dl-consolidation-20261003` in `/home/samarone/Documents/offshore-dl-consolidation-20261003` |
+| Final source tested in this pass | `215b10886f990c08a8361df859c001c35af83d83` |
+| Tested tree | `f10704656f9a15ee8b50c5a47c17cc6b58382b45` |
+| Direct source parent | `16130f4bae11384adf10322aa13933103197718d` |
+| Parent tree | `cf2d7f677b51440129deb645285582b2048594cb` |
+| Authoritative baseline | `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, tree `8deb9a7b840be332b0018d73df988d7f6b6e21e7`, existing `/tmp/offshore-dl-consolidation-20261003/base` |
+| Selected interpreter | `/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`, CPython 3.11.14 |
+| Interpreter SHA256 | `6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944` |
+| Original CPU lock SHA256 | `31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea` |
+
+`215b1088` is a direct documentation-only child of `16130f4b`: only
+`docs/PROJECT_MAP.md`, `docs/consolidation-record.md` and `scripts/README.md`
+differ. All 1,501 non-document tree entries are equal, with their mode/blob/path
+manifest SHA256 `fbb7b1ea0ae4ef9cc9c83dc7eaf59fb0557dc42456d2c025cf9584fbf25762e8`.
+Finalization commits add review documents and the latest record pointer only;
+they preserve this tested executable source. Their identities belong in the
+latest record entry and final local Git receipt, not a retroactively renamed
+test receipt. All 38 completed commits through `215b1088` remain ancestors.
+
+The source map covers the final 46 forecasting/shared paths: six reconciled
+source/tests and forty audited port paths, of which 37 are byte-exact and three
+have the previously approved fixture adaptations. It also pins four reused
+infrastructure files. Earlier capability mappings remain in the record; this
+map does not pretend to cover every one of the 252 main-relative changed paths.
+
+The prior referenced map,
+`.omo/evidence/consolidation-environment-execution/final-preservation/integration.json`,
+is ignored and untracked. It is preserved. The compact review map is staged
+explicitly in `docs/`; no `.omo` file, receipt payload or historical input is
+force-added.
+
+## Separate verification statuses
+
+| Claim | Result and limit |
+| --- | --- |
+| Approved local environment | Verified, reused without reinstall. Four additions remain jsonschema 4.26.0, jsonschema-specifications 2025.9.1, referencing 0.37.0 and rpds-py 0.30.0. Original pins, both borrowed environments and editable hooks are unchanged. |
+| Forecasting source integration | Completed through `16130f4b`; tested at the byte-equivalent `215b1088` checkpoint. Shared classification/RAM/Stage-1 behavior was reconciled, not replaced wholesale. |
+| Audited synthetic launch acceptance | Reused the unchanged six-group 576-case receipts, with their source/dependency/worker bindings. No rerun for these documentation edits. |
+| Previously available historical cases | Reused the separately verified 24 cases: 21 exact legacy-corpus refusals, two support negatives and one synthetic positive. This does not validate historical numerical results. |
+| Newly recovered original-input cases | **12 passed**, zero failures/errors/skips/timeouts: eleven staging cases and one manifest identity case. |
+| Fresh final cross-track comparison | Baseline **860 passed / 8 failed / 6 skipped**; candidate **2,210 passed / the same 8 failures / the same 6 skips**, zero remaining introduced failures/errors. **63 storage subtests** passed separately. |
+| Full original audited family / full historical acceptance | **Held: eight exact original-input cases remain unrun**. No complete 620-case family run or full forecasting acceptance claim. |
+| Main-relative / hosted CI acceptance | Held on the concrete static, dependency, artifact and hosted-fidelity requirements below. |
+
+These counts are different selections and claims. They must not be added into a
+repository-wide pass total. The fresh candidate has 2,224 unique top-level nodes;
+the fresh baseline has 874. The earlier `9395ac94` comparison is retained as an
+earlier checkpoint and was not substituted for these measurements.
+
+Actual parent, fresh-child and pytest-worker imports use the selected
+interpreter and each arm's explicit roots, with CPU/offline/no-bytecode/thread1
+settings and owned outputs. The read-only preservation verifier, SHA256
+`868f325ab2763cd3c09eeb36cd57f226f74273e0dde7b4e6c833993d5dfe63de`, passed again
+during this finalization. All 49,922 original package files and physical copies
+match their recorded hashes and have different corresponding inodes; both
+borrowed inventories/hooks/VCS identities and all four CPU locks match.
+Fresh real schema behavior accepts the positive and refuses four negatives;
+the actual native rpds module loads. See
+[preservation/verification.json](../.omo/evidence/consolidation-finalization-20261003/preservation/verification.json).
+
+### Retained regression failure and exact retry boundary
+
+The first candidate main attempt produced 1,999 passes, 43 failures, six skips
+and 21 setup errors. Its 35 additional failures and 21 errors occurred before
+application import when `tests/stage2_grant_support.py`'s temporary `python3`
+symlink caused the copied uv interpreter to look for stdlib under `/install`.
+The first attempt is retained and dependent arms stopped.
+
+The verification-only plugin replaced only newly owned fixture symlinks with
+wrappers executing the same absolute selected interpreter. All 61 cases in
+`test_stage2_cpu_lane.py`, `test_stage2_grant.py` and
+`test_validate_3w_stage2_results.py` then passed. The entire three-module node
+set, including its five initially passing cases, was replaced once in the
+effective union; passing unaffected scopes were not rerun or double-counted.
+All source/helpers, assertions, parameters and fake scheduler/container
+boundaries are unchanged. Unmodified default alias portability is still not
+claimed for this environment.
+
+There are 58 before-fixture alias child identity proofs. A supplementary real
+native JSON/SQLite/NumPy proof ran during the retry; its first `_json.__file__`
+metadata probe failed because the module is built in, and the corrected
+`__spec__.origin` probe passed. Both diagnostic receipts and the timing are
+preserved. Direct-interpreter native verification preceded tests. Cumulative
+candidate execution was 976.166 seconds within the unchanged 1,800-second
+bound; no test timeout was extended.
+
+Seven inherited failure messages match the fresh baseline byte-for-byte; the
+eighth differs only by a generated MagicMock ID. The six skip messages match.
+The eight failure identities remain:
+
+- `tests/test_forecasting_profile_integration.py::test_optuna_objective_threads_forecasting_preprocessing_profile`
+- `tests/test_missingness.py::test_threew_runner_fits_imputer_without_heldout_sentinel`
+- `tests/test_packaging_imports.py::test_build_experiment_forwards_label_smoothing`
+- `tests/test_packaging_imports.py::test_patchtst_build_experiment_sanitizes_short_window_kwargs`
+- `tests/test_production.py::TestGanymedeOutputNaming::test_default_naming`
+- `tests/test_production.py::TestGanymedeOutputNaming::test_horizon_mode_naming`
+- `tests/test_production.py::TestGanymedeOutputNaming::test_per_well_mode_naming`
+- `tests/test_production.py::TestEmptySplitsGuard::test_empty_splits_returns_zero_folds`
+
+Six inherited skips concern two CUDA cases, two missing processed-Ganymede
+cases and two installed-backend unavailability probes. The unchanged 108
+explicitly unrun requirements are 74 model-weight, one zero-shot CUDA, 28
+external-data/workbook/campaign and five real-cache identity cases. Exact nodes,
+reasons, argv, XML, initial failures and before/after 527-base/707-candidate
+source freezes are linked in
+[regressions/final-report.md](../.omo/evidence/consolidation-finalization-20261003/regressions/final-report.md).
+
+## Bounded original-input recovery and eight remaining cases
+
+The finite search closed after 695 path records and 5,619 authenticated cached
+archive headers: five recorded local roots, exact named C1/C2 snapshot roots
+and three retained archives. No new remote or machine was accessed; no symlink
+route was followed or archive payload extracted. This was a different-target
+reuse of the earlier archive inventory, not a repeat task-13 helper search.
+
+Fifteen originals, 103,612,783 bytes, were independently authenticated and
+physically copied to the new owned
+`/tmp/offshore-dl-original-inputs-20261003-finalization`. The two Git bundles
+came from `final_msc_prh-forecasting-preprocessing/reports/forecasting_repair/sd2`;
+the thirteen campaign-pinned Parquets came from `final_msc_prh-rrv1-main/data/processed`.
+Every protected original and recovered copy retained its original hash.
+
+The v1 bundle SHA256 is
+`4fbc073ba38d8dc158b720de820a9e511a37e978283e1b7d016da5d07c9d157e`,
+producer `a4b8cb87e31f959c5d612ca31d0917f3dbd1bb97`; v2 SHA256 is
+`9d11e70dc51082e388be40f71f571d839c33693e6967ac8775abd43ae9b8c1c8`,
+producer `e34dd06ff609bf883f0095c8f5964adeb356b8c3`. Every recovered path and
+independent original SHA256 is in the tracked source map.
+
+The eleven original `test_fhpo_staging.py` cases exercise current `215b1088`
+`stage_campaign_root.sh` / `source_gate.py` against those actual original
+bundles, with original refusal/corruption assertions. The one
+`test_fhpo_manifest.py::test_campaign_contract_and_input_identities` hashes
+the original data, manifest, bundle and producer Git/config objects using the
+current selected test/generator/campaign bindings. Only bundle path globals and
+its owned verification-view root are remapped. That view uses real bundle Git
+objects, with local-only protocols/config/hooks isolation; it executes no
+producer training, scheduler or container payload. All 77 recorded local
+command invocations matched the reviewed boundaries; no unexpected external
+call or surviving owned child occurred.
+
+The remaining paths below are relative to
+`/home/samarone/Documents/final_msc_prh-forecasting-preprocessing`. **Observed
+current hashes are not independently verified original hashes.** The required
+new evidence is an independently retained original checksum/publication seal
+and, for databases, a proven consistent sealed snapshot with complete identity
+and state closure. This is an identity gate, not a local permission failure.
+
+| Input key | Required original path / present-day SHA256 |
+| --- | --- |
+| R8 | `.omo/evidence/forecasting-hpo-refly/task-r8-budget.json`; observed `4214eb9ebb8fb5d9f00cbebbd1ebf3d5c552f35f55322eaf9dd71973dbab38f7` |
+| C1 accounting | `.omo/evidence/forecasting-hpo-sdumont2/fhpo-20260916T035856Z/accounting/s0-chunk-01.json`; observed `d9426a29b8ff5d22930381a806684048421fcd852fae0bf1eaf61371aec01397` |
+| C1 sacct | Same campaign's `accounting/s0-chunk-01.sacct.txt`; observed `6c12f7fba626456d7f4d603c826711ae064fefba9219dfc407e1533fbb77d08d` |
+| R7 | `.omo/evidence/forecasting-hpo-refly/task-r7-sacct-final.txt`; observed `9762832f5929b640f6ef02b35d9442b368da5b557d62e4612c872da8c1b4e2cf` |
+| C1 snapshot | `.omo/evidence/forecasting-hpo-sdumont2/fhpo-20260916T035856Z/final-collect/`; adjacent campaign-root `MANIFEST.sha256` observed `b2a939cd70f5cbb1710ee6dc9e4ab5b16c44990c2dd9b7b6662718c4b8d7aa71` is not an independent original seal |
+| C2 snapshot | `results/fhpo-20260916T193836Z/{campaign.json,manifest.json,r7-preflight/}`; observed campaign `bccdb5b3d81c8acb3e5d01e242d5e9dbf6b8bec5d4cfeff00cdfe25e55270019`, manifest `fe106734b9afe1fe496a409949d3749a84ce4c851d8a4269cd979e1798909334`; original receipts/database seal remains unproved |
+| Screening receipt | `results/fsd2-20260914T120704Z/receipts/cell-00.attempt-1.json`; observed `decee22ccee3ef9bf475c17c671cd7a9ea4654bbb853f78a745443ce4efb95e8`; adjacent mutable manifest observed `1649d98c9d659332be178c9a68faa267ab18a1d35909cda4c3ccdc2a69734901` does not independently authenticate it |
+
+| Exact not-run selector | Required input keys |
+| --- | --- |
+| `tests/test_fhpo_closure_report.py::test_close_cumulative_budget_reporting` | R8, C1 accounting |
+| `tests/test_fhpo_closure_report.py::test_close_cumulative_two_canonical_sources` | R8, C1 accounting |
+| `tests/test_fhpo_closure_report.py::test_close_cumulative_sacct_source` | C1 sacct |
+| `tests/test_fhpo_closure_report.py::test_close_prior_source_rejects_noncanonical_sacct` | R7 |
+| `tests/test_fhpo_closure_report.py::test_close_prior_source_duplicate_rejected` | C1 accounting |
+| `tests/test_fhpo_closure_report.py::test_matrix_real_c2_preflight_receipts` | C2 snapshot |
+| `tests/test_fhpo_closure_report.py::test_matrix_real_c1_sealed_bundle` | C1 snapshot |
+| `tests/test_fhpo_historical_artifacts.py::test_reference_screening_receipt_is_not_hpo` | Screening receipt |
+
+Thirty-two SQLite filenames were inventoried, including backups; none was
+opened or copied. No database, accounting record, receipt, Parquet or bundle
+was regenerated as historical evidence. The examined archives provided none of
+the remaining targets. Search is closed; this negative conclusion applies only
+to the finite examined locations. See
+[original-input-recovery/report.md](../.omo/evidence/consolidation-finalization-20261003/original-input-recovery/report.md)
+for its immutable allowlist, identities, member receipt and exact execution.
+
+## Main-relative static and CI blockers
+
+The actual changed-Python scope is 224 paths (57 present in main, 167 added).
+The existing `ruff_delta.py` policy uses exact relative path/rule/message
+multisets and fails on any additional occurrence without offsetting resolved
+findings. It was reused against the existing baseline worktree; no extra
+registered worktree or policy exception was created.
+
+| Diagnostic debt | Fresh result and attribution |
+| --- | --- |
+| Ruff inherited from main | 136 occurrences remain; 31 were resolved. Base total 167; candidate total 544. |
+| Ruff imported from donors | **408 main-relative additions: 396 from audited FHPO source and twelve earlier donor-preserved findings. Existing delta gate fails.** Donor equality is provenance, not main inheritance. |
+| Ruff newly created by the final source adaptation | No unmatched donor-differential occurrence; this does not cancel the 408 additions. |
+| Type errors | Base 400, candidate 560; 347 main-inherited/contextually matched and 213 FHPO-donor errors, zero unmatched adaptation errors. Typing remains informational under current CI. |
+| Type warnings | Base 3,512, candidate 15,676: 3,156 exact main inheritance, 6,508 FHPO donor, 5,514 earlier new-file, twenty shared-reconciliation additions and **478 unresolved shared-context warnings**. No warning-clean claim. |
+
+The twelve earlier Ruff additions are TRY004 at
+`scripts/aggregate_forecasting_results.py:456`; ten TRY004 occurrences at
+`scripts/lib/stage1_segment_evidence.py:234,244,261,391,405,437,484,649,652,656`;
+and B010 at `tests/test_stage1_segment_contract.py:206`. The prior thirteen
+contract-sensitive holds remain deferred; the policy matches
+`scripts/sweep_utils.py:253` against main's same-key occurrence, hence twelve
+earlier additions. No exception class/message, reexport, frozen-dataclass
+refusal, script/package identity or checker suppression was changed here.
+
+Local authorized Ruff was 0.16.4; required hosted Ruff is 0.16.3. The algorithm
+is exact, but these counts are not represented as an unrun hosted-version
+measurement. The basedpyright versions/scope also differ from informational
+hosted checking. Full file/line/rule/message/source attribution and raw checker
+outputs are in [static-review/report.md](../.omo/evidence/consolidation-finalization-20261003/static-review/report.md).
+
+The unchanged hosted CPU installer uses the historical CPU lock and editable
+project with `--no-deps`; neither declares the mandatory jsonschema chain.
+`test_fhpo_manifest_and_receipt.py` therefore lacks a hosted collection
+prerequisite. The current hosted partition also includes original-input cases
+and is broader than these bounded measurements. Collection errors remain hard
+failures, and no inherited-node baseline or partition was altered.
+
+The tracked map's 25 required M4 object/path/hash identities are locally present.
+Current read-only GitHub branch metadata confirms the original retention
+carrier `work/resumable-3w-hpo-sdumont2` at `b5800be082cb2b1d5e3cf6df53ffa91cc199b219`.
+Four required pins are its ancestors; the fifth is retained through main.
+This supports all-branches historical distribution including that carrier and
+main. It is not a fresh-clone execution certificate; a shallow or integration-
+only checkout is not equivalent. Missing originals must fail rather than fall
+back to current source. The proposal records the exact object and environment
+requirements without applying a dependency or CI change.
+
+## Preserved unresolved scopes and publication decision
+
+Task-13 remains blocked on exact original
+`.omo/evidence/resumable-3w-hpo-sdumont2/task-13/reproduce-storage-blocker.py`
+provenance/distribution. No exhausted helper search was repeated, mutable helper
+executed, historical oracle replaced or full 106-case lifecycle claimed.
+Checkpoint 9's contract decisions remain deferred, with their existing
+comparison in the record. Stage-2 shared/GPU admission, five real-cache data
+identities, full segmented launch/restart, external data/models, independent
+backup/restore and retirement retain their recorded dispositions. No working
+area is declared safe to retire.
+
+[PR #35](https://github.com/samaronejr/offshore-dl/pull/35) is a separate
+OPEN/DRAFT revision, `fbad29de1f45b169468ae9f7edfbdefbf56abcdb`, on
+`forecasting/preprocessing-audit`, base `3d2cee59`. At the read-only refresh it
+had fifteen PR-only commits; integration through `215b1088` had 38
+integration-only commits, with the authoritative base as merge-base. Its
+reported failing checks belong to that PR revision. It neither contains this
+integration nor inherits these test receipts. Its old four-commit/no-HPO body
+is not a description of the integrated source.
+
+The proposed publication action is an ordinary, non-force push of this
+integration branch and a **new draft PR against main**, after separate remote
+authorization, titled “Consolidate classification and forecasting workflows
+with preserved provenance.” Use the final documentation descendant as the
+publication tip and state `215b1088` / `16130f4b` as the tested source identities.
+Attach this tracked review package and disclose the CI and historical gates.
+It may be reviewed as a draft; merge is held pending the stated acceptance
+requirements. Keep PR #35 and its divergent commits unchanged. No remote write,
+PR operation, CI rerun, experiment or cleanup was performed in this pass.
+
+Detailed receipts remain local and ignored, and the owned verification inputs
+remain outside protected input paths. The compact tracked package makes the
+claims reviewable; it does not publish those assets or certify independent
+backup. The bounded finalization stops with the exact remaining requirements
+above, rather than starting another audit or broad cleanup.
