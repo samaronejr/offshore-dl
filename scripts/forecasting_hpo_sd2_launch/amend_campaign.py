@@ -154,7 +154,7 @@ def load_chain(root):
                                 and re.fullmatch("[0-9a-f]{64}", value) for key, value in new.items()), "BIN")
                 require(isinstance(row.get("commit"), str) and re.fullmatch("[0-9a-f]{40}", row["commit"]), "COMMIT")
                 bins = sum(1 for earlier in rows if earlier["kind"] == "bin")
-                require(row.get("previous_dir") == "bin.prev-%d" % (bins + 1), "PREVIOUS_DIR")
+                require(row.get("previous_dir") == f"bin.prev-{bins + 1:d}", "PREVIOUS_DIR")
                 accepted = new
         except (AmendmentError, KeyError, TypeError, ValueError) as error:
             raise AmendmentError("AMENDMENT_INVALID:%s:%s" % (name, error))
@@ -303,7 +303,7 @@ def amend_bin(root, args):
         require(not active, "CAMPAIGN_JOBS_ACTIVE: %s changes %s; wait for %s"
                 % (TOOL, ",".join(late), ",".join(active)))
     bins = root / "bin"
-    previous = root / ("bin.prev-%d" % (sum(1 for row in chain if row["kind"] == "bin") + 1))
+    previous = root / (f"bin.prev-{sum((1 for row in chain if row['kind'] == 'bin')) + 1:d}")
     if previous.exists():
         # Resume after an interrupted install: the kept copy must be exact and
         # every live file must be either its accepted or its new version.

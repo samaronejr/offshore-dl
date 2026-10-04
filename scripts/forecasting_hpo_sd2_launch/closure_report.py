@@ -296,9 +296,7 @@ def build_summary(
     add("")
     add("- written_utc: %s" % tools._utc_now())
     add(
-        "- generated_by: %s (mechanical sections only; incident narrative "
-        "is recorded separately by the closure operator)"
-        % "scripts/forecasting_hpo_sd2_launch/closure_report.py"
+        '- generated_by: scripts/forecasting_hpo_sd2_launch/closure_report.py (mechanical sections only; incident narrative is recorded separately by the closure operator)'
     )
     if classification is not None:
         add("- classification: %s" % classification.get("classification"))
@@ -308,19 +306,14 @@ def build_summary(
         add("- classification: (classification.json not present; run "
             "fhpo_tools.py close first)")
     add("- remote_root: %s" % (campaign.remote_root or ""))
-    add("- cells: %d" % len(bundle.cells))
+    add(f"- cells: {len(bundle.cells):d}")
     status_counts: dict = {}
     for outcome in outcomes.values():
         status_counts[outcome["status"]] = (
             status_counts.get(outcome["status"], 0) + 1
         )
     add(
-        "- cell outcomes: %s"
-        % "; ".join(
-            "%s=%d" % (status, status_counts[status])
-            for status in tools.CELL_STATUSES
-            if status_counts.get(status)
-        )
+        f"- cell outcomes: {'; '.join(('%s=%d' % (status, status_counts[status]) for status in tools.CELL_STATUSES if status_counts.get(status)))!s}"
         or "none"
     )
     add(
@@ -673,7 +666,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         unknown = emit - {"matrix", "summary", "manifest"}
         if unknown:
             raise tools.ToolError(
-                tools.EXIT_EVIDENCE, "UNKNOWN_EMIT %s" % sorted(unknown)
+                tools.EXIT_EVIDENCE, f"UNKNOWN_EMIT {sorted(unknown)!s}"
             )
         out_dir = args.out_dir.resolve() if args.out_dir else bundle.evid
         outcomes = {

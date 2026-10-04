@@ -825,8 +825,7 @@ def parse_sacct(text: str) -> list:
         if len(parts) != len(SACCT_FIELDS):
             raise ToolError(
                 EXIT_EVIDENCE,
-                "MALFORMED_SACCT_ROW line=%d fields=%d expected=%d"
-                % (number, len(parts), len(SACCT_FIELDS)),
+                f"MALFORMED_SACCT_ROW line={number:d} fields={len(parts):d} expected={len(SACCT_FIELDS):d}",
             )
         job_id_raw, job_id, _name, state, exit_code, elapsed, start, end, node, rss, tres = parts
         array_job_id, _, index_text = job_id.partition("_")
@@ -1124,7 +1123,7 @@ def _db_verdict(
         return "study_db_missing:%s" % db_path
     try:
         connection = sqlite3.connect(
-            "file:%s?mode=ro" % _uri_quote(str(db_path)), uri=True, timeout=60
+            f"file:{_uri_quote(str(db_path))!s}?mode=ro", uri=True, timeout=60
         )
     except sqlite3.Error as error:
         return "study_db_unopenable:%s" % error
@@ -1218,7 +1217,7 @@ def oracle_verdict(
     if isinstance(best_params, dict):
         stale = sorted(best_params.keys() & FORBIDDEN_BEST_PARAMS)
         if stale:
-            return reject("stale_search_space:best_params stale=%r" % stale)
+            return reject(f"stale_search_space:best_params stale={stale!r}")
 
     # attempted := n_trials_total only. Legacy n_trials is diagnostic context,
     # never a fallback count: even legacy n_trials == target must be rejected.
@@ -1563,7 +1562,7 @@ def cmd_validate(
             % (index, "preflight" if preflight else "science", status,
                (" reason=" + reason) if reason else "")
         )
-    print("VALIDATE_SUMMARY validated=%d rejected=%d" % (len(indices) - rejected, rejected))
+    print(f"VALIDATE_SUMMARY validated={len(indices) - rejected:d} rejected={rejected:d}")
     return 0
 
 
@@ -2062,7 +2061,7 @@ def _study_counts(db_path: Path, study_name: str) -> dict | None:
         return None
     try:
         connection = sqlite3.connect(
-            "file:%s?mode=ro" % _uri_quote(str(db_path)), uri=True
+            f"file:{_uri_quote(str(db_path))!s}?mode=ro", uri=True
         )
     except sqlite3.Error:
         return None

@@ -187,7 +187,7 @@ def array_spec(indices: Sequence[int]) -> str:
         runs.append((start, previous))
         start = previous = index
     runs.append((start, previous))
-    return ",".join(str(low) if low == high else "%d-%d" % (low, high)
+    return ",".join(str(low) if low == high else f"{low:d}-{high:d}"
                     for low, high in runs)
 
 
@@ -198,7 +198,7 @@ def study_counts_ro(db_path: Path, study_name: str) -> tuple[dict | None, str | 
         return None, None
     try:
         connection = sqlite3.connect(
-            "file:%s?mode=ro" % _uri_quote(str(db_path)), uri=True)
+            f"file:{_uri_quote(str(db_path))!s}?mode=ro", uri=True)
     except sqlite3.Error as error:
         return None, "OPEN_FAILED %s" % error
     try:
@@ -612,7 +612,7 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
         _append_jsonl(log_path, record)
         _write_json(latest_path, record)
         summary = ["cell=%02d %s%s" % (int(index), entry["action"],
-                   (" WARN_WORKER_EXITS=%d" % len(entry["worker_exit_warnings"]))
+                   (f" WARN_WORKER_EXITS={len(entry['worker_exit_warnings']):d}")
                    if entry.get("worker_exit_warnings") else "")
                    for index, entry in sorted(record["cells"].items(),
                                               key=lambda item: int(item[0]))]
@@ -723,7 +723,7 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             record["cells"][index] = {"action": "WAIT:%s:chunk-%02d.attempt-%d" % (
                 entry["state"], entry["chunk"], entry["attempt"])}
         if not cell_mode:
-            return finish("WAIT", "IN_FLIGHT:%s" % ",".join(sorted(in_flight)), 0)
+            return finish("WAIT", f"IN_FLIGHT:{','.join(sorted(in_flight))!s}", 0)
 
     # 3. Classify only idle cells. In cell mode the submitter also reconciles
     #    every older writer under its lock before admitting this study again.
@@ -821,11 +821,11 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             choice = ((entry["next_chunk"], entry["next_attempt"]), [entry["index"]])
     if choice is None:
         if in_flight:
-            return finish("WAIT", "IN_FLIGHT:%s" % ",".join(sorted(in_flight)), 0)
+            return finish("WAIT", f"IN_FLIGHT:{','.join(sorted(in_flight))!s}", 0)
         stopped = sorted(index for index, entry in classified.items()
                          if entry["state"] == "stop")
         reason = ("STAGE_COMPLETE" if not stopped
-                  else "STAGE_TERMINAL:stopped=%s" % ",".join(str(i) for i in stopped))
+                  else f"STAGE_TERMINAL:stopped={','.join((str(i) for i in stopped))!s}")
         return finish("DONE", reason, 0)
     (chunk, attempt), chosen = choice
     if cell_mode:
