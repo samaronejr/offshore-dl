@@ -303,7 +303,7 @@ def amend_bin(root, args):
         require(not active, "CAMPAIGN_JOBS_ACTIVE: %s changes %s; wait for %s"
                 % (TOOL, ",".join(late), ",".join(active)))
     bins = root / "bin"
-    previous = root / (f"bin.prev-{sum((1 for row in chain if row['kind'] == 'bin')) + 1:d}")
+    previous = root / (f"bin.prev-{sum(1 for row in chain if row['kind'] == 'bin') + 1:d}")
     if previous.exists():
         # Resume after an interrupted install: the kept copy must be exact and
         # every live file must be either its accepted or its new version.

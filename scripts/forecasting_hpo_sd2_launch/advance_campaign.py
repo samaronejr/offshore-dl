@@ -825,7 +825,7 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
         stopped = sorted(index for index, entry in classified.items()
                          if entry["state"] == "stop")
         reason = ("STAGE_COMPLETE" if not stopped
-                  else f"STAGE_TERMINAL:stopped={','.join((str(i) for i in stopped))!s}")
+                  else f"STAGE_TERMINAL:stopped={','.join(str(i) for i in stopped)!s}")
         return finish("DONE", reason, 0)
     (chunk, attempt), chosen = choice
     if cell_mode:

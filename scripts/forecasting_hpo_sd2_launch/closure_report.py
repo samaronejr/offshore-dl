@@ -313,8 +313,7 @@ def build_summary(
             status_counts.get(outcome["status"], 0) + 1
         )
     add(
-        f"- cell outcomes: {'; '.join(('%s=%d' % (status, status_counts[status]) for status in tools.CELL_STATUSES if status_counts.get(status)))!s}"
-        or "none"
+        f"- cell outcomes: {'; '.join('%s=%d' % (status, status_counts[status]) for status in tools.CELL_STATUSES if status_counts.get(status))!s}"
     )
     add(
         "- consumed_hours (campaign scope): %.6f allocated GPU-hours "
