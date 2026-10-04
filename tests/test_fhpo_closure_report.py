@@ -534,6 +534,39 @@ def test_matrix_expected_refusal_mismatch_is_violation(bundle: Path) -> None:
     assert row["scope_consistent"] == "violated"
 
 
+@pytest.mark.parametrize("unreadable,expected", [
+    (0, ""), (1, "unreadable_receipts:1"), (2, "unreadable_receipts:2"),
+])
+def test_matrix_unreadable_receipt_counts_preserve_inputs(
+    bundle: Path, unreadable: int, expected: str,
+) -> None:
+    save_json(
+        _receipt_path(bundle, 2, 2, 1),
+        make_receipt(2, 2, 1, disposition="chunk_exhausted", total=1,
+                     complete=1, chunk_role="trial"),
+    )
+    for namespace in range(unreadable):
+        path = _receipt_path(bundle, 2, 1, 1, preflight=namespace == 1)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{" if namespace == 0 else "[]", encoding="utf-8")
+    before = {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
+
+    outcome = tools.cell_closure_status(tools.load_bundle(bundle), 2)
+    assert outcome["anomalies"] == ([expected] if expected else [])
+    assert outcome["status"] == "attempted_open"
+    assert outcome["terminal"] is False
+    assert {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()} == before
+
+    out_dir = bundle / "report"
+    result = run_report("--evid", str(bundle), "--out-dir", str(out_dir))
+    assert result.returncode == 0, result.stderr
+    _data, outcomes = _read_matrix(out_dir / "matrix.csv")
+    row = {int(r["array_index"]): r for r in outcomes}[2]
+    assert row["anomalies"] == expected
+    assert row["status"] == "attempted_open"
+    assert all((bundle / path).read_bytes() == content for path, content in before.items())
+
+
 # --------------------------------------------------------- real fixtures
 
 

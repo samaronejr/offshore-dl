@@ -320,6 +320,64 @@ def verdict(bundle_path: Path, index: int, *, preflight: bool = False) -> dict:
     return load_json(bundle_path / name)
 
 
+@pytest.mark.parametrize("index,expected", [
+    (0, "EVID_INPUTS_MISSING FIELD_TYPE manifest.cells[0].array_index expected integer"),
+    (7, "EVID_INPUTS_MISSING FIELD_TYPE manifest.cells[7].array_index expected integer"),
+])
+def test_manifest_cell_context_refusal_preserves_order_and_effects(
+    bundle: Path, index: int, expected: str,
+) -> None:
+    manifest = load_json(bundle / "manifest.json")
+    manifest["cells"][index]["array_index"] = True
+    del manifest["cells"][index]["cell_id"]
+    manifest_path = save_json(bundle / "manifest.json", manifest)
+    campaign = load_json(bundle / "campaign.json")
+    campaign["manifest"]["sha256"] = tools.sha256_file(manifest_path)
+    save_json(bundle / "campaign.json", campaign)
+    before = {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
+
+    with pytest.raises(tools.ToolError) as raised:
+        tools.load_bundle(bundle)
+    assert raised.value.code == tools.EXIT_INPUTS
+    assert raised.value.message == expected
+    assert isinstance(raised.value.__cause__, tools.ToolError)
+    assert raised.value.__cause__.code == tools.EXIT_EVIDENCE
+    result = run_cli("validate", "--evid", str(bundle))
+    assert result.returncode == tools.EXIT_INPUTS
+    assert result.stdout == ""
+    assert result.stderr == f"fhpo: {expected}\n"
+    assert {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("mismatch", ["cells", "gate-hours"])
+def test_bundle_size_and_gate_refusal_preserves_message_and_effects(
+    bundle: Path, mismatch: str,
+) -> None:
+    campaign = load_json(bundle / "campaign.json")
+    if mismatch == "cells":
+        manifest = load_json(bundle / "manifest.json")
+        manifest["cells"].pop()
+        manifest_path = save_json(bundle / "manifest.json", manifest)
+        campaign["manifest"]["sha256"] = tools.sha256_file(manifest_path)
+    else:
+        campaign["budget"]["gate_hours"] = 169.5
+    save_json(bundle / "campaign.json", campaign)
+    before = {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
+    expected = "EVID_INPUTS_MISSING expected 8 cells and gate_hours=170.0"
+
+    with pytest.raises(tools.ToolError) as raised:
+        tools.load_bundle(bundle)
+    assert raised.value.code == tools.EXIT_INPUTS
+    assert raised.value.message == expected
+    assert isinstance(raised.value.__cause__, tools.ToolError)
+    assert raised.value.__cause__.code == tools.EXIT_INPUTS
+    result = run_cli("validate", "--evid", str(bundle))
+    assert result.returncode == tools.EXIT_INPUTS
+    assert result.stdout == ""
+    assert result.stderr == f"fhpo: {expected}\n"
+    assert {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()} == before
+
+
 # --------------------------------------------------------------------- accept
 
 

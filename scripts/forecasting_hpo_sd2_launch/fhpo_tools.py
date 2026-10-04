@@ -622,7 +622,7 @@ def _parse_cells(payload: JsonObject) -> tuple[Cell, ...]:
         if not isinstance(entry, dict):
             raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE manifest.cells[] expected object")
         raw = entry
-        where = "manifest.cells[%d]" % position
+        where = f"manifest.cells[{position:d}]"
         index = _req_int(raw, "array_index", where)
         if index != position:
             raise ToolError(
@@ -795,7 +795,7 @@ def load_bundle(evid: Path) -> Bundle:
         if len(cells) != N_CELLS or campaign.gate_hours != GATE_HOURS:
             raise ToolError(
                 EXIT_INPUTS,
-                "expected %d cells and gate_hours=%s" % (N_CELLS, GATE_HOURS),
+                f"expected {N_CELLS:d} cells and gate_hours={GATE_HOURS!s}",
             )
     except (ToolError, OSError, UnicodeError) as error:
         raise ToolError(EXIT_INPUTS, "EVID_INPUTS_MISSING %s" % error) from error  # noqa: UP031  # Preserve exception string conversion across Python versions.
@@ -2277,7 +2277,7 @@ def cell_closure_status(bundle: Bundle, index: int) -> dict:
 
     anomalies: list = []
     if unreadable:
-        anomalies.append("unreadable_receipts:%d" % unreadable)
+        anomalies.append(f"unreadable_receipts:{unreadable:d}")
     if science_verdict == "validated" and not artifact_present:
         anomalies.append("validated_verdict_without_artifact")
     if (
