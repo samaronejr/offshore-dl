@@ -219,6 +219,21 @@ jobs:
           print(json.dumps(payload, indent=2, sort_keys=True))
           PY
 
+      - name: Observe Stage-1 sampler arithmetic without models
+        id: stage1-sampler-diagnostic
+        if: steps.install.outcome == 'success' && steps.preflight.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          timeout --kill-after=5s 60s python -m scripts.ci.stage1_sampler_probe \
+            --destination "$EVIDENCE_DIR/stage1-sampler-diagnostic" \
+            > "$EVIDENCE_DIR/stage1-sampler-diagnostic.stdout" \
+            2> "$EVIDENCE_DIR/stage1-sampler-diagnostic.stderr"
+          diagnostic_status=$?
+          printf '%s\n' "$diagnostic_status" > "$EVIDENCE_DIR/stage1-sampler-diagnostic.exit-code"
+          exit "$diagnostic_status"
+
       - name: Measure the manifest-defined hosted partition
         id: pytest-measurement
         if: steps.install.outcome == 'success' && steps.preflight.outcome == 'success'
