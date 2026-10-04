@@ -15,6 +15,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from importlib.metadata import version
 from pathlib import Path
 
 import optuna
@@ -96,13 +97,47 @@ def canonical_section(section):
     return json.dumps(section, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
+def _plain_trace_failure_detail(root: Path, trace_bytes: bytes) -> str:
+    nested_path = root / 'campaign' / 'nested_result.json'
+    nested_bytes = nested_path.read_bytes() if nested_path.is_file() else None
+    cpuinfo = Path('/proc/cpuinfo')
+    cpu_models = sorted({line.partition(':')[2].strip() for line in cpuinfo.read_text().splitlines()
+                         if line.startswith('model name')}) if cpuinfo.is_file() else []
+    return json.dumps({
+        'kind': 'stage1_frozen_trace_mismatch',
+        'trace_sha256': hashlib.sha256(trace_bytes).hexdigest(),
+        'trace_utf8': trace_bytes.decode('utf-8'),
+        'nested_result_sha256': None if nested_bytes is None else hashlib.sha256(nested_bytes).hexdigest(),
+        'nested_result_utf8': None if nested_bytes is None else nested_bytes.decode('utf-8'),
+        'parent_runtime': {
+            'executable': sys.executable,
+            'interpreter_sha256': hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+            'python': sys.version,
+            'platform': platform.platform(),
+            'machine': platform.machine(),
+            'cpu_models': cpu_models,
+            'packages': {name: version(name) for name in ('torch', 'numpy', 'optuna', 'scipy', 'scikit-learn')},
+            'torch_cpu_capability': torch.backends.cpu.get_cpu_capability(),
+            'torch_threads': torch.get_num_threads(),
+            'torch_build_configuration': torch.__config__.show(),
+        },
+        'child_invocation_binding': {
+            'command_prefix': COMMAND,
+            'fixture_runner_sha256': hashlib.sha256((REPO / COMMAND[1]).read_bytes()).hexdigest(),
+            'actual_failing_child_runtime_observed': False,
+        },
+        'segment_source_sha256': hashlib.sha256(Path(segments.__file__).read_bytes()).hexdigest(),
+    }, sort_keys=True, allow_nan=False)
+
+
 @pytest.fixture(scope='module')
 def plain(tmp_path_factory):
     root = tmp_path_factory.mktemp('segments-plain')
     code, output = fixture_process(root, mode='plain')
     assert code == 0, output
-    assert hashlib.sha256((root / 'trace.json').read_bytes()).hexdigest() == (
-        '0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a')
+    trace_bytes = (root / 'trace.json').read_bytes()
+    assert hashlib.sha256(trace_bytes).hexdigest() == (
+        '0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a'), _plain_trace_failure_detail(root, trace_bytes)
     return trial_section(root)
 
 
