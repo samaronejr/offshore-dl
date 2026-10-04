@@ -1,11 +1,14 @@
 # Bounded local consolidation record
 
-**Latest status — 2026-10-04:** The approved CPU environment and forecasting
-source/synthetic checkpoint are complete. Fresh final-source regressions and
-twelve recovered original-input cases are verified; eight original-input cases
-and main-relative/hosted CI acceptance remain held. Start with the
+**Latest status — 2026-10-04:** The bounded automatic-CI execution-safety amendment
+is verified at `754e515f02bc830aa06e11b104b24320e907f9a9`: selected real-weight
+cases are refused before loading, without weakening acceptance. Publication of
+its review-record descendant as one new draft PR is authorized after the final
+remote/effective-route checks. The accepted environment/forecasting checkpoint,
+fresh regressions and twelve recovered cases retain their original identities;
+eight original-input cases and merge/full acceptance remain held. Start with the
 [tracked review package](consolidation-review.md) and
-[latest entry](#bounded-finalization-and-review-decision-2026-10-04).
+[latest entry](#automatic-ci-execution-safety-amendment-2026-10-04).
 Earlier environment/source blockers below are retained checkpoint history;
 their current dispositions are stated in these latest records.
 
@@ -1481,3 +1484,177 @@ identities and explicit blockers. Draft review is possible; merge readiness
 remains held. No PR change, remote write, dependency/CI change, experiment,
 real scheduler/container/GPU execution, history rewrite, historical evidence
 change, deletion or pruning was performed.
+
+## Automatic CI execution-safety amendment: 2026-10-04
+
+### Authority and immutable source relationship
+
+The user accepted bounded finalization and authorized exact draft publication
+of `0bc2b95cb93e109e5f0b9c7d1e81904052c3e593`, tree
+`2a1de348dfeade80a444e5f84af7a1f3c49a2d15`. That publication stopped before a
+remote write because the automatic hosted partition selects real weights.
+The later user instruction authorizes the minimum local CI/test safety patch
+and publication of its safety-tested descendant. It supersedes the earlier
+no-new-commit/no-CI-change restriction for this narrow scope only.
+
+Safety source commit: `754e515f02bc830aa06e11b104b24320e907f9a9`.
+Safety tree: `74c4180097bc911d3948440dfd45db63aa5cdf1b`.
+Its direct parent is the preserved `0bc2b95` above. All earlier commits remain
+ancestors; the final review-record commit changes only this record and the
+review summary. The publication descendant includes executable safety changes
+and must not be described as documentation-only relative to `0bc2b95`.
+
+Scientific/regression receipts remain bound to tested checkpoint
+`215b10886f990c08a8361df859c001c35af83d83` and its documentation-only source
+parent `16130f4bae11384adf10322aa13933103197718d`. The earlier 860/2,210
+comparison, separate 63 storage subtests, 576 synthetic, 24 historical-validator
+and 12 recovered-input cases are retained as distinct claims. This safety
+amendment is not a new full scientific comparison or weight validation.
+
+### Exact implementation and controls
+
+Only these six source/test paths changed in `754e515f`:
+
+- `.github/workflows/ci.yml`: workflow-scope offline controls, empty CUDA
+  visibility, explicit `synthetic-cpu` execution policy, policy-plugin loading
+  and absolute checkout/source import roots.
+- `scripts/ci/pytest_execution_policy.py`: one immutable activation decision
+  per process for GitHub Actions or explicit local policy; `tryfirst` setup
+  refusal of the existing marker and transitive protected-fixture dependencies;
+  an additional fixture hook for dynamic requests.
+- `tests/conftest.py`: register the same plugin for checkout test execution.
+- `tests/ci_execution_policy_support.py`: synthetic loader/cache/child surfaces
+  using the existing hosted selector and owned outputs.
+- `tests/test_ci_execution_policy.py`: selected-node/refusal identity, empty
+  and simulated populated caches, collection error coexistence, inherited
+  child restriction, sentinel positive control and existing verdict/receipt
+  non-success behavior.
+- `tests/test_ci_model_loading_boundary.py`: concrete installed backend,
+  constructor, checkpoint and HTTP/socket sentinels during collection and
+  execution of the unchanged adapter cases and two evaluator cases.
+
+Selected unauthorized cases raise structured `ExecutionPolicyRefusal` with
+the diagnostic prefix `execution_policy_refusal`. Static marker/fixture cases
+fail during setup before fixtures run; a dynamically requested protected
+fixture is refused before its function executes and appears as a call failure.
+Their scientific assertions and parameters stay intact. The existing selector
+includes these failed IDs; JUnit, summary, verdict and receipt remain
+non-successful. No deselection, skip, xfail or baseline exemption was added.
+
+`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` reach the installed backends
+before collection/imports; `CUDA_VISIBLE_DEVICES` is empty. Installed Hub
+constants read those controls at import, and actual worker Transformers/Hub
+offline values and unavailable CUDA were verified. The guard is independent
+of a missing dependency, collection failure, early assertion failure or cache
+contents. `--continue-on-collection-errors`, partition manifests, baseline
+files, backend source and dependencies/locks are unchanged. Offline settings
+are not a claim of universal network isolation; the authorization guard was
+verified against the inspected concrete loading paths.
+
+### Fresh bounded verification and unsuccessful attempts
+
+Reused environment:
+`/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`,
+CPython 3.11.14. Binary SHA256 remains
+`6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`;
+CPU lock SHA256 remains
+`31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea`.
+Explicit source roots, CPU/offline/no-bytecode/thread1 controls and owned
+temporary outputs were used. Actual fresh pytest workers use this interpreter,
+the integration package and this guard. No package installation/rebinding or
+environment recreation occurred.
+
+| Selection | Result |
+| --- | --- |
+| Final frozen safety suite | **14 passed**, zero failures/errors/skips; 8.58 seconds. |
+| Nested unchanged adapter/evaluator cases | **30 fake-model/CLI passes / 74 setup policy refusals**, zero ordinary assertion failures or skips; the 104 cases also collect successfully without loading. No loader/network sentinel fired. This is nested evidence, not another additive pass total. |
+| Initial workflow/selector/policy/shard selection | **111 passed / 3 failed**, 114 nodes. Two temporary collection-root failures were diagnosed as harness placement effects. |
+| Full shard-module retry in a new owned external `/tmp` area | **12 passed / 1 pre-amendment failure**. The two root-placement failures pass; the existing fixed 678-count assertion sees 685. The other 101 workflow/policy nodes passed in the original run; retry nodes overlap and are not added to that total. |
+| Additional five-module fake-model selection | **61 passed / 21 existing skips**: one CUDA, two installed-backend unavailability probes and eighteen absent external-input cases. Zero failures/errors; no skip rule changed. |
+| Scoped static checks | Ruff 0.16.4 passes on all five affected Python files. Basedpyright 1.39.10: **0 errors / 8 test-only YAML/JSON dynamic-type warnings**; no guard/conftest diagnostic. No warning was suppressed. |
+
+The red workflow-control probe fails on the absent pre-patch offline setting.
+The first guard harness attempt reports six failures/two passes: loaders were
+already refused, but owned fixtures inherited the ancestor repository root
+and the dynamic refusal was incorrectly expected to be a setup error. A local
+`pytest.ini` on the synthetic surface and honest error-versus-call-failure
+assertions corrected the harness. Its ten-case intermediate run passed; two
+existing automatic-verdict checks and the concrete loader tests yielded the
+final fourteen-case selection. The first broader workflow run and its retry
+also remain available. No unsuccessful receipt, skip or baseline was rewritten.
+
+The remaining shard failure is
+`tests/test_artifact_schema_shards.py::test_real_partition_still_passes`.
+Before this amendment, commit
+`dbef96f5803ad1282a97a86954c623495ca61540` added seven HPO-schema cases
+without changing the existing 678-count assertion. All five original-set
+module blobs, the verifier and this test still equal `0bc2b95`; the amendment
+does not add cases to that family. This is imported/pre-amendment consolidation
+debt, remains a merge blocker and was not accepted as a guard regression.
+
+Receipts are under
+`.omo/evidence/consolidation-ci-safety-20261004/`: `red.log/xml`,
+`guard-attempt1.log/xml`, `guard-attempt2.log/xml`, `safety-attempt1.log/xml`,
+`safety-final.log/xml`, `workflow.log/xml`, `workflow-shards-retry.log/xml`,
+`fake-model.log/xml`, scoped Ruff/type logs and nested worker/selector/verdict
+outputs. The external retry uses
+`/tmp/offshore-dl-ci-safety-20261004-workflow`; it did not overwrite an existing
+destination. The bounded read-only code review found no safety blocker and
+approved the patch with the static warnings/debt visible:
+[review receipt](../.omo/evidence/consolidation-ci-execution-safety-code-review.md).
+These local operational artifacts are not force-added or included by draft
+publication of the review documents.
+
+### Effective publication routes and preservation limitations
+
+Fresh repository metadata remains `samaronejr/offshore-dl`, private, default
+branch main, with the exact existing GitHub origin destination. The target
+integration branch is absent and no matching PR exists in the bounded
+pre-publication reads. Remote main remains
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, the recorded tested base.
+PR #35 remains OPEN/DRAFT at
+`fbad29de1f45b169468ae9f7edfbdefbf56abcdb`, unchanged.
+
+The refreshed remote main lists the same four source-controlled workflow
+blobs. Only integration `ci.yml` changed (blob
+`2ff801401344ad7a5f872b66b7a00dbda2e03481`); the other three remain byte-identical.
+The branch push does not match `push: main`. The new draft's `pull_request`
+workflow evaluates the PR merge revision; the baseline/Ruff jobs explicitly
+check out the PR head and the other pytest jobs use the merge ref. Since the
+observed main is an ancestor, its prospective merged source tree equals the
+publication head and includes the guard. See
+[GitHub's PR checkout semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+Every automatic pytest invocation and inspected inherited child receives the
+same workflow offline/plugin controls, including temporary-directory children.
+Informational CI is static-only; automatic jobs use hosted Ubuntu CPU runners.
+No source-controlled workflow-run/reusable/PR-target downstream trigger is
+present. The manual GPU/container publisher and manual hosted measurement
+remain dispatch-only. Two extra workflow metadata entries are GitHub-managed
+Copilot review surfaces; no custom setup or pytest route was found.
+
+The existing registered baseline checkout is now physically absent at
+`/tmp/offshore-dl-consolidation-20261003/base`; Git reports its registration
+as prunable because its gitdir target is missing. No deletion caused by this
+pass is claimed, and no worktree was recreated, deleted or pruned. The baseline
+Git commit/object and prior tested receipts are retained; no new baseline
+cross-track execution is claimed by this safety pass. The protected primary
+and older-main refs remain untouched.
+
+The separate dependency/CI proposal was not applied. Hosted jsonschema
+collection requirements, required historical Git objects and original inputs,
+the prior interpreter-alias portability limitation, measured 408 main-relative
+Ruff additions, pre-amendment shard assertion and deferred scientific/lifecycle
+scopes remain held. The new expected real-weight refusals are also red hosted
+requirements, not weight acceptance. Task-13 provenance/distribution and eight
+original-input gates remain unresolved; no exhausted search or mutable-helper
+execution was repeated. Checkpoint 9 remains deferred.
+
+After these local checks, only the final record descendant is authorized for
+an ordinary single-branch non-force push and one new draft PR. Exact local
+HEAD/tree, clean tracked state, range credential/bulk scan, refreshed remote
+branch absence/main and effective routes are checked immediately before the
+write; remote SHA/draft/base and CI IDs/statuses are read back afterward.
+No manual dispatch/rerun, auto-merge/merge/ready operation, dependency/lock
+change, real weight execution/download, scheduler/GPU/container publication,
+deployment, experiment, evidence change, history rewrite or cleanup is part
+of this checkpoint.

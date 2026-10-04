@@ -6,12 +6,18 @@ original-input cases and measured the final integrated sources against the
 existing baseline. **Full historical forecasting validation, hosted CI and
 complete repository consolidation remain unaccepted. Merge readiness is held.**
 
+The later [CI execution-safety amendment](#automatic-ci-execution-safety-amendment)
+is verified separately. It preserves automatic test selection and refuses
+unauthorized real weights before loading. The publication descendant includes
+executable CI/test changes; its earlier scientific receipts are not renamed.
+
 Detailed earlier checkpoints remain in
 [consolidation-record.md](consolidation-record.md). The new
 [tracked source map](consolidation-source-map.json) contains exact donor and
 integrated identities, recovered input hashes and required historical objects.
 The separate [verification-only CI proposal](consolidation-verification-proposal.md)
-is documentation only; no dependency, lock or workflow change was applied.
+is documentation only; no dependency or lock change was applied. The CI safety
+amendment changes automatic-test execution controls only.
 
 ## Final source and environment identities
 
@@ -36,6 +42,15 @@ they preserve this tested executable source. Their identities belong in the
 latest record entry and final local Git receipt, not a retroactively renamed
 test receipt. All 38 completed commits through `215b1088` remain ancestors.
 
+That documentation-only description applies through the preserved starting
+publication HEAD `0bc2b95cb93e109e5f0b9c7d1e81904052c3e593`, tree
+`2a1de348dfeade80a444e5f84af7a1f3c49a2d15`. The subsequent safety source commit
+is `754e515f02bc830aa06e11b104b24320e907f9a9`, tree
+`74c4180097bc911d3948440dfd45db63aa5cdf1b`, a direct child of `0bc2b95`.
+It changes the six files listed below. The final review-record descendant
+preserves that safety source; the exact publication HEAD/tree are read back
+at publication. The `215b1088`/`16130f4b` scientific identities stay distinct.
+
 The source map covers the final 46 forecasting/shared paths: six reconciled
 source/tests and forty audited port paths, of which 37 are byte-exact and three
 have the previously approved fixture adaptations. It also pins four reused
@@ -47,6 +62,90 @@ The prior referenced map,
 is ignored and untracked. It is preserved. The compact review map is staged
 explicitly in `docs/`; no `.omo` file, receipt payload or historical input is
 force-added.
+
+## Automatic CI execution-safety amendment
+
+The bounded amendment was authorized after publication preflight found that
+automatic CPU CI selects real-weight cases. Cached weights do not authorize
+construction, checkpoint loading, downloads or inference. Selected cases now
+produce `ExecutionPolicyRefusal` with `execution_policy_refusal` in their
+diagnostics. These are non-successful errors/failures, not skips, xfails or
+deselections, and are not added to an inherited-failure baseline.
+
+| Changed path, all bound to `754e515f` | Purpose |
+| --- | --- |
+| `.github/workflows/ci.yml` | Workflow-scope `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, empty CUDA visibility, explicit synthetic CPU policy, plugin loading and absolute source/import roots before pytest startup. |
+| `scripts/ci/pytest_execution_policy.py` | Stable per-process restriction for GitHub Actions or explicit local synthetic CPU mode; setup refusal for `real_weights` and transitive `real_model`/`fidelity_model`/`direct_upstream` dependencies, plus a fixture hook for dynamic requests. |
+| `tests/conftest.py` | Register the same guard for tests in this checkout. |
+| `tests/ci_execution_policy_support.py` | Owned synthetic fixture, cache and child-process probes through the existing hosted selector. |
+| `tests/test_ci_execution_policy.py` | Refusal timing, preserved selection, collection-error coexistence, cache independence, child inheritance, sentinel positive control and existing verdict/receipt refusal. |
+| `tests/test_ci_model_loading_boundary.py` | Concrete installed loader/network sentinels during collection and execution of the unchanged adapter cases plus the focused evaluator cases. |
+
+No backend source, scientific assertion/parameter, partition manifest,
+inherited-failure file, `--continue-on-collection-errors` setting or dependency
+pin changed. The manual image publisher and manual baseline workflow retain
+their triggers. No model weight was downloaded, constructed, loaded or run
+for this verification.
+
+| Separate verification selection | Observed result |
+| --- | --- |
+| Final safety suite | **14 passed**, no failures/errors/skips. Includes empty and simulated populated caches, marker/transitive/dynamic refusal, a temporary-directory pytest child, and an unrelated collection error under the unchanged continue-on-collection-errors setting. |
+| Nested actual adapter/evaluator execution | **30 fake-model/CLI passes, 74 policy setup refusals**, zero skips and ordinary assertion failures. Loader/network sentinels untouched. All 104 cases still collect; collection alone does not load weights. This selection is inside the safety suite and is not added to its pass count. |
+| Existing workflow/selector/policy checks | Initial bounded run: **111 passed / 3 failed** across 114 nodes. Two collection identity failures came from placing temporary fixtures beneath the repository; the external owned `/tmp` retry corrected both. |
+| Complete shard-module retry | **12 passed / 1 failed**. The unchanged `test_real_partition_still_passes` expects 678 and observes 685. Commit `dbef96f5803ad1282a97a86954c623495ca61540` had added seven HPO-schema cases before the safety amendment; the test/verifier and five collected module blobs still equal `0bc2b95`. This is pre-amendment consolidation debt and remains a merge blocker. The 101 other workflow/policy checks passed; retry counts overlap the initial run. |
+| Additional bounded fake-model regression selection | **61 passed / 21 existing availability skips**, no failures/errors: one CUDA, two installed-backend unavailability probes and eighteen absent external-input prerequisites. No new skip behavior was added. |
+| Scoped static checks | Ruff 0.16.4 passes on the five affected Python paths. Basedpyright 1.39.10 reports **0 errors / 8 test-only dynamic YAML/JSON warnings**; guard/conftest have no diagnostics. Warnings remain visible. The recorded 408 main-relative additions were not repaired, waived or remeasured as hosted Ruff 0.16.3. |
+
+The first missing-workflow-control red probe and the first six-failure harness
+attempt are retained alongside the corrected runs. The guard already stopped
+the loaders in that first harness attempt; its expectations had used the
+wrong temporary pytest root and treated a dynamic call refusal as a setup
+error. No unsuccessful attempt or failed-node set was erased.
+
+Detailed local receipts:
+[final safety log](../.omo/evidence/consolidation-ci-safety-20261004/safety-final.log),
+[JUnit](../.omo/evidence/consolidation-ci-safety-20261004/safety-final.xml),
+[workflow initial run](../.omo/evidence/consolidation-ci-safety-20261004/workflow.log),
+[shard retry](../.omo/evidence/consolidation-ci-safety-20261004/workflow-shards-retry.log),
+[fake-model run](../.omo/evidence/consolidation-ci-safety-20261004/fake-model.log),
+[type warnings](../.omo/evidence/consolidation-ci-safety-20261004/types-final.log) and
+[bounded code review](../.omo/evidence/consolidation-ci-execution-safety-code-review.md).
+They are ignored operational outputs, not included by publishing this summary.
+
+Offline variables are backend controls, not universal network isolation. The
+sentinels cover the inspected Chronos/TimesFM `from_pretrained`, TiRex loader
+and Hub download routes, checkpoint loading, wrapper construction in real
+cases and socket/HTTP loading routes. The fixture and marker guard is the
+authorization boundary; cache state and an unrelated collection failure do
+not change it. Future real-model paths need the same explicit protection.
+
+The approved CPython binary and CPU lock still match their recorded hashes;
+no environment was reinstalled. The registered baseline checkout at
+`/tmp/offshore-dl-consolidation-20261003/base` is now physically absent and its
+registration reports a missing gitdir. It was not recreated or pruned. The
+earlier baseline receipts remain bound to their original source; this pass
+does not claim a new baseline cross-track run.
+
+Refreshed remote main is still `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`.
+The branch push does not match either automatic workflow's `push: main`
+filter. The new PR's Blocking CI uses the amended merge workflow: baseline
+and Ruff jobs explicitly check out its head; other pytest jobs use the PR
+merge ref, whose source tree equals the head when this main is its ancestor.
+This matches [GitHub's documented PR checkout semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+Every automatic pytest route and relevant inherited child receives the guard
+and offline controls. Informational CI runs static checks, not pytest.
+All automatic runners are hosted Ubuntu CPU runners. The four repository
+workflow files contain no `workflow_run`, reusable-workflow or PR-target
+downstream route; the self-hosted/GPU image publisher is dispatch-only.
+The two additional active workflow metadata entries are GitHub-managed
+Copilot review surfaces; no custom setup or pytest route was found.
+
+Publication is authorized for this safety-tested descendant as one new draft
+PR against main, retaining repository privacy and PR #35 unchanged. Expected
+real-weight policy refusals, missing hosted jsonschema collection, the shard
+assertion, static debt, original inputs/objects and deferred scientific scopes
+remain blockers to merge/full acceptance. No dependency/CI-policy workaround,
+manual dispatch, rerun, ready/merge operation or cleanup is part of publication.
 
 ## Separate verification statuses
 
