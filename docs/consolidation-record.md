@@ -1,15 +1,18 @@
 # Bounded local consolidation record
 
 **Latest status — 2026-10-04:** Existing [PR #36](https://github.com/samaronejr/offshore-dl/pull/36)
-remains draft. The bounded CI-readiness source checkpoint is
-`71d031984f2fc92f2f74d308c7161ae53734b2b4`: the seven-node shard correction,
-approved four-wheel hosted verification extension and 132 behavior-preserving
-Ruff repairs are verified locally. Ruff 0.16.3 still reports 276 main-relative
-additions; merge/hosted/full historical acceptance remains held. The first
-hosted run's completed evidence is retained before the authorized single update.
-Its replacement CI results must be read from GitHub after publication, not
-inferred from local passes. Start with the [tracked review package](consolidation-review.md)
-and [latest entry](#bounded-ci-readiness-repair-2026-10-04).
+remains draft. Focused source checkpoint
+`3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a` repairs the two TiRex fixture
+failures, removes exactly one proved obsolete baseline entry and records 273
+authorized lint exceptions. Three Ruff additions and three unexplained hosted
+Stage-1 trace mismatches remain. Completed hosted run `37191215380` at the
+preserved starting tip `99c6032` reports 6,861 passes, 123 non-successful
+nodes, 35 skips and zero collection errors; its original evidence is retained.
+The verification extension is installed and the shard count is 685. An ordinary
+update is authorized after preflight; its new hosted results are observed
+separately. Start with the [tracked review package](consolidation-review.md),
+[exact lint disposition](consolidation-lint-disposition.json) and
+[latest entry](#focused-failure-repair-and-lint-disposition-2026-10-04).
 Earlier environment/source blockers below are retained checkpoint history;
 their current dispositions are stated in these latest records.
 
@@ -2002,3 +2005,307 @@ checkpoint 9, Stage-2 shared/GPU, full segmented launch, external-data/model,
 backup and retirement retain their recorded unresolved/deferred status.
 This bounded repair does not authorize acceptance-policy changes, another
 historical search, real execution or cleanup.
+
+## Focused failure repair and lint disposition: 2026-10-04
+
+### Scope, completed source commits and unchanged authorities
+
+The user accepted the shard correction, four-package hosted verification
+extension and 132 Ruff repairs, then authorized focused investigation of five
+hosted nodes, one exact baseline resolution, the documented intentional lint
+exceptions, a factual PR #36 body update and one ordinary branch push.
+Starting HEAD `99c603294e5b645d9859ecf5d5894991e2cb4ee6`, tree
+`5baeb314bb0a503be1b8002f2cf56be62ee882cb`, remains an ancestor. No prior
+commit was rewritten, environment installed/rebound, historical search
+repeated, partition changed or acceptance rule weakened.
+
+| Full local commit | Exact changed scope / claim |
+| --- | --- |
+| `ff5d88ac6c97809e53c1f919f81c95e11ab0f23c` | `tests/test_serialization_boundary_r14.py`: local tracking subclass and teardown regression repair the demonstrated TiRex shared-process contamination. |
+| `d0e846fd47b0d2d86092f01da288f311193125db` | `tests/baselines/inherited_failures_hosted_cpu_py311.{txt,md}` and `tests/test_compare_hosted_baseline.py`: exactly one authorized removal and the maintained exact count 27. |
+| `6cf4c5cae5d622ee275eae2b5a9c6afc81260ca5` | `tests/test_stage1_trial_segments.py` and new `tests/test_stage1_trace_diagnostics.py`: retain the frozen hash and improve failure evidence only; no Stage-1 root-cause repair claim. |
+| `3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a` | Thirteen explicitly enumerated Python paths plus `docs/consolidation-lint-disposition.json`: 273 line exceptions, twelve equal executable ASTs, controlled verbatim planner execution and four negative sentinel cases. |
+
+Final executable source checkpoint is `3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a`,
+tree `b5d7706cbe4d4c364a5a669963381ebc7ca5dd84`. The subsequent review/record
+commit changes documentation only. Its full publication HEAD/tree belong to
+the final local/publication receipt and PR body; they do not rename earlier
+test receipts. In particular, the original scientific checkpoints remain
+`16130f4bae11384adf10322aa13933103197718d` and
+`215b10886f990c08a8361df859c001c35af83d83`.
+
+The lint commit's exact scope is
+`scripts/aggregate_forecasting_results.py`,
+`scripts/forecasting_hpo_sd2_launch/{advance_campaign.py,amend_campaign.py,closure_report.py,fhpo_tools.py}`,
+`scripts/lib/stage1_segment_evidence.py`,
+`tests/{test_fhpo_advance.py,test_fhpo_array_override.py,test_fhpo_cell_script.py,test_fhpo_closure_report.py,test_fhpo_independent.py,test_fhpo_tools.py,test_stage1_segment_contract.py}`
+and the disposition map. Every path/expression/rule and before/after SHA256 is
+tracked in that map. No raw inventory or `.omo` evidence is force-added.
+
+### Original hosted evidence and exact classification
+
+Completed [run 37191215380](https://github.com/samaronejr/offshore-dl/actions/runs/37191215380)
+and artifact `11300798512` exercise the starting `99c6032` revision. The
+original ZIP SHA256
+`2317f68c71d77380e388a590943a4fc384b0fd798de9a4f35514ee7cbb55042b`
+equals GitHub's independent digest. All ten members were inspected safely and
+retained as original bytes. Receipt, JUnit, policy, collection summary, exact
+command, failure-node list, pytest log, raw exit and failing verdict are not
+edited or relabelled. The completed run has 27 successful jobs and two failed
+jobs, baseline-vs-head and Ruff delta; it is not an accepted full test family.
+
+The repository's existing `node_id_from_testcase` conversion preserves class
+identities. The unique failed/error node set equals the verdict's 123 nodes
+exactly. Its disjoint classification is:
+
+| Category | Exact count and basis |
+| --- | --- |
+| Passed | 6,861 unique executed nodes. |
+| Policy refusals | 74, from the exact `execution_policy_refusal` diagnostics, before real loading. |
+| Recorded baseline | 27, exact intersection with the preserved 28-node input at this source. |
+| Original-input/data | 17: five `FeatureCacheRealDataBitIdentity` cases with zero-window unavailable data, plus twelve FHPO cases whose tracebacks name original Parquets/bundles, accounting, receipts or snapshots. |
+| Other failures | Five: the exact three Stage-1 and two TiRex nodes below. |
+| Skipped / collection errors | 35 / zero, retained separately. No skip/xfail/deselection policy changed. |
+
+Collection records 7,038 collected, 7,019 selected and the existing nineteen
+deselections. The measurement fails: 96 identities lie outside the historical
+base set and the one resolution was undeclared in that old event. The original
+verdict remains failing. This pass does not rerun or reclassify its historical
+measurement as accepted. Full lists/messages are in
+[hosted-classification.json](../.omo/evidence/consolidation-failure-repair-20261004/hosted-classification.json)
+and [unchanged originals](../.omo/evidence/consolidation-failure-repair-20261004/hosted-original/).
+
+### TiRex: demonstrated shared-process cause and bounded repair
+
+Exact nodes:
+`tests/test_zero_shot.py::TestTiRexWrapper::test_forecasting_forward_shape`
+and `tests/test_zero_shot.py::TestTiRexWrapper::test_anomaly_forward_shape`.
+The complete zero-shot module alone passes 36 with three existing skips.
+Serialization before zero-shot reproduces exactly these two failures: forty
+passes/two failures/three skips. The single tracking test followed by the two
+TiRex nodes reproduces one pass/two failures with the hosted stack/message.
+
+The tracking test monkeypatched global `torch.Tensor.__getitem__`. Native
+`PySequence_Check` on a scalar changes 0 -> 1 during mutation and remains 1
+after Python attribute teardown. `torch.tensor([row[-1], ...])` then raises
+`TypeError: len() of a 0-d tensor`. The Python attribute itself is restored;
+that alone is insufficient verification. Independent before/during/after
+native-slot and local-subclass probes establish the causal state change.
+The fake backend's list-of-1-D-tensors context is valid, as is the production
+adapter; neither requires a scalar float conversion or scientific change.
+
+Only a local `TrackingTensor` receives the tracking methods after the repair.
+All existing bulk-conversion values/count and zero-indexing assertions remain.
+A post-teardown scalar-packing assertion is added. Its original global-class
+red probe fails with the same TypeError. Both complete module orders now pass
+42 with the same three skips. The production adapter and `test_zero_shot.py`
+are unchanged. The [diagnosis and native probes](../.omo/evidence/consolidation-failure-repair-20261004/tirex-diagnosis/)
+and [forward/reverse regressions](../.omo/evidence/consolidation-failure-repair-20261004/focused-regressions/)
+retain commands, source identity and all unsuccessful attempts.
+
+### Stage-1: first-divergence limitation remains explicit
+
+The three setup-error nodes are
+`tests/test_stage1_trial_segments.py::test_a_b_multisegment_and_sigkill`,
+`tests/test_stage1_trial_segments.py::test_c_tell_checkpoint_crash` and
+`tests/test_stage1_trial_segments.py::test_d_pruned_resume_and_l_last_fold`.
+They share the module-scoped plain fixture and fail before the dependent
+segmented assertions. Frozen expected full trace SHA256 is
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`;
+hosted actual is
+`f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4`.
+The artifact has neither actual trace nor nested-result bytes, so the actual
+first divergent field cannot be determined from this evidence.
+
+Local module isolation passes fifteen and exactly matches the frozen hash.
+Relevant RNG modules preceding it pass 31. Seven bounded fresh children vary
+thread/hash/ATen/MKL/OpenBLAS controls: six retain the frozen hash; CPU-default
+produces `22ffa6e388814bdb3884b8c72acbd5f9acdbda91402f37257f99bc46ffe7224d`,
+not the hosted hash. Its HPO trial payload remains identical and the trace
+first differs only at `/artifact_sha256/nested_result.json`. The nested
+first numeric divergence is `/cv_fold_results/0/history/final_train_loss`,
+`0.6810660898685456` -> `0.6810661077499389`, with 160 differing numeric
+leaves. This is a controlled numerical-dispatch contrast, not proof of the
+hosted root cause. No RNG, serialization, precision or equality was altered.
+
+Local actual runtime is CPython 3.11.14/Clang 21.1.4 on Ryzen 9 7950X,
+Torch AVX512; original hosted preflight is CPython 3.11.16/GCC 13.3.0,
+Ubuntu 24.04 image `20260927.320.1`, Linux 6.17 Azure/glibc 2.39. Both
+use Torch 2.5.1+cpu, NumPy 2.3.5 and the approved CPU pins. The actual
+failing child's CPU/runtime identity is absent. Exact trace/nested-result
+bytes and child identities are required; exact local reproduction would
+need a separately approved matching interpreter/platform and possibly CPU
+backend. No interpreter alone has been established as sufficient or causal.
+
+The diagnostic-only commit retains the exact expected hash and equality.
+Only on mismatch, the assertion message includes exact UTF-8 trace and
+nested-result bytes/SHA256s, parent runtime observations and the child command/
+runner source binding. `actual_failing_child_runtime_observed` is explicitly
+false. It does not claim parent observations prove the child's state. The
+same failure reaches existing JUnit/log uploads. A synthetic negative export
+test demonstrates exit one and byte-for-byte recovery from JUnit and log;
+it is retained as a controlled failure, not an original recovered artifact.
+Stage-1 plus the diagnostic unit pass sixteen, and a final unit probe passes
+again after the public `inspect.unwrap` adaptation. The production source,
+fixture/runner bytes, scientific parameters and frozen oracle remain intact.
+The [bounded Stage-1 report](../.omo/evidence/consolidation-failure-repair-20261004/stage1-diagnosis/report.md)
+and [export proof](../.omo/evidence/consolidation-failure-repair-20261004/focused-regressions/diagnostic-export-proof.json)
+are the evidence. All three hosted failures remain unresolved.
+
+### One resolved-node declaration; no baseline expansion
+
+`tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context`
+executed exactly once and passed in the original hosted JUnit at `99c6032`;
+the old verdict names it as the only resolved node. A fresh local exact-node
+run also passes. Only that obsolete TXT entry is removed, and its paired MD
+records the resolution while retaining the historical 28-node measurement.
+The maintained exact-count test becomes 27 and asserts this node's absence.
+Neither baseline comparator, policy, partitions nor unresolved entries change.
+The initial local comparator attempt reveals the stale count expectation
+and is retained (56 pass/one failure); after the exact correction, 57 pass.
+
+The PR body must contain, before the push event is captured:
+
+```text
+baseline-change: yes
+
+resolved-nodes:
+  - tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context
+```
+
+This is the only baseline exception authorized by the user. It cannot admit
+the 74 policy refusals or any new failure. Historical receipt and failing
+verdict identities remain immutable.
+
+### Lint disposition, raw visibility and contract verification
+
+The explicit user amendment permits only documented intentional findings.
+Manually curated rule-specific line comments with adjacent rationales except
+273 of the 276 remaining additions. The single UP035 import exception is
+limited to its actual used `Final, Optional, Tuple` block; the PLC0414 fixture
+reexport is retained. Twelve files have equal executable ASTs under Python
+3.9 and 3.11 parsing. A wrapping correction for the fixture import avoids a
+new I001 diagnostic without changing its AST or imports. No global/file-wide
+ignore, automatic add-noqa, floor increase or unsafe rewrite is introduced.
+
+The S102 finding now has a fail-closed controlled-input proof: fixed repository
+script path, exactly one driver delimiter and reviewed extracted-definition
+SHA256 `1fc4123c44d3b4c204c0e4842cbfff22509f74c198d107b570f63a21ab43dba3`
+are checked before the existing `exec`. The driver is excluded. Altered
+definitions, missing/duplicated delimiter and another path each refuse before
+the execution sentinel. The original full script SHA256 remains
+`4c7e3895074d6fff292cd3edc079b1b5cf58856c41e89c1d4f2fec962f10bbec`.
+The planner is exercised verbatim, without real scheduling or new dependencies.
+
+| Separate count | Verified result |
+| --- | --- |
+| Earlier repaired | 132, preserved from the accepted source. |
+| Newly repaired format findings | Zero; this is the authorized disposition pass. |
+| Excepted | 273: UP031 244, TRY004 11, UP017 four, RUF007 four, UP045 three, FURB162 two, UP006/UP035/PLC0414/S102/B010 one each. |
+| Unresolved / enforced main-relative additions | Three UP031; gate status remains fail. |
+| Raw main-relative additions | 276, unchanged and visible under `--ignore-noqa`. |
+| Inherited / resolved from main | 136 / 31, unchanged enforced accounting. |
+| Unused suppressions / newly introduced diagnostics | Zero / zero. RUF100 and Ruff 0.16.3 global rules/delta algorithm are unchanged. |
+
+The three unsupported exceptions are withheld at current `fhpo_tools.py`
+lines 625, 798 and 2280 (original 623, 796, 2278):
+`"manifest.cells[%d]" % position`,
+`"expected %d cells and gate_hours=%s" % (N_CELLS, GATE_HOURS)` and
+`"unreadable_receipts:%d" % unreadable`. These bounded primitive operands
+have no demonstrated unsuitable rewrite; no rationale is fabricated to waive
+them. Further repair or acceptance remains outside this completed disposition.
+
+The tracked [disposition map](consolidation-lint-disposition.json) records
+all 276 exact expressions/rules/original and current lines, reasons, retained
+contracts, file hashes and support links. The independent raw inventory and
+enforced comparison are retained separately. Raw mode also exposes five older
+inherited suppressions; they are not new exceptions. Both comparison arms use
+the same changed-path set and the existing detached exact-base checkout;
+no temporary worktree is created, removed or pruned by the delta helper.
+
+### Focused verification, preservation and publication boundary
+
+| Executed selection | Result / binding |
+| --- | --- |
+| TiRex/serialization, each complete module order | 42 pass / three unchanged skips each, with both exact affected nodes passing. |
+| Stage-1 isolation; RNG-before-Stage-1 | Fifteen pass; 31 pass. Seven child contrasts are separate and do not reproduce the hosted mismatch. |
+| Stage-1 plus diagnostic unit | Sixteen pass; latest diagnostic unit one pass; controlled export exits one as required, preserving exact bytes. |
+| Exact resolved node / baseline policy and comparator | One pass / 57 pass; initial stale-count failure retained. |
+| Prepared synthetic-main plus four control negatives | 471 pass, zero failures/errors/skips/timeouts or survivors in the observed retry. |
+| Aggregate and Stage-1 refusal contracts | 31 pass, preserving exception/message and frozen-dataclass refusal behavior. |
+| Execution-policy/model-loader boundary plus shard verifier | 27 pass; original 74 policy refusals remain non-successful in nested sentinel execution. |
+| Lint/static binding | Ruff 0.16.3 enforced additions three, raw additions 276, zero unused/new findings; twelve comment-only executable ASTs equal. |
+| Scoped type diagnostics | Basedpyright on the new diagnostic test, planner test and serialization test: ten errors / 220 warnings. All ten errors are optional calls in unchanged original planner-test functions, independently verified by equal enclosing ASTs. Added code has no errors in this selection; warnings remain visible. This is not a clean typecheck or an executed historical typecheck. |
+
+Selections overlap and are not added into a full-suite total. The first
+synthetic-main observer lost the exit receipt to `ProcessLookupError` while
+reading an already-exited `/proc` child. Its 471-pass JUnit/log remain intact,
+and no checkout pytest child survived. A bounded retry catches only that
+observer race without editing the historical harness; it has exit zero and
+zero survivors. No timeout was relaxed. The red contamination probe, original
+hosted failures, stale local count and controlled mismatch attempts remain.
+
+The approved environment at
+`/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`
+retains executable SHA256
+`6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`.
+The four verification versions and wheel identities in the tracked extension
+and source map are unchanged and were actually installed in the completed
+hosted run. Original CPU lock SHA256
+`31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea`
+and GPU lock SHA256
+`7c7447533063168134bf99316c219ad43ec82cccf40ea160e6f2797e717c294e`
+remain original. All tests use explicit integration roots, the approved
+interpreter, offline/CPU/guard settings and fresh owned external temporary
+outputs. No borrowed editable, protected worktree, historical input or
+repository execution dependency was changed.
+
+The bounded preservation receipt independently verifies eighteen unchanged
+protected source/lock/workflow/partition paths, both borrowed environments'
+distribution metadata/VCS/editable hooks, the selected base-plus-four package
+inventory, binary hash, primary HEAD and older local main. It does not repeat
+the earlier all-49,922-package-file or historical-input audit. The initial
+no-site inventory probe used CPython's underlying `sys.prefix` and found two
+base distributions; its condition failed. The corrected probe addresses the
+approved destination's explicit physical site-packages and passes without
+installing or mutating anything. Both conditions are retained in
+[preservation-focused-retry.json](../.omo/evidence/consolidation-failure-repair-20261004/preservation-focused-retry.json).
+
+The completed hosted Ruff job `111403620218` log is retained verbatim with
+SHA256 `63621a56cf5deaac340342c8be4e5b141198c8c2000a17a1aee2d594016e65c1`.
+It independently confirms Ruff 0.16.3 and 276/136/31 additions/inherited/
+resolved at `99c6032`. Initial CLI log retrieval rejected an unsupported
+run-view flag, then refused terminal escapes; the documented API retry's
+explicit escape allowance retrieves the same raw log. These read-only
+failures remain recorded; no CI job is dispatched or rerun.
+
+Before publication, refreshed GitHub metadata still shows the private
+repository, draft PR #36 at `99c6032`, main at exact tested base
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, and unchanged PR #35 at
+`fbad29de1f45b169468ae9f7edfbdefbf56abcdb`. The four workflow bytes and guard
+source are unchanged by this pass. Push matches only main, while PR synchronize
+executes the current guarded merge/head revisions on hosted CPU. The branch
+remains descended from actual main; no automatic self-hosted/GPU/manual-only
+publisher or downstream route is added. The exact baseline declaration must
+be written to PR #36 before the single push so its event snapshots it.
+Final clean-state, destination/tip, source ancestry, scoped credential/bulk
+and effective-route checks precede any remote write. Readback and new hosted
+IDs/statuses belong to separate owned publication receipts; pending stays
+pending. No extra commit is needed to rewrite receipts after publication.
+
+Receipts are under
+[consolidation-failure-repair-20261004](../.omo/evidence/consolidation-failure-repair-20261004/):
+the unchanged hosted originals, both diagnosis reports, exact classification,
+focused XML/result files, raw/enforced Ruff inventories, manifest/AST proof,
+and bounded observer-retry records. They and original input assets remain
+ignored local operational evidence; only the compact tracked disposition,
+review and record are published.
+
+Merge/full acceptance remains held on three Ruff additions, the three Stage-1
+hosted mismatches, 27 recorded baseline failures, 74 policy-refusal decisions,
+17 hosted original-input/data requirements, eight audited original-input cases
+still unrun, task-13 provenance/distribution and required historical Git
+objects. Checkpoint 9, Stage-2 shared/GPU, full segmented launch, external-data/
+model validation, backup and retirement retain their prior deferred status.
+No historical seal/search, original oracle, scientific policy, model run,
+scheduler/container/GPU execution or cleanup is changed by this pass.

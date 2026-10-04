@@ -11,14 +11,17 @@ is verified separately. It preserves automatic test selection and refuses
 unauthorized real weights before loading. The publication descendant includes
 executable CI/test changes; its earlier scientific receipts are not renamed.
 
-The subsequent [bounded CI-readiness repair](#bounded-ci-readiness-repair)
-continues on existing draft [PR #36](https://github.com/samaronejr/offshore-dl/pull/36).
-It corrects the independently proved shard count, applies the approved
-verification-only extension through the common CPU installer and repairs 132
-Ruff additions. **276 additions remain; the required gate still fails.**
-Fresh bounded regressions pass, with original inputs and scientific-policy
-requirements still held. This is a source/installer amendment, not a
-documentation-only successor or full CI/historical acceptance.
+**Latest: focused failure repair and lint disposition**, continuing existing
+draft [PR #36](https://github.com/samaronejr/offshore-dl/pull/36) from
+`99c603294e5b645d9859ecf5d5894991e2cb4ee6`. Source checkpoint
+`3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a`, tree
+`b5d7706cbe4d4c364a5a669963381ebc7ca5dd84`, repairs the two TiRex
+shared-process fixture failures, declares one proved baseline resolution and
+records 273 justified lint exceptions. **Three Ruff additions and three
+unexplained hosted Stage-1 mismatches remain. Merge readiness is held.**
+The four hosted verification packages are installed and the shard count is
+685; those earlier prerequisites are resolved. Publication of this bounded
+descendant is authorized, with new hosted results observed separately.
 
 Detailed earlier checkpoints remain in
 [consolidation-record.md](consolidation-record.md). The new
@@ -29,7 +32,128 @@ is now implemented using its exact four wheel identities. Original CPU/GPU
 execution locks and production pins remain unchanged. The proposal's earlier
 separate-job design and commands are explicitly retained as superseded history.
 
+## Focused failure repair and lint disposition
+
+Completed [Blocking CI run 37191215380](https://github.com/samaronejr/offshore-dl/actions/runs/37191215380)
+exercised `99c6032`, not this new source. Artifact `11300798512` is retained
+unchanged, including receipt, JUnit and failing three-set verdict; ZIP SHA256
+`2317f68c71d77380e388a590943a4fc384b0fd798de9a4f35514ee7cbb55042b`
+matches GitHub's artifact digest. Exact JUnit identities agree with all 123
+verdict nodes, with no collection errors. The run has 27 successful jobs and
+two failed jobs: baseline-vs-head and Ruff delta.
+
+| Completed hosted result at `99c6032` | Exact disposition |
+| --- | --- |
+| 6,861 passes / 123 non-successful nodes / 35 skips | A completed failing measurement, not full acceptance. |
+| 74 policy refusals | Selected real-weight cases refuse before loaders. They are not passes, skips, xfails or inherited failures. |
+| 27 recorded baseline failures | Exact intersection with the original 28-node comparator input; unresolved entries are retained. |
+| 17 original-input/data cases | Five real-cache identity cases and twelve FHPO original-input cases. This is unavailable evidence, not seventeen inferred production defects. |
+| Five other nodes | Three Stage-1 setup errors and the two TiRex fake-backend failures listed below. |
+
+`ff5d88ac6c97809e53c1f919f81c95e11ab0f23c` repairs only
+`tests/test_serialization_boundary_r14.py`. Its global
+`torch.Tensor.__getitem__` monkeypatch changed a native sequence slot that
+teardown did not restore: scalar `PySequence_Check` changed 0 -> 1 -> 1.
+The TiRex fake backend's supported list of 1-D contexts then failed packing
+`row[-1]` scalar tensors with `TypeError: len() of a 0-d tensor`. The isolated
+zero-shot module passed; serialization followed by zero-shot reproduced the
+two exact hosted nodes. A test-local `TrackingTensor` now receives the probes,
+and a post-teardown packing assertion detects the contamination directly.
+Both complete module orders pass **42 cases / three unchanged skips**. The
+adapter, fake-backend contract and scientific assertions remain intact:
+
+- `tests/test_zero_shot.py::TestTiRexWrapper::test_forecasting_forward_shape`
+- `tests/test_zero_shot.py::TestTiRexWrapper::test_anomaly_forward_shape`
+
+`6cf4c5cae5d622ee275eae2b5a9c6afc81260ca5` is diagnostic-only for the
+three Stage-1 nodes; it does not claim their repair:
+
+- `tests/test_stage1_trial_segments.py::test_a_b_multisegment_and_sigkill`
+- `tests/test_stage1_trial_segments.py::test_c_tell_checkpoint_crash`
+- `tests/test_stage1_trial_segments.py::test_d_pruned_resume_and_l_last_fold`
+
+All three fail the shared `plain` fixture before segmented assertions. The
+frozen expected trace is
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`;
+hosted actual is
+`f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4`.
+The original artifact lacks both trace and nested-result bytes. Locally the
+entire module passes 15 cases, and RNG tests before it pass 31. Seven bounded
+fresh-child contrasts did not reproduce the hosted hash. A CPU-default
+contrast changes only the trace's nested-result identity, with its first
+numeric divergence at `/cv_fold_results/0/history/final_train_loss`:
+`0.6810660898685456` -> `0.6810661077499389`. This demonstrates sensitivity,
+not the hosted root cause. The original hash and equality remain unchanged.
+On mismatch the same assertion now retains exact bytes and SHA256s in existing
+JUnit/log output, labels runtime observations as parent facts, and explicitly
+marks the actual failing child's runtime unobserved. A controlled negative
+case proves the refusal and byte export; Stage-1 plus its diagnostic unit
+passes 16. Actual hosted trace/child identities remain required. Local
+CPython 3.11.14/Clang and Ryzen AVX512 differ from hosted 3.11.16/GCC/Ubuntu;
+an exact matching runtime would need separate authorization, and a new
+interpreter alone is not proved sufficient.
+
+`d0e846fd47b0d2d86092f01da288f311193125db` removes only
+`tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context`
+from the paired maintained baseline TXT/MD. That exact node executed and
+passed in the original hosted JUnit and again locally. The maintained set
+contains 27 nodes, with the historical 28-node receipt retained. Policy and
+comparison regressions pass 57. Publication declares exactly one
+`baseline-change: yes` and that single `resolved-nodes:` entry before pushing;
+neither comparator nor selection changes.
+
+`3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a` records the authorized
+line exceptions in the [exact lint disposition map](consolidation-lint-disposition.json):
+path, expression, original/current line, rule, retained behavior, rejected
+rewrite and supporting verification are explicit. Twelve files retain equal
+executable ASTs under Python 3.9 and 3.11 parsing. The separate planner test
+now checks its fixed path, unique driver delimiter and reviewed definition
+SHA256 before executing verbatim definitions; four altered inputs refuse
+before the execution sentinel. No planner or historical source pin changes.
+
+| Ruff 0.16.3 accounting | Result |
+| --- | --- |
+| Previously repaired | 132, preserved from the accepted checkpoint. |
+| Repaired in this disposition | Zero further formatting rewrites. |
+| Justifiably excepted | 273: UP031 244; TRY004 11; UP017/RUF007 four each; UP045 three; FURB162 two; UP006/UP035/PLC0414/S102/B010 one each. |
+| Unresolved / enforced additions | Three UP031 expressions in `fhpo_tools.py`, current lines 625, 798 and 2280. No demonstrated unsuitable primitive rewrite justifies an exception. |
+| Raw additions, `--ignore-noqa` | All 276 remain visible in the separate raw inventory. |
+| Inherited / resolved from main | 136 / 31 in the unchanged enforced delta algorithm. |
+| Unused new suppressions | Zero; RUF100 and global rules remain enabled. |
+
+New focused groups also pass **471 prepared synthetic-main**, **31 refusal
+contracts**, and **27 safety/shard cases**. Selections overlap and are not
+summed. The first observer attempt completed 471 passing JUnit cases but lost
+the child-exit receipt to a `/proc` race; that attempt remains intact. The
+observed bounded retry passed with zero survivors. Initial red contamination,
+the stale local baseline-count assertion and controlled diagnostic failures
+are retained. No failed attempt or historical receipt is renamed.
+
+Scoped Basedpyright reports ten errors and 220 visible warnings across the
+diagnostic, planner and serialization test files. Every error occurs in an
+unchanged original planner-test function, proved by enclosing AST comparison;
+added code has no errors in that selection. This is not a clean typecheck,
+and no broader warning repair is included. Fresh bounded preservation checks
+confirm original pins plus the exact four installed additions, borrowed
+metadata/editable/VCS identities, protected source/lock/workflow bytes and
+primary/older-main refs.
+
+Detailed local receipts and exact classifications are linked from the
+[latest consolidation entry](consolidation-record.md#focused-failure-repair-and-lint-disposition-2026-10-04).
+They remain ignored operational outputs, not published assets. The approved
+environment, installed verification extension, original execution locks,
+real-weight guard and offline CPU controls are reused unchanged. Required
+historical objects, 74 refusal decisions, 17 hosted asset requirements, 27
+recorded baseline failures, eight still-unrun original-input cases, task-13
+distribution/provenance and the deferred scientific/lifecycle scopes remain
+separate acceptance gates. New hosted results must be read back, not inferred
+from these local checks. PR #36 remains draft and PR #35 is unchanged.
+
 ## Bounded CI-readiness repair
+
+This section records the earlier `99c6032` checkpoint. Its pending-run and
+276-enforced-addition statements describe that checkpoint; current results
+and dispositions are above.
 
 Starting publication: `b903fb7e3b01bb7e89e77f6862285370f8bd784e`, tree
 `3f26a082cd6cad4c1c10c6382dcce028c90a071b`. Completed source checkpoint:
