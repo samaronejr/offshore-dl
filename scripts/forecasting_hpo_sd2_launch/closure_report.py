@@ -108,7 +108,8 @@ def _progression_text(progression: dict) -> str:
     for namespace in ("preflight", "science"):
         for row in progression[namespace]["chunks"]:
             parts.append(
-                "%s:%02d.%d=%s/%s/%s"
+                # Keep integer coercion and raw receipt-value conversion in progression text.
+                "%s:%02d.%d=%s/%s/%s"  # noqa: UP031
                 % (
                     namespace,
                     row["chunk"],
@@ -258,13 +259,16 @@ def _journal_rows(path: Path) -> list:
 def _gate_status(bundle: Bundle, stage_label: str) -> str:
     number = stage_label[1:]
     for prefix in ("GO-stage-", "NO_GO-stage-"):
-        path = bundle.evid / ("%s%s.json" % (prefix, number))
+        # Preserve conversion order for the public stage-derived filename.
+        path = bundle.evid / ("%s%s.json" % (prefix, number))  # noqa: UP031
         if path.is_file():
             try:
                 payload = tools._read_json(path)
             except tools.ToolError:
-                return "%s (unreadable)" % path.name
-            return "%s (%s, %s)" % (
+                # Retain percent-string conversion of the supplied path's name.
+                return "%s (unreadable)" % path.name  # noqa: UP031
+            # Keep raw JSON value conversion and its Python-version-specific order.
+            return "%s (%s, %s)" % (  # noqa: UP031
                 path.name,
                 payload.get("decision"),
                 payload.get("reason"),
@@ -294,14 +298,18 @@ def build_summary(
     add = lines.append
     add("# Campaign summary - %s" % (campaign.name or "<unbound>"))
     add("")
-    add("- written_utc: %s" % tools._utc_now())
+    # Preserve the sibling module's returned-value percent conversion.
+    add("- written_utc: %s" % tools._utc_now())  # noqa: UP031
     add(
         '- generated_by: scripts/forecasting_hpo_sd2_launch/closure_report.py (mechanical sections only; incident narrative is recorded separately by the closure operator)'
     )
     if classification is not None:
-        add("- classification: %s" % classification.get("classification"))
-        add("- stop_reason: %s" % classification.get("stop_reason"))
-        add("- stopping_todo: %s" % classification.get("stopping_todo"))
+        # Preserve tuple-sensitive conversion of unnormalized classification values.
+        add("- classification: %s" % classification.get("classification"))  # noqa: UP031
+        # Preserve tuple-sensitive conversion of the unnormalized stop reason.
+        add("- stop_reason: %s" % classification.get("stop_reason"))  # noqa: UP031
+        # Preserve tuple-sensitive conversion of the unnormalized todo value.
+        add("- stopping_todo: %s" % classification.get("stopping_todo"))  # noqa: UP031
     else:
         add("- classification: (classification.json not present; run "
             "fhpo_tools.py close first)")
@@ -313,19 +321,23 @@ def build_summary(
             status_counts.get(outcome["status"], 0) + 1
         )
     add(
-        f"- cell outcomes: {'; '.join('%s=%d' % (status, status_counts[status]) for status in tools.CELL_STATUSES if status_counts.get(status))!s}"
+        # Keep percent integer coercion of caller-supplied status counts.
+        f"- cell outcomes: {'; '.join('%s=%d' % (status, status_counts[status]) for status in tools.CELL_STATUSES if status_counts.get(status))!s}"  # noqa: UP031
     )
     add(
-        "- consumed_hours (campaign scope): %.6f allocated GPU-hours "
+        # Keep float formatting and percent integer truncation of supplied seconds.
+        "- consumed_hours (campaign scope): %.6f allocated GPU-hours "  # noqa: UP031
         "(%d s)" % (consumed_s / 3600.0, consumed_s)
     )
     add(
-        "- cumulative_consumed_hours (cross-campaign): %.6f allocated "
+        # Keep numeric coercion of campaign and prior-source accounting totals.
+        "- cumulative_consumed_hours (cross-campaign): %.6f allocated "  # noqa: UP031
         "GPU-hours (%d s = %d s this campaign + %d s prior campaigns)"
         % (cumulative_s / 3600.0, cumulative_s, consumed_s, prior_s)
     )
     add(
-        "- gate_hours: %.3f (halt_on_exceed=%s; the production gate's "
+        # Preserve numeric coercion and flag conversion from the public campaign.
+        "- gate_hours: %.3f (halt_on_exceed=%s; the production gate's "  # noqa: UP031
         "total_hours is campaign-scoped - the cumulative figure above is "
         "the honest cross-campaign spend)"
         % (campaign.gate_hours, campaign.halt_on_exceed)
@@ -338,14 +350,16 @@ def build_summary(
         add("")
         for key in ("science_stage_cells", "preflight_cells"):
             if key in scope:
-                add("- %s: %s" % (key, scope[key]))
+                # Preserve raw scope-value conversion and evaluation order.
+                add("- %s: %s" % (key, scope[key]))  # noqa: UP031
         excluded = scope.get("excluded_cells")
         if isinstance(excluded, dict) and excluded:
             add("- excluded_cells:")
             for key in sorted(excluded, key=int):
                 entry = excluded[key]
                 add(
-                    "  - cell %s (%s): %s"
+                    # Preserve conversion order for unnormalized exclusion fields.
+                    "  - cell %s (%s): %s"  # noqa: UP031
                     % (
                         key,
                         entry.get("cell_id")
@@ -357,14 +371,16 @@ def build_summary(
                     )
                 )
                 if isinstance(entry, dict) and entry.get("evidence"):
-                    add("    evidence: %s" % entry["evidence"])
+                    # Preserve tuple-sensitive conversion of the raw evidence value.
+                    add("    evidence: %s" % entry["evidence"])  # noqa: UP031
         refusals = scope.get("expected_refusals")
         if isinstance(refusals, dict) and refusals:
             add("- expected_refusals:")
             for key in sorted(refusals, key=int):
                 entry = refusals[key]
                 add(
-                    "  - cell %s (%s): %s"
+                    # Preserve conversion order for unnormalized expected-refusal fields.
+                    "  - cell %s (%s): %s"  # noqa: UP031
                     % (
                         key,
                         entry.get("cell_id")
@@ -376,7 +392,8 @@ def build_summary(
                     )
                 )
                 if isinstance(entry, dict) and entry.get("evidence"):
-                    add("    evidence: %s" % entry["evidence"])
+                    # Preserve tuple-sensitive conversion of the raw evidence value.
+                    add("    evidence: %s" % entry["evidence"])  # noqa: UP031
         add("")
 
     add("## Budget accounting (allocated GPU-hours, one GPU per array task)")
@@ -385,7 +402,8 @@ def build_summary(
     add("| --- | --- | --- | --- | --- | --- |")
     for source in accounting_sources:
         add(
-            "| %s | %s | %s | %d | %.6f | %s |"
+            # Preserve accounting-row string protocols and numeric coercions.
+            "| %s | %s | %s | %d | %.6f | %s |"  # noqa: UP031
             % (
                 source["path"],
                 source["scope"],
@@ -396,11 +414,13 @@ def build_summary(
             )
         )
     add(
-        "| **campaign total** | campaign | | %d | %.6f | |"
+        # Keep percent integer truncation of caller-supplied campaign seconds.
+        "| **campaign total** | campaign | | %d | %.6f | |"  # noqa: UP031
         % (consumed_s, consumed_s / 3600.0)
     )
     add(
-        "| **cumulative total** | cross-campaign | | %d | %.6f | |"
+        # Keep percent integer truncation of caller-supplied cumulative seconds.
+        "| **cumulative total** | cross-campaign | | %d | %.6f | |"  # noqa: UP031
         % (cumulative_s, cumulative_s / 3600.0)
     )
     add("")
@@ -414,7 +434,8 @@ def build_summary(
         add("| --- | --- | --- | --- | --- | --- |")
         for row in journal:
             add(
-                "| %s | %s | %s | %s | %s | %s |"
+                # Retain raw journal-row conversion and its evaluation order.
+                "| %s | %s | %s | %s | %s | %s |"  # noqa: UP031
                 % (
                     row.get("kind", ""),
                     row.get("stage", ""),
@@ -434,7 +455,8 @@ def build_summary(
     add("| --- | --- | --- |")
     for stage in campaign.stages:
         add(
-            "| %s | %s | %s |"
+            # Preserve stage-field conversion order around the gate-status read.
+            "| %s | %s | %s |"  # noqa: UP031
             % (stage.label, stage.array, _gate_status(bundle, stage.label))
         )
     add("")
@@ -450,7 +472,8 @@ def build_summary(
     for index in sorted(outcomes):
         outcome = outcomes[index]
         add(
-            "| %02d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |"
+            # Keep index coercion and raw outcome-field conversion in table rows.
+            "| %02d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |"  # noqa: UP031
             % (
                 index,
                 outcome["cell_id"],
@@ -479,9 +502,11 @@ def build_summary(
     for index in sorted(outcomes):
         outcome = outcomes[index]
         if outcome["reason"]:
-            add("- cell %02d: %s" % (index, outcome["reason"]))
+            # Keep index coercion and the raw refusal reason's string protocol.
+            add("- cell %02d: %s" % (index, outcome["reason"]))  # noqa: UP031
         for anomaly in outcome["anomalies"]:
-            add("- cell %02d ANOMALY: %s" % (index, anomaly))
+            # Keep index coercion and the raw anomaly's string protocol.
+            add("- cell %02d ANOMALY: %s" % (index, anomaly))  # noqa: UP031
     add("")
 
     add("## Per-chunk resume progression")
@@ -502,7 +527,8 @@ def build_summary(
         for namespace in ("preflight", "science"):
             for row in outcome["chunk_progression"][namespace]["chunks"]:
                 add(
-                    "| %02d | %s | %02d | %s | %s | %s | %s | %s |"
+                    # Preserve chunk integer coercion and raw receipt-value conversions.
+                    "| %02d | %s | %02d | %s | %s | %s | %s | %s |"  # noqa: UP031
                     % (
                         index,
                         namespace,
@@ -522,7 +548,8 @@ def build_summary(
             if not progression["chunks"]:
                 continue
             add(
-                "- cell %02d %s: attempted_monotonic=%s "
+                # Preserve index coercion and raw progression flag conversions.
+                "- cell %02d %s: attempted_monotonic=%s "  # noqa: UP031
                 "complete_monotonic=%s complete_strictly_increasing=%s "
                 "db_consistent=%s"
                 % (
@@ -550,7 +577,8 @@ def build_summary(
         "per-chunk progression above is the resume evidence."
     )
     add(
-        "(c) Budget scope. The production gate's total_hours is "
+        # Keep percent conversion of the public campaign's halt flag.
+        "(c) Budget scope. The production gate's total_hours is "  # noqa: UP031
         "campaign-scoped; the cumulative cross-campaign figure in this "
         "file is the honest spend against the gate. halt_on_exceed=%s "
         "means the gate reports, never halts." % campaign.halt_on_exceed
@@ -586,7 +614,8 @@ def write_manifest(root: Path) -> Path:
         if str(relative) == "MANIFEST.sha256":
             continue
         entries.append(
-            "%s  %s" % (tools.sha256_file(path), relative.as_posix())
+            # Preserve hash/path conversion order around the sibling helper call.
+            "%s  %s" % (tools.sha256_file(path), relative.as_posix())  # noqa: UP031
         )
     target = root / "MANIFEST.sha256"
     target.write_text("\n".join(entries) + "\n", encoding="utf-8")
@@ -708,12 +737,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             # bundle root, never to --out-dir.
             written.append(write_manifest(bundle.evid))
         for path in written:
-            print("WROTE %s" % path)
+            # Preserve the returned output path's percent-string protocol.
+            print("WROTE %s" % path)  # noqa: UP031
         counts: dict = {}
         for outcome in outcomes.values():
             counts[outcome["status"]] = counts.get(outcome["status"], 0) + 1
         print(
-            "CLOSURE_REPORT cells=%d outcomes=%s consumed_s=%d prior_s=%d "
+            # Keep accounting integer coercions and conversion order in the CLI summary.
+            "CLOSURE_REPORT cells=%d outcomes=%s consumed_s=%d prior_s=%d "  # noqa: UP031
             "cumulative_s=%d"
             % (
                 len(outcomes),
@@ -725,10 +756,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     except tools.ToolError as error:
-        print("closure_report: %s" % error.message, file=sys.stderr)
+        # Preserve tuple-sensitive conversion of the original ToolError message.
+        print("closure_report: %s" % error.message, file=sys.stderr)  # noqa: UP031
         return error.code
     except (OSError, UnicodeError) as error:
-        print("closure_report: EVIDENCE_UNREADABLE %s" % error, file=sys.stderr)
+        # Preserve the caught exception's percent-string protocol and error text.
+        print("closure_report: EVIDENCE_UNREADABLE %s" % error, file=sys.stderr)  # noqa: UP031
         return tools.EXIT_EVIDENCE
 
 

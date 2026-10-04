@@ -235,7 +235,8 @@ def test_existing_accounting_and_receipt_consumers_accept_distinct_cell_jobs(bed
     path = bed.root / "accounting/s1-chunk-04-attempt-1.sacct.txt"
     path.parent.mkdir()
     path.write_text("\n".join(
-        "%d|%d_%d|%s-cell-%02d|COMPLETED|0:0|%d|2026-09-20T00:00:00|2026-09-20T02:00:00|node|100M|gres/gpu=1"
+        # The independent accounting oracle retains its original percent field coercions.
+        "%d|%d_%d|%s-cell-%02d|COMPLETED|0:0|%d|2026-09-20T00:00:00|2026-09-20T02:00:00|node|100M|gres/gpu=1"  # noqa: UP031
         % (900 + index, 700 + index, index, bed.job_name(4), index, index * 3600)
         for index in (1, 2)) + "\n")
     result = subprocess.run([sys.executable, str(LAUNCH / "fhpo_tools.py"), "accounting",

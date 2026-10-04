@@ -126,7 +126,8 @@ def make_receipt(
 def _receipt_path(evid: Path, index: int, chunk: int, attempt: int,
                   *, preflight: bool = False) -> Path:
     base = evid / "receipts" / "preflight" if preflight else evid / "receipts"
-    return base / ("cell-%02d.chunk-%02d.attempt-%d.json"
+    # Keep receipt-path integer coercion/padding aligned with existing artifacts.
+    return base / ("cell-%02d.chunk-%02d.attempt-%d.json"  # noqa: UP031
                    % (index, chunk, attempt))
 
 

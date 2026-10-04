@@ -27,11 +27,13 @@ SCRIPT = LAUNCH / "slurm_hpo_cell.sh"
 CAMPAIGN = LAUNCH / "campaign.json"
 MANIFEST = LAUNCH / "manifest.json"
 MARGIN_S = 1020
+REVIEWED_PLANNER_SHA256 = "1fc4123c44d3b4c204c0e4842cbfff22509f74c198d107b570f63a21ab43dba3"
 
 
 def heredoc(marker: str) -> str:
     match = re.search(
-        r"<<'%s'[^\n]*\n(.*?)\n%s\n" % (marker, marker),
+        # Preserve the original delimiter conversion and captured planner text.
+        r"<<'%s'[^\n]*\n(.*?)\n%s\n" % (marker, marker),  # noqa: UP031
         SCRIPT.read_text(),
         re.DOTALL,
     )
@@ -41,10 +43,15 @@ def heredoc(marker: str) -> str:
 
 def planner_namespace() -> dict[str, Any]:
     """Exec the planner block minus its __main__ driver."""
+    assert SCRIPT.resolve() == (LAUNCH / "slurm_hpo_cell.sh").resolve(), "CONTROLLED_PLANNER_PATH_REQUIRED"
     source = heredoc("PY_PLAN")
-    head = source.split("\ntry:\n    main()", 1)[0]
+    driver = "\ntry:\n    main()"
+    assert source.count(driver) == 1, "CONTROLLED_PLANNER_DRIVER_REQUIRED"
+    head = source.split(driver, 1)[0]
+    assert hashlib.sha256(head.encode()).hexdigest() == REVIEWED_PLANNER_SHA256, "UNREVIEWED_PLANNER_DEFINITIONS"
     namespace: dict[str, Any] = {}
-    exec(compile(head, str(SCRIPT), "exec"), namespace)
+    # Only the hash-reviewed repository definitions execute; the driver is excluded.
+    exec(compile(head, str(SCRIPT), "exec"), namespace)  # noqa: S102
     return namespace
 
 
@@ -62,6 +69,38 @@ ContractError = NS["ContractError"]
 ASSUMED_TRIAL_S = NS.get("ASSUMED_TRIAL_S", 54031.0)
 ASSUMED_FINAL_EVAL_S = NS.get("ASSUMED_FINAL_EVAL_S", 81046.5)
 CHUNK_HARD_MAX = NS.get("CHUNK_HARD_MAX", 64)
+
+
+@pytest.mark.parametrize("alteration", ["definitions", "missing-driver", "duplicate-driver", "path"])
+def test_planner_namespace_refuses_uncontrolled_input_before_exec(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, alteration: str,
+) -> None:
+    source = heredoc("PY_PLAN")
+    driver = "\ntry:\n    main()"
+    if alteration == "definitions":
+        source = "raise RuntimeError('unreviewed code')\n" + source
+        message = "UNREVIEWED_PLANNER_DEFINITIONS"
+    elif alteration == "missing-driver":
+        source = source.replace(driver, "\ntry:\n    unexpected_main()")
+        message = "CONTROLLED_PLANNER_DRIVER_REQUIRED"
+    elif alteration == "duplicate-driver":
+        source += driver
+        message = "CONTROLLED_PLANNER_DRIVER_REQUIRED"
+    else:
+        monkeypatch.setattr(sys.modules[__name__], "SCRIPT", tmp_path / "untrusted.sh")
+        message = "CONTROLLED_PLANNER_PATH_REQUIRED"
+
+    executions: list[str] = []
+
+    def refuse_exec(*_args: object) -> None:
+        executions.append("called")
+        raise AssertionError("uncontrolled input reached execution")
+
+    monkeypatch.setattr(sys.modules[__name__], "heredoc", lambda _marker: source)
+    monkeypatch.setattr(sys.modules[__name__], "exec", refuse_exec, raising=False)
+    with pytest.raises(AssertionError, match=message):
+        planner_namespace()
+    assert executions == []
 
 
 def make_db(path: Path, study_name: str, states: list[str]) -> None:

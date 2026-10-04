@@ -453,7 +453,8 @@ def main(argv: list[str] | None = None) -> None:
     expected_paths: list[str] = []
     for path in expected["artifact_paths"]:
         if not isinstance(path, str):
-            raise ValueError("expected artifact paths must be strings")
+            # Keep the established ValueError refusal class and message.
+            raise ValueError("expected artifact paths must be strings")  # noqa: TRY004
         expected_paths.append(path)
     df, inventory = collect_evidence(
         args.results_dir, expected_paths=expected_paths,

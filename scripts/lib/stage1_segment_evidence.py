@@ -231,7 +231,8 @@ def reconcile_retained_claims(root: Path, state: Mapping[str, object],
     try:
         latest = cast(object, json.loads(latest_path.read_text()))
         if not isinstance(latest, dict):
-            raise ValueError('LATEST must be an object')
+            # LATEST readers preserve the established ValueError refusal.
+            raise ValueError('LATEST must be an object')  # noqa: TRY004
         pointer = cast(dict[str, object], latest)
         sequence = required_counter(pointer, 'sequence', minimum=0)
         # The producer writes timing only AFTER publishing LATEST. Lower timing
@@ -241,7 +242,8 @@ def reconcile_retained_claims(root: Path, state: Mapping[str, object],
         cursor_value = cast(object, json.loads(
             (root / 'checkpoints' / f'{sequence:06d}' / 'cursor.json').read_text()))
         if not isinstance(cursor_value, dict):
-            raise ValueError('cursor must be an object')
+            # Cursor callers retain the same exception class and diagnostic.
+            raise ValueError('cursor must be an object')  # noqa: TRY004
         cursor = cast(dict[str, object], cursor_value)
         if cursor.get('sequence') != sequence or cursor.get('kind') != pointer.get('kind'):
             raise ValueError('Cursor and LATEST disagree')
@@ -258,7 +260,8 @@ def reconcile_retained_claims(root: Path, state: Mapping[str, object],
             cursor_bytes = (checkpoint / 'cursor.json').read_bytes()
             retained_value = cast(object, json.loads(cursor_bytes))
             if not isinstance(manifest_value, dict) or not isinstance(retained_value, dict):
-                raise ValueError('Checkpoint metadata must be objects')
+                # Preserve the checkpoint metadata ValueError contract.
+                raise ValueError('Checkpoint metadata must be objects')  # noqa: TRY004
             manifest = cast(dict[str, object], manifest_value)
             retained = cast(dict[str, object], retained_value)
             if (required_counter(manifest, 'sequence', minimum=0) != int(checkpoint.name)
@@ -388,7 +391,8 @@ def campaign_evidence(root: Path, *, current_start: str = '', current_job: str =
     state_path = root / 'STATE.json'
     value: object = cast(object, json.loads(state_path.read_text())) if state_path.exists() or state_path.is_symlink() else {}
     if not isinstance(value, dict):
-        raise ValueError('segment_state: STATE must be an object; preserve state for operator reconciliation')
+        # Operator reconciliation consumes this established ValueError refusal.
+        raise ValueError('segment_state: STATE must be an object; preserve state for operator reconciliation')  # noqa: TRY004
     state = cast(dict[str, object], value)
     if state_path.exists() and state.get('status') not in (
             'RUNNING', 'PAUSED', 'REJECTED', 'FAILED', 'COMPLETE'):
@@ -402,7 +406,8 @@ def campaign_evidence(root: Path, *, current_start: str = '', current_job: str =
     for path in paths:
         value = cast(object, json.loads(path.read_text()))
         if not isinstance(value, dict):
-            raise ValueError('segment_receipt: outcome record must be an object: ' + path.name)
+            # Receipt consumers retain the exact ValueError class and message.
+            raise ValueError('segment_receipt: outcome record must be an object: ' + path.name)  # noqa: TRY004
         row = cast(dict[str, object], value)
         reserve = path.name.startswith('.failure-reserve-')
         physical = row.get('physical_sequence')
@@ -434,7 +439,8 @@ def campaign_evidence(root: Path, *, current_start: str = '', current_job: str =
     for path in directory.glob('skipped-*.json'):
         value = cast(object, json.loads(path.read_text()))
         if not isinstance(value, dict):
-            raise ValueError('unresolved_segment: skipped receipt must be an object')
+            # Skipped-receipt failures keep their established ValueError class.
+            raise ValueError('unresolved_segment: skipped receipt must be an object')  # noqa: TRY004
         skipped = cast(dict[str, object], value)
         if skipped.get('disposition') != 'SKIPPED' or any(
                 field in skipped for field in ('invocation_id', 'physical_sequence', 'execution_admitted')):
@@ -481,7 +487,8 @@ def campaign_evidence(root: Path, *, current_start: str = '', current_job: str =
         for line in lines:
             entry = cast(object, json.loads(line))
             if not isinstance(entry, dict):
-                raise ValueError('unresolved_segment: invalid submission journal row')
+                # Journal reconciliation preserves the existing ValueError refusal.
+                raise ValueError('unresolved_segment: invalid submission journal row')  # noqa: TRY004
             record = cast(dict[str, object], entry)
             records.append(record)
             sequence = record.get('sequence')
@@ -646,13 +653,16 @@ def campaign_evidence(root: Path, *, current_start: str = '', current_job: str =
 def pending_rejection(state: dict[str, object], rejected: list[str]) -> bool:
     restart = state.get('rejection_restart', {})
     if not isinstance(restart, dict):
-        raise ValueError('segment_state: rejection acknowledgement must be an object')
+        # Rejection acknowledgement consumers retain the ValueError contract.
+        raise ValueError('segment_state: rejection acknowledgement must be an object')  # noqa: TRY004
     acknowledged = cast(dict[str, object], restart).get('rejection_evidence_sha256', [])
     if not isinstance(acknowledged, list):
-        raise ValueError('segment_state: rejection evidence acknowledgement must be a list')
+        # Preserve the rejection-evidence ValueError class and diagnostic.
+        raise ValueError('segment_state: rejection evidence acknowledgement must be a list')  # noqa: TRY004
     covered: set[str] = set()
     for value in cast(list[object], acknowledged):
         if not isinstance(value, str):
-            raise ValueError('segment_state: invalid rejection evidence digest')
+            # Invalid evidence digests retain their established ValueError refusal.
+            raise ValueError('segment_state: invalid rejection evidence digest')  # noqa: TRY004
         covered.add(value)
     return bool(set(rejected) - covered)

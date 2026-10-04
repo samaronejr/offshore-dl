@@ -46,7 +46,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Final, Optional, Tuple
+
+# Retain the public typing bindings and their real annotation uses.
+from typing import Final, Optional, Tuple  # noqa: UP035
 from urllib.parse import quote as _uri_quote
 
 JsonObject = dict
@@ -213,7 +215,7 @@ def derive_max_chunk(*, target: int, per_trial_s: float, walltime_s: int) -> int
     """
     usable_s = walltime_s - MARGIN_S
     if usable_s <= 0:
-        raise ToolError(EXIT_EVIDENCE, "WALLTIME_BELOW_MARGIN %d" % walltime_s)
+        raise ToolError(EXIT_EVIDENCE, "WALLTIME_BELOW_MARGIN %d" % walltime_s)  # noqa: UP031  # Public numeric inputs retain percent-d coercion.
     healthy = math.ceil(target * per_trial_s / usable_s)
     return max(healthy, target) + 1 + ZERO_PROGRESS_SLACK
 
@@ -250,7 +252,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def check_batch_receipt(row: Mapping[str, object], root: Optional[Path] = None) -> None:
+def check_batch_receipt(row: Mapping[str, object], root: Optional[Path] = None) -> None:  # noqa: UP045  # Retain the used Optional binding and annotation identity.
     """Legacy cells are unchanged; versioned batch receipts fail closed."""
     schema = row.get("schema")
     if isinstance(schema, str) and schema.startswith("fhpo-batch-"):
@@ -270,18 +272,18 @@ def _canonical_sha256(value: object) -> str:
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: UP017  # datetime.UTC is unavailable on supported Python 3.9 hosts.
 
 
 def _read_json(path: Path, *, code: int = EXIT_EVIDENCE) -> JsonObject:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
-        raise ToolError(code, "UNREADABLE %s: %s" % (path, error)) from error
+        raise ToolError(code, "UNREADABLE %s: %s" % (path, error)) from error  # noqa: UP031  # Preserve path/error conversion protocols and evaluation order.
     except json.JSONDecodeError as error:
-        raise ToolError(code, "INVALID_JSON %s: %s" % (path, error)) from error
+        raise ToolError(code, "INVALID_JSON %s: %s" % (path, error)) from error  # noqa: UP031  # Preserve path/error string protocols in the refusal.
     if not isinstance(value, dict):
-        raise ToolError(code, "NOT_A_JSON_OBJECT %s" % path)
+        raise ToolError(code, "NOT_A_JSON_OBJECT %s" % path)  # noqa: UP031  # Preserve single-operand tuple-sensitive string conversion.
     return value
 
 
@@ -317,18 +319,18 @@ def _write_text(path: Path, text: str) -> None:
 
 def _field(obj: Mapping, key: str, where: str) -> object:
     if key not in obj:
-        raise ToolError(EXIT_EVIDENCE, "MISSING_FIELD %s.%s" % (where, key))
+        raise ToolError(EXIT_EVIDENCE, "MISSING_FIELD %s.%s" % (where, key))  # noqa: UP031  # Negative-field cases require the existing string protocol and refusal.
     return obj[key]
 
 
 def _req_str(obj: Mapping, key: str, where: str) -> str:
     value = _field(obj, key, where)
     if not isinstance(value, str):
-        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected string" % (where, key))
+        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected string" % (where, key))  # noqa: UP031  # Preserve field-label conversion and refusal behavior.
     return value
 
 
-def _opt_str(obj: Mapping, key: str) -> Optional[str]:
+def _opt_str(obj: Mapping, key: str) -> Optional[str]:  # noqa: UP045  # Retain the used Optional binding and annotation identity.
     value = obj.get(key)
     return value if isinstance(value, str) else None
 
@@ -340,7 +342,7 @@ def _opt_bool(obj: Mapping, key: str, where: str) -> bool:
         return True
     if not isinstance(value, bool):
         raise ToolError(
-            EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected boolean" % (where, key)
+            EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected boolean" % (where, key)  # noqa: UP031  # Preserve field-label string protocols in negative cases.
         )
     return value
 
@@ -348,7 +350,7 @@ def _opt_bool(obj: Mapping, key: str, where: str) -> bool:
 def _req_int(obj: Mapping, key: str, where: str) -> int:
     value = _field(obj, key, where)
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected integer" % (where, key))
+        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected integer" % (where, key))  # noqa: UP031  # Preserve field-label string protocols in negative cases.
     return value
 
 
@@ -362,21 +364,21 @@ def _opt_int(obj: Mapping, key: str) -> int | None:
 def _req_number(obj: Mapping, key: str, where: str) -> float:
     value = _field(obj, key, where)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected number" % (where, key))
+        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected number" % (where, key))  # noqa: UP031  # Preserve field-label string protocols in negative cases.
     return float(value)
 
 
 def _req_obj(obj: Mapping, key: str, where: str) -> JsonObject:
     value = _field(obj, key, where)
     if not isinstance(value, dict):
-        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected object" % (where, key))
+        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected object" % (where, key))  # noqa: UP031  # Preserve field-label string protocols in negative cases.
     return value
 
 
 def _req_list(obj: Mapping, key: str, where: str) -> list:
     value = _field(obj, key, where)
     if not isinstance(value, list):
-        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected array" % (where, key))
+        raise ToolError(EXIT_EVIDENCE, "FIELD_TYPE %s.%s expected array" % (where, key))  # noqa: UP031  # Preserve field-label string protocols in negative cases.
     return value
 
 
@@ -399,7 +401,7 @@ class Stage:
     gate: str | None
 
     @property
-    def indices(self) -> Tuple[int, ...]:
+    def indices(self) -> Tuple[int, ...]:  # noqa: UP006  # Retain the used Tuple binding and annotation identity.
         indices: list = []
         for part in self.array.split(","):
             ends = [int(value) for value in part.split("-")]
@@ -498,7 +500,7 @@ class AccountingRow:
 def _parse_walltime(text: str) -> int:
     match = re.fullmatch(r"([0-9]+):([0-5][0-9]):([0-5][0-9])", text)
     if match is None:
-        raise ToolError(EXIT_EVIDENCE, "WALLTIME_SHAPE %r" % text)
+        raise ToolError(EXIT_EVIDENCE, "WALLTIME_SHAPE %r" % text)  # noqa: UP031  # Preserve raw-input repr and tuple-sensitive refusal semantics.
     hours, minutes, seconds = (int(group) for group in match.groups())
     return hours * 3600 + minutes * 60 + seconds
 
@@ -514,8 +516,8 @@ def _parse_campaign(payload: JsonObject) -> Campaign:
         stages.append(
             Stage(
                 label=label,
-                array=_req_str(stage, "array", "campaign.stages[%s]" % label),
-                limit=_req_int(stage, "limit", "campaign.stages[%s]" % label),
+                array=_req_str(stage, "array", "campaign.stages[%s]" % label),  # noqa: UP031  # Retain string-subclass conversion across supported Python versions.
+                limit=_req_int(stage, "limit", "campaign.stages[%s]" % label),  # noqa: UP031  # Retain string-subclass conversion across supported Python versions.
                 gate=_opt_str(stage, "gate"),
             )
         )
@@ -624,7 +626,7 @@ def _parse_cells(payload: JsonObject) -> tuple[Cell, ...]:
         index = _req_int(raw, "array_index", where)
         if index != position:
             raise ToolError(
-                EXIT_EVIDENCE, "CELL_ORDER %s array_index=%d" % (where, index)
+                EXIT_EVIDENCE, "CELL_ORDER %s array_index=%d" % (where, index)  # noqa: UP031  # Retain mixed string/numeric refusal conversion.
             )
         cells.append(
             Cell(
@@ -668,14 +670,14 @@ class Bundle:
 
     def cell(self, index: int) -> Cell:
         if index < 0 or index >= len(self.cells):
-            raise ToolError(EXIT_EVIDENCE, "UNKNOWN_CELL %d" % index)
+            raise ToolError(EXIT_EVIDENCE, "UNKNOWN_CELL %d" % index)  # noqa: UP031  # Public Bundle indices retain percent-d coercion.
         return self.cells[index]
 
     def stage(self, label: str) -> Stage:
         for stage in self.campaign.stages:
             if stage.label == label:
                 return stage
-        raise ToolError(EXIT_EVIDENCE, "UNKNOWN_STAGE %s" % label)
+        raise ToolError(EXIT_EVIDENCE, "UNKNOWN_STAGE %s" % label)  # noqa: UP031  # Public Bundle labels retain tuple-sensitive refusal semantics.
 
     def resolve(self, template: str) -> Path:
         """Resolve a manifest ``${ROOT}``/``<campaign-id>`` path under evid."""
@@ -686,7 +688,7 @@ class Bundle:
         path = Path(text)
         resolved = path.resolve()
         if not str(resolved).startswith(str(self.evid.resolve())):
-            raise ToolError(EXIT_EVIDENCE, "PATH_ESCAPE %s" % template)
+            raise ToolError(EXIT_EVIDENCE, "PATH_ESCAPE %s" % template)  # noqa: UP031  # Retain template string-subclass conversion in refusals.
         return resolved
 
     def canonical_artifact(self, cell: Cell) -> Path:
@@ -703,7 +705,7 @@ class Bundle:
 
     def chunk_artifacts(self, cell: Cell) -> list:
         """All fetched chunk artifacts for a cell, chunk-sorted."""
-        base = self.evid / "results" / ("cell-%02d" % cell.array_index)
+        base = self.evid / "results" / ("cell-%02d" % cell.array_index)  # noqa: UP031  # Public indices retain numeric coercion and zero padding.
         found: list = []
         if not base.is_dir():
             return found
@@ -711,7 +713,7 @@ class Bundle:
             if not chunk.is_dir():
                 continue
             suffix = Path(
-                "%s/%s/%s/%s/%s_h7.json"
+                "%s/%s/%s/%s/%s_h7.json"  # noqa: UP031  # Retain field conversion/evaluation order in public artifact paths.
                 % (
                     cell.dataset,
                     self.campaign.name or "<campaign-id>",
@@ -729,7 +731,7 @@ class Bundle:
         return (
             self.evid
             / "receipts"
-            / ("cell-%02d.chunk-%02d.attempt-%d.json" % (index, chunk, attempt))
+            / ("cell-%02d.chunk-%02d.attempt-%d.json" % (index, chunk, attempt))  # noqa: UP031  # Public receipt coordinates retain float coercion and padding.
         )
 
     def preflight_receipt(self, index: int, chunk: int, attempt: int) -> Path:
@@ -737,15 +739,15 @@ class Bundle:
             self.evid
             / "receipts"
             / "preflight"
-            / ("cell-%02d.chunk-%02d.attempt-%d.json" % (index, chunk, attempt))
+            / ("cell-%02d.chunk-%02d.attempt-%d.json" % (index, chunk, attempt))  # noqa: UP031  # Public preflight coordinates retain float coercion and padding.
         )
 
     def validated(self, index: int) -> Path:
-        return self.evid / "receipts" / ("cell-%02d.validated.json" % index)
+        return self.evid / "receipts" / ("cell-%02d.validated.json" % index)  # noqa: UP031  # Public validated paths retain float coercion and padding.
 
     def preflight_validated(self, index: int) -> Path:
         return (
-            self.evid / "receipts" / "preflight" / ("cell-%02d.validated.json" % index)
+            self.evid / "receipts" / "preflight" / ("cell-%02d.validated.json" % index)  # noqa: UP031  # Public validated paths retain float coercion and padding.
         )
 
     def receipts_for(self, index: int, *, preflight: bool = False) -> list:
@@ -779,14 +781,14 @@ def load_bundle(evid: Path) -> Bundle:
     manifest_path = evid / "manifest.json"
     for path in (campaign_path, manifest_path):
         if not path.is_file():
-            raise ToolError(EXIT_INPUTS, "EVID_INPUTS_MISSING %s" % path)
+            raise ToolError(EXIT_INPUTS, "EVID_INPUTS_MISSING %s" % path)  # noqa: UP031  # Retain path string conversion in missing-input refusals.
     try:
         campaign = _parse_campaign(_read_json(campaign_path))
         actual = sha256_file(manifest_path)
         if actual != campaign.manifest_sha256:
             raise ToolError(
                 EXIT_INPUTS,
-                "manifest.sha256 expected=%s actual=%s"
+                "manifest.sha256 expected=%s actual=%s"  # noqa: UP031  # Retain string-subclass and evaluation-order behavior.
                 % (campaign.manifest_sha256, actual),
             )
         cells = _parse_cells(_read_json(manifest_path))
@@ -796,7 +798,7 @@ def load_bundle(evid: Path) -> Bundle:
                 "expected %d cells and gate_hours=%s" % (N_CELLS, GATE_HOURS),
             )
     except (ToolError, OSError, UnicodeError) as error:
-        raise ToolError(EXIT_INPUTS, "EVID_INPUTS_MISSING %s" % error) from error
+        raise ToolError(EXIT_INPUTS, "EVID_INPUTS_MISSING %s" % error) from error  # noqa: UP031  # Preserve exception string conversion across Python versions.
     return Bundle(evid=evid.resolve(), campaign=campaign, cells=cells)
 
 
@@ -813,7 +815,7 @@ def _parse_max_rss(value: str) -> int | None:
     try:
         return int(float(number) * (factor if factor is not None else 1.0))
     except ValueError as error:
-        raise ToolError(EXIT_EVIDENCE, "MALFORMED_MAXRSS %r" % value) from error
+        raise ToolError(EXIT_EVIDENCE, "MALFORMED_MAXRSS %r" % value) from error  # noqa: UP031  # Preserve raw-value repr and tuple-sensitive refusal behavior.
 
 
 def parse_sacct(text: str) -> list:
@@ -831,15 +833,15 @@ def parse_sacct(text: str) -> list:
         array_job_id, _, index_text = job_id.partition("_")
         if "[" in index_text or "]" in index_text:
             raise ToolError(
-                EXIT_EVIDENCE, "NOT_TERMINAL %s unexpanded array element" % job_id
+                EXIT_EVIDENCE, "NOT_TERMINAL %s unexpanded array element" % job_id  # noqa: UP031  # Retain accounting identifier string conversion.
             )
         if not index_text.isdigit():
             raise ToolError(
-                EXIT_EVIDENCE, "MALFORMED_JOBID %r line=%d" % (job_id, number)
+                EXIT_EVIDENCE, "MALFORMED_JOBID %r line=%d" % (job_id, number)  # noqa: UP031  # Retain mixed repr/numeric refusal formatting.
             )
         if elapsed.strip() and not elapsed.strip().isdigit():
             raise ToolError(
-                EXIT_EVIDENCE, "MALFORMED_ELAPSEDRAW %r line=%d" % (elapsed, number)
+                EXIT_EVIDENCE, "MALFORMED_ELAPSEDRAW %r line=%d" % (elapsed, number)  # noqa: UP031  # Retain mixed repr/numeric refusal formatting.
             )
         rows.append(
             AccountingRow(
@@ -863,7 +865,7 @@ def _accounting_rows_from_list(value: list, where: str) -> list:
     rows: list = []
     for entry in value:
         if not isinstance(entry, dict):
-            raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s[]" % where)
+            raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s[]" % where)  # noqa: UP031  # Preserve tuple-sensitive public location conversion.
         raw = entry
         rows.append(
             AccountingRow(
@@ -887,11 +889,11 @@ def load_accounting(path: Path) -> list:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
-        raise ToolError(EXIT_EVIDENCE, "UNREADABLE %s: %s" % (path, error)) from error
+        raise ToolError(EXIT_EVIDENCE, "UNREADABLE %s: %s" % (path, error)) from error  # noqa: UP031  # Retain path/error protocols and evaluation order.
     except json.JSONDecodeError as error:
-        raise ToolError(EXIT_EVIDENCE, "INVALID_JSON %s: %s" % (path, error)) from error
+        raise ToolError(EXIT_EVIDENCE, "INVALID_JSON %s: %s" % (path, error)) from error  # noqa: UP031  # Retain path/error protocols and evaluation order.
     if not isinstance(value, list):
-        raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_ARRAY %s" % path)
+        raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_ARRAY %s" % path)  # noqa: UP031  # Preserve tuple-sensitive path string conversion.
     return _accounting_rows_from_list(value, path.name)
 
 
@@ -903,9 +905,9 @@ def accounting_files(bundle: Bundle) -> list:
 
 
 def accounting_label(stage: str, chunk: int, attempt: int | None) -> str:
-    label = "%s-chunk-%02d" % (stage, chunk)
+    label = "%s-chunk-%02d" % (stage, chunk)  # noqa: UP031  # Public accounting labels retain numeric coercion and padding.
     if attempt is not None:
-        label += "-attempt-%d" % attempt
+        label += "-attempt-%d" % attempt  # noqa: UP031  # Public attempt values retain percent-d float coercion.
     return label
 
 
@@ -917,22 +919,22 @@ def cmd_accounting(
     label = accounting_label(stage_label, chunk, attempt)
     source = bundle.accounting_text(label)
     if not source.is_file():
-        raise ToolError(EXIT_EVIDENCE, "SACCT_TEXT_MISSING %s" % source)
+        raise ToolError(EXIT_EVIDENCE, "SACCT_TEXT_MISSING %s" % source)  # noqa: UP031  # Preserve path string conversion in the refusal.
     rows = parse_sacct(source.read_text(encoding="utf-8"))
     seen: set = set()
     for row in rows:
         if row.array_index in seen:
             raise ToolError(
-                EXIT_EVIDENCE, "DUPLICATE_INDEX %s %d" % (label, row.array_index)
+                EXIT_EVIDENCE, "DUPLICATE_INDEX %s %d" % (label, row.array_index)  # noqa: UP031  # Retain label protocol and numeric coercion in refusals.
             )
         if row.array_index not in allowed:
             raise ToolError(
-                EXIT_EVIDENCE, "INDEX_OUT_OF_STAGE %s %d" % (label, row.array_index)
+                EXIT_EVIDENCE, "INDEX_OUT_OF_STAGE %s %d" % (label, row.array_index)  # noqa: UP031  # Retain label protocol and numeric coercion in refusals.
             )
         seen.add(row.array_index)
     ordered = sorted(rows, key=lambda row: row.array_index)
     _write_json_list(bundle.accounting_json(label), [row.as_json() for row in ordered])
-    print("ACCOUNTING stage=%s chunk=%d rows=%d" % (stage_label, chunk, len(ordered)))
+    print("ACCOUNTING stage=%s chunk=%d rows=%d" % (stage_label, chunk, len(ordered)))  # noqa: UP031  # Preserve public label/coordinate conversion in CLI output.
     return 0
 
 
@@ -945,7 +947,7 @@ def _sum_elapsed_seconds(rows: Sequence, where: str) -> int:
         if row.elapsed_s is None or row.elapsed_s < 0:
             raise ToolError(
                 EXIT_EVIDENCE,
-                "ACCOUNTING_ELAPSED_MISSING %s cell=%d" % (where, row.array_index),
+            "ACCOUNTING_ELAPSED_MISSING %s cell=%d" % (where, row.array_index),  # noqa: UP031  # Retain public location/numeric refusal conversion.
             )
         # AllocTRES reports total GPUs (typed subcounts are not additive).
         match = re.search(r"(?:^|,)gres/gpu=([0-9]+)(?:,|$)", row.alloc_tres or "")
@@ -1004,7 +1006,7 @@ def _rows_from_accounting_value(value: object, where: str) -> list:
             return _rows_from_accounting_value(consumed, where)
     raise ToolError(
         EXIT_EVIDENCE,
-        "ACCOUNTING_SOURCE_SHAPE %s: expected a canonical row array, an "
+        "ACCOUNTING_SOURCE_SHAPE %s: expected a canonical row array, an "  # noqa: UP031  # Preserve public location string protocol and tuple-sensitive refusal.
         "object with accounting_rows/rows, or campaigns[]."
         "production_accounting_rows" % where,
     )
@@ -1020,18 +1022,18 @@ def load_accounting_source(path: Path) -> tuple[int, int, str]:
     exact bytes that produced it.
     """
     if not path.is_file():
-        raise ToolError(EXIT_EVIDENCE, "ACCOUNTING_SOURCE_MISSING %s" % path)
+        raise ToolError(EXIT_EVIDENCE, "ACCOUNTING_SOURCE_MISSING %s" % path)  # noqa: UP031  # Preserve public path string protocol and tuple-sensitive refusal.
     digest = sha256_file(path)
     if path.suffix == ".json":
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
         except OSError as error:
             raise ToolError(
-                EXIT_EVIDENCE, "UNREADABLE %s: %s" % (path, error)
+                EXIT_EVIDENCE, "UNREADABLE %s: %s" % (path, error)  # noqa: UP031  # Retain path/error protocols and evaluation order.
             ) from error
         except json.JSONDecodeError as error:
             raise ToolError(
-                EXIT_EVIDENCE, "INVALID_JSON %s: %s" % (path, error)
+                EXIT_EVIDENCE, "INVALID_JSON %s: %s" % (path, error)  # noqa: UP031  # Retain path/error protocols and evaluation order.
             ) from error
         rows = _rows_from_accounting_value(value, path.name)
     else:
@@ -1052,14 +1054,14 @@ def expand_accounting_sources(paths: Sequence) -> list:
         files = sorted(path.glob("*.json")) if path.is_dir() else [path]
         if path.is_dir() and not files:
             raise ToolError(
-                EXIT_EVIDENCE, "ACCOUNTING_SOURCE_EMPTY %s" % path
+                EXIT_EVIDENCE, "ACCOUNTING_SOURCE_EMPTY %s" % path  # noqa: UP031  # Preserve path string conversion in the refusal.
             )
         for file_path in files:
             resolved = str(file_path.resolve())
             if resolved in seen:
                 raise ToolError(
                     EXIT_EVIDENCE,
-                    "ACCOUNTING_SOURCE_DUPLICATE %s" % file_path,
+                    "ACCOUNTING_SOURCE_DUPLICATE %s" % file_path,  # noqa: UP031  # Preserve path string conversion in the refusal.
                 )
             seen.add(resolved)
             seconds, rows, digest = load_accounting_source(file_path)
@@ -1120,26 +1122,26 @@ def _db_verdict(
 ) -> str | None:
     """Return a reject reason, or None when the study DB checks out."""
     if not db_path.is_file():
-        return "study_db_missing:%s" % db_path
+        return "study_db_missing:%s" % db_path  # noqa: UP031  # Preserve public path conversion in the recorded reason token.
     try:
         connection = sqlite3.connect(
             f"file:{_uri_quote(str(db_path))!s}?mode=ro", uri=True, timeout=60
         )
     except sqlite3.Error as error:
-        return "study_db_unopenable:%s" % error
+        return "study_db_unopenable:%s" % error  # noqa: UP031  # Retain exception string conversion in the recorded reason token.
     try:
         integrity = connection.execute("PRAGMA integrity_check").fetchone()
         if not integrity or integrity[0] != "ok":
-            return "study_db_integrity:%r" % (integrity,)
+            return "study_db_integrity:%r" % (integrity,)  # noqa: UP031  # Preserve repr protocol and explicit single-tuple operand semantics.
         try:
             names = [
                 row[0]
                 for row in connection.execute("SELECT study_name FROM studies")
             ]
         except sqlite3.Error as error:
-            return "study_db_corrupt:%s" % error
+            return "study_db_corrupt:%s" % error  # noqa: UP031  # Retain exception string conversion in the recorded reason token.
         if study_name not in names:
-            return "study_db_name_mismatch:expected=%s found=%r" % (study_name, names)
+            return "study_db_name_mismatch:expected=%s found=%r" % (study_name, names)  # noqa: UP031  # Retain mixed string/repr conversion and evaluation order.
         try:
             states = dict(connection.execute(
                 "SELECT t.state, COUNT(*) FROM trials t JOIN studies s "
@@ -1148,9 +1150,9 @@ def _db_verdict(
             ))
             count = sum(states.values())
         except sqlite3.Error as error:
-            return "study_db_corrupt:%s" % error
+            return "study_db_corrupt:%s" % error  # noqa: UP031  # Retain exception string conversion in the recorded reason token.
         if count != expected_trials:
-            return "study_db_trial_count:expected=%d found=%d" % (
+            return "study_db_trial_count:expected=%d found=%d" % (  # noqa: UP031  # Public expected counts retain percent-d coercion.
                 expected_trials,
                 count,
             )
@@ -1158,7 +1160,7 @@ def _db_verdict(
         if states != expected:
             # Retain the historical reason token for mismatched state evidence,
             # not as a synonym for legitimate PRUNED/FAIL attempts.
-            return "study_db_trial_states:n_trials_diverged:expected=%r actual=%r" % (
+            return "study_db_trial_states:n_trials_diverged:expected=%r actual=%r" % (  # noqa: UP031  # Preserve dictionary repr and evaluation order in recorded refusal tokens.
                 expected, states
             )
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -1206,7 +1208,7 @@ def oracle_verdict(
     if artifact.get("artifact_kind") == "hpo_error" or isinstance(
         artifact.get("error"), dict
     ):
-        return reject("error_payload:%s" % artifact.get("artifact_kind"))
+        return reject("error_payload:%s" % artifact.get("artifact_kind"))  # noqa: UP031  # Raw artifact fields retain tuple-sensitive string conversion.
     hpo = artifact.get("hpo")
     if not isinstance(hpo, dict):
         return reject("hpo_missing")
@@ -1226,35 +1228,35 @@ def oracle_verdict(
         legacy = hpo.get("n_trials")
         context = ""
         if isinstance(legacy, int) and not isinstance(legacy, bool):
-            context = " legacy_n_trials=%d%s%d" % (
+            context = " legacy_n_trials=%d%s%d" % (  # noqa: UP031  # Retain legacy count coercion and mixed-conversion evaluation order.
                 legacy, "!=" if legacy != target else "==", target
             )
-        return reject("trial_count:n_trials_total_missing:%r%s" % (n_total, context))
+        return reject("trial_count:n_trials_total_missing:%r%s" % (n_total, context))  # noqa: UP031  # Raw values retain repr/string protocols in negative cases.
     details["n_trials_total"] = n_total
     if n_total != target:
-        return reject("trial_count:n_trials_total:%d!=%d" % (n_total, target))
+        return reject("trial_count:n_trials_total:%d!=%d" % (n_total, target))  # noqa: UP031  # Public trial targets retain percent-d numeric coercion.
 
     if artifact.get("validation_status") != "complete":
         return reject(
-            "validation_status:%r" % artifact.get("validation_status")
+            "validation_status:%r" % artifact.get("validation_status")  # noqa: UP031  # Raw artifact values retain tuple-sensitive repr semantics.
         )
     if artifact.get("final_eval") is not True:
-        return reject("final_eval:%r" % artifact.get("final_eval"))
+        return reject("final_eval:%r" % artifact.get("final_eval"))  # noqa: UP031  # Raw artifact values retain tuple-sensitive repr semantics.
     if hpo.get("converged_early") is not False:
-        return reject("converged_early:%r" % hpo.get("converged_early"))
+        return reject("converged_early:%r" % hpo.get("converged_early"))  # noqa: UP031  # Raw artifact values retain tuple-sensitive repr semantics.
 
     # Imputer fit-scope proof: cumulative fits must be positive, while the
     # per-invocation count (checked below) can legitimately be 0 on finalize.
     cumulative = hpo.get("imputer_fit_calls_cumulative")
     if not isinstance(cumulative, int) or isinstance(cumulative, bool):
-        return reject("imputer_fit_calls_cumulative:missing_or_invalid:%r" % cumulative)
+        return reject("imputer_fit_calls_cumulative:missing_or_invalid:%r" % cumulative)  # noqa: UP031  # Invalid raw counters retain tuple-sensitive repr semantics.
     if cumulative <= 0:
-        return reject("imputer_fit_calls_cumulative:%d" % cumulative)
+        return reject("imputer_fit_calls_cumulative:%d" % cumulative)  # noqa: UP031  # Retain the existing counter conversion in the oracle reason.
     details["imputer_fit_calls_cumulative"] = cumulative
 
     foreign = hpo.get("n_trials_foreign_started_during_run")
     if foreign != 0:
-        return reject("foreign_trials:%r" % foreign)
+        return reject("foreign_trials:%r" % foreign)  # noqa: UP031  # Raw foreign-trial values retain tuple-sensitive repr semantics.
 
     # MedianPruner is deliberate: pruning consumes attempts, not the failure
     # allowance. Runtime failures are tolerated up to the campaign limit of 5.
@@ -1268,7 +1270,7 @@ def oracle_verdict(
     details["n_trials_failed"] = n_failed
     details["n_trials_pruned"] = n_pruned
     if n_failed > MAX_FAILED_TRIALS:
-        return reject("failed_trials:n_trials_failed:%d>%d" % (n_failed, MAX_FAILED_TRIALS))
+        return reject("failed_trials:n_trials_failed:%d>%d" % (n_failed, MAX_FAILED_TRIALS))  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
 
     # Finalize authorization floor (D6): attempted := n_trials_total stays the
     # accounting definition, but a stale RUNNING row must never let a cell
@@ -1279,23 +1281,23 @@ def oracle_verdict(
         return reject("trial_states:complete_missing_or_invalid")
     details["n_trials_complete"] = n_complete
     if n_complete < 1:
-        return reject("complete_trials:%d<1" % n_complete)
+        return reject("complete_trials:%d<1" % n_complete)  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
     evaluated = n_complete + n_pruned
     floor = MIN_EVALUATED_PREFLIGHT if preflight else science_trial_floor(target)
     details["n_trials_evaluated"] = evaluated
     details["evaluated_floor"] = floor
     if evaluated < floor:
-        return reject("evaluated_trials:%d<%d" % (evaluated, floor))
+        return reject("evaluated_trials:%d<%d" % (evaluated, floor))  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
 
     if artifact.get("claim_grade") is not True:
-        return reject("claim_grade:%r" % artifact.get("claim_grade"))
+        return reject("claim_grade:%r" % artifact.get("claim_grade"))  # noqa: UP031  # Raw claim grades retain tuple-sensitive repr semantics.
     if campaign_id is not None:
         observed_id = artifact.get("campaign_id")
         if observed_id is None and isinstance(artifact.get("campaign"), dict):
             observed_id = artifact["campaign"].get("campaign_id")
         if observed_id != campaign_id:
             return reject(
-                "campaign_id_mismatch:expected=%s actual=%r" % (campaign_id, observed_id)
+                "campaign_id_mismatch:expected=%s actual=%r" % (campaign_id, observed_id)  # noqa: UP031  # Retain public string/repr protocols and evaluation order.
             )
 
     # Full search-space identity: the declared space must be exactly the
@@ -1308,21 +1310,21 @@ def oracle_verdict(
         return reject("search_space_missing")
     expected_keys = EXPECTED_SEARCH_SPACE_KEYS.get(cell.model)
     if expected_keys is None:
-        return reject("unknown_model:%s" % cell.model)
+        return reject("unknown_model:%s" % cell.model)  # noqa: UP031  # Public Cell model values retain tuple-sensitive string conversion.
     space_keys = frozenset(space.keys())
     if space_keys != expected_keys:
         extra = sorted(space_keys - expected_keys)
         missing = sorted(expected_keys - space_keys)
         return reject(
-            "stale_search_space:extra=%r missing=%r" % (extra, missing)
+            "stale_search_space:extra=%r missing=%r" % (extra, missing)  # noqa: UP031  # Preserve repr conversion/evaluation order in search-space refusals.
         )
     space_sha = hpo.get("search_space_sha256")
     if space_sha != _canonical_sha256(space):
-        return reject("search_space_sha256_inconsistent:%r" % space_sha)
+        return reject("search_space_sha256_inconsistent:%r" % space_sha)  # noqa: UP031  # Raw digest values retain tuple-sensitive repr semantics.
     pinned_sha = EXPECTED_SEARCH_SPACE_SHA256.get(cell.model)
     if space_sha != pinned_sha:
         return reject(
-            "search_space_sha256_mismatch:expected=%s actual=%r"
+            "search_space_sha256_mismatch:expected=%s actual=%r"  # noqa: UP031  # Retain mixed string/repr protocols and evaluation order.
             % (pinned_sha, space_sha)
         )
     best_params = hpo.get("best_params")
@@ -1334,18 +1336,18 @@ def oracle_verdict(
         extra = sorted(best_keys - expected_keys)
         missing = sorted(expected_keys - best_keys)
         return reject(
-            "stale_search_space:best_params stale=%r extra=%r missing=%r"
+            "stale_search_space:best_params stale=%r extra=%r missing=%r"  # noqa: UP031  # Retain repr conversion/evaluation order for malformed parameters.
             % (stale, extra, missing)
         )
     scheduler = best_params.get("scheduler")
     if scheduler in FORBIDDEN_SCHEDULER:
-        return reject("forbidden_scheduler:%r" % scheduler)
+        return reject("forbidden_scheduler:%r" % scheduler)  # noqa: UP031  # Raw scheduler values retain tuple-sensitive repr semantics.
     for key, value in best_params.items():
         spec = space.get(key)
         if (isinstance(spec, dict) and isinstance(spec.get("choices"), list)
                 and value not in spec["choices"]):
             return reject(
-                "param_out_of_choices:%s=%r" % (key, value)
+                "param_out_of_choices:%s=%r" % (key, value)  # noqa: UP031  # Retain arbitrary parameter string/repr conversion protocols.
             )
 
     # Claim-grade completeness via the pinned parser (best-trial linkage,
@@ -1356,41 +1358,41 @@ def oracle_verdict(
         first = issues[0] if issues else None
         code = getattr(first, "code", "incomplete")
         field = getattr(first, "field", "artifact")
-        return reject("claim_incomplete:%s:%s" % (code, field))
+        return reject("claim_incomplete:%s:%s" % (code, field))  # noqa: UP031  # Preserve returned string-subclass behavior across Python versions.
 
     n_declared = hpo.get("n_trials")
     if n_declared != n_total:
-        return reject("n_trials_field:%r!=%d" % (n_declared, n_total))
+        return reject("n_trials_field:%r!=%d" % (n_declared, n_total))  # noqa: UP031  # Retain raw repr and numeric coercion in negative cases.
     trials = hpo.get("trials")
     if not isinstance(trials, list):
         return reject("trials_missing")
     if len(trials) != n_total:
-        return reject("trials_len:%d!=%d" % (len(trials), n_total))
+        return reject("trials_len:%d!=%d" % (len(trials), n_total))  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
 
     # Invocation requests do not define the campaign target. Science artifacts
     # come from the full-target invocation or zero-trial finalize; preflight
     # invocations request 2, 1, or 0.
     requested = hpo.get("n_trials_requested")
     if not isinstance(requested, int) or isinstance(requested, bool):
-        return reject("n_trials_requested_missing:%r" % requested)
+        return reject("n_trials_requested_missing:%r" % requested)  # noqa: UP031  # Raw requested counts retain tuple-sensitive repr semantics.
     details["n_trials_requested"] = requested
     allowed_requests = (0, 1, 2) if preflight else (0, campaign_trial_target)
     if requested not in allowed_requests:
-        return reject("n_trials_requested:%d" % requested)
+        return reject("n_trials_requested:%d" % requested)  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
     if requested == 0:
         # The finalize form runs zero trials over the complete study.
         existing = hpo.get("n_trials_existing_before_run")
         if existing != n_total:
             return reject(
-                "finalize_existing:%r!=%d" % (existing, n_total)
+                "finalize_existing:%r!=%d" % (existing, n_total)  # noqa: UP031  # Retain raw repr and numeric coercion in negative cases.
             )
 
     invocation = hpo.get("imputer_fit_calls")
     if not isinstance(invocation, int) or isinstance(invocation, bool) or invocation < 0:
-        return reject("imputer_fit_calls:%r" % invocation)
+        return reject("imputer_fit_calls:%r" % invocation)  # noqa: UP031  # Raw invocation counters retain tuple-sensitive repr semantics.
     if invocation > cumulative:
         return reject(
-            "imputer_fit_calls_exceeds_cumulative:%d>%d" % (invocation, cumulative)
+            "imputer_fit_calls_exceeds_cumulative:%d>%d" % (invocation, cumulative)  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
         )
 
     # Distinct searched configurations: a re-seeded sampler on resume can
@@ -1402,24 +1404,24 @@ def oracle_verdict(
         return reject("n_trials_distinct_missing")
     distinct_floor = science_trial_floor(target)
     if not preflight and distinct < distinct_floor:
-        return reject("n_trials_distinct:%d<%d" % (distinct, distinct_floor))
+        return reject("n_trials_distinct:%d<%d" % (distinct, distinct_floor))  # noqa: UP031  # Preserve the oracle's numeric conversion contract.
 
     best_value = hpo.get("best_value")
     if not _finite(best_value):
-        return reject("best_value:%r" % best_value)
+        return reject("best_value:%r" % best_value)  # noqa: UP031  # Raw best values retain tuple-sensitive repr semantics.
 
     test_metrics = artifact.get("test_metrics")
     if not isinstance(test_metrics, dict):
         return reject("test_metrics_missing")
     for name in REQUIRED_TEST_METRICS:
         if not _finite(test_metrics.get(name)):
-            return reject("test_metrics.%s:%r" % (name, test_metrics.get(name)))
+            return reject("test_metrics.%s:%r" % (name, test_metrics.get(name)))  # noqa: UP031  # Retain raw metric repr and field evaluation order.
     cv_aggregate = artifact.get("cv_aggregate")
     if not isinstance(cv_aggregate, dict):
         return reject("cv_aggregate_missing")
     for key in ("mae_mean", "mae_std"):
         if not _finite(cv_aggregate.get(key)):
-            return reject("cv_aggregate.%s:%r" % (key, cv_aggregate.get(key)))
+            return reject("cv_aggregate.%s:%r" % (key, cv_aggregate.get(key)))  # noqa: UP031  # Retain raw aggregate repr and field evaluation order.
 
     split = artifact.get("split_metadata")
     if not isinstance(split, dict):
@@ -1433,7 +1435,7 @@ def oracle_verdict(
     for key, expected in expected_split.items():
         if split.get(key) != expected:
             return reject(
-                "split_metadata.%s:expected=%r actual=%r"
+                "split_metadata.%s:expected=%r actual=%r"  # noqa: UP031  # Retain raw split repr and field evaluation order.
                 % (key, expected, split.get(key))
             )
 
@@ -1470,7 +1472,7 @@ def cmd_validate(
     if "batch" not in raw_campaign and campaign_trial_target != N_TRIALS_TARGET:
         raise ToolError(
             EXIT_INPUTS,
-            "CAMPAIGN_TRIAL_TARGET campaign.science.n_trials:%d!=%d"
+            "CAMPAIGN_TRIAL_TARGET campaign.science.n_trials:%d!=%d"  # noqa: UP031  # Retain public campaign target numeric coercion.
             % (campaign_trial_target, N_TRIALS_TARGET),
         )
     campaign_id = campaign_id_override or bundle.campaign.name
@@ -1516,13 +1518,13 @@ def cmd_validate(
         details: dict = {}
         artifact_sha256: str | None = None
         if not artifact_path.is_file():
-            status, reason = "not_terminal", "artifact_missing:%s" % artifact_path
+            status, reason = "not_terminal", "artifact_missing:%s" % artifact_path  # noqa: UP031  # Retain path string conversion in recorded verdicts.
         else:
             artifact_sha256 = sha256_file(artifact_path)
             try:
                 artifact = _read_json(artifact_path)
             except ToolError as error:
-                status, reason = "failed_execution", "artifact_unreadable:%s" % error.message
+                status, reason = "failed_execution", "artifact_unreadable:%s" % error.message  # noqa: UP031  # Retain exception-message string protocol in recorded verdicts.
             else:
                 status, reason, details = oracle_verdict(
                     artifact,
@@ -1558,7 +1560,7 @@ def cmd_validate(
         if status != "validated":
             rejected += 1
         print(
-            "VALIDATE cell=%02d mode=%s status=%s%s"
+            "VALIDATE cell=%02d mode=%s status=%s%s"  # noqa: UP031  # Retain mixed numeric/string conversion and evaluation order in CLI output.
             % (index, "preflight" if preflight else "science", status,
                (" reason=" + reason) if reason else "")
         )
@@ -1593,7 +1595,7 @@ def cmd_failed_indices(
         else bundle.campaign.max_chunk
     )
     if not 1 <= chunk <= ceiling:
-        raise ToolError(EXIT_EVIDENCE, "CHUNK_RANGE %d" % chunk)
+        raise ToolError(EXIT_EVIDENCE, "CHUNK_RANGE %d" % chunk)  # noqa: UP031  # Public chunk values retain percent-d numeric coercion.
     preflight = stage_label == "s0"
     retry: list = []
     resubmit: list = []
@@ -1619,13 +1621,13 @@ def cmd_failed_indices(
         if disposition in bundle.campaign.retry_dispositions:
             if attempt < bundle.campaign.max_attempts:
                 retry.append(index)
-                reasons[str(index)] = "batch:%s" % disposition
+                reasons[str(index)] = "batch:%s" % disposition  # noqa: UP031  # Raw receipt dispositions retain tuple-sensitive string conversion.
             else:
                 exhausted.append(index)
-                reasons[str(index)] = "attempts_exhausted:%s" % disposition
+                reasons[str(index)] = "attempts_exhausted:%s" % disposition  # noqa: UP031  # Raw receipt dispositions retain tuple-sensitive string conversion.
         elif disposition in bundle.campaign.resubmit_dispositions:
             resubmit.append(index)
-            reasons[str(index)] = "resubmit:%s" % disposition
+            reasons[str(index)] = "resubmit:%s" % disposition  # noqa: UP031  # Raw receipt dispositions retain tuple-sensitive string conversion.
         elif disposition == "artifact_ready":
             terminal.append(index)
         elif disposition in TERMINAL_DISPOSITIONS:
@@ -1633,7 +1635,7 @@ def cmd_failed_indices(
             # terminal: they land in exhausted, but labelled as the known
             # terminal states they are, never as an unexpected receipt.
             exhausted.append(index)
-            reasons[str(index)] = "terminal:%s" % disposition
+            reasons[str(index)] = "terminal:%s" % disposition  # noqa: UP031  # Raw receipt dispositions retain tuple-sensitive string conversion.
         else:
             exhausted.append(index)
             reasons[str(index)] = "unexpected_disposition:%s" % (
@@ -1663,7 +1665,7 @@ def cmd_failed_indices(
         _write_json(
             bundle.evid
             / "retry"
-            / ("%s-chunk-%02d.retry-authorization.json" % (stage_label, chunk)),
+            / ("%s-chunk-%02d.retry-authorization.json" % (stage_label, chunk)),  # noqa: UP031  # Public labels/chunks retain string protocol and numeric coercion.
             payload,
         )
     print(json.dumps(result, sort_keys=True))
@@ -1769,10 +1771,10 @@ def cmd_go(bundle: Bundle, stage_number: int) -> int:
     per_cell: dict = {}
 
     stage_labels = {stage.label for stage in bundle.campaign.stages}
-    if "s%d" % stage_number not in stage_labels:
+    if "s%d" % stage_number not in stage_labels:  # noqa: UP031  # Public stage numbers retain percent-d numeric coercion.
         raise ToolError(
             EXIT_EVIDENCE,
-            "UNKNOWN_STAGE s%d is not a stage of this campaign" % stage_number,
+            "UNKNOWN_STAGE s%d is not a stage of this campaign" % stage_number,  # noqa: UP031  # Preserve the same public stage coercion in refusal messages.
         )
     if stage_number == 0:
         receipt_path = bundle.evid / "staging-receipt.json"
@@ -1854,7 +1856,7 @@ def cmd_go(bundle: Bundle, stage_number: int) -> int:
                         continue
                     projected_p50_s += p50
                     projected_p90_s += p90
-                    per_cell["%02d" % cell.array_index] = {
+                    per_cell["%02d" % cell.array_index] = {  # noqa: UP031  # Public Cell indices retain numeric coercion and serialized zero padding.
                         "attempted": timing["attempted"],
                         "fit_samples": len(timing["fits"]),
                         "projected_hours_p50": round(p50 / 3600.0, 3),
@@ -1883,7 +1885,7 @@ def cmd_go(bundle: Bundle, stage_number: int) -> int:
                                 "total_hours_with_reserve": round(total_p90, 3),
                                 "authorization": authorization,
                                 "statement": (
-                                    "projected %.3f GPU-hours plus %.3f reserve "
+                                    "projected %.3f GPU-hours plus %.3f reserve "  # noqa: UP031  # Retain floating coercion, authorization string protocol and evaluation order.
                                     "exceeds the %.3f GPU-hour gate; overrun "
                                     "authorized: %s"
                                     % (
@@ -1930,18 +1932,18 @@ def cmd_go(bundle: Bundle, stage_number: int) -> int:
         "expected_refusals": sorted(bundle.campaign.expected_refusals),
         "accounting_sha256s": hashes,
     }
-    go_path = bundle.evid / ("GO-stage-%d.json" % stage_number)
+    go_path = bundle.evid / ("GO-stage-%d.json" % stage_number)  # noqa: UP031  # Public stage values retain percent-d coercion in artifact names.
     if decision == "GO":
         _write_json(go_path, payload)
-        print("GO stage=%d reason=%s total=%.3f" % (stage_number, reason, consumed + projected_p90))
+        print("GO stage=%d reason=%s total=%.3f" % (stage_number, reason, consumed + projected_p90))  # noqa: UP031  # Preserve mixed numeric/string conversion and evaluation order.
         if overrun is not None:
-            print("OVERRUN %s" % overrun["statement"])
+            print("OVERRUN %s" % overrun["statement"])  # noqa: UP031  # Retain statement string protocol in CLI output.
         return 0
-    _write_json(bundle.evid / ("NO_GO-stage-%d.json" % stage_number), payload)
+    _write_json(bundle.evid / ("NO_GO-stage-%d.json" % stage_number), payload)  # noqa: UP031  # Public stage values retain percent-d coercion in artifact names.
     if go_path.exists():
         # A stale snapshot must never leave a stage authorization in place.
-        go_path.replace(bundle.evid / ("superseded-GO-stage-%d.json" % stage_number))
-    print("NO_GO stage=%d reason=%s" % (stage_number, reason))
+        go_path.replace(bundle.evid / ("superseded-GO-stage-%d.json" % stage_number))  # noqa: UP031  # Public stage values retain percent-d coercion in artifact names.
+    print("NO_GO stage=%d reason=%s" % (stage_number, reason))  # noqa: UP031  # Preserve public numeric/string conversion in CLI output.
     return EXIT_NO_GO
 
 
@@ -1972,7 +1974,7 @@ def cmd_close_pre_campaign(evid: Path, stop_reason: str, stopping_todo: int) -> 
         "campaign_bundle_created": False,
         "utc": _utc_now(),
     })
-    print("CLOSE tier=A stop=%s stopping_todo=%d note=%s" % (
+    print("CLOSE tier=A stop=%s stopping_todo=%d note=%s" % (  # noqa: UP031  # Preserve public stop/path protocols, numeric coercion and evaluation order.
         stop_reason, stopping_todo, stop_path
     ))
     return 0
@@ -1989,10 +1991,10 @@ def _journal_rows(path: Path) -> list:
             value = json.loads(line)
         except json.JSONDecodeError as error:
             raise ToolError(
-                EXIT_EVIDENCE, "INVALID_JSON %s:%d: %s" % (path, number, error)
+                EXIT_EVIDENCE, "INVALID_JSON %s:%d: %s" % (path, number, error)  # noqa: UP031  # Retain path/error protocols and mixed-conversion refusal behavior.
             ) from error
         if not isinstance(value, dict):
-            raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s:%d" % (path, number))
+            raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s:%d" % (path, number))  # noqa: UP031  # Retain path protocol and mixed-conversion refusal behavior.
         rows.append(value)
     return rows
 
@@ -2011,19 +2013,19 @@ def _noninterference(bundle: Bundle, journal: Sequence) -> list:
         for token in tokens:
             for pattern in _INTERFERENCE_PATTERNS:
                 if pattern.search(token):
-                    failures.append("journal_argv:%s" % token)
+                    failures.append("journal_argv:%s" % token)  # noqa: UP031  # String subclasses retain their existing conversion in audit findings.
     submissions = bundle.evid / "submissions"
     if submissions.is_dir():
         for path in sorted(submissions.glob("*.sbatch.std*")):
             text = path.read_text(encoding="utf-8", errors="replace")
             for pattern in _INTERFERENCE_PATTERNS:
                 if pattern.search(text):
-                    failures.append("%s:%s" % (path.name, pattern.pattern))
+                    failures.append("%s:%s" % (path.name, pattern.pattern))  # noqa: UP031  # Preserve audit path/pattern conversion and evaluation order.
     for path in sorted(LAUNCH_DIR.glob("*.sh")):
         text = path.read_text(encoding="utf-8", errors="replace")
         for pattern in _INTERFERENCE_PATTERNS:
             if pattern.search(text):
-                failures.append("%s:%s" % (path.name, pattern.pattern))
+                failures.append("%s:%s" % (path.name, pattern.pattern))  # noqa: UP031  # Preserve audit path/pattern conversion and evaluation order.
     return sorted(set(failures))
 
 
@@ -2184,15 +2186,15 @@ def _chunk_progression(summaries: Sequence) -> dict:
         progression[namespace] = {
             "chunks": series,
             "attempted_monotonic": all(
-                later >= earlier for earlier, later in zip(totals, totals[1:])
+                later >= earlier for earlier, later in zip(totals, totals[1:])  # noqa: RUF007  # itertools.pairwise is unavailable on supported Python 3.9 hosts.
             ),
             "complete_monotonic": all(
                 later >= earlier
-                for earlier, later in zip(completes, completes[1:])
+                for earlier, later in zip(completes, completes[1:])  # noqa: RUF007  # itertools.pairwise is unavailable on supported Python 3.9 hosts.
             ),
             "complete_strictly_increasing": all(
                 later > earlier
-                for earlier, later in zip(completes, completes[1:])
+                for earlier, later in zip(completes, completes[1:])  # noqa: RUF007  # itertools.pairwise is unavailable on supported Python 3.9 hosts.
             ),
         }
     return progression
@@ -2319,9 +2321,9 @@ def cell_closure_status(bundle: Bundle, index: int) -> dict:
     elif latest_disp in TERMINAL_DISPOSITIONS:
         status = "attempted_but_rejected"
         terminal = True
-        reason = "%s%s (terminal, exit %s)" % (
+        reason = "%s%s (terminal, exit %s)" % (  # noqa: UP031  # Raw receipt fields retain string protocols and evaluation order.
             latest_disp,
-            " %s" % latest_reason if latest_reason else "",
+            " %s" % latest_reason if latest_reason else "",  # noqa: UP031  # Preserve tuple-sensitive raw receipt reason conversion.
             latest["exit_code"],
         )
     elif declared == "expected_refusal" and refusal_observed:
@@ -2334,18 +2336,18 @@ def cell_closure_status(bundle: Bundle, index: int) -> dict:
     elif attempts_exhausted or ceiling_reached:
         status = "attempted_but_rejected"
         terminal = True
-        reason = "%s%s (%s)" % (
+        reason = "%s%s (%s)" % (  # noqa: UP031  # Raw receipt fields retain string protocols and evaluation order.
             latest_disp or "no_receipt",
-            " %s" % latest_reason if latest_reason else "",
+            " %s" % latest_reason if latest_reason else "",  # noqa: UP031  # Preserve tuple-sensitive raw receipt reason conversion.
             "attempts exhausted" if attempts_exhausted
             else "derived chunk ceiling reached",
         )
     elif receipts:
         status = "attempted_open"
         terminal = False
-        reason = "%s%s" % (
+        reason = "%s%s" % (  # noqa: UP031  # Raw receipt fields retain string protocols and evaluation order.
             latest_disp or "receipt without disposition",
-            " %s" % latest_reason if latest_reason else "",
+            " %s" % latest_reason if latest_reason else "",  # noqa: UP031  # Preserve tuple-sensitive raw receipt reason conversion.
         )
     elif declared == "excluded_infeasible":
         status = "excluded_infeasible"
@@ -2654,7 +2656,7 @@ def cmd_close(
     if resolution_note is not None:
         _write_json(bundle.evid / "closure-resolution.json", resolution_note)
     print(
-        "CLOSE classification=%s validated=%d missing=%d consumed_hours=%.3f stop=%s"
+        "CLOSE classification=%s validated=%d missing=%d consumed_hours=%.3f stop=%s"  # noqa: UP031  # Preserve mixed coercion and evaluation order in closure CLI output.
         % (
             classification,
             counts["validated"],
@@ -2754,7 +2756,7 @@ def _cell_index(value: str) -> int:
     try:
         return int(value, 10)
     except ValueError as error:
-        raise ToolError(EXIT_EVIDENCE, "INVALID_CELL %r" % value) from error
+        raise ToolError(EXIT_EVIDENCE, "INVALID_CELL %r" % value) from error  # noqa: UP031  # Preserve raw-input repr and tuple-sensitive refusal semantics.
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -2814,10 +2816,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             prior_accounting=args.prior_accounting,
         )
     except ToolError as error:
-        print("fhpo: %s" % error.message, file=sys.stderr)
+        print("fhpo: %s" % error.message, file=sys.stderr)  # noqa: UP031  # Preserve exception-message conversion in external CLI diagnostics.
         return error.code
     except (OSError, UnicodeError) as error:
-        print("fhpo: EVIDENCE_UNREADABLE %s" % error, file=sys.stderr)
+        print("fhpo: EVIDENCE_UNREADABLE %s" % error, file=sys.stderr)  # noqa: UP031  # Preserve exception string protocol in external CLI diagnostics.
         return EXIT_EVIDENCE
 
 

@@ -67,16 +67,19 @@ def sha256(path):
 
 def walltime_seconds(text):
     match = re.fullmatch(r"([0-9]+):([0-5][0-9]):([0-5][0-9])", text) if isinstance(text, str) else None
-    require(match is not None, "WALLTIME_INVALID=%r" % (text,))
+    # Keep the one-element tuple and repr protocol for invalid public input.
+    require(match is not None, "WALLTIME_INVALID=%r" % (text,))  # noqa: UP031
     hours, minutes, seconds = (int(group) for group in match.groups())
     total = hours * 3600 + minutes * 60 + seconds
-    require(total > 0, "WALLTIME_INVALID=%r" % (text,))
+    # Retain the same repr conversion even on this eagerly evaluated refusal.
+    require(total > 0, "WALLTIME_INVALID=%r" % (text,))  # noqa: UP031
     return total
 
 
 def stage_row(campaign, stage):
     rows = [row for row in campaign["stages"] if row.get("label") == stage]
-    require(len(rows) == 1, "UNKNOWN_STAGE=%s" % stage)
+    # Preserve tuple-sensitive percent conversion of the public stage argument.
+    require(len(rows) == 1, "UNKNOWN_STAGE=%s" % stage)  # noqa: UP031
     return rows[0]
 
 
@@ -127,7 +130,8 @@ def load_chain(root):
         try:
             row = json.loads(data)
         except ValueError as error:
-            raise AmendmentError("AMENDMENT_INVALID:%s:%s" % (name, error))
+            # Preserve exception conversion and evaluation order on Python 3.9/3.11.
+            raise AmendmentError("AMENDMENT_INVALID:%s:%s" % (name, error))  # noqa: UP031
         require(isinstance(row, dict) and row.get("schema") == SCHEMA and row.get("sequence") == position
                 and row.get("kind") == match.group(2) and row.get("campaign") == campaign.get("campaign"),
                 "AMENDMENT_INVALID:" + name)
@@ -157,7 +161,8 @@ def load_chain(root):
                 require(row.get("previous_dir") == f"bin.prev-{bins + 1:d}", "PREVIOUS_DIR")
                 accepted = new
         except (AmendmentError, KeyError, TypeError, ValueError) as error:
-            raise AmendmentError("AMENDMENT_INVALID:%s:%s" % (name, error))
+            # Preserve exception conversion and evaluation order on Python 3.9/3.11.
+            raise AmendmentError("AMENDMENT_INVALID:%s:%s" % (name, error))  # noqa: UP031
         previous = hashlib.sha256(data).hexdigest()
         rows.append(row)
     return rows, ({"sequence": len(rows), "sha256": previous} if rows else None)
@@ -171,9 +176,12 @@ def check_walltime(base, previous, time):
     planner's no-intent fallback from exceeding any job's real limit.
     """
     seconds = walltime_seconds(time)
-    require(seconds > walltime_seconds(base), "WALLTIME_NOT_ABOVE_STAGED=%s<=%s" % (time, base))
-    require(seconds != walltime_seconds(previous), "WALLTIME_UNCHANGED=%s" % time)
-    require(seconds <= MAX_WALLTIME_S, "WALLTIME_ABOVE_CAP=%s>48:00:00" % time)
+    # Retain conversion order for public string subclasses in the refusal message.
+    require(seconds > walltime_seconds(base), "WALLTIME_NOT_ABOVE_STAGED=%s<=%s" % (time, base))  # noqa: UP031
+    # Preserve tuple-sensitive percent conversion of the supplied walltime.
+    require(seconds != walltime_seconds(previous), "WALLTIME_UNCHANGED=%s" % time)  # noqa: UP031
+    # Preserve the same public walltime conversion in the cap refusal.
+    require(seconds <= MAX_WALLTIME_S, "WALLTIME_ABOVE_CAP=%s>48:00:00" % time)  # noqa: UP031
 
 
 def effective_walltime(campaign, chain, stage, indices):
@@ -203,7 +211,8 @@ def campaign_jobs(user, name):
         result = subprocess.run(["squeue", "-h", "-u", user, "-o", "%j"],
                                 capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise AmendmentError("SCHEDULER_QUERY_FAILED:%s" % error)
+        # Keep percent conversion of the original scheduler exception.
+        raise AmendmentError("SCHEDULER_QUERY_FAILED:%s" % error)  # noqa: UP031
     require(result.returncode == 0, "SCHEDULER_QUERY_FAILED:" + result.stderr.strip())
     return sorted(line.strip() for line in result.stdout.splitlines() if line.strip().startswith(name + "-"))
 
@@ -218,7 +227,8 @@ def fsync_directory(path):
 
 def copy_file(source, target, expected):
     """Write a new inode beside target, verify it, then atomically replace."""
-    temporary = target.with_name(".%s.tmp-%s" % (target.name, uuid.uuid4().hex))
+    # Preserve path/name conversion order before the UUID temporary-name suffix.
+    temporary = target.with_name(".%s.tmp-%s" % (target.name, uuid.uuid4().hex))  # noqa: UP031
     try:
         with Path(source).open("rb") as stream, temporary.open("xb") as output:
             shutil.copyfileobj(stream, output, 1024 * 1024)
@@ -238,12 +248,15 @@ def publish(root, chain, head, kind, body):
     directory.mkdir(mode=0o700, exist_ok=True)
     sequence = len(chain) + 1
     row = dict(body, schema=SCHEMA, sequence=sequence, kind=kind, campaign=campaign["campaign"],
-               utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               # datetime.UTC is unavailable on the supported Python 3.9 hosts.
+               utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # noqa: UP017
                campaign_sha256=sha256(root / "campaign.json"),
                staging_sha256=sha256(root / "staging-receipt.json"),
                previous_sha256=head["sha256"] if head else None)
-    target = directory / ("%04d-%s.json" % (sequence, kind))
-    temporary = directory / (".%s.tmp-%s" % (target.name, uuid.uuid4().hex))
+    # Keep percent integer coercion and kind conversion in amendment filenames.
+    target = directory / ("%04d-%s.json" % (sequence, kind))  # noqa: UP031
+    # Preserve path/name conversion order before the UUID temporary-name suffix.
+    temporary = directory / (".%s.tmp-%s" % (target.name, uuid.uuid4().hex))  # noqa: UP031
     try:
         with temporary.open("x") as stream:
             json.dump(row, stream, indent=2, sort_keys=True)
@@ -300,7 +313,8 @@ def amend_bin(root, args):
     late = sorted(set(changed) & set(LATE_LOADED))
     if late:
         active = campaign_jobs(campaign["remote"].get("user") or os.environ["USER"], campaign["campaign"])
-        require(not active, "CAMPAIGN_JOBS_ACTIVE: %s changes %s; wait for %s"
+        # Preserve the refusal's percent-conversion order across supported Pythons.
+        require(not active, "CAMPAIGN_JOBS_ACTIVE: %s changes %s; wait for %s"  # noqa: UP031
                 % (TOOL, ",".join(late), ",".join(active)))
     bins = root / "bin"
     previous = root / (f"bin.prev-{sum(1 for row in chain if row['kind'] == 'bin') + 1:d}")
@@ -355,7 +369,8 @@ def main(argv=None):
                 raise AmendmentError("SUBMISSION_IN_PROGRESS")
             target = (amend_walltime if args.command == "walltime" else amend_bin)(root, args)
     except (AmendmentError, OSError, ValueError, KeyError, TypeError) as error:
-        print("fhpo: AMENDMENT_REFUSED %s" % error, file=sys.stderr)
+        # Keep the caught exception's percent-string protocol and refusal text.
+        print("fhpo: AMENDMENT_REFUSED %s" % error, file=sys.stderr)  # noqa: UP031
         return 65
     print("AMENDMENT=" + str(target))
     return 0

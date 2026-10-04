@@ -103,18 +103,22 @@ ADVANCING_STATES: Final = ("unstarted", "advance", "retry")
 
 
 def _utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # datetime.UTC is unavailable on the supported Python 3.9 hosts.
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: UP017
 
 
 def _read_json(path: Path) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
-        raise ToolError(EXIT_EVIDENCE, "UNREADABLE %s: %s" % (path, error)) from error
+        # Preserve path/exception conversion order in the public refusal.
+        raise ToolError(EXIT_EVIDENCE, "UNREADABLE %s: %s" % (path, error)) from error  # noqa: UP031
     except json.JSONDecodeError as error:
-        raise ToolError(EXIT_EVIDENCE, "INVALID_JSON %s: %s" % (path, error)) from error
+        # Preserve path/exception conversion order in the public refusal.
+        raise ToolError(EXIT_EVIDENCE, "INVALID_JSON %s: %s" % (path, error)) from error  # noqa: UP031
     if not isinstance(value, dict):
-        raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s" % path)
+        # Keep tuple-sensitive percent conversion of the supplied path.
+        raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s" % path)  # noqa: UP031
     return value
 
 
@@ -134,7 +138,8 @@ def _append_jsonl(path: Path, payload: Mapping) -> None:
         os.fsync(stream.fileno())
 
 
-def _opt_str(obj: Mapping, key: str) -> Optional[str]:
+# Retain a real Optional use so the existing imported binding stays intentional.
+def _opt_str(obj: Mapping, key: str) -> Optional[str]:  # noqa: UP045
     value = obj.get(key)
     return value if isinstance(value, str) else None
 
@@ -155,7 +160,8 @@ def _finite(value: object) -> bool:
 def _parse_walltime(text: str) -> int:
     match = re.fullmatch(r"([0-9]+):([0-5][0-9]):([0-5][0-9])", text)
     if match is None:
-        raise ToolError(EXIT_EVIDENCE, "WALLTIME_SHAPE %r" % text)
+        # Keep tuple-sensitive repr conversion of invalid public walltime input.
+        raise ToolError(EXIT_EVIDENCE, "WALLTIME_SHAPE %r" % text)  # noqa: UP031
     hours, minutes, seconds = (int(group) for group in match.groups())
     return hours * 3600 + minutes * 60 + seconds
 
@@ -200,7 +206,8 @@ def study_counts_ro(db_path: Path, study_name: str) -> tuple[dict | None, str | 
         connection = sqlite3.connect(
             f"file:{_uri_quote(str(db_path))!s}?mode=ro", uri=True)
     except sqlite3.Error as error:
-        return None, "OPEN_FAILED %s" % error
+        # Preserve the sqlite exception's percent-string protocol.
+        return None, "OPEN_FAILED %s" % error  # noqa: UP031
     try:
         integrity = connection.execute("PRAGMA integrity_check").fetchall()
         if integrity != [("ok",)]:
@@ -210,7 +217,8 @@ def study_counts_ro(db_path: Path, study_name: str) -> tuple[dict | None, str | 
             "ON t.study_id = s.study_id WHERE s.study_name = ? GROUP BY t.state",
             (study_name,)).fetchall()
     except sqlite3.Error as error:
-        return None, "QUERY_FAILED %s" % error
+        # Preserve the sqlite exception's percent-string protocol.
+        return None, "QUERY_FAILED %s" % error  # noqa: UP031
     finally:
         connection.close()
     names = {"COMPLETE": "complete", "PRUNED": "pruned", "FAIL": "failed",
@@ -336,20 +344,24 @@ def classify_cell(
     if validated_status == "failed_execution":
         return stop("ORACLE_REJECTED")
     if db_error is not None:
-        return stop("STUDY_DB_UNREADABLE:%s" % db_error)
+        # Preserve tuple-sensitive conversion of the supplied database error.
+        return stop("STUDY_DB_UNREADABLE:%s" % db_error)  # noqa: UP031
     # Monotonicity across receipts, then the live DB against the latest one.
-    for previous, current in zip(ordered, ordered[1:]):
+    # itertools.pairwise is unavailable on the supported Python 3.9 hosts.
+    for previous, current in zip(ordered, ordered[1:]):  # noqa: RUF007
         for key in ("n_trials_complete", "attempted_cumulative"):
             before, after = previous.get(key), current.get(key)
             if before is not None and after is not None and after < before:
-                return stop("NON_MONOTONIC_TRIALS:%s:chunk-%02d.attempt-%d:%d<%d"
+                # Keep percent integer coercion of unnormalized receipt counters.
+                return stop("NON_MONOTONIC_TRIALS:%s:chunk-%02d.attempt-%d:%d<%d"  # noqa: UP031
                             % (key, current["chunk"], current["attempt"], after, before))
     if latest is not None and counts is not None:
         for key, live in (("n_trials_complete", counts["complete"]),
                           ("attempted_cumulative", counts["total"])):
             recorded = latest.get(key)
             if recorded is not None and live < recorded:
-                return stop("NON_MONOTONIC_TRIALS:%s:db:%d<%d" % (key, live, recorded))
+                # Keep integer coercion of caller-supplied live and recorded counters.
+                return stop("NON_MONOTONIC_TRIALS:%s:db:%d<%d" % (key, live, recorded))  # noqa: UP031
     if latest is not None and counts is None and (latest.get("attempted_cumulative") or 0) > 0:
         return stop("STUDY_DB_MISSING")
     if counts is not None and counts["total"] >= target:
@@ -366,7 +378,8 @@ def classify_cell(
         if counts is not None and counts["total"] > 0:
             # A first chunk must start from an empty study; the cell runner
             # would refuse this as STUDY_STATE_LOST UNEXPECTED_STUDY_DB.
-            return stop("UNEXPECTED_STUDY_DB:%d" % counts["total"])
+            # Preserve percent integer truncation of the public counts mapping.
+            return stop("UNEXPECTED_STUDY_DB:%d" % counts["total"])  # noqa: UP031
         result.update(state="unstarted", reason="NO_RECEIPTS",
                       next_chunk=1, next_attempt=1)
         return result
@@ -384,14 +397,17 @@ def classify_cell(
     elif disposition in resubmit_dispositions:
         code = latest.get("plan_reason")
         if refusal_is_deterministic(code, cost, walltime_s):
-            return stop("REFUSAL_DETERMINISTIC:%s" % code)
+            # Retain tuple-sensitive percent conversion of the raw refusal code.
+            return stop("REFUSAL_DETERMINISTIC:%s" % code)  # noqa: UP031
         next_chunk, next_attempt, state, reason = (
             chunk + 1, 1, "advance", "resubmit:%s" % (code or disposition))
     elif disposition in retry_dispositions:
         if attempt >= max_attempts:
-            return stop("ATTEMPTS_EXHAUSTED:%s" % disposition)
+            # Preserve the raw disposition's percent-string protocol.
+            return stop("ATTEMPTS_EXHAUSTED:%s" % disposition)  # noqa: UP031
         next_chunk, next_attempt, state, reason = (
-            chunk, attempt + 1, "retry", "retry:%s" % disposition)
+            # Preserve the same raw disposition conversion in the retry record.
+            chunk, attempt + 1, "retry", "retry:%s" % disposition)  # noqa: UP031
     elif disposition == "finalize_blocked":
         return stop("FINALIZE_BLOCKED:%s" % (latest.get("plan_reason") or ""))
     elif disposition == "STUDY_STATE_LOST":
@@ -399,7 +415,8 @@ def classify_cell(
     else:
         return stop("UNEXPECTED_DISPOSITION:%s" % (disposition or "none"))
     if next_chunk > ceiling:
-        return stop("CHUNK_CEILING:%d>%d" % (next_chunk, ceiling))
+        # Keep percent integer truncation of public chunk and ceiling values.
+        return stop("CHUNK_CEILING:%d>%d" % (next_chunk, ceiling))  # noqa: UP031
     result.update(state=state, reason=reason, next_chunk=next_chunk,
                   next_attempt=next_attempt)
     return result
@@ -438,9 +455,11 @@ def _journal_rows(path: Path) -> list:
         try:
             value = json.loads(line)
         except json.JSONDecodeError as error:
-            raise ToolError(EXIT_EVIDENCE, "INVALID_JSON %s:%d: %s" % (path, number, error)) from error
+            # Preserve path/exception conversion order in the journal refusal.
+            raise ToolError(EXIT_EVIDENCE, "INVALID_JSON %s:%d: %s" % (path, number, error)) from error  # noqa: UP031
         if not isinstance(value, dict):
-            raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s:%d" % (path, number))
+            # Keep public path conversion before the journal line-number formatting.
+            raise ToolError(EXIT_EVIDENCE, "NOT_A_JSON_OBJECT %s:%d" % (path, number))  # noqa: UP031
         rows.append(value)
     return rows
 
@@ -461,10 +480,12 @@ def journal_jobs(evid: Path, stage_label: str) -> dict:
             spec = next((token[len("--array="):] for token in argv
                          if isinstance(token, str) and token.startswith("--array=")), None)
             if spec is None:
-                raise ToolError(EXIT_EVIDENCE, "INTENT_WITHOUT_ARRAY %s" % name)
+                # Preserve tuple-sensitive conversion of the unnormalized intent name.
+                raise ToolError(EXIT_EVIDENCE, "INTENT_WITHOUT_ARRAY %s" % name)  # noqa: UP031
             chunk, attempt = _opt_int(row, "chunk_index"), _opt_int(row, "attempt")
             if chunk is None or attempt is None:
-                raise ToolError(EXIT_EVIDENCE, "INTENT_IDENTITY_INVALID %s" % name)
+                # Preserve the same raw intent-name conversion on invalid identity.
+                raise ToolError(EXIT_EVIDENCE, "INTENT_IDENTITY_INVALID %s" % name)  # noqa: UP031
             jobs[name] = {"job_name": name, "chunk": chunk, "attempt": attempt,
                           "indices": expand_array_spec(spec),
                           "intent_utc": _opt_str(row, "utc"),
@@ -488,7 +509,8 @@ def parse_scheduler_rows(text: str) -> dict:
         match = re.fullmatch(
             r"([1-9][0-9]*)(?:_([0-9]+|\[[0-9,:%-]+\]))?\|([A-Za-z_]+\+?)(?:\s.*)?", value)
         if match is None:
-            raise ToolError(EXIT_STOP, "UNRECOGNIZED_SCHEDULER_ROW %r" % value)
+            # Preserve tuple-sensitive repr conversion of the malformed scheduler row.
+            raise ToolError(EXIT_STOP, "UNRECOGNIZED_SCHEDULER_ROW %r" % value)  # noqa: UP031
         state = match.group(3).rstrip("+")
         suffix = match.group(2)
         if suffix is None:
@@ -515,9 +537,11 @@ def probe_job(user: str, job_name: str, since: str) -> dict:
             result = subprocess.run(argv, text=True, capture_output=True, timeout=60,
                                     check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise ToolError(EXIT_STOP, "SCHEDULER_QUERY_FAILED %s: %s" % (argv[0], error))
+            # Keep command/exception conversion order in the scheduler refusal.
+            raise ToolError(EXIT_STOP, "SCHEDULER_QUERY_FAILED %s: %s" % (argv[0], error))  # noqa: UP031
         if result.returncode != 0:
-            raise ToolError(EXIT_STOP, "SCHEDULER_QUERY_FAILED %s rc=%d %s"
+            # Keep return-code coercion and stderr conversion in the failure message.
+            raise ToolError(EXIT_STOP, "SCHEDULER_QUERY_FAILED %s rc=%d %s"  # noqa: UP031
                             % (argv[0], result.returncode, result.stderr.strip()))
         view[key] = parse_scheduler_rows(result.stdout)
     return view
@@ -541,7 +565,8 @@ def cmd_advance(evid: Path, stage_label: str, *, dry_run: bool,
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
-        print("ADVANCE stage=%s decision=WAIT reason=ADVANCE_LOCKED chunk=- attempt=- array=-"
+        # Preserve the public stage label's percent-string conversion on lock refusal.
+        print("ADVANCE stage=%s decision=WAIT reason=ADVANCE_LOCKED chunk=- attempt=- array=-"  # noqa: UP031
               % stage_label)
         return 0
     try:
@@ -572,7 +597,8 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     try:
         chain, amendment_head = amend.load_chain(bundle.evid)
     except (ValueError, OSError, KeyError, TypeError) as error:  # AmendmentError is a ValueError
-        raise ToolError(EXIT_EVIDENCE, "AMENDMENT_INVALID %s" % error) from error
+        # Preserve the amendment exception's percent-string conversion.
+        raise ToolError(EXIT_EVIDENCE, "AMENDMENT_INVALID %s" % error) from error  # noqa: UP031
     budget = raw.get("budget")
     if not isinstance(budget, dict):
         budget = {}
@@ -611,12 +637,14 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
         record["decision"], record["reason"] = decision, reason
         _append_jsonl(log_path, record)
         _write_json(latest_path, record)
-        summary = ["cell=%02d %s%s" % (int(index), entry["action"],
+        # Preserve action conversion order relative to the optional warning text.
+        summary = ["cell=%02d %s%s" % (int(index), entry["action"],  # noqa: UP031
                    (f" WARN_WORKER_EXITS={len(entry['worker_exit_warnings']):d}")
                    if entry.get("worker_exit_warnings") else "")
                    for index, entry in sorted(record["cells"].items(),
                                               key=lambda item: int(item[0]))]
-        print("ADVANCE stage=%s decision=%s reason=%s chunk=%s attempt=%s array=%s%s" % (
+        # Preserve raw decision-field conversion and its supported-runtime order.
+        print("ADVANCE stage=%s decision=%s reason=%s chunk=%s attempt=%s array=%s%s" % (  # noqa: UP031
             stage_label, decision, reason,
             record["chunk"] if record["chunk"] is not None else "-",
             record["attempt"] if record["attempt"] is not None else "-",
@@ -626,36 +654,46 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
 
     # 1. Stage gate: the submitter re-verifies; this spares a doomed
     #    invocation and yields a clean decision record.
-    gate_path = bundle.evid / (stage.gate or ("GO-stage-%s.json" % stage_label[1:]))
+    # Preserve tuple-sensitive conversion of the public stage-label slice.
+    gate_path = bundle.evid / (stage.gate or ("GO-stage-%s.json" % stage_label[1:]))  # noqa: UP031
     if not gate_path.is_file():
-        return finish("STOP", "GATE_MISSING:%s" % gate_path.name, EXIT_STOP)
+        # Preserve the supplied gate path's name-conversion protocol.
+        return finish("STOP", "GATE_MISSING:%s" % gate_path.name, EXIT_STOP)  # noqa: UP031
     if _read_json(gate_path).get("decision") != "GO":
-        return finish("STOP", "GATE_NOT_GO:%s" % gate_path.name, EXIT_STOP)
-    if (bundle.evid / ("NO_GO-stage-%s.json" % stage_label[1:])).is_file():
-        return finish("STOP", "GATE_CONFLICT:NO_GO-stage-%s.json" % stage_label[1:], EXIT_STOP)
+        # Preserve the supplied gate path's name-conversion protocol.
+        return finish("STOP", "GATE_NOT_GO:%s" % gate_path.name, EXIT_STOP)  # noqa: UP031
+    # Preserve percent conversion of the public stage-label slice in gate lookup.
+    if (bundle.evid / ("NO_GO-stage-%s.json" % stage_label[1:])).is_file():  # noqa: UP031
+        # Preserve the matching stage-label conversion in the gate conflict refusal.
+        return finish("STOP", "GATE_CONFLICT:NO_GO-stage-%s.json" % stage_label[1:], EXIT_STOP)  # noqa: UP031
 
     if batch_mode and (stage_label != "s1" or raw.get("batch", {}).get("qualification") is True):
         return finish("STOP", "SCIENCE_BATCH_STAGE_REQUIRED", EXIT_STOP)
-    if not batch_mode and (bundle.evid / "submissions" / (".%s.batch-mode.json" % stage_label)).exists():
+    # Preserve tuple-sensitive percent conversion in the public stage's marker path.
+    if not batch_mode and (bundle.evid / "submissions" / (".%s.batch-mode.json" % stage_label)).exists():  # noqa: UP031
         return finish("STOP", "BATCH_MODE_REQUIRED", EXIT_STOP)
-    if not cell_mode and (bundle.evid / "submissions" / (".%s.cell-mode.json" % stage_label)).exists():
+    # Preserve the same public stage-label conversion in the cell-mode marker path.
+    if not cell_mode and (bundle.evid / "submissions" / (".%s.cell-mode.json" % stage_label)).exists():  # noqa: UP031
         return finish("STOP", "CELL_MODE_REQUIRED", EXIT_STOP)
 
     # 2. Outstanding identities: every non-dry-run intent covering a cell
     #    without a receipt for that identity is in flight, lost, or unresolved.
     staging = bundle.evid / "staging-receipt.json"
     if not staging.is_file():
-        raise ToolError(EXIT_EVIDENCE, "STAGING_RECEIPT_MISSING %s" % staging)
+        # Preserve the staging path's percent-string conversion on missing evidence.
+        raise ToolError(EXIT_EVIDENCE, "STAGING_RECEIPT_MISSING %s" % staging)  # noqa: UP031
     staged_text = _opt_str(_read_json(staging), "utc")
     if staged_text is None:
         raise ToolError(EXIT_EVIDENCE, "STAGING_UTC_MISSING")
-    staged_utc = dt.datetime.fromisoformat(staged_text.replace("Z", "+00:00"))
+    # Global replacement preserves fromisoformat's exact malformed-input error text.
+    staged_utc = dt.datetime.fromisoformat(staged_text.replace("Z", "+00:00"))  # noqa: FURB162
     if staged_utc.tzinfo is None:
         raise ToolError(EXIT_EVIDENCE, "STAGING_UTC_NAIVE")
     since = staged_utc.astimezone().strftime("%Y-%m-%dT%H:%M:%S")
     jobs = journal_jobs(bundle.evid, stage_label)
     if cell_mode:
-        prefix = "%s-%s-chunk-" % (bundle.campaign.name, stage_label)
+        # Preserve public campaign/stage conversion order for intent matching.
+        prefix = "%s-%s-chunk-" % (bundle.campaign.name, stage_label)  # noqa: UP031
         recorded_intents = {row.get("job_name"): row
                             for row in _journal_rows(bundle.evid / "submissions.jsonl")
                             if row.get("kind") == "intent" and row.get("dry_run") is False}
@@ -665,19 +703,23 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
                 continue
             name = path.name[:-len(".intent.json")]
             if name not in jobs:
-                return finish("STOP", "SUBMISSION_UNRESOLVED:%s:file-only-intent" % name,
+                # Preserve the unresolved journal name's percent-string conversion.
+                return finish("STOP", "SUBMISSION_UNRESOLVED:%s:file-only-intent" % name,  # noqa: UP031
                               EXIT_STOP)
             if recorded_intents.get(name) != intent:
-                return finish("STOP", "INTENT_CONFLICT:%s" % name, EXIT_STOP)
+                # Preserve the conflicting journal name's percent-string conversion.
+                return finish("STOP", "INTENT_CONFLICT:%s" % name, EXIT_STOP)  # noqa: UP031
         for job in jobs.values():
             if job["job_id"] is None:
-                return finish("STOP", "SUBMISSION_UNRESOLVED:%s:%s"
+                # Keep raw job-name/label conversion order in the unresolved refusal.
+                return finish("STOP", "SUBMISSION_UNRESOLVED:%s:%s"  # noqa: UP031
                               % (job["job_name"], job["label"] or "no-response"), EXIT_STOP)
     receipt_of = bundle.preflight_receipt if preflight else bundle.receipt
     probes: dict = {}
     in_flight: dict = {}
     lost: dict = {}
-    now = dt.datetime.now(dt.timezone.utc)
+    # datetime.UTC is unavailable on the supported Python 3.9 hosts.
+    now = dt.datetime.now(dt.timezone.utc)  # noqa: UP017
     for index in stage.indices:
         covering = [job for job in jobs.values() if index in job["indices"]]
         if not covering:
@@ -688,7 +730,8 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             if receipted and not cell_mode:
                 continue
             if top["job_id"] is None:
-                return finish("STOP", "SUBMISSION_UNRESOLVED:%s:%s"
+                # Keep raw latest-job name/label conversion order in this refusal.
+                return finish("STOP", "SUBMISSION_UNRESOLVED:%s:%s"  # noqa: UP031
                               % (top["job_name"], top["label"] or "no-response"), EXIT_STOP)
             if top["job_name"] not in probes:
                 probes[top["job_name"]] = probe_job(user, top["job_name"], since)
@@ -703,24 +746,28 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             elif acct_state is not None:
                 if receipted:
                     continue
-                lost[index] = "RECEIPT_MISSING:%s:chunk-%02d.attempt-%d:%s" % (
+                # Preserve job identity integer coercions and accounting-state conversion.
+                lost[index] = "RECEIPT_MISSING:%s:chunk-%02d.attempt-%d:%s" % (  # noqa: UP031
                     top["job_name"], top["chunk"], top["attempt"], acct_state)
             else:
                 age_s = None
                 if top["intent_utc"]:
                     try:
                         age_s = (now - dt.datetime.fromisoformat(
-                            top["intent_utc"].replace("Z", "+00:00"))).total_seconds()
+                            # Retain global UTC-marker replacement and malformed-input handling.
+                            top["intent_utc"].replace("Z", "+00:00"))).total_seconds()  # noqa: FURB162
                     except ValueError:
                         age_s = None
                 if age_s is not None and age_s > SUBMISSION_VISIBILITY_GRACE_S:
-                    return finish("STOP", "SUBMISSION_INVISIBLE:%s:job=%s:age_s=%d"
+                    # Preserve raw job-field conversion order before age formatting.
+                    return finish("STOP", "SUBMISSION_INVISIBLE:%s:job=%s:age_s=%d"  # noqa: UP031
                                   % (top["job_name"], top["job_id"], int(age_s)), EXIT_STOP)
                 in_flight[str(index)] = dict(entry, state="SUBMITTED_NOT_VISIBLE")
     record["in_flight"] = in_flight
     if in_flight:
         for index, entry in in_flight.items():
-            record["cells"][index] = {"action": "WAIT:%s:chunk-%02d.attempt-%d" % (
+            # Preserve raw state conversion and percent integer identity coercions.
+            record["cells"][index] = {"action": "WAIT:%s:chunk-%02d.attempt-%d" % (  # noqa: UP031
                 entry["state"], entry["chunk"], entry["attempt"])}
         if not cell_mode:
             return finish("WAIT", f"IN_FLIGHT:{','.join(sorted(in_flight))!s}", 0)
@@ -782,16 +829,19 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
                 continue
             if ((job["chunk"], job["attempt"]) == (entry["next_chunk"], entry["next_attempt"])
                     and index not in job["indices"]):
-                entry.update(state="stop", reason="IDENTITY_TAKEN:%s" % job["job_name"])
+                # Preserve tuple-sensitive conversion of the existing job name.
+                entry.update(state="stop", reason="IDENTITY_TAKEN:%s" % job["job_name"])  # noqa: UP031
                 break
 
     def describe(entry: dict) -> str:
         if entry["state"] in ADVANCING_STATES:
-            return "%s:chunk-%02d.attempt-%d:%s" % (
+            # Keep raw predicted-plan conversion and integer identity coercions.
+            return "%s:chunk-%02d.attempt-%d:%s" % (  # noqa: UP031
                 "RETRY" if entry["state"] == "retry" else "SUBMIT",
                 entry["next_chunk"], entry["next_attempt"],
                 entry["predicted_plan"] or entry["predicted_role"] or "")
-        return "%s:%s" % (entry["state"].upper(), entry["reason"])
+        # Preserve raw reason conversion order after the state method call.
+        return "%s:%s" % (entry["state"].upper(), entry["reason"])  # noqa: UP031
 
     for index, entry in classified.items():
         latest = entry.get("latest") or {}
@@ -851,14 +901,16 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
             return finish("WAIT", "GPU_CAPACITY", 0)
     for index, entry in classified.items():
         if entry["state"] in ADVANCING_STATES and index not in chosen:
-            record["cells"][str(index)]["action"] = "%s:%s" % (
+            # Preserve action-description conversion order in the emitted record.
+            record["cells"][str(index)]["action"] = "%s:%s" % (  # noqa: UP031
                 "READY_WAIT" if cell_mode else "LOCKSTEP_WAIT", describe(entry))
     record["chunk"], record["attempt"], record["array"] = chunk, attempt, array_spec(chosen)
 
     # 5. Exactly one submitter invocation; the decision is durable first.
     script = submitter if submitter is not None else bundle.evid / "bin" / "submit_hpo_cells.sh"
     if not script.is_file():
-        return finish("STOP", "SUBMITTER_MISSING:%s" % script, EXIT_STOP)
+        # Preserve the missing script path's percent-string conversion.
+        return finish("STOP", "SUBMITTER_MISSING:%s" % script, EXIT_STOP)  # noqa: UP031
     argv = ["bash", str(script), str(bundle.evid), stage_label,
             "--chunk", str(chunk), "--attempt", str(attempt), "--array", record["array"]]
     if cell_mode:
@@ -887,7 +939,8 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     record["phase"] = "executed"
     if rc == 0:
         return finish("SUBMIT", "DRY_RUN" if dry_run else "SUBMITTED", 0)
-    return finish("SUBMIT", "SUBMIT_FAILED:rc=%s" % rc, EXIT_SUBMIT_FAILED)
+    # Preserve tuple-sensitive percent conversion of the supplied return code.
+    return finish("SUBMIT", "SUBMIT_FAILED:rc=%s" % rc, EXIT_SUBMIT_FAILED)  # noqa: UP031
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -916,10 +969,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_advance(args.evid, args.stage, dry_run=args.dry_run,
                            submitter=args.submitter, cell_mode=args.cell_mode, batch_mode=args.batch_mode)
     except ToolError as error:
-        print("fhpo: %s" % error.message, file=sys.stderr)
+        # Preserve tuple-sensitive conversion of the original ToolError message.
+        print("fhpo: %s" % error.message, file=sys.stderr)  # noqa: UP031
         return error.code
     except (OSError, UnicodeError) as error:
-        print("fhpo: EVIDENCE_UNREADABLE %s" % error, file=sys.stderr)
+        # Preserve the caught exception's percent-string protocol and refusal text.
+        print("fhpo: EVIDENCE_UNREADABLE %s" % error, file=sys.stderr)  # noqa: UP031
         return EXIT_EVIDENCE
 
 

@@ -161,12 +161,14 @@ class Bed:
         return json.loads((self.fake / "config.json").read_text())
 
     def job_name(self, chunk: int, attempt: int = 1, stage: str = "s1") -> str:
-        name = "%s-%s-chunk-%02d" % (CAMPAIGN_ID, stage, chunk)
+        # Preserve the campaign/job naming conversion contract used by this fixture.
+        name = "%s-%s-chunk-%02d" % (CAMPAIGN_ID, stage, chunk)  # noqa: UP031
         return name + ("-attempt-2" if attempt == 2 else "")
 
     def receipt_path(self, index: int, chunk: int, attempt: int, stage: str = "s1") -> Path:
         base = self.root / "receipts" / ("preflight" if stage == "s0" else "")
-        return base / ("cell-%02d.chunk-%02d.attempt-%d.json" % (index, chunk, attempt))
+        # Legacy receipt names retain percent integer coercion and zero padding.
+        return base / ("cell-%02d.chunk-%02d.attempt-%d.json" % (index, chunk, attempt))  # noqa: UP031
 
     def receipt(self, index: int, chunk: int, attempt: int, disposition: str, *,
                 stage: str = "s1", chunk_role: str | None = "trial",
@@ -214,7 +216,8 @@ class Bed:
         job = self.job_name(chunk, attempt, stage)
         spec = advance.array_spec(indices)
         argv = ["sbatch", "--parsable", "--job-name=" + job,
-                "--array=%s%%8" % spec, str(self.root / "bin/slurm_hpo_cell.sh")]
+                # Keep the fixture's percent-escaped scheduler argument unchanged.
+                "--array=%s%%8" % spec, str(self.root / "bin/slurm_hpo_cell.sh")]  # noqa: UP031
         rows = [{"schema": "fhpo-submission-v1", "kind": "intent", "campaign": CAMPAIGN_ID,
                  "stage": stage, "chunk_index": chunk, "attempt": attempt, "job_name": job,
                  "dry_run": False, "utc": "2026-09-16T01:00:00+00:00", "argv": argv,
@@ -576,15 +579,17 @@ def test_receipt_missing_after_terminal_task_retires_the_cell(bed: Bed) -> None:
     assert result.returncode == 0, result.stderr
     fields = parse(result)
     assert (fields["decision"], fields["chunk"], fields["array"]) == ("SUBMIT", "3", "2")
+    # Preserve the legacy conversion used by the negative diagnostic oracle.
     assert bed.latest()["cells"]["1"]["action"] == \
-        "STOP:RECEIPT_MISSING:%s:chunk-02.attempt-1:NODE_FAIL" % job
+        "STOP:RECEIPT_MISSING:%s:chunk-02.attempt-1:NODE_FAIL" % job  # noqa: UP031
 
 
 def test_unresolved_submission_stops_the_stage(bed: Bed) -> None:
     bed.journal(3, 1, [1, 2, 3], job_id=None, outcome="unknown")
     result = bed.run("s1")
     assert result.returncode == 6
-    assert parse(result)["reason"] == "SUBMISSION_UNRESOLVED:%s:UNKNOWN_SBATCH_RESPONSE" % bed.job_name(3)
+    # Keep the established diagnostic oracle and its string conversion protocol.
+    assert parse(result)["reason"] == "SUBMISSION_UNRESOLVED:%s:UNKNOWN_SBATCH_RESPONSE" % bed.job_name(3)  # noqa: UP031
     assert bed.sbatch_calls() == []
 
 
@@ -593,7 +598,8 @@ def test_submitted_but_invisible_waits_then_stops_after_grace(bed: Bed) -> None:
     # Neither squeue nor sacct knows the job; the intent is old -> anomaly.
     result = bed.run("s1")
     assert result.returncode == 6
-    assert parse(result)["reason"].startswith("SUBMISSION_INVISIBLE:%s:job=12345" % bed.job_name(3))
+    # Preserve the legacy job-name conversion in this refusal assertion.
+    assert parse(result)["reason"].startswith("SUBMISSION_INVISIBLE:%s:job=12345" % bed.job_name(3))  # noqa: UP031
     assert bed.sbatch_calls() == []
 
 
@@ -619,8 +625,10 @@ def test_identity_taken_retires_the_excluded_cell(bed: Bed) -> None:
     fields = parse(result)
     assert (fields["decision"], fields["chunk"], fields["array"]) == ("SUBMIT", "3", "1-2")
     cells = bed.latest()["cells"]
-    assert cells["0"]["action"] == "STOP:IDENTITY_TAKEN:%s" % bed.job_name(2)
-    assert cells["3"]["action"] == "STOP:IDENTITY_TAKEN:%s" % bed.job_name(2)
+    # Preserve the two exact identity-refusal oracles and their conversion protocol.
+    assert cells["0"]["action"] == "STOP:IDENTITY_TAKEN:%s" % bed.job_name(2)  # noqa: UP031
+    # This second cell must retain the same legacy diagnostic conversion.
+    assert cells["3"]["action"] == "STOP:IDENTITY_TAKEN:%s" % bed.job_name(2)  # noqa: UP031
 
 
 def test_submitter_refusal_is_recorded_not_retried(bed: Bed) -> None:

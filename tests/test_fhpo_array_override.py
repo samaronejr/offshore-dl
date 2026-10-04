@@ -7,7 +7,11 @@ import shlex
 import pytest
 
 from tests.test_fhpo_campaign_check import checker, cli
-from tests.test_fhpo_campaign_check import local_campaign as local_campaign
+
+# The same-name alias intentionally reexports this pytest fixture for discovery.
+from tests.test_fhpo_campaign_check import (
+    local_campaign as local_campaign,  # noqa: PLC0414
+)
 from tests.test_fhpo_submitter import Bed, put
 
 

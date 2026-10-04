@@ -203,7 +203,8 @@ def test_segment_contract_accepts_fresh_fold_checkpoint(
     assert synthetic_segment_payload == expected_payload
     assert trusted_caller_authority == expected_authority
     with pytest.raises(FrozenInstanceError):
-        setattr(contract, "identity_sha256", CONFIG_DIGEST)
+        # Exercise public setattr refusal; object.__setattr__ bypasses freezing.
+        setattr(contract, "identity_sha256", CONFIG_DIGEST)  # noqa: B010
 
     payload_identity = synthetic_segment_payload["identity"]
     assert isinstance(payload_identity, dict)
