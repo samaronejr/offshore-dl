@@ -9,18 +9,18 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from jsonschema import Draft202012Validator
 from omegaconf import OmegaConf
-import pytest
 
 from offshore_dl.training.optuna_invocation import HpoTrialStateFields
 from scripts import run_optuna_hpo as producer
@@ -38,23 +38,23 @@ PLANNED_CELLS = (
     ("fhpo-v1/A1_missing_robust/S1/tcn", "ganymede", "S1", "tcn", "excluded"),
     ("fhpo-v1/A1_missing_robust/S1/patchtst", "ganymede", "S1", "patchtst", "excluded"),
 )
-REFERENCE_FIELDS = frozenset("""
-    schema cell_id array_index attempt stage campaign slurm_job_id
-    slurm_array_job_id slurm_array_task_id node start_utc end_utc duration_s
-    exit_code disposition gate_failed compute_command argv compute_commit
-    compute_tree source_clean config_sha256 dataset_fingerprint_sha256
-    sif_sha256 manifest_sha256 oci_digest artifact_path artifact_sha256
-    artifact_bytes summary_path epochs screening_only claim_grade
-    promotion_allowed preprocessing_profile split_fingerprint gpu_name
-    log_out log_err producer_log
-""".split())
-STUDY_FIELDS = frozenset("""
-    study_name study_db_sha256 study_db_backup_sha256 search_space_sha256
-    n_trials_requested n_trials_distinct converged_early imputer_fit_calls
-    imputer_fit_scope_sha256 best_trial best_value sampler_seed chunk_index
-    chunks_total trials_at_chunk_start trials_at_chunk_end attempted_cumulative
-    final_eval optuna_version torch_version cuda_version
-""".split()) | frozenset(HpoTrialStateFields.__required_keys__)
+REFERENCE_FIELDS = frozenset([
+    "schema", "cell_id", "array_index", "attempt", "stage", "campaign", "slurm_job_id",
+    "slurm_array_job_id", "slurm_array_task_id", "node", "start_utc", "end_utc", "duration_s",
+    "exit_code", "disposition", "gate_failed", "compute_command", "argv", "compute_commit",
+    "compute_tree", "source_clean", "config_sha256", "dataset_fingerprint_sha256",
+    "sif_sha256", "manifest_sha256", "oci_digest", "artifact_path", "artifact_sha256",
+    "artifact_bytes", "summary_path", "epochs", "screening_only", "claim_grade",
+    "promotion_allowed", "preprocessing_profile", "split_fingerprint", "gpu_name",
+    "log_out", "log_err", "producer_log",
+])
+STUDY_FIELDS = frozenset([
+    "study_name", "study_db_sha256", "study_db_backup_sha256", "search_space_sha256",
+    "n_trials_requested", "n_trials_distinct", "converged_early", "imputer_fit_calls",
+    "imputer_fit_scope_sha256", "best_trial", "best_value", "sampler_seed", "chunk_index",
+    "chunks_total", "trials_at_chunk_start", "trials_at_chunk_end", "attempted_cumulative",
+    "final_eval", "optuna_version", "torch_version", "cuda_version",
+]) | frozenset(HpoTrialStateFields.__required_keys__)
 RECEIPT_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "fhpo-cell-receipt-v1",
@@ -101,6 +101,7 @@ def manifest(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
          "--campaign", str(root / "campaign.json"),
          "--output", str(root / "manifest.json")],
         capture_output=True, text=True, timeout=30, cwd=ROOT,
+    check=False,
     )
     assert result.returncode == 0, result.stderr
     return json.loads((root / "manifest.json").read_text())
@@ -209,7 +210,7 @@ def built_receipt(tmp_path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
     dump(run / "versions.json", {"optuna": "4.5.0", "torch": "2.8.0", "cuda": "12.8"})
     dump(run / "campaign.snapshot.json", {"campaign": CAMPAIGN_ID, "science": {"n_trials": 30}})
     source = (LAUNCH / "slurm_hpo_cell.sh").read_text()
-    match = re.search(r"<<'PY_RECEIPT'[^\n]*\n(.*?)\nPY_RECEIPT\n", source, re.S)
+    match = re.search(r"<<'PY_RECEIPT'[^\n]*\n(.*?)\nPY_RECEIPT\n", source, re.DOTALL)
     assert match is not None
     env = dict(os.environ, FHPO_ROOT=str(tmp_path), FHPO_STAGE="s1", FHPO_CHUNK="2",
                FHPO_ATTEMPT="1", SLURM_ARRAY_TASK_ID="0", SLURM_JOB_ID="100",
@@ -219,6 +220,7 @@ def built_receipt(tmp_path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
          "0", "completed", "", "1700000000", "1700000000", "true",
          "d" * 40, "e" * 40, "fixture-gpu"],
         input=match.group(1), env=env, capture_output=True, text=True, timeout=30,
+    check=False,
     )
     assert result.returncode == 0, result.stderr
     return {"receipt": json.loads((run / "receipt.tmp").read_text()),

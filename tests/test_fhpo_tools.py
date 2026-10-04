@@ -5,8 +5,6 @@ import copy
 import importlib.util
 import json
 import math
-import os
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -310,6 +308,7 @@ def run_cli(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(TOOLS), *args],
         capture_output=True, text=True, timeout=120,
+    check=False,
     )
 
 
@@ -554,7 +553,7 @@ def test_reject_requested_chunk_value(bundle: Path) -> None:
 def test_validate_multi_chunk_finalize(bundle: Path) -> None:
     """Three chunk artifacts plus a finalize: the canonical deliverable is the
     finalize artifact and must pass validation."""
-    cell = _cell(bundle, 0)
+    _cell(bundle, 0)
     chunks = [(12, 0), (12, 12), (6, 24)]
     for chunk_no, (requested, existing) in enumerate(chunks, start=1):
         chunk_artifact = make_artifact(

@@ -95,6 +95,7 @@ def run_stage(root):
     return subprocess.run(
         ["bash", str(LAUNCHER / "stage_campaign_root.sh"), str(root)],
         cwd=root.parent, capture_output=True, text=True, timeout=120,
+    check=False,
     )
 
 
@@ -127,6 +128,7 @@ def test_staging_happy_and_completed_root_is_not_overwritten(campaign):
         gate = subprocess.run(
             [sys.executable, str(LAUNCHER / "source_gate.py"), PIN, expected_tree],
             cwd=checkout, capture_output=True, text=True, timeout=30,
+        check=False,
         )
         assert gate.returncode == code, gate.stderr
     repeated = run_stage(root)
@@ -136,7 +138,7 @@ def test_staging_happy_and_completed_root_is_not_overwritten(campaign):
 
 def test_staging_resolves_compute_source_from_campaign(campaign_v2):
     """The stager deploys the campaign's declared pin, not a hardcoded one."""
-    root, config, _ = campaign_v2
+    root, _config, _ = campaign_v2
     result = run_stage(root)
     assert result.returncode == 0, result.stderr
     receipt = json.loads((root / "staging-receipt.json").read_bytes())
@@ -150,6 +152,7 @@ def test_staging_resolves_compute_source_from_campaign(campaign_v2):
     gate = subprocess.run(
         [sys.executable, str(LAUNCHER / "source_gate.py"), PIN_V2, TREE_V2],
         cwd=checkout, capture_output=True, text=True, timeout=30,
+    check=False,
     )
     assert gate.returncode == 0, gate.stderr
     assert not (root / "source/forecasting-hpo-v1.bundle").exists()

@@ -43,11 +43,11 @@ import re
 import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
-from urllib.parse import quote as _uri_quote
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Optional, Tuple
+from urllib.parse import quote as _uri_quote
 
 JsonObject = dict
 Status = str  # "validated" | "failed_execution" | "retry_pending" | "not_terminal"
@@ -352,7 +352,7 @@ def _req_int(obj: Mapping, key: str, where: str) -> int:
     return value
 
 
-def _opt_int(obj: Mapping, key: str) -> Optional[int]:
+def _opt_int(obj: Mapping, key: str) -> int | None:
     value = obj.get(key)
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -396,7 +396,7 @@ class Stage:
     label: str
     array: str
     limit: int
-    gate: Optional[str]
+    gate: str | None
 
     @property
     def indices(self) -> Tuple[int, ...]:
@@ -409,20 +409,20 @@ class Stage:
 
 @dataclass(frozen=True)
 class Campaign:
-    name: Optional[str]
+    name: str | None
     manifest_sha256: str
-    stages: Tuple[Stage, ...]
+    stages: tuple[Stage, ...]
     gate_hours: float
     retry_reserve_hours: float
     halt_on_exceed: bool
-    budget_override_reason: Optional[str]
+    budget_override_reason: str | None
     n_trials: int
     seed: int
     trial_folds: int
     retry_dispositions: frozenset
     resubmit_dispositions: frozenset
     max_attempts: int
-    remote_root: Optional[str]
+    remote_root: str | None
     compute_commit: str
     walltime_s: int
     preflight_trials: int
@@ -459,13 +459,13 @@ class AccountingRow:
     array_job_id: str
     array_index: int
     state: str
-    exit_code: Optional[str]
-    elapsed_s: Optional[int]
-    start: Optional[str]
-    end: Optional[str]
-    node: Optional[str]
-    max_rss_kib: Optional[int]
-    alloc_tres: Optional[str]
+    exit_code: str | None
+    elapsed_s: int | None
+    start: str | None
+    end: str | None
+    node: str | None
+    max_rss_kib: int | None
+    alloc_tres: str | None
 
     @property
     def base_state(self) -> str:
@@ -614,7 +614,7 @@ def _parse_campaign(payload: JsonObject) -> Campaign:
     )
 
 
-def _parse_cells(payload: JsonObject) -> Tuple[Cell, ...]:
+def _parse_cells(payload: JsonObject) -> tuple[Cell, ...]:
     cells: list = []
     for position, entry in enumerate(_req_list(payload, "cells", "manifest")):
         if not isinstance(entry, dict):
@@ -664,7 +664,7 @@ def _parse_cells(payload: JsonObject) -> Tuple[Cell, ...]:
 class Bundle:
     evid: Path
     campaign: Campaign
-    cells: Tuple[Cell, ...]
+    cells: tuple[Cell, ...]
 
     def cell(self, index: int) -> Cell:
         if index < 0 or index >= len(self.cells):
@@ -803,7 +803,7 @@ def load_bundle(evid: Path) -> Bundle:
 # ------------------------------------------------------------------ accounting
 
 
-def _parse_max_rss(value: str) -> Optional[int]:
+def _parse_max_rss(value: str) -> int | None:
     text = value.strip()
     if not text:
         return None
@@ -903,7 +903,7 @@ def accounting_files(bundle: Bundle) -> list:
     return sorted(path for path in directory.glob("*.json") if path.is_file())
 
 
-def accounting_label(stage: str, chunk: int, attempt: Optional[int]) -> str:
+def accounting_label(stage: str, chunk: int, attempt: int | None) -> str:
     label = "%s-chunk-%02d" % (stage, chunk)
     if attempt is not None:
         label += "-attempt-%d" % attempt
@@ -911,7 +911,7 @@ def accounting_label(stage: str, chunk: int, attempt: Optional[int]) -> str:
 
 
 def cmd_accounting(
-    bundle: Bundle, stage_label: str, chunk: int, attempt: Optional[int]
+    bundle: Bundle, stage_label: str, chunk: int, attempt: int | None
 ) -> int:
     stage = bundle.stage(stage_label)
     allowed = set(stage.indices)
@@ -955,7 +955,7 @@ def _sum_elapsed_seconds(rows: Sequence, where: str) -> int:
     return seconds
 
 
-def consumed_seconds(bundle: Bundle) -> Tuple[int, dict]:
+def consumed_seconds(bundle: Bundle) -> tuple[int, dict]:
     """Campaign-scoped allocated seconds over every accounting JSON."""
     seconds = 0
     hashes: dict = {}
@@ -965,7 +965,7 @@ def consumed_seconds(bundle: Bundle) -> Tuple[int, dict]:
     return seconds, hashes
 
 
-def consumed_hours(bundle: Bundle) -> Tuple[float, dict]:
+def consumed_hours(bundle: Bundle) -> tuple[float, dict]:
     """Sum elapsed over EVERY non-active accounting row, pre-flight included."""
     seconds, hashes = consumed_seconds(bundle)
     return seconds / 3600.0, hashes
@@ -1011,7 +1011,7 @@ def _rows_from_accounting_value(value: object, where: str) -> list:
     )
 
 
-def load_accounting_source(path: Path) -> Tuple[int, int, str]:
+def load_accounting_source(path: Path) -> tuple[int, int, str]:
     """Load one prior-campaign accounting source.
 
     Returns (elapsed_seconds, row_count, sha256). Accepted inputs: a
@@ -1078,7 +1078,7 @@ def expand_accounting_sources(paths: Sequence) -> list:
 # --------------------------------------------------------------------- oracle
 
 
-def _oracle_module_sha256() -> Optional[str]:
+def _oracle_module_sha256() -> str | None:
     return sha256_file(Path(__file__))
 
 
@@ -1100,7 +1100,7 @@ def _load_oracle_deps():
     return assess_hpo_model_result, ClaimGradeHpoResult
 
 
-def _distinct_params(trials: object) -> Optional[int]:
+def _distinct_params(trials: object) -> int | None:
     if not isinstance(trials, list):
         return None
     seen: set = set()
@@ -1117,8 +1117,8 @@ def _distinct_params(trials: object) -> Optional[int]:
 def _db_verdict(
     db_path: Path, study_name: str, expected_trials: int,
     expected_states: Mapping[str, int],
-    expected_imputer_fits: Optional[int] = None,
-) -> Optional[str]:
+    expected_imputer_fits: int | None = None,
+) -> str | None:
     """Return a reject reason, or None when the study DB checks out."""
     if not db_path.is_file():
         return "study_db_missing:%s" % db_path
@@ -1181,12 +1181,12 @@ def oracle_verdict(
     cell: Cell,
     *,
     preflight: bool,
-    db_path: Optional[Path],
-    study_name: Optional[str],
-    campaign_id: Optional[str],
+    db_path: Path | None,
+    study_name: str | None,
+    campaign_id: str | None,
     campaign_trial_target: int,
     preflight_trial_target: int,
-) -> Tuple[str, Optional[str], dict]:
+) -> tuple[str, str | None, dict]:
     """Return (status, reason, details) for one artifact payload.
 
     ``status`` is ``validated`` or ``failed_execution``; ``reason`` is None on
@@ -1199,7 +1199,7 @@ def oracle_verdict(
     target = preflight_trial_target if preflight else campaign_trial_target
     details: dict = {"n_trials_target": target}
 
-    def reject(reason: str) -> Tuple[str, str, dict]:
+    def reject(reason: str) -> tuple[str, str, dict]:
         return "failed_execution", reason, details
 
     # Envelope / error-payload discrimination. An error payload can occupy the
@@ -1343,11 +1343,11 @@ def oracle_verdict(
         return reject("forbidden_scheduler:%r" % scheduler)
     for key, value in best_params.items():
         spec = space.get(key)
-        if isinstance(spec, dict) and isinstance(spec.get("choices"), list):
-            if value not in spec["choices"]:
-                return reject(
-                    "param_out_of_choices:%s=%r" % (key, value)
-                )
+        if (isinstance(spec, dict) and isinstance(spec.get("choices"), list)
+                and value not in spec["choices"]):
+            return reject(
+                "param_out_of_choices:%s=%r" % (key, value)
+            )
 
     # Claim-grade completeness via the pinned parser (best-trial linkage,
     # per-trial fold coverage, provenance, cv_aggregate, test/cv metrics).
@@ -1460,11 +1460,11 @@ def oracle_verdict(
 def cmd_validate(
     bundle: Bundle,
     *,
-    cell_index: Optional[int],
+    cell_index: int | None,
     preflight: bool,
-    artifact_override: Optional[Path],
-    db_override: Optional[Path],
-    campaign_id_override: Optional[str],
+    artifact_override: Path | None,
+    db_override: Path | None,
+    campaign_id_override: str | None,
 ) -> int:
     campaign_trial_target = bundle.campaign.n_trials
     raw_campaign = _read_json(bundle.evid / "campaign.json")
@@ -1513,9 +1513,9 @@ def cmd_validate(
             bundle.preflight_validated(index) if preflight else bundle.validated(index)
         )
         status: Status
-        reason: Optional[str]
+        reason: str | None
         details: dict = {}
-        artifact_sha256: Optional[str] = None
+        artifact_sha256: str | None = None
         if not artifact_path.is_file():
             status, reason = "not_terminal", "artifact_missing:%s" % artifact_path
         else:
@@ -1567,7 +1567,7 @@ def cmd_validate(
     return 0
 
 
-def _latest_commit(bundle: Bundle, index: int, *, preflight: bool) -> Optional[str]:
+def _latest_commit(bundle: Bundle, index: int, *, preflight: bool) -> str | None:
     for _chunk, _attempt, path in reversed(bundle.receipts_for(index, preflight=preflight)):
         commit = _opt_str(_read_json(path), "compute_commit")
         if commit is not None:
@@ -1578,7 +1578,7 @@ def _latest_commit(bundle: Bundle, index: int, *, preflight: bool) -> Optional[s
 # -------------------------------------------------------------- failed indices
 
 
-def _receipt_disposition(path: Path) -> Optional[str]:
+def _receipt_disposition(path: Path) -> str | None:
     row = _read_json(path)
     check_batch_receipt(row, path.parent.parent)
     return _opt_str(row, "disposition")
@@ -1603,7 +1603,7 @@ def cmd_failed_indices(
     missing: list = []
     reasons: dict = {}
     for index in stage.indices:
-        latest: Optional[Tuple[int, Path]] = None
+        latest: tuple[int, Path] | None = None
         for attempt in range(1, bundle.campaign.max_attempts + 1):
             path = (
                 bundle.preflight_receipt(index, chunk, attempt)
@@ -1674,15 +1674,15 @@ def cmd_failed_indices(
 # --------------------------------------------------------------------- budget
 
 
-def _percentile(values: Sequence[float], fraction: float) -> Optional[float]:
+def _percentile(values: Sequence[float], fraction: float) -> float | None:
     ordered = sorted(float(v) for v in values if _finite(v))
     if not ordered:
         return None
     if len(ordered) == 1:
         return ordered[0]
     rank = fraction * (len(ordered) - 1)
-    low = int(math.floor(rank))
-    high = int(math.ceil(rank))
+    low = math.floor(rank)
+    high = math.ceil(rank)
     if low == high:
         return ordered[low]
     return ordered[low] + (ordered[high] - ordered[low]) * (rank - low)
@@ -1735,17 +1735,17 @@ def _cell_timing(bundle: Bundle, cell: Cell) -> dict:
 
 
 def _project_cell_seconds(timing: dict, fraction: float, walltime_s: int,
-                          target: int = N_TRIALS_TARGET) -> Optional[float]:
+                          target: int = N_TRIALS_TARGET) -> float | None:
     fit = _percentile(timing["fits"], fraction)
     if fit is None:
         return None
     remaining = max(0, target - timing["attempted"])
     work_s = fit * remaining * N_TRIAL_FOLDS + timing["final_eval_s"]
-    jobs = max(1, int(math.ceil(work_s / walltime_s)))
+    jobs = max(1, math.ceil(work_s / walltime_s))
     return work_s + timing["overhead_s"] * jobs
 
 
-def _validated_status(bundle: Bundle, index: int, *, preflight: bool = False) -> Optional[str]:
+def _validated_status(bundle: Bundle, index: int, *, preflight: bool = False) -> str | None:
     path = (
         bundle.preflight_validated(index) if preflight else bundle.validated(index)
     )
@@ -1763,8 +1763,8 @@ def cmd_go(bundle: Bundle, stage_number: int) -> int:
         if _validated_status(bundle, cell.array_index) == "validated"
     ]
     pending: list = []
-    reason: Optional[str] = None
-    overrun: Optional[dict] = None
+    reason: str | None = None
+    overrun: dict | None = None
     projected_p50_s = 0.0
     projected_p90_s = 0.0
     per_cell: dict = {}
@@ -2051,7 +2051,7 @@ TERMINAL_DISPOSITIONS: Final = frozenset(
 )
 
 
-def _study_counts(db_path: Path, study_name: str) -> Optional[dict]:
+def _study_counts(db_path: Path, study_name: str) -> dict | None:
     """Five-state trial counts for one study DB, or None when untrusted.
 
     Read-only; mirrors the cell planner's study_trial_counts. A missing,
@@ -2199,7 +2199,7 @@ def _chunk_progression(summaries: Sequence) -> dict:
     return progression
 
 
-def _scope_declared(scope: Mapping, index: int) -> Tuple[str, Optional[dict]]:
+def _scope_declared(scope: Mapping, index: int) -> tuple[str, dict | None]:
     """(declared, entry) for a cell: excluded_infeasible | expected_refusal
     | none, with the scope block's per-cell reason/evidence entry."""
     if not isinstance(scope, dict):
@@ -2389,7 +2389,7 @@ def cell_closure_status(bundle: Bundle, index: int) -> dict:
             bundle.preflight_study_db(cell), study_name
         ),
     }
-    db_consistent: Optional[bool] = None
+    db_consistent: bool | None = None
     if latest is not None:
         counts = db_counts.get(latest["namespace"])
         if counts is not None and latest["n_trials_total"] is not None:
@@ -2471,8 +2471,8 @@ def cell_closure_status(bundle: Bundle, index: int) -> dict:
 
 def cmd_close(
     bundle: Bundle,
-    stop_reason: Optional[str],
-    stopping_todo: Optional[int],
+    stop_reason: str | None,
+    stopping_todo: int | None,
     resolve_stop: bool,
     prior_accounting: Sequence = (),
 ) -> int:
@@ -2539,9 +2539,9 @@ def cmd_close(
     consumed = consumed_s / 3600.0
 
     classification_path = bundle.evid / "classification.json"
-    resolution_note: Optional[dict] = None
-    prior_reason: Optional[str] = None
-    prior_todo: Optional[int] = None
+    resolution_note: dict | None = None
+    prior_reason: str | None = None
+    prior_todo: int | None = None
     if classification_path.is_file():
         previous = _read_json(classification_path)
         prior_reason = _opt_str(previous, "stop_reason")
@@ -2758,7 +2758,7 @@ def _cell_index(value: str) -> int:
         raise ToolError(EXIT_EVIDENCE, "INVALID_CELL %r" % value) from error
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(None if argv is None else list(argv))
     command = args.command
     evid = args.evid

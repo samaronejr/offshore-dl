@@ -81,7 +81,8 @@ def _load_tools():
 tools = _load_tools()
 if str(LAUNCH_DIR) not in sys.path:
     sys.path.insert(0, str(LAUNCH_DIR))
-import amend_campaign as amend  # noqa: E402  (sibling of the staged driver)
+import amend_campaign as amend
+
 ToolError = tools.ToolError
 EXIT_EVIDENCE: Final = tools.EXIT_EVIDENCE
 EXIT_STOP: Final = 6
@@ -138,7 +139,7 @@ def _opt_str(obj: Mapping, key: str) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
-def _opt_int(obj: Mapping, key: str) -> Optional[int]:
+def _opt_int(obj: Mapping, key: str) -> int | None:
     value = obj.get(key)
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -190,7 +191,7 @@ def array_spec(indices: Sequence[int]) -> str:
                     for low, high in runs)
 
 
-def study_counts_ro(db_path: Path, study_name: str) -> tuple[Optional[dict], Optional[str]]:
+def study_counts_ro(db_path: Path, study_name: str) -> tuple[dict | None, str | None]:
     """Five-state trial counts read-only (`mode=ro`): (None, None) when the DB
     is absent, (None, error) when it cannot be trusted."""
     if not db_path.is_file():
@@ -224,7 +225,7 @@ def study_counts_ro(db_path: Path, study_name: str) -> tuple[Optional[dict], Opt
     return counts, None
 
 
-def measured_cost_entry(measured_cost: object, cell_id: str) -> Optional[dict]:
+def measured_cost_entry(measured_cost: object, cell_id: str) -> dict | None:
     """The planner's per-cell cost (per_trial_s, final_eval_s, overhead_s) or
     None; lenient mirror of the cell script's measured_cost_for."""
     if not isinstance(measured_cost, dict):
@@ -246,7 +247,7 @@ def measured_cost_entry(measured_cost: object, cell_id: str) -> Optional[dict]:
     return cost
 
 
-def refusal_is_deterministic(reason: Optional[str], cost: Optional[dict],
+def refusal_is_deterministic(reason: str | None, cost: dict | None,
                              walltime_s: int) -> bool:
     """True when a chunk_exhausted refusal recurs on EVERY fresh chunk.
 
@@ -292,14 +293,14 @@ def classify_cell(
     *,
     index: int,
     receipts: Sequence[dict],
-    counts: Optional[dict],
-    db_error: Optional[str],
-    validated_status: Optional[str],
+    counts: dict | None,
+    db_error: str | None,
+    validated_status: str | None,
     target: int,
     evaluated_floor: int,
     ceiling: int,
     walltime_s: int,
-    cost: Optional[dict],
+    cost: dict | None,
     retry_dispositions: frozenset,
     resubmit_dispositions: frozenset,
     max_attempts: int,
@@ -404,7 +405,7 @@ def classify_cell(
     return result
 
 
-def choose_identity(classified: Mapping) -> Optional[tuple[tuple[int, int], list]]:
+def choose_identity(classified: Mapping) -> tuple[tuple[int, int], list] | None:
     """Lockstep aggregation: the single identity this run may submit.
 
     Retries (attempt 2) precede any next chunk; among candidates the lowest
@@ -526,7 +527,7 @@ def probe_job(user: str, job_name: str, since: str) -> dict:
 
 
 def cmd_advance(evid: Path, stage_label: str, *, dry_run: bool,
-                submitter: Optional[Path], cell_mode: bool = False,
+                submitter: Path | None, cell_mode: bool = False,
                 batch_mode: bool = False) -> int:
     cell_mode = cell_mode or batch_mode
     bundle = tools.load_bundle(evid)
@@ -552,7 +553,7 @@ def cmd_advance(evid: Path, stage_label: str, *, dry_run: bool,
 
 
 def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
-                    submitter: Optional[Path], cell_mode: bool = False,
+                    submitter: Path | None, cell_mode: bool = False,
                     batch_mode: bool = False) -> int:
     preflight = stage_label == "s0"
     batch = None
@@ -833,7 +834,7 @@ def _advance_locked(bundle, stage, stage_label: str, *, dry_run: bool,
     if batch is not None:
         result = subprocess.run(["squeue", "-r", "-h", "-u", user,
                                  "-t", "PENDING,RUNNING,COMPLETING,SUSPENDED,CONFIGURING,RESIZING,REQUEUED",
-                                 "-O", batch.GPU_QUEUE_FORMAT], text=True, capture_output=True, timeout=60)
+                                 "-O", batch.GPU_QUEUE_FORMAT], text=True, capture_output=True, timeout=60, check=False)
         if result.returncode:
             return finish("STOP", "GPU_QUERY_FAILED:" + result.stderr.strip(), EXIT_STOP)
         try:
@@ -909,7 +910,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(None if argv is None else list(argv))
     try:
         return cmd_advance(args.evid, args.stage, dry_run=args.dry_run,

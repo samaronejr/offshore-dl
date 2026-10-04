@@ -4,9 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -128,7 +128,7 @@ class Bed:
                            USER="fixture-user", FAKE_SCHEDULER=str(self.fake), FAKE_ROOT=str(self.root))
         environment.update(env)
         return subprocess.run([str(SUBMIT), str(self.root), *args], env=environment,
-                              capture_output=True, text=True, timeout=15)
+                              capture_output=True, text=True, timeout=15, check=False)
 
     def calls(self):
         path = self.fake / "calls.jsonl"

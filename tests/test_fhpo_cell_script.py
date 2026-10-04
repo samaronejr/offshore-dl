@@ -11,12 +11,12 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import sqlite3
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -33,7 +33,7 @@ def heredoc(marker: str) -> str:
     match = re.search(
         r"<<'%s'[^\n]*\n(.*?)\n%s\n" % (marker, marker),
         SCRIPT.read_text(),
-        re.S,
+        re.DOTALL,
     )
     assert match is not None, marker
     return match.group(1)
@@ -609,7 +609,7 @@ def run_planner(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProc
         [sys.executable, "-B", "-", str(tmp_path), str(tmp_path / "run"),
          str(int(time.time()))],
         input=heredoc("PY_PLAN"), capture_output=True, text=True, env=env,
-        timeout=30)
+        timeout=30, check=False)
 
 
 def planner_fixture(tmp_path: Path, *, stage: str = "s1",
@@ -880,7 +880,7 @@ def test_array_index_out_of_range_refuses_and_still_receipts(
     stage_root(tmp_path)
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=script_env(tmp_path, 8),
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 65
     assert "ARRAY_INDEX_OUT_OF_RANGE" in result.stderr
     receipt = tmp_path / "receipts/cell-08.chunk-01.attempt-1.json"
@@ -901,7 +901,7 @@ def test_existing_receipt_is_never_overwritten(tmp_path: Path) -> None:
     receipt.write_text('{"schema":"fhpo-cell-receipt-v1","kept":true}\n')
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=script_env(tmp_path, 0),
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 65
     assert "RECEIPT_EXISTS" in result.stderr
     assert json.loads(receipt.read_text())["kept"] is True
@@ -916,7 +916,7 @@ def test_chunk_13_reaches_the_planner_and_receipts(tmp_path: Path) -> None:
     env["FHPO_CHUNK"] = "13"
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
-        timeout=60)
+        timeout=60, check=False)
     assert result.returncode == 74
     assert "STUDY_STATE_LOST" in result.stderr
     receipt = tmp_path / "receipts/cell-00.chunk-13.attempt-1.json"
@@ -934,7 +934,7 @@ def test_chunk_beyond_hard_ceiling_refuses_at_setup(tmp_path: Path) -> None:
     env["FHPO_CHUNK"] = "65"
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
-        timeout=60)
+        timeout=60, check=False)
     assert result.returncode == 64
     assert "CHUNK_OUT_OF_RANGE=65" in result.stderr
     assert not (tmp_path / "receipts/cell-00.chunk-65.attempt-1.json").exists()
@@ -962,7 +962,7 @@ def test_script_trial_role_chunk_reaches_the_gates(tmp_path: Path) -> None:
     env["FHPO_CHUNK"] = "2"
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
-        timeout=60)
+        timeout=60, check=False)
     assert result.returncode == 66
     assert "SIF_GATE" in result.stderr
     receipt = tmp_path / "receipts/cell-01.chunk-02.attempt-1.json"
@@ -997,7 +997,7 @@ def test_script_finalize_role_chunk_reaches_the_gates(tmp_path: Path) -> None:
     env["FHPO_CHUNK"] = "31"
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
-        timeout=60)
+        timeout=60, check=False)
     assert result.returncode == 66
     assert "SIF_GATE" in result.stderr
     receipt = tmp_path / "receipts/cell-01.chunk-31.attempt-1.json"
@@ -1031,7 +1031,7 @@ def test_script_finalize_blocked_disposition(tmp_path: Path) -> None:
     env["FHPO_CHUNK"] = "2"
     result = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
-        timeout=60)
+        timeout=60, check=False)
     assert result.returncode == 74
     assert "FINALIZE_BLOCKED=INSUFFICIENT_EVALUATED=24<25" in result.stderr
     receipt = tmp_path / "receipts/cell-00.chunk-02.attempt-1.json"
@@ -1059,5 +1059,5 @@ def test_script_has_no_forbidden_scheduler_or_destructive_flags() -> None:
 
 def test_bash_syntax() -> None:
     result = subprocess.run(["bash", "-n", str(SCRIPT)],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr

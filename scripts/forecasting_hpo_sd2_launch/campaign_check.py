@@ -7,15 +7,15 @@ The SIF is checked as a recorded identity only; no remote paths are opened.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import hashlib
 import json
 import math
-from pathlib import Path, PurePosixPath
 import re
 import shlex
 import subprocess
 import sys
+from collections import Counter
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 SIF_SHA256 = "c6b936c6a3ec5b826f10118e370e85b353777ebf8c1fc0fe91824b931c14786b"
@@ -323,7 +323,7 @@ def run(campaign: dict[str, Any], *, allow_unbound_campaign: bool = False,
     scope = campaign["scope"]
     by_index = {cell["array_index"]: cell for cell in cells}
     for key, indices in (("excluded_cells", range(4, 8)),
-                         ("expected_refusals", range(0, 1))):
+                         ("expected_refusals", range(1))):
         for index in indices:
             equal(scope[key][str(index)]["cell_id"], by_index[index]["cell_id"],
                   f"scope.{key}.{index}.cell_id", 6)

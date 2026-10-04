@@ -7,7 +7,7 @@ import shlex
 import pytest
 
 from tests.test_fhpo_campaign_check import checker
-from tests.test_fhpo_submitter import Bed, LAUNCH, put
+from tests.test_fhpo_submitter import LAUNCH, Bed, put
 
 
 @pytest.fixture

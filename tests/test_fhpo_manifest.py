@@ -4,10 +4,10 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-from pathlib import Path
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -30,7 +30,7 @@ def digest(path: Path) -> str:
 
 def run_generator(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(GENERATOR), *args],
-                          cwd="/tmp", capture_output=True, text=True, timeout=20)
+                          cwd="/tmp", capture_output=True, text=True, timeout=20, check=False)
 
 
 def test_campaign_contract_and_input_identities() -> None:
