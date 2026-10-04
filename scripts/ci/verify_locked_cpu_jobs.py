@@ -18,7 +18,9 @@ import yaml
 ROOT: Final = Path(__file__).resolve().parents[2]
 BLOCKING_WORKFLOW: Final = Path(".github/workflows/ci.yml")
 INSTALLER: Final = "scripts/ci/install_locked_cpu_environment.sh"
-REQUIRED_CACHE_PATH: Final = "requirements/cpu.lock.txt"
+REQUIRED_CACHE_PATH: Final = (
+    "requirements/cpu.lock.txt\nrequirements/verification-jsonschema.lock.txt"
+)
 
 PINNED_CHECKOUT: Final = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 PINNED_SETUP_PYTHON: Final = (
@@ -94,7 +96,7 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
                         f"job {name} does not pin actions/setup-python to the reviewed SHA"
                     )
                 cache_path = str((step.get("with") or {}).get("cache-dependency-path", ""))
-                if cache_path != REQUIRED_CACHE_PATH and not lint_only:
+                if cache_path.strip() != REQUIRED_CACHE_PATH and not lint_only:
                     errors.append(
                         f"job {name} caches on {cache_path!r} instead of {REQUIRED_CACHE_PATH!r}"
                     )

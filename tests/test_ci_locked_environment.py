@@ -130,6 +130,23 @@ def test_caching_on_pyproject_is_rejected(tmp_path: Path) -> None:
     assert any("caches on" in error for error in report["errors"])
 
 
+def test_caching_on_only_the_historical_lock_is_rejected(tmp_path: Path) -> None:
+    job = compliant_job()
+    job["steps"][1]["with"]["cache-dependency-path"] = "requirements/cpu.lock.txt"
+    report = verifier.build_report(write_workflow(tmp_path, {"lane": job}))
+
+    assert report["status"] == "fail"
+    assert any("caches on" in error for error in report["errors"])
+
+
+def test_manual_cpu_measurement_uses_the_same_base_plus_extension() -> None:
+    report = verifier.build_report(REPO_ROOT / ".github/workflows/hosted-cpu-baseline.yml")
+
+    assert report["status"] == "pass", report["errors"]
+    assert report["job_count"] == 1
+    assert report["jobs_not_installing_locked_environment"] == []
+
+
 def test_workflow_without_jobs_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "ci.yml"
     path.write_text(yaml.safe_dump({"name": "x", "jobs": {}}), encoding="utf-8")

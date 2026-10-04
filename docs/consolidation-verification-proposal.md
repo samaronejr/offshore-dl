@@ -1,5 +1,38 @@
 # Verification-only dependency and CI proposal
 
+The 2026-10-04 CI-readiness approval adopts the four-wheel verification extension
+below for the common hosted CPU installer. It is now implemented in
+`requirements/verification-jsonschema.lock.txt` and
+`scripts/ci/verification_environment.py`; the earlier proposal remains here as
+the source of the approved wheel identities and compatibility limits.
+
+Every required CPU job, and the manual hosted CPU measurement when separately
+invoked, installs the unchanged historical CPU lock followed by this extension.
+Both files determine the pip cache identity. The extension is retrieved only
+from the recorded wheel URLs into a fresh owned directory, checked by SHA-256,
+then installed once with `--no-index --no-cache-dir --no-deps
+--only-binary=:all: --require-hashes`. No source build or resolver is involved.
+Original versions and VCS origins must match before installation; a package
+snapshot must remain unchanged except for the four additions. The helper then
+checks every original pin, extension dependency compatibility, real
+Draft202012Validator positive/negative behavior and native rpds loading in the
+parent and a fresh child using the same interpreter and offline CPU controls.
+Failed retrieval and installation evidence is retained in the owned directory.
+
+The historical `cpu_lock_sha256` / `lockfile_sha256` fields keep their original
+meaning. A separate `verification_lock_sha256` and, in baseline policy receipts,
+`cpu_verification_lockset` identify the extension. Its exact file digest is
+`54d7d966a65ae19a72babc0765d6dfcfc6dd646d0402d73d7c1ef7b9d7301c6c`.
+This layer does not modify execution locks, production requirements, historical
+environment identities, failure baselines, or original-artifact requirements.
+The existing local verification environment is reused with `--preflight` only.
+
+## Historical proposal (superseded; do not execute these commands)
+
+The remainder preserves the original pre-approval proposal. Its separate-job
+design, statements that CI is unchanged, and installation commands are archival;
+the adopted common-installer procedure above replaces them.
+
 This is a proposal for later approval, not an applied dependency or workflow
 change. The approved local environment already exists and must not be installed
 again. Its results do not certify the existing hosted CPU partition.

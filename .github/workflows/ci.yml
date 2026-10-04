@@ -131,7 +131,9 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           architecture: x64
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
 
       - name: Install the locked CPU environment
         id: install
@@ -183,6 +185,9 @@ jobs:
               ).strip(),
               "lockfile_sha256": hashlib.sha256(
                   Path("requirements/cpu.lock.txt").read_bytes()
+              ).hexdigest(),
+              "verification_lock_sha256": hashlib.sha256(
+                  Path("requirements/verification-jsonschema.lock.txt").read_bytes()
               ).hexdigest(),
               "manifest_sha256": hashlib.sha256(
                   Path(os.environ["PARTITION_MANIFEST"]).read_bytes()
@@ -239,6 +244,7 @@ jobs:
             --failed-nodes "$EVIDENCE_DIR/failed-node-ids.txt" \
             --head-baseline tests/baselines/inherited_failures_hosted_cpu_py311.txt \
             --cpu-lock requirements/cpu.lock.txt \
+            --verification-lock requirements/verification-jsonschema.lock.txt \
             --partition-manifest "$PARTITION_MANIFEST" \
             --verdict "$EVIDENCE_DIR/baseline-verdict.json" \
             --receipt "$EVIDENCE_DIR/baseline-receipt.json"
@@ -370,7 +376,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run the PR 8 scientific contract suites
@@ -488,7 +496,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run audit ${{ matrix.audit }} canonical nodes
@@ -508,7 +518,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Prove every blocking CPU job installs the one locked environment
@@ -560,7 +572,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run strict JSON boundaries and claim-grade writers
@@ -597,7 +611,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Prove the artifact-schema shards are exact and disjoint
@@ -653,7 +669,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run deterministic hash and manifest nodes
@@ -683,7 +701,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
       - name: Install the locked CPU environment
         run: bash scripts/ci/install_locked_cpu_environment.sh
       - name: Run wrong-kind, nonfinite, identity, and bounds rejections

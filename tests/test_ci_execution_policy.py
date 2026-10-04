@@ -154,6 +154,7 @@ def test_automatic_verdict_refuses_full_acceptance(
         "--policy", str(policy), "--summary", str(result.artifacts / "collection-summary.json"),
         "--failed-nodes", str(result.artifacts / "failed-node-ids.txt"),
         "--head-baseline", str(baseline), "--cpu-lock", str(ROOT / "requirements/cpu.lock.txt"),
+        "--verification-lock", str(ROOT / "requirements/verification-jsonschema.lock.txt"),
         "--partition-manifest", str(tmp_path / "checkout/partition.txt"),
         "--verdict", str(verdict_path), "--receipt", str(receipt_path),
     ], capture_output=True, text=True, check=False, timeout=30)

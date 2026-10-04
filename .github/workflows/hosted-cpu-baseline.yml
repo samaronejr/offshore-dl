@@ -110,7 +110,9 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           architecture: x64
           cache: pip
-          cache-dependency-path: requirements/cpu.lock.txt
+          cache-dependency-path: |
+            requirements/cpu.lock.txt
+            requirements/verification-jsonschema.lock.txt
 
       - name: Install the locked CPU environment
         id: install
@@ -162,6 +164,9 @@ jobs:
               ).strip(),
               "lockfile_sha256": hashlib.sha256(
                   Path("requirements/cpu.lock.txt").read_bytes()
+              ).hexdigest(),
+              "verification_lock_sha256": hashlib.sha256(
+                  Path("requirements/verification-jsonschema.lock.txt").read_bytes()
               ).hexdigest(),
               "manifest_sha256": hashlib.sha256(
                   Path(os.environ["PARTITION_MANIFEST"]).read_bytes()
@@ -275,6 +280,9 @@ jobs:
               "python_full_version": sys.version,
               "pip_version": command(sys.executable, "-m", "pip", "--version"),
               "lockfile_sha256": file_sha256(Path("requirements/cpu.lock.txt")),
+              "verification_lock_sha256": file_sha256(
+                  Path("requirements/verification-jsonschema.lock.txt")
+              ),
               "partition_manifest_sha256": file_sha256(
                   Path(os.environ["PARTITION_MANIFEST"])
               ),
@@ -344,6 +352,7 @@ jobs:
             --failed-nodes "$EVIDENCE_DIR/failed-node-ids.txt" \
             --baseline tests/baselines/inherited_failures_hosted_cpu_py311.txt \
             --cpu-lock requirements/cpu.lock.txt \
+            --verification-lock requirements/verification-jsonschema.lock.txt \
             --partition-manifest "$PARTITION_MANIFEST" \
             --output "$EVIDENCE_DIR/baseline-comparison.json"
           comparison_status=$?
