@@ -1110,3 +1110,210 @@ inventory-harness correction are in
 [environment-preservation/verification.md](../.omo/evidence/consolidation-environment-execution/environment-preservation/verification.md).
 This confirms the bounded local environment checkpoint; it does not certify
 portable restoration, original artifact distribution, hosted CI or retirement.
+
+## Approved forecasting launch integration checkpoint
+
+The owner authorized continuation after the exact environment gate succeeded.
+The following results supersede earlier pending-environment/source statements;
+earlier checkpoints and unsuccessful attempts remain retained separately.
+
+| Status | Result | Limit |
+| --- | --- | --- |
+| Separate CPU environment | PASS: one guarded offline creation, original pins preserved, parent/fresh-child/actual pytest and native/schema proofs | The approved local environment is not a new repository lock or portable restoration certificate |
+| Forecasting source integration | PASS locally: four reconciled shared source files, focused tests, and the complete 40-path audited launch/test closure committed | No checkpoint-9 alternative, historical pin or experiment evidence was changed |
+| Synthetic acceptance | PASS: all 576 prepared launch cases; separate 155-case shared regression gate also passes | CPU-only, offline fixtures and owned temporary SQLite/IPC/processes; no live scheduler/container/GPU campaign |
+| Available historical checks | PASS: 24 selected cases with exact original inputs and before/after preservation | All 21 legacy corpus artifacts are correctly rejected; the accepted positive is synthetic |
+| Full historical/forecasting acceptance | BLOCKED: twenty required original-input cases remain explicitly unrun | No substitute inputs, skips, weakened assertions or complete-forecasting acceptance claim |
+
+### Completed local commits and exact scope
+
+All commits extend the existing integration; no completed commit was rewritten.
+The approved base worktree and protected working areas were reused.
+
+| Commit | Verified capability | Exact scope reference |
+| --- | --- | --- |
+| `3e116b9712905bbb411acd1739fc6676fd3f5bdc` | Record completed environment creation and common verification | Only this record; common tests used pre-port candidate `e1c099fe` and original base `3d2cee59` |
+| `71a9a0d7998dfca37b9b747456d071ab24cd9882` | Forecasting fit ownership, admission and batch-only SQLite compatibility | Four shared source files and two focused test files listed below |
+| `6d3dba4e2b0b56cde115279b058ff0d4bce4790b` | Receipt/manifest validation and batch publication library | Nine paths; 115 synthetic cases and the separate 24 available historical checks |
+| `f3f73da106686ddc67da65c2c38da90998cfa6f8` | Campaign checks and scoped closure reporting | Four paths; 56 synthetic cases |
+| `c4eb7f7c0542acb5aeecb108ed4a5b47e01772ea` | Cell planning, staging gates, fake-boundary submitter and advance/amendment infrastructure | Nineteen paths; 345 synthetic cases including all 49 mandatory schema cases |
+| `16130f4bae11384adf10322aa13933103197718d` | Worker/recovery closure around persisted batch evidence | Eight paths; 60 synthetic host/lifecycle/admission/spawn cases |
+
+The four port scopes partition exactly forty paths, preserving import
+dependencies: the receipt oracle's dynamic batch import is present in its first
+commit; later workers reuse the earlier oracle, cell and fixture modules. The
+first library commit alone is not full worker-launch closure. Every exact path,
+parent and per-scope case count is recorded in
+[local-commit-sequence/commit-results.json](../.omo/evidence/consolidation-environment-execution/local-commit-sequence/commit-results.json).
+The source-code checkpoint is `16130f4b`; the subsequent documentation commit
+updates this record and both navigation pages. The final committed HEAD/tree
+and all 46 source/test mappings are recorded in
+[final-preservation/integration.json](../.omo/evidence/consolidation-environment-execution/final-preservation/integration.json).
+
+Shared scope is exactly:
+
+- `src/offshore_dl/training/forecasting_hpo_subset.py`
+- `src/offshore_dl/training/hpo_batch_admission.py`
+- `src/offshore_dl/training/optuna_objective.py`
+- `src/offshore_dl/training/optuna_utils.py`
+- `tests/test_forecasting_hpo_subset.py`
+- `tests/test_forecasting_batch_admission.py`
+
+### Immutable sources and adaptations
+
+All imported original bytes came from immutable
+`5c97f2da55d64a9805443a394060dfd359c1ddda`, not a mutable forecasting checkout.
+The original audited range remains
+`f2daf1cf5b55735a35f10a03453f77e5be782c73` through that tip. Full original Git
+blobs, SHA256 values, candidate values and modes are in the two source maps:
+
+- [shared-reconciliation/candidate-source-map.json](../.omo/evidence/consolidation-environment-execution/shared-reconciliation/candidate-source-map.json): six shared source/test paths.
+- [fhpo-verification/attempt5/final-source-to-candidate.json](../.omo/evidence/consolidation-environment-execution/fhpo-verification/attempt5/final-source-to-candidate.json): forty port paths; SHA256 `091b4b8aa8c9f6d848791409f654921825c06d34d4f5b0e2c0fab026eeab07fc`.
+
+Thirty-seven port files are byte-identical and all forty retain original Git
+modes. Only three fixtures differ: `test_fhpo_batch_integration.py`'s embedded
+WORKER, `test_fhpo_batch_lifecycle.py`'s `MainBed.study`, and
+`test_fhpo_batch_training.py`'s `count_worker` now explicitly use the existing
+`TrialNumberTPESampler(seed=42)` at their forecasting seams. Actual child/spawn
+interpreter/module proof hooks were added without changing original assertions,
+parameters, three participants, barriers or timeouts. The final spawn fixture
+also annotates its existing `tmp_path` and explicitly discards a proof-file
+write return. Its final SHA256 is
+`12e53f5f43978e92302ec98208a9f09a838c20f907b17aecb0c3365362199586`.
+Original assertion/parameter AST preservation and the complete three-fixture
+delta are retained beside that final map.
+
+The four shared source changes preserve the integrated implementation rather
+than replacing whole files. Fit evidence is owned by each trial; cumulative
+counts sum the one-time legacy baseline and all persisted successful fits,
+including failed/pruned trials. Batch workers leave the study mirror to the
+single-writer post-pass. The original missing-owner RuntimeError still occurs
+after a successful underlying fit, with its exact message; the new test makes
+that ordering explicit. Standalone fitting, indices/digests, resume callbacks,
+metric provenance and classification behavior remain intact.
+
+The objective begins ownership and admission after parameter suggestions but
+before runner construction, only for forecasting train-pool subsets. Admission
+is AST-identical to its source, retains persisted sampler provenance, real
+Optuna trials, exact `GO\n`, timeout 900 and copied qualification config.
+SQLite timeout 60 and unwritable-directory refusal are limited to the explicit
+batch-worker context. Normal and governed Stage-1 defaults remain unchanged.
+`experiment.py`, `run_optuna_hpo.py`, `optuna_sampler.py` and
+`optuna_invocation.py` are reused byte-identically to pre-port `e1c099fe`.
+
+### Exact verification outcomes
+
+The new-environment common comparison remains **30 base / 41 pre-port candidate
+passes**, recorded above. It is separate from the earlier 860/2,198 comparison,
+43-test lint checkpoint and these new gates.
+
+The complete eight shared regression modules first passed 130 cases before
+editing; the final eight modules plus the narrow admission module passed **155**
+with zero failures/errors/skips. All 130 original node identities survive and
+25 new cases account for the difference. The focused subset/admission gate
+passed 46 cases. This includes classification routing, Stage-1 accounting,
+segment/RNG replay and RAM regressions. Exact commands, new-interpreter
+parent/child roots, first fixture failures and comparisons are in
+[shared-reconciliation/implementation.md](../.omo/evidence/consolidation-environment-execution/shared-reconciliation/implementation.md).
+
+| Prepared launch group | Exact accepted invocation receipt | Collected / passed |
+| --- | --- | --- |
+| Real Draft202012Validator receipt/schema | `attempt3/schema` | 49 / 49 |
+| Synthetic validators/planners/refusal/submitter/publication | `attempt3/synthetic-main` | 467 / 467 |
+| Dedicated host process | `attempt3/batch-host` | 16 / 16 |
+| Dedicated lifecycle process | `attempt3/batch-lifecycle` | 24 / 24 |
+| Three-participant real temporary SQLite/admission IPC | `attempt3/batch-integration` | 19 / 19 |
+| Three spawned workers and cumulative nine successful fits | `attempt5/batch-training` | 1 / 1 |
+
+All six exact collection node sets match JUnit; accepted outcomes contain no
+failure, collection error, skip or timeout. Original selection/parameters and
+all mandatory 77-field/37-missing-field schema probes remain intact. Collection
+alone overrides verbose `addopts` to expose node identities. All execution
+attempts consumed 252.681449 seconds of the cumulative 1,800-second bound.
+No remaining owned child or final forced cleanup is reported.
+
+Actual pytest parent/fresh-child, selected `python3` shebang, admission-worker
+and three spawn-worker records prove the new executable and explicit integration
+module roots. Real jsonschema/native rpds and CPU Torch load from the new
+environment. Runtime metadata discovery has 150 rows / 149 distinct names due
+to the unchanged editable occurrence; physical inventory remains the approved
+149 distributions. Numerical threads, CPU/offline/no-bytecode settings and
+owned short temporary outputs are recorded. Existing fake scheduler fixtures
+retain their PATH precedence. The only otherwise unmodeled calls are three
+exact optional `squeue -h -j 100 -o %l` probes: the harness records their exact
+test IDs and supplies an explicit nonzero, empty-output synthetic unavailable
+response. It never executes a scheduler; every other such request is refused.
+
+Full commands, environment/source hashes, worker proofs, guard/process logs,
+JUnit and retained attempts are in
+[fhpo-verification/report.md](../.omo/evidence/consolidation-environment-execution/fhpo-verification/report.md)
+and its verified 325-file manifest. Initial tuple/list and pre-import budget
+receipt errors remain retained. The first main run's three guard hits were held.
+The original spawn diversity assertion then caught three identical first draws
+from ordinary per-process seeded TPE; explicitly selecting the existing
+forecasting sampler fixed that fixture without switching global defaults.
+An immediate post-exit check subsequently killed one unclassified owned
+descendant and remained held. The final bounded monitor records actual process
+identity/state and observes natural shutdown, including an identified resource
+tracker. It does not retrospectively assign that identity to the earlier child.
+Only the changed, unreferenced spawn test was retried after the other 575
+successes; exact equality of all other 45 mapped files and a bounded consumer
+scan support retaining those five groups. No failure baseline or assertion
+was changed to obtain acceptance.
+
+The separate historical group collected/passed **24** cases in 15.864 seconds,
+without failures/errors/skips/timeouts. All 21 corpus files exactly match their
+original Git objects; membership, SHA256, inode and mtime snapshots match before
+and after. Actual CLI commands use the selected interpreter and original
+validator, with SQLite `mode=ro` and outputs/corruptions confined to owned copies.
+The verdicts are 11 `trial_count`, six `stale_search_space`, three `hpo_missing`
+and one `study_db_corrupt` rejection; two support negatives also pass and the
+30-trial synthetic positive is accepted. These results retain their pre-spawn-
+fixture fingerprint; the later change affects only an unreferenced test module.
+See [historical-readonly-verification/verification.md](../.omo/evidence/consolidation-environment-execution/historical-readonly-verification/verification.md).
+
+### Static findings, preservation and remaining gates
+
+This is not an all-green repository static check. The shared six-file comparison
+retains three inherited Ruff findings and three inherited type errors; twenty
+added non-error type warnings are visible. The thirty-one ported Python files
+have 396 original/current Ruff findings and 213 original/current type errors.
+Warnings are 6,510 original / 6,508 final. The source differential adds no
+findings after its documented AST/snapshot-prefix/signature pairing. A separate
+mode-faithful original replay corrects four snapshot-only executable findings;
+first outputs remain preserved. These compare original source against the
+common current dependency closure, not its historical environment. No broad
+suppression or repository-wide typing cleanup was performed; the earlier
+thirteen contract-sensitive lint findings remain deferred.
+
+After all test executions, the same reviewed preservation verifier was copied
+byte-identically into a fresh receipt directory (SHA256
+`868f325ab2763cd3c09eeb36cd57f226f74273e0dde7b4e6c833993d5dfe63de`) and rerun
+read-only. It again proves all 49,922 original package files and physical copies,
+both borrowed inventories/editable hooks/VCS identities, new interpreter,
+exact four additions, all four CPU locks, and real native/schema behavior.
+Its result and exact invocation are in
+[final-preservation/verification.json](../.omo/evidence/consolidation-environment-execution/final-preservation/verification.json).
+Older local main `1add9dfa`, the original base `3d2cee59`, protected primary HEAD
+`ead0b963` and all three rescue refs are checked unchanged. Final Git/source
+checks bind the committed 46 mapped paths, original modes, four reused files,
+clean integration/base and the bounded tracked diff. No other working area was
+edited; this does not repeat a full contents audit or certify independent backup.
+
+The twenty original-input cases remain precise **not-run gates**: eleven staging
+cases need the original v1/v2 Git bundles; one manifest case also needs thirteen
+original processed parquet files; seven closure cases need the original C1/C2
+sealed receipts/databases and R7/R8 accounting; one case needs the original
+`fsd2-20260914T120704Z` screening receipt. Exact selectors, input paths and hashes
+remain in the prepared prerequisite receipt and final held selection. No asset
+was regenerated, substituted, repinned or fetched from an unapproved machine.
+
+Task-13 original full-helper identity/provenance and distribution remain open;
+the mutable helper was not executed or promoted to verified original source.
+Checkpoint 9 remains deferred. The prior external-data/model, segmented launch,
+hosted-runner, backup and retirement gates are unchanged. This bounded approval
+does not alter repository dependencies/locks or CI wiring: the four extra
+wheels belong to this explicitly approved local environment, and hosted/portable
+coverage is unverified. No remote write, PR action, experiment launch, real
+scheduler/container/GPU execution, history rewrite or branch/worktree deletion
+or pruning occurred.

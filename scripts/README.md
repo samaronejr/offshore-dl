@@ -71,6 +71,8 @@ Current result interpretation:
 
 | Script | Description |
 |--------|-------------|
+| `run_optuna_hpo.py` | Forecasting HPO uses the declared train pool, MASE metric provenance and its explicit trial-number sampler. Classification keeps its separate ordinary or governed Stage-1 sampler route. |
+| [forecasting_hpo_sd2_launch/](forecasting_hpo_sd2_launch/README.md) | Audited manifest/campaign validators, cell planners, receipt/closure oracles, submitter and batch-worker infrastructure. Existing historical configuration pins remain intact; local synthetic verification and original-artifact acceptance are recorded separately. |
 | `aggregate_forecasting_results.py` | Aggregates forecasting JSON outputs into summary tables. |
 | `build_forecasting_mase_manifest.py` | Builds/validates forecasting MASE rerun manifests. |
 | `populate_spe_berg_tables.py` | SPE Berg table population utility. |
@@ -78,6 +80,11 @@ Current result interpretation:
 | `run_statistical_tests.py` | Friedman/Nemenyi/Wilcoxon significance tests across model result matrices. |
 
 Do not pool 3W Stage 2 variants with Stage 1 models in statistical tests unless the report explicitly groups them as a separate experimental family.
+
+The audited launch directory's original campaign records and authorization text
+are preserved inputs. Live scheduler/container/GPU execution requires its own
+authorization. See the consolidation record for the separate verification
+environment, exact synthetic checks and twenty missing-original-input gates.
 
 ## TiRex-specific scripts
 
