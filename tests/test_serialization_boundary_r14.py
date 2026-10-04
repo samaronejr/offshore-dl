@@ -97,7 +97,10 @@ def test_serializer_converts_ndarray_and_tensor_once_before_recursive_validation
         raise AssertionError("ndarray scalar indexing bypassed bulk conversion")
 
     array = np.arange(4).reshape(2, 2).view(TrackingArray)
-    tensor = torch.arange(4).reshape(2, 2)
+    class TrackingTensor(torch.Tensor):
+        pass
+
+    tensor = torch.arange(4).reshape(2, 2).as_subclass(TrackingTensor)
     tensor_calls = {"tolist": 0, "getitem": 0}
     def tracked_tolist(value: torch.Tensor) -> list[list[int]]:
         tensor_calls["tolist"] += 1
@@ -110,21 +113,25 @@ def test_serializer_converts_ndarray_and_tensor_once_before_recursive_validation
         tensor_calls["getitem"] += 1
         raise AssertionError("tensor scalar indexing bypassed bulk conversion")
 
-    monkeypatch.setattr(TrackingArray, "tolist", tracked_array_tolist)
-    monkeypatch.setattr(TrackingArray, "__getitem__", reject_array_getitem)
-    monkeypatch.setattr(torch.Tensor, "tolist", tracked_tolist)
-    monkeypatch.setattr(torch.Tensor, "__getitem__", reject_tensor_getitem)
+    with monkeypatch.context() as tracking:
+        tracking.setattr(TrackingArray, "tolist", tracked_array_tolist)
+        tracking.setattr(TrackingArray, "__getitem__", reject_array_getitem)
+        tracking.setattr(TrackingTensor, "tolist", tracked_tolist)
+        tracking.setattr(TrackingTensor, "__getitem__", reject_tensor_getitem)
 
-    # When: both values cross the serializer boundary once.
-    serializable = make_serializable({"array": array, "tensor": tensor})
+        # When: both values cross the serializer boundary once.
+        serializable = make_serializable({"array": array, "tensor": tensor})
 
-    # Then: each bulk conversion occurs once and scalar indexing never occurs.
-    assert serializable == {
-        "array": [[0, 1], [2, 3]],
-        "tensor": [[0, 1], [2, 3]],
-    }
-    assert (array.tolist_calls, array.getitem_calls) == (1, 0)
-    assert tensor_calls == {"tolist": 1, "getitem": 0}
+        # Then: each bulk conversion occurs once and scalar indexing never occurs.
+        assert serializable == {
+            "array": [[0, 1], [2, 3]],
+            "tensor": [[0, 1], [2, 3]],
+        }
+        assert (array.tolist_calls, array.getitem_calls) == (1, 0)
+        assert tensor_calls == {"tolist": 1, "getitem": 0}
+
+    # Teardown must also preserve the native scalar packing used by fake backends.
+    assert torch.tensor([torch.tensor(1.0), torch.tensor(2.0)]).tolist() == [1.0, 2.0]
 
 
 def test_plain_serialization_never_imports_optional_ml_dependencies() -> None:
