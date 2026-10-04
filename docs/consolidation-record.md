@@ -1,18 +1,20 @@
 # Bounded local consolidation record
 
 **Latest status — 2026-10-04:** Existing [PR #36](https://github.com/samaronejr/offshore-dl/pull/36)
-remains draft. Focused source checkpoint
-`3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a` repairs the two TiRex fixture
-failures, removes exactly one proved obsolete baseline entry and records 273
-authorized lint exceptions. Three Ruff additions and three unexplained hosted
-Stage-1 trace mismatches remain. Completed hosted run `37191215380` at the
-preserved starting tip `99c6032` reports 6,861 passes, 123 non-successful
-nodes, 35 skips and zero collection errors; its original evidence is retained.
-The verification extension is installed and the shard count is 685. An ordinary
-update is authorized after preflight; its new hosted results are observed
-separately. Start with the [tracked review package](consolidation-review.md),
+remains draft at published `ecf387a8618a2d3f255de72d5208f0ff09918873`.
+New local source checkpoint `25e20345d418f3531aff90166ec974affb92187d`
+repairs only the three primitive UP031 expressions with actual-path
+regressions. Measured Ruff 0.16.3 disposition is 135 repaired, 273 accepted
+exceptions, zero unresolved additions; the unchanged delta passes locally.
+**Publication is held:** diagnostic run `37219697853` was active at the
+bounded status read. Its new Stage-1/TiRex/resolution JUnit is not yet verified;
+the three old Stage-1 mismatches remain unexplained. The older 6,861-pass
+measurement belongs to run `37191215380` at `99c6032`, not this new run.
+No push, PR body update, cancellation, dispatch or rerun occurs while held.
+The verification environment/extension and shard count 685 remain accepted.
+Start with the [tracked review package](consolidation-review.md),
 [exact lint disposition](consolidation-lint-disposition.json) and
-[latest entry](#focused-failure-repair-and-lint-disposition-2026-10-04).
+[latest entry](#three-primitive-formatting-repairs-and-protected-diagnostic-run-2026-10-04).
 Earlier environment/source blockers below are retained checkpoint history;
 their current dispositions are stated in these latest records.
 
@@ -2309,3 +2311,189 @@ objects. Checkpoint 9, Stage-2 shared/GPU, full segmented launch, external-data/
 model validation, backup and retirement retain their prior deferred status.
 No historical seal/search, original oracle, scientific policy, model run,
 scheduler/container/GPU execution or cleanup is changed by this pass.
+
+## Three primitive formatting repairs and protected diagnostic run: 2026-10-04
+
+### Local authority and publication hold
+
+Starting published HEAD is `ecf387a8618a2d3f255de72d5208f0ff09918873`,
+tree `4c2b33e6fcfbc216e5dc74a061a09b6abe857b8c`, with tested base
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`. The user accepted the prior
+TiRex repair, single-node baseline correction and 273 lint exceptions. This
+pass does not reopen them, discovery, environment creation or historical
+searches. The new source is a local descendant; all completed commits remain.
+
+A bounded read of [Blocking CI 37219697853](https://github.com/samaronejr/offshore-dl/actions/runs/37219697853)
+reports `in_progress`, no conclusion, attempt one, head `ecf387a`; the API's
+last update is `2026-10-04T17:13:44Z`. This observation is retained in
+[active-run-observation.json](../.omo/evidence/consolidation-up031-stage1-20261004/active-run-observation.json).
+The PR-ref concurrency group has `cancel-in-progress: true`. Publication is
+held while the diagnostic run is active: no push, body update, cancellation,
+dispatch or rerun is performed. This is a completed local checkpoint, not
+future/background completion. Local preparation and commits are authorized.
+
+The old run `37191215380` / artifact `11300798512` / 6,861-pass result remains
+bound to `99c6032`, with its original ZIP/JUnit/receipt/log/verdict untouched.
+No completed artifact or Stage-1 trace from the new run is claimed here.
+New outcomes for the three Stage-1 nodes, both TiRex nodes and the declared
+sweep-utils resolution remain unverified pending completed original evidence.
+
+### Exactly three source repairs and actual operand origins
+
+Local source commit `25e20345d418f3531aff90166ec974affb92187d`, tree
+`ac83f8bf258512aa269e889547c6608279c80414`, changes only
+`scripts/forecasting_hpo_sd2_launch/fhpo_tools.py`,
+`tests/test_fhpo_tools.py` and `tests/test_fhpo_closure_report.py`.
+The following are resolved by expression and enclosing function, not a line
+number substitute:
+
+| Function and original expression | Approved replacement / origin |
+| --- | --- |
+| `_parse_cells`: `"manifest.cells[%d]" % position` | `f"manifest.cells[{position:d}]"`; `position` is the built-in integer yielded by `enumerate` over `_req_list(payload, "cells", "manifest")`. It cannot be a polymorphic float/string supplied as the formatting operand. |
+| `load_bundle`: `"expected %d cells and gate_hours=%s" % (N_CELLS, GATE_HOURS)` | `f"expected {N_CELLS:d} cells and gate_hours={GATE_HOURS!s}"`; constants are literal `Final` integer 8 and float 170.0. The `!s` retains `170.0`. |
+| `cell_closure_status`: `"unreadable_receipts:%d" % unreadable` | `f"unreadable_receipts:{unreadable:d}"`; `unreadable` is `len(summaries)-len(receipts)`, a nonnegative built-in integer after filtering real receipt summaries. |
+
+The current source is byte-for-byte the starting source with those three
+exact replacements and no other production change. No suppression, public
+binding, exception class/message, exit code, serialization, evaluation order,
+validation order, scientific parameter or artifact pin changes. Python 3.9
+grammar remains valid. The before/after hashes and exact-byte proof are in
+[three-expression-source-proof.json](../.omo/evidence/consolidation-up031-stage1-20261004/three-expression-source-proof.json).
+
+### Path regressions and measured lint disposition
+
+Seven new cases lock behavior before replacing the formats:
+
+- `test_manifest_cell_context_refusal_preserves_order_and_effects`: first
+  and last cell labels, with boolean `array_index` and missing `cell_id`.
+  The type refusal must precede the missing-field refusal. Both direct
+  `load_bundle` and actual `validate` CLI paths preserve exact `ToolError`
+  causes/codes, stderr and input bytes, with no output artifact.
+- `test_bundle_size_and_gate_refusal_preserves_message_and_effects`: the
+  cell-count and gate-hour branches both retain exactly
+  `EVID_INPUTS_MISSING expected 8 cells and gate_hours=170.0`, exit five,
+  the original exception cause and no input/output side effect.
+- `test_matrix_unreadable_receipt_counts_preserve_inputs`: zero, one and
+  two malformed receipt files across the science/preflight namespaces, plus
+  a readable receipt, exercise real closure parsing and `matrix.csv` output.
+  The empty/`:1`/`:2` anomaly strings, open status and original input bytes
+  remain exact. All files are controlled fixture outputs in owned temporary
+  paths, not originals regenerated or re-sealed.
+
+| Selection | Actual result |
+| --- | --- |
+| Added path contracts against original percent formats | Seven passed, zero failures/errors/skips/timeouts/survivors. |
+| Prepared manifest/tools/closure nodes plus new cases after repair | 94 passed, zero failures/errors/skips/timeouts/survivors. |
+| Existing model-loading policy/loader sentinels and shard verifier | 27 passed, zero failures/errors/skips/timeouts/survivors; nested policy refusals remain non-successful. |
+
+The 94-case selection comes from the existing approved synthetic protocol,
+restricted to the three affected modules plus seven new parameter cases.
+Its held original-input cases, including the empty historical DB identity
+case, remain explicit requirements. This local selection is not a change to
+the hosted partition or a claim that missing originals passed. Counts are
+separate and overlapping; no full-suite total is formed.
+
+Ruff is the existing isolated 0.16.3 binary, SHA256
+`88abf248be39383e05419e50811467b9c25ef3f3bc1b8a0874962941c0190ffa`.
+Both arms use the same changed-path set and unchanged delta functions, with
+the existing exact-base checkout `offshore-dl-ci-readiness-base-20261004`.
+No environment installation, new checkout, prune or baseline edit occurs.
+
+| Accounting, measured from identities | Result |
+| --- | --- |
+| Newly repaired | Exactly three UP031 occurrences in `fhpo_tools.py`; no new raw diagnostic identity. |
+| Cumulative repaired | 135, measured from the original 408 and current raw 273 additions; earlier 132 remain accepted. |
+| Already excepted | 273, unchanged in expression/rule/rationale; current raw inventory still exposes them. |
+| Unresolved / enforced main-relative additions | Zero / zero; local delta status pass. |
+| Inherited / resolved from main | 136 / 31, unchanged. |
+| New or scoped unused suppressions | Zero; no suppression is added or changed. |
+| Older inherited RUF100 | Six findings remain visible outside this scope. They are not waived or repaired by this pass. |
+
+The current [tracked disposition map](consolidation-lint-disposition.json)
+retains the previous manifest identity, raw/enforced inventory objects and
+original source hashes. Only the three former unresolved findings become
+repaired. Current file/line bindings account for the new tests; the previous
+exception-only AST/hash proofs remain separately labelled historical. The
+old 276-item raw inventory is not overwritten. Current raw and enforced
+receipts live under this new owned checkpoint directory.
+
+Scoped Basedpyright reports 117 errors / 1,221 visible warnings. Every error
+belongs to a retained original function/statement site after normalizing only
+the three approved formatting substitutions for comparison; no added test
+has a type error. This is source attribution, not an executed historical
+typecheck or a clean typing result. No broader typing repair follows. An
+initial reporting assertion incorrectly rejected six inherited RUF100
+findings, and an initial ownership helper mislabelled four original class
+annotations as new. Both attempts and their corrected attribution remain
+available; no code, checker or baseline was changed to hide them.
+
+### Stage-1 evidence gap and contract boundaries
+
+Until the protected run completes, the new exact JUnit results for
+`test_a_b_multisegment_and_sigkill`, `test_c_tell_checkpoint_crash`,
+`test_d_pruned_resume_and_l_last_fold`, the two TiRex shape nodes and
+`test_zero_shot_evaluate_uses_train_mase_context` are unavailable here.
+The next evidence step is verification of the completed run's independent
+artifact digest, followed by byte-preservation of ZIP, JUnit, receipt,
+logs, verdict and exact exported diagnostic payloads. A partial/in-progress
+result cannot authorize another publication or prove future completion.
+
+If Stage-1 fails, compare its actual trace to the retained local reference;
+if the first difference is an artifact hash, follow into that referenced
+nested-result content. Structural/identity, RNG/trial, serialization and
+numerical differences must be classified separately. The seven completed
+contrasts are not repeated. No new child diagnostics are added before using
+the new hosted evidence to establish what observations are missing and why
+they distinguish causes. Parent and actual child facts remain separate.
+
+The existing expected SHA256
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`
+and exact equality are unchanged. The old hosted
+`f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4`
+is still unexplained, even if a later run passes. No accepted-hash list,
+rounding, tolerance, skip, xfail, baseline addition or partition exclusion
+closes those cases. This pass demonstrates three format repairs, not a
+Stage-1 causal repair or numerical-policy migration.
+
+If new evidence establishes an environment-dependent numerical oracle
+problem, a separate proposal must distinguish (A) historical byte reproduction
+under its independently identified runtime/source/input, from (B) current
+uninterrupted-versus-resumed agreement within one runtime. Neither a newly
+generated candidate reference nor same-runtime agreement proves independent
+historical reproduction or scientific correctness. No such acceptance-policy
+change is implemented by this checkpoint.
+
+### CI separation proposal and remaining publication requirements
+
+The [review proposal](consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership)
+identifies the exact seventeen known asset-backed nodes, 74 real-weight
+families/expansions and immutable model identities, while preserving the
+eight original-input gates and task-13 obligation. It proposes explicit
+engineering/scientific outcomes with complete node ownership, prerequisites
+and collection receipts using existing infrastructure. It changes no
+selection, required check, baseline or acceptance policy. The three unexplained
+Stage-1 cases remain required engineering work, not external-asset cases.
+The 27 inherited failures are not expanded into a repair project or moved
+as a group. Existing skips/deselections retain their separate requirements.
+
+The approved CPU environment, four-package verification extension, borrowed
+editables, original execution locks, model-loading guard and offline/CPU
+controls remain unchanged. No historical inputs/seals, protected worktrees,
+prior receipts, campaigns, dependencies, GPU/container/scheduler runs or
+cleanup are changed. Stage-1 source/fixture pins stay frozen. Checkpoint 9,
+original evidence distribution, task-13, external assets/models and deferred
+lifecycle/scientific scopes remain open.
+
+The source and record/disposition commits stay local while the protected run
+is active. After it completes and its original evidence is retained, the
+already authorized one non-force push and factual PR #36 body update still
+require remote tip/private/draft/base and effective-route checks. PR #35
+remains outside the write scope. No new approval or background-publication
+claim is inferred from this hold.
+
+Owned detailed outputs are under
+[consolidation-up031-stage1-20261004](../.omo/evidence/consolidation-up031-stage1-20261004/):
+the before-seven XML/source hashes, after-94 and safety-27 XML/result files,
+selected-node protocol, exact-byte source proof, raw/enforced Ruff reports,
+type output/attribution and active-run observation. They remain ignored
+operational evidence; no `.omo` file is force-added.

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_revision": "99c603294e5b645d9859ecf5d5894991e2cb4ee6",
-  "scope": "Only the 276 documented intentional/held findings after 132 accepted repairs; no source/historical artifact repins.",
+  "scope": "Preserve the original 276-finding cohort and 273 accepted exceptions; repair only the three approved primitive UP031 expressions. Original source/artifact pins remain unchanged.",
   "ruff": {
     "version": "0.16.3",
     "binary_sha256": "88abf248be39383e05419e50811467b9c25ef3f3bc1b8a0874962941c0190ffa",
@@ -10,19 +10,23 @@
   },
   "counts": {
     "previously_repaired": 132,
-    "repaired_this_disposition": 0,
+    "repaired_this_disposition": 3,
+    "cumulative_repaired": 135,
     "excepted": 273,
-    "unresolved": 3,
-    "raw_main_relative_additions": 276,
-    "enforced_main_relative_additions": 3,
+    "unresolved": 0,
+    "raw_main_relative_additions": 273,
+    "enforced_main_relative_additions": 0,
     "inherited_enforced": 136,
-    "resolved_from_main_enforced": 31
+    "resolved_from_main_enforced": 31,
+    "new_or_scoped_unused_suppressions": 0,
+    "inherited_unused_suppressions": 6
   },
   "support": {
     "synthetic-main-and-ast": {
       "tests": "471 prepared synthetic-main tests passed; twelve comment-only ASTs equal source revision under Python 3.9 and 3.11 parsing; lint-format protocol contract probes remain separate.",
       "receipt": ".omo/evidence/consolidation-failure-repair-20261004/focused-regressions/synthetic-main-observed-retry-result.json",
-      "junit": ".omo/evidence/consolidation-failure-repair-20261004/focused-regressions/synthetic-main-observed-retry.xml"
+      "junit": ".omo/evidence/consolidation-failure-repair-20261004/focused-regressions/synthetic-main-observed-retry.xml",
+      "historical_exception_checkpoint": "3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a"
     },
     "refusal-contracts": {
       "tests": "31 aggregate/Stage-1 segment contract cases passed, retaining ValueError messages and frozen-dataclass refusal.",
@@ -33,19 +37,28 @@
       "junit": ".omo/evidence/consolidation-failure-repair-20261004/focused-regressions/planner-boundary.xml",
       "reviewed_prefix_sha256": "1fc4123c44d3b4c204c0e4842cbfff22509f74c198d107b570f63a21ab43dba3",
       "unchanged_script_sha256": "4c7e3895074d6fff292cd3edc079b1b5cf58856c41e89c1d4f2fec962f10bbec"
+    },
+    "primitive-path-contracts": {
+      "source_checkpoint": "25e20345d418f3531aff90166ec974affb92187d",
+      "before_tests": "Seven actual fixture/CLI path contracts passed before replacements, not disconnected format expressions.",
+      "before_junit": ".omo/evidence/consolidation-up031-stage1-20261004/original-format-path-contracts.xml",
+      "after_tests": "94 prepared manifest/tools/closure cases and 27 safety/shard cases passed; no failures/errors/skips/timeouts/survivors.",
+      "after_junit": ".omo/evidence/consolidation-up031-stage1-20261004/manifest-tools-closure-after.xml",
+      "source_proof": ".omo/evidence/consolidation-up031-stage1-20261004/three-expression-source-proof.json"
     }
   },
   "raw_inventory": {
-    "path": ".omo/evidence/consolidation-failure-repair-20261004/ruff-candidate-raw.json",
-    "sha256": "cdfc2c9a0e3ed52a7872c5149d82a6e009fae96409979e727ed00766a245a169",
-    "command": "ruff 0.16.3 check --ignore-noqa --output-format=json -- <same main-relative changed Python paths>",
+    "path": ".omo/evidence/consolidation-up031-stage1-20261004/ruff-candidate-raw.json",
+    "sha256": "cb0bd6fda4667b45076ae326a94d34152f116ce432f6e1aa39143678e23917c6",
+    "command": "ruff 0.16.3 check --ignore-noqa --no-cache --output-format=json -- <same main-relative changed Python paths>",
     "local_only": true,
-    "note": "Raw mode additionally exposes five older inherited suppressions. New excepted findings remain visible; no raw result is substituted for the enforced gate."
+    "note": "Current raw additions are 273 after three actual repairs. Original 276 inventory remains byte-preserved at previous_raw_inventory. Older inherited suppressions remain visible separately."
   },
   "enforced_inventory": {
-    "path": ".omo/evidence/consolidation-failure-repair-20261004/ruff-disposition-final.json",
-    "sha256": "1b59917c7816208f661226914008351269bcf9c9ee1b7c159d5f9488c8afddcc",
-    "status": "fail"
+    "path": ".omo/evidence/consolidation-up031-stage1-20261004/ruff-disposition-current.json",
+    "sha256": "95b98dd74060a3ee42b7886a34810f6b14408684d384eb735e5ecb5b19eba352",
+    "status": "pass",
+    "tested_source_file_hashes_match_checkpoint": true
   },
   "finding_columns": [
     "rule",
@@ -69,8 +82,59 @@
     "PLC0414": "The explicit same-name alias reexports the fixture for pytest discovery. Removing the alias changes that binding; the exception covers only the exact alias block.",
     "S102": "The test must exercise the verbatim embedded repository planner. A substitute would validate different code; fixed path, unique driver delimiter and reviewed prefix hash now reject uncontrolled code before exec.",
     "B010": "setattr deliberately exercises the frozen dataclass's normal refusal. object.__setattr__ bypasses the behavior being tested.",
-    "unresolved": "No demonstrated unsuitable rewrite for these bounded primitive operands; no exception was applied."
+    "unresolved": "No demonstrated unsuitable rewrite for these bounded primitive operands; no exception was applied.",
+    "primitive-format-repaired": "Bounded built-in integer or float operands admit the approved :d/!s formatting without changing messages, coercion, validation order, exceptions, exit codes or artifact effects; actual manifest/closure paths verify equivalence."
   },
+  "exception_checkpoint": "3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a",
+  "verification_source_checkpoint": "25e20345d418f3531aff90166ec974affb92187d",
+  "verification_source_tree": "ac83f8bf258512aa269e889547c6608279c80414",
+  "previous_disposition": {
+    "publication_head": "ecf387a8618a2d3f255de72d5208f0ff09918873",
+    "manifest_sha256": "dfa6aa181fe015e77630f3d871beb0ce6d636847601a36bdcf50532f3e5b6700",
+    "counts": {
+      "previously_repaired": 132,
+      "repaired_this_disposition": 0,
+      "excepted": 273,
+      "unresolved": 3,
+      "raw_main_relative_additions": 276,
+      "enforced_main_relative_additions": 3,
+      "inherited_enforced": 136,
+      "resolved_from_main_enforced": 31
+    },
+    "original_manifest_available_in_git": true
+  },
+  "previous_raw_inventory": {
+    "path": ".omo/evidence/consolidation-failure-repair-20261004/ruff-candidate-raw.json",
+    "sha256": "cdfc2c9a0e3ed52a7872c5149d82a6e009fae96409979e727ed00766a245a169",
+    "command": "ruff 0.16.3 check --ignore-noqa --output-format=json -- <same main-relative changed Python paths>",
+    "local_only": true,
+    "note": "Raw mode additionally exposes five older inherited suppressions. New excepted findings remain visible; no raw result is substituted for the enforced gate."
+  },
+  "previous_enforced_inventory": {
+    "path": ".omo/evidence/consolidation-failure-repair-20261004/ruff-disposition-final.json",
+    "sha256": "1b59917c7816208f661226914008351269bcf9c9ee1b7c159d5f9488c8afddcc",
+    "status": "fail"
+  },
+  "repairs": [
+    {
+      "function": "_parse_cells",
+      "expression": "\"manifest.cells[%d]\" % position",
+      "replacement": "f\"manifest.cells[{position:d}]\"",
+      "operand_origin": "position is the built-in int from enumerate of the validated manifest cells list"
+    },
+    {
+      "function": "load_bundle",
+      "expression": "\"expected %d cells and gate_hours=%s\" % (N_CELLS, GATE_HOURS)",
+      "replacement": "f\"expected {N_CELLS:d} cells and gate_hours={GATE_HOURS!s}\"",
+      "operand_origin": "N_CELLS is Final integer 8; GATE_HOURS is Final float 170.0"
+    },
+    {
+      "function": "cell_closure_status",
+      "expression": "\"unreadable_receipts:%d\" % unreadable",
+      "replacement": "f\"unreadable_receipts:{unreadable:d}\"",
+      "operand_origin": "unreadable is len(summaries)-len(receipts), a nonnegative built-in int"
+    }
+  ],
   "file_bindings": [
     {
       "path": "scripts/aggregate_forecasting_results.py",
@@ -215,8 +279,12 @@
     {
       "path": "scripts/forecasting_hpo_sd2_launch/fhpo_tools.py",
       "original_sha256": "5e0bf6a5a44be3afcb941f2f0a2a07e4944f33a843abcb1b9b05b7cac3ecd3d8",
-      "candidate_sha256": "5f90679e48326cffe38a528391f425c61e6ad045dbf278d2747b0479afbc079f",
-      "executable_ast_equal": true
+      "candidate_sha256": "1378688922ec61c2ab9c4abc746faa89fc427455106478a27b72f8de937ae40e",
+      "executable_ast_equal": false,
+      "exception_checkpoint_candidate_sha256": "5f90679e48326cffe38a528391f425c61e6ad045dbf278d2747b0479afbc079f",
+      "exception_checkpoint_ast_equal": true,
+      "current_checkpoint": "25e20345d418f3531aff90166ec974affb92187d",
+      "other_production_bytes_equal_after_exact_three_replacements": true
    ,
       "findings": [
         ["UP035", 49, 51, "from typing import Final, Optional, Tuple", "excepted", "Retain public typing bindings and their real annotation uses; removing or replacing these imported identities changes the module surface.", "UP035", "synthetic-main-and-ast"],
@@ -238,7 +306,7 @@
         ["UP031", 501, 503, "\"WALLTIME_SHAPE %r\" % text", "excepted", "Preserve raw-input repr and tuple-sensitive refusal semantics.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 517, 519, "\"campaign.stages[%s]\" % label", "excepted", "Retain string-subclass conversion across supported Python versions.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 518, 520, "\"campaign.stages[%s]\" % label", "excepted", "Retain string-subclass conversion across supported Python versions.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 623, 625, "\"manifest.cells[%d]\" % position", "unresolved", "No demonstrated unsuitable rewrite for these bounded primitive operands; exception withheld.", "unresolved", "synthetic-main-and-ast"],
+        ["UP031", 623, 625, "\"manifest.cells[%d]\" % position", "repaired", "position is the built-in int from enumerate of the validated manifest cells list", "primitive-format-repaired", "primitive-path-contracts"],
         ["UP031", 627, 629, "\"CELL_ORDER %s array_index=%d\" % (where, index)", "excepted", "Retain mixed string/numeric refusal conversion.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 671, 673, "\"UNKNOWN_CELL %d\" % index", "excepted", "Public Bundle indices retain percent-d coercion.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 678, 680, "\"UNKNOWN_STAGE %s\" % label", "excepted", "Public Bundle labels retain tuple-sensitive refusal semantics.", "UP031", "synthetic-main-and-ast"],
@@ -251,7 +319,7 @@
         ["UP031", 748, 750, "\"cell-%02d.validated.json\" % index", "excepted", "Public validated paths retain float coercion and padding.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 782, 784, "\"EVID_INPUTS_MISSING %s\" % path", "excepted", "Retain path string conversion in missing-input refusals.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 789, 791, "\"manifest.sha256 expected=%s actual=%s\"\n                % (campaign.manifest_sha256, actual)", "excepted", "Retain string-subclass and evaluation-order behavior.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 796, 798, "\"expected %d cells and gate_hours=%s\" % (N_CELLS, GATE_HOURS)", "unresolved", "No demonstrated unsuitable rewrite for these bounded primitive operands; exception withheld.", "unresolved", "synthetic-main-and-ast"],
+        ["UP031", 796, 798, "\"expected %d cells and gate_hours=%s\" % (N_CELLS, GATE_HOURS)", "repaired", "N_CELLS is Final integer 8; GATE_HOURS is Final float 170.0", "primitive-format-repaired", "primitive-path-contracts"],
         ["UP031", 799, 801, "\"EVID_INPUTS_MISSING %s\" % error", "excepted", "Preserve exception string conversion across Python versions.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 816, 818, "\"MALFORMED_MAXRSS %r\" % value", "excepted", "Preserve raw-value repr and tuple-sensitive refusal behavior.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 834, 836, "\"NOT_TERMINAL %s unexpanded array element\" % job_id", "excepted", "Retain accounting identifier string conversion.", "UP031", "synthetic-main-and-ast"],
@@ -346,7 +414,7 @@
         ["RUF007", 2187, 2189, "zip(totals, totals[1:])", "excepted", "itertools.pairwise is unavailable on supported Python 3.9 hosts.", "RUF007", "synthetic-main-and-ast"],
         ["RUF007", 2191, 2193, "zip(completes, completes[1:])", "excepted", "itertools.pairwise is unavailable on supported Python 3.9 hosts.", "RUF007", "synthetic-main-and-ast"],
         ["RUF007", 2195, 2197, "zip(completes, completes[1:])", "excepted", "itertools.pairwise is unavailable on supported Python 3.9 hosts.", "RUF007", "synthetic-main-and-ast"],
-        ["UP031", 2278, 2280, "\"unreadable_receipts:%d\" % unreadable", "unresolved", "No demonstrated unsuitable rewrite for these bounded primitive operands; exception withheld.", "unresolved", "synthetic-main-and-ast"],
+        ["UP031", 2278, 2280, "\"unreadable_receipts:%d\" % unreadable", "repaired", "unreadable is len(summaries)-len(receipts), a nonnegative built-in int", "primitive-format-repaired", "primitive-path-contracts"],
         ["UP031", 2322, 2324, "\"%s%s (terminal, exit %s)\" % (\n            latest_disp,\n            \" %s\" % latest_reason if latest_reason else \"\",\n            latest[\"exit_code\"],\n        )", "excepted", "Raw receipt fields retain string protocols and evaluation order.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 2324, 2326, "\" %s\" % latest_reason", "excepted", "Preserve tuple-sensitive raw receipt reason conversion.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 2337, 2339, "\"%s%s (%s)\" % (\n            latest_disp or \"no_receipt\",\n            \" %s\" % latest_reason if latest_reason else \"\",\n            \"attempts exhausted\" if attempts_exhausted\n            else \"derived chunk ceiling reached\",\n        )", "excepted", "Raw receipt fields retain string protocols and evaluation order.", "UP031", "synthetic-main-and-ast"],
@@ -419,8 +487,12 @@
     {
       "path": "tests/test_fhpo_closure_report.py",
       "original_sha256": "07b30267c891aec5f4e83c6f404d8783a3dd2bbbd8102fa442336ff37c75b05a",
-      "candidate_sha256": "153119004363c5a3e461f8e7c4e0fe91d61672b641b408096ab1f7a75e634ffa",
-      "executable_ast_equal": true
+      "candidate_sha256": "f9f25e3f1234de5a3665c13a39fec82b3cde0bcec69324499900261802b5ba89",
+      "executable_ast_equal": false,
+      "exception_checkpoint_candidate_sha256": "153119004363c5a3e461f8e7c4e0fe91d61672b641b408096ab1f7a75e634ffa",
+      "exception_checkpoint_ast_equal": true,
+      "current_checkpoint": "25e20345d418f3531aff90166ec974affb92187d",
+      "previous_executable_ast_retained_with_test_additions": true
    ,
       "findings": [
         ["UP031", 129, 130, "\"cell-%02d.chunk-%02d.attempt-%d.json\"\n                   % (index, chunk, attempt)", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"]
@@ -439,20 +511,24 @@
     {
       "path": "tests/test_fhpo_tools.py",
       "original_sha256": "8dc04a080580044bc84d1b59886500fdb3dd1df317568d1176ca0f316d9a7fb1",
-      "candidate_sha256": "bde74da2221b0d1f95b9449fba4f2d44a373a54e9fbab210c61986b9f7e3a77e",
-      "executable_ast_equal": true
+      "candidate_sha256": "4c7f2503fb24f2b0be0dc05578fabaa382d16908bddb896418cefcfae47bdcd9",
+      "executable_ast_equal": false,
+      "exception_checkpoint_candidate_sha256": "bde74da2221b0d1f95b9449fba4f2d44a373a54e9fbab210c61986b9f7e3a77e",
+      "exception_checkpoint_ast_equal": true,
+      "current_checkpoint": "25e20345d418f3531aff90166ec974affb92187d",
+      "previous_executable_ast_retained_with_test_additions": true
    ,
       "findings": [
         ["UP031", 181, 182, "\"inv-%s\" % model", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 316, 318, "\"receipts/preflight/cell-%02d.validated.json\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
         ["UP031", 317, 319, "\"receipts/cell-%02d.validated.json\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 367, 370, "\"%02d\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 569, 573, "\"volve/%s/A1_missing_robust/all_period/lstm_h7.json\"\n                  % CAMPAIGN_ID", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 571, 576, "\"chunk-%02d\" % chunk_no", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 723, 729, "\"cell-%02d.validated.json\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 784, 791, "\"%.3f\" % overrun[\"projected_hours_p90\"]", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 859, 867, "\"cell-%02d.validated.json\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
-        ["UP031", 965, 974, "\"100%d|600001_%d|fhpo-x-s1-chunk-01|COMPLETED|0:0|%d|2026-09-16T00:00:00|\"\n        \"2026-09-16T01:00:00|node|1G|cpu=8,gres/gpu=1\" % (i, i, 3600)", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"]
+        ["UP031", 367, 428, "\"%02d\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
+        ["UP031", 569, 631, "\"volve/%s/A1_missing_robust/all_period/lstm_h7.json\"\n                  % CAMPAIGN_ID", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
+        ["UP031", 571, 634, "\"chunk-%02d\" % chunk_no", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
+        ["UP031", 723, 787, "\"cell-%02d.validated.json\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
+        ["UP031", 784, 849, "\"%.3f\" % overrun[\"projected_hours_p90\"]", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
+        ["UP031", 859, 925, "\"cell-%02d.validated.json\" % index", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"],
+        ["UP031", 965, 1032, "\"100%d|600001_%d|fhpo-x-s1-chunk-01|COMPLETED|0:0|%d|2026-09-16T00:00:00|\"\n        \"2026-09-16T01:00:00|node|1G|cpu=8,gres/gpu=1\" % (i, i, 3600)", "excepted", "The existing fixture path/receipt/diagnostic expression remains the independent exact assertion oracle.", "UP031", "synthetic-main-and-ast"]
       ]
     },
     {

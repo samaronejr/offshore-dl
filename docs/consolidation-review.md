@@ -11,7 +11,19 @@ is verified separately. It preserves automatic test selection and refuses
 unauthorized real weights before loading. The publication descendant includes
 executable CI/test changes; its earlier scientific receipts are not renamed.
 
-**Latest: focused failure repair and lint disposition**, continuing existing
+**Current local checkpoint: three primitive formatting repairs.** Source
+`25e20345d418f3531aff90166ec974affb92187d`, tree
+`ac83f8bf258512aa269e889547c6608279c80414`, continues from published
+`ecf387a8618a2d3f255de72d5208f0ff09918873` without rewriting prior commits.
+Measured Ruff 0.16.3 accounting is **135 repaired / 273 excepted / zero
+unresolved additions**. The main-relative delta passes locally; current raw
+inventory retains all 273 exceptions. The existing draft PR remains at the
+published checkpoint. **Publication is held:** protected diagnostic run
+`37219697853` was active at the bounded status read. Its new original JUnit,
+Stage-1 diagnostic bytes and TiRex/resolution outcomes have not been verified.
+No push, body update, cancellation, dispatch or rerun is performed while held.
+
+**Earlier: focused failure repair and lint disposition**, continuing existing
 draft [PR #36](https://github.com/samaronejr/offshore-dl/pull/36) from
 `99c603294e5b645d9859ecf5d5894991e2cb4ee6`. Source checkpoint
 `3cab3e0a3397bc6f8d0f5173b2aeaf662d1ce59a`, tree
@@ -32,7 +44,130 @@ is now implemented using its exact four wheel identities. Original CPU/GPU
 execution locks and production pins remain unchanged. The proposal's earlier
 separate-job design and commands are explicitly retained as superseded history.
 
+## Three primitive formatting repairs and protected diagnostic run
+
+Only three expressions in
+`scripts/forecasting_hpo_sd2_launch/fhpo_tools.py` change. `position` in
+`_parse_cells` is the integer returned by `enumerate`; `N_CELLS` and
+`GATE_HOURS` in `load_bundle` are the literal integer 8 and float 170.0;
+`unreadable` in `cell_closure_status` is the nonnegative difference of two
+list lengths. The approved `:d` / `!s` replacements preserve their exact
+messages and conversions. No other production byte or suppression changes.
+
+Seven added actual-path cases pass before the repair. They exercise first/
+last manifest-cell type refusals before missing-field validation, both the
+cell-count and gate-hour mismatch, and zero/one/two unreadable receipts through
+closure matrix output. They check `ToolError` causes/codes, exact CLI stderr,
+unchanged input bytes and absence of refusal outputs. After the repair, the
+existing prepared manifest/tools/closure selection plus those cases passes
+**94**, with **27** safety/shard cases passing separately. These bounded
+selections do not change the required hosted partition or include historical
+asset cases merely to obtain a pass.
+
+The [current disposition map](consolidation-lint-disposition.json) preserves
+the earlier manifest/raw inventories and source pins, changes only the three
+former unresolved findings to repaired, and records updated file/line bindings.
+Actual raw additions drop 276 -> 273 with no new diagnostic identity; enforced
+additions drop three -> zero. Cumulative repairs are 135, exceptions 273,
+unresolved additions zero, with 136 inherited and 31 resolved-from-main
+diagnostics. No new or scoped unused suppression appears. Six already inherited
+RUF100 findings remain visible outside this patch. Scoped typing remains red:
+117 errors and 1,221 warnings; the errors belong to retained original function/
+statement sites, and no added test has a type error. This is source attribution,
+not a historical typecheck or a broader typing repair.
+
+The new hosted run `37219697853` exercises published `ecf387a`, not these
+local repairs. It was still active at the status read; the old 6,861-pass
+measurement belongs only to run `37191215380` at `99c6032`. Current Stage-1,
+TiRex and single-node-resolution JUnit results remain unverified. The next
+evidence step is the completed run's original digest-verified ZIP, preserving
+its JUnit/receipt/log/verdict and exact exported bytes. If Stage-1 fails, compare
+the trace, then the referenced nested-result content against the retained
+local reference. Do not infer causality from runtime differences or repeat
+the completed contrasts. The exact expected hash/equality and frozen fixture
+source remain unchanged. No Stage-1 repair or numerical-contract migration is
+implemented here.
+
+### Proposal only: engineering CI and scientific acceptance ownership
+
+Keep two explicit outcomes, **engineering verification** and **asset-backed
+scientific acceptance**, with node ownership that prevents engineering green
+from being presented as scientific acceptance. This proposal does not move
+tests, change required checks, deselect nodes or modify the baseline comparator.
+Reuse the existing selector, collection receipts and partition-proof pattern;
+a later approved implementation must prove union equality, disjoint ownership,
+unique assignment and no missing nodes against the selected collection.
+
+Engineering retains fake-model/serialization tests, schema/selector/error
+rejection, manifest/closure synthetic paths, execution-policy loader sentinels,
+negative contracts and cross-track regressions. The three
+`test_stage1_trial_segments.py` nodes `test_a_b_multisegment_and_sigkill`,
+`test_c_tell_checkpoint_crash` and `test_d_pruned_resume_and_l_last_fold`
+remain required engineering cases with their exact oracle. Their unexplained
+synthetic mismatch is **not an external-asset case**. The 27 inherited failures
+retain their individual dispositions; this proposal does not move or repair
+them as a group.
+
+The exact seventeen observed asset-backed nodes at `99c6032` are:
+
+| Tests | Prerequisites and retained obligation |
+| --- | --- |
+| `test_feature_cache.py::TestRealDataBitIdentity::test_cached_features_bit_identical_to_fresh[physics]`, `[standard]`, `[wavelet]`, `[window1440]`, `[window360]` | Original 3W data through the variant configs and a nonempty bounded subset; retain cached-versus-fresh bit equality. Zero windows does not validate cache identity. |
+| `test_fhpo_closure_report.py::{test_close_cumulative_budget_reporting,test_close_cumulative_sacct_source,test_close_cumulative_two_canonical_sources,test_close_prior_source_duplicate_rejected,test_close_prior_source_rejects_noncanonical_sacct,test_matrix_real_c1_sealed_bundle,test_matrix_real_c2_preflight_receipts}` | Independent R8/C1/R7 accounting and consistent sealed C1/C2 snapshots, receipts and databases; retain cumulative accounting, rejection and matrix assertions. |
+| `test_fhpo_historical_artifacts.py::test_reference_screening_receipt_is_not_hpo` | Independently authenticated original screening receipt; retain its historical validator refusal. |
+| `test_fhpo_manifest.py::test_campaign_contract_and_input_identities` | Independently authenticated original Parquets/bundles and producer Git/config objects in the tracked source map; retain exact identities. |
+| `test_fhpo_staging.py::{test_sif_hash_mismatch_refuses_copy,test_staging_happy_and_completed_root_is_not_overwritten,test_staging_resolves_compute_source_from_campaign}` | Original hash-verified v1/v2 bundles and producer Git objects, plus the existing owned fake-container boundary; retain staging refusal and no-overwrite behavior. This does not authorize real container execution. |
+
+All paths above are under `tests/`. The seven closure cases plus the screening
+receipt are the eight still-unrun local original-input gates. Present-day
+checksums are not independent seals, and copying a changing database does not
+provide a consistent original snapshot. Twelve separately recovered-input
+passes remain a distinct historical claim. The seventeen observed hosted
+failures are not a census of every asset requirement: the existing nineteen
+deselections and 35 skips retain their own obligations.
+
+The 74 guarded real-weight cases have these exact families/expansions:
+
+| Test family | Expansion / prerequisite |
+| --- | --- |
+| `test_zero_shot_adapters.py::test_a_real_nonconstant_raw_scale_and_nan_history` | Chronos, TimesFM and TiRex: three cases. |
+| `test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape` | Three backends times `(horizon,context)` pairs `(7,90),(14,90),(30,90),(7,512),(14,512),(30,512),(90,512)`: 21 cases. |
+| `test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity` | Three backends times CPU/CUDA times horizons 7/14/30/90 times contexts 90/512: 48 cases, including 24 CUDA requirements. |
+| `test_zero_shot_adapters.py::test_real_chronos_past_only_covariates` | One Chronos CPU case. |
+| `test_zero_shot_evaluator.py::test_b_d_real_chronos_future_invariance_and_determinism` | One Chronos CPU case plus the processed Volve protocol. |
+
+Required immutable weights are
+`amazon/chronos-2@29ec3766d36d6f73f0696f85560a422f50e8498c`,
+`google/timesfm-2.5-200m-pytorch@1d952420fba87f3c6dee4f240de0f1a0fbc790e3`
+and `NX-AI/TiRex@63c740922493f5fbe60b277609ec62babfba2762`, with the
+compatible recorded backend environment and explicitly authorized resources.
+Fixture chains and dynamic requests remain protected by the current guard.
+Cached weights do not authorize execution. These 74 current refusals remain
+non-successful until a separate acceptance/resource decision; they are not
+added to a baseline or counted as model validation.
+
+A future asset lane needs independently sealed input distribution and
+explicit execution authorization. Missing prerequisites must be reported as
+unmet acceptance, not silently disappear through skip/deselection. No full
+acceptance result is possible until both outcomes and all required nodes are
+satisfied. Historical Git-object availability, authentic task-13 helper
+provenance/distribution, checkpoint 9 and deferred lifecycle/scientific scopes
+retain separate gates. Engineering/scientific separation cannot close those.
+
+If new evidence establishes an environment-dependent numerical oracle issue,
+a separate contract decision must distinguish historical byte reproduction
+under an identified runtime from uninterrupted-versus-resumed agreement in
+one current runtime. The former proves byte reproduction only for that
+identified runtime/input/source; the latter proves replay agreement there,
+not independent historical reproduction or scientific correctness. A
+candidate-generated reference cannot supply the historical seal. This is a
+conditional contract distinction, not an accepted migration or a causal claim.
+
 ## Focused failure repair and lint disposition
+
+This section records the preserved `ecf387a` / `3cab3e0` checkpoint. Its three
+remaining Ruff expressions are now repaired locally as described above; its
+scientific receipt identities and unresolved Stage-1 conclusions are retained.
 
 Completed [Blocking CI run 37191215380](https://github.com/samaronejr/offshore-dl/actions/runs/37191215380)
 exercised `99c6032`, not this new source. Artifact `11300798512` is retained
