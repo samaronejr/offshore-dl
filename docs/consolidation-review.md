@@ -11,24 +11,87 @@ is verified separately. It preserves automatic test selection and refuses
 unauthorized real weights before loading. The publication descendant includes
 executable CI/test changes; its earlier scientific receipts are not renamed.
 
+The subsequent [bounded CI-readiness repair](#bounded-ci-readiness-repair)
+continues on existing draft [PR #36](https://github.com/samaronejr/offshore-dl/pull/36).
+It corrects the independently proved shard count, applies the approved
+verification-only extension through the common CPU installer and repairs 132
+Ruff additions. **276 additions remain; the required gate still fails.**
+Fresh bounded regressions pass, with original inputs and scientific-policy
+requirements still held. This is a source/installer amendment, not a
+documentation-only successor or full CI/historical acceptance.
+
 Detailed earlier checkpoints remain in
 [consolidation-record.md](consolidation-record.md). The new
 [tracked source map](consolidation-source-map.json) contains exact donor and
 integrated identities, recovered input hashes and required historical objects.
-The separate [verification-only CI proposal](consolidation-verification-proposal.md)
-is documentation only; no dependency or lock change was applied. The CI safety
-amendment changes automatic-test execution controls only.
+The separately approved [verification-only extension](consolidation-verification-proposal.md)
+is now implemented using its exact four wheel identities. Original CPU/GPU
+execution locks and production pins remain unchanged. The proposal's earlier
+separate-job design and commands are explicitly retained as superseded history.
 
-## Final source and environment identities
+## Bounded CI-readiness repair
+
+Starting publication: `b903fb7e3b01bb7e89e77f6862285370f8bd784e`, tree
+`3f26a082cd6cad4c1c10c6382dcce028c90a071b`. Completed source checkpoint:
+`71d031984f2fc92f2f74d308c7161ae53734b2b4`, tree
+`00641d6a5728362b453fd0c97453e59938531884`. The final record commit is a
+documentation-only descendant of this new source checkpoint. The unchanged
+scientific receipts below remain bound to `215b1088` / `16130f4b`; the new
+source is not certified by renaming those receipts.
+
+| Engineering change | Evidence and remaining limit |
+| --- | --- |
+| Exact shard oracle | `23eedb0`: 678 to 685, thirteen shard regressions pass. The seven HPO node identities and introducing commit `dbef96f5803ad1282a97a86954c623495ca61540` are independently accounted for in the record. All partition and partial/error/timeout rejection checks are retained. |
+| Common hosted CPU extension | `6ee941a`: jsonschema 4.26.0, specifications 2025.9.1, referencing 0.37.0, rpds-py 0.30.0; four-line hash lock SHA256 `54d7d966a65ae19a72babc0765d6dfcfc6dd646d0402d73d7c1ef7b9d7301c6c`. One wheel-only/no-deps/offline installation after the historical CPU base, with original snapshot/pin/VCS and parent/child/native/validator checks. Eight required CPU test/compile templates use both locks; static-only lanes are distinct. Hosted installation awaits the automatic run. |
+| Local environment reuse | Approved CPython 3.11.14 executable and hash below unchanged; no installation or rebinding. Fresh real validator and native rpds parent/child preflight passes. |
+| Ruff repairs | `1854ffa`, `02ef0da`, `71d0319`: hosted-version 0.16.3 delta 408 to 276 additions, 136 inherited and 31 resolved unchanged; zero new diagnostic identities. All 132 repairs concern FHPO paths; the twelve earlier donor-preserved findings remain. |
+| Fresh tests | Installer/identity/workflow/selector/policy 91 pass; safety 14 pass; formatting contracts twelve pass. Prepared synthetic groups 49/467/16/24/19/1 pass at `02ef0da`; final syntax correction 94 pass at `71d0319`. Groups overlap and are not summed into a larger claim. |
+| Bounded cross-track comparison | Main: thirty passes from its two available modules; candidate: 155 passes from nine modules, no failures/skips. Seven candidate-only modules are explicitly absent in main. Parent/child imports and nine admission/spawn worker sidecars verify the selected executable, source roots and offline CPU controls. |
+| Type/static limit | Three new Python files: Ruff 0.16.3 clean; basedpyright 1.39.10 zero errors, 94 visible warnings. Historical broad typing debt is not remeasured or cleaned up. |
+
+The remaining 276 Ruff additions are UP031 247, TRY004 eleven, UP017 four,
+RUF007 four, UP045 three, FURB162 two, and one each of UP006, UP035, PLC0414,
+S102 and B010. They involve polymorphic formatting/coercion/evaluation order,
+Python 3.9 host support, imported bindings, actual embedded-planner coverage,
+exception/refusal messages and frozen-dataclass refusal. The broader attempted
+format conversion changed contracts and was reverted before commit. Rejected
+attempts and the exact rule/capability/path accounting remain in the
+[latest record entry](consolidation-record.md#bounded-ci-readiness-repair-2026-10-04).
+No checker suppression, baseline change or scientific-policy choice closes
+these findings.
+
+The first [Blocking CI run 37182300072](https://github.com/samaronejr/offshore-dl/actions/runs/37182300072)
+at `b903fb7` completed failure; its final logs and both artifact ZIPs were
+retained and hash-verified before any update. Twenty-seven jobs succeeded;
+Ruff and baseline-vs-head failed. The partition measured **6,780 passes /
+124 failures / 35 skips / one collection error** on hosted CPython 3.11.16.
+Failures are 74 intentional policy refusals plus fifty other failures; the
+collection error is separately missing jsonschema. The shard failure is
+repaired here; twelve observed FHPO original-input failures and 37 other
+starting-tip failures remain distinct from the dependency prerequisite.
+The committed three-set verdict also finds an undeclared resolved node and
+97 new failures, including policy refusals; its acceptance rules are unchanged.
+The two informational jobs in run 37182300071 also failed. These first-run
+results are not predictions or results for the new patch.
+
+One non-force branch update is authorized after the final local/remote and
+effective-route checks. PR #36 stays draft, PR #35 remains unchanged, and
+replacement run IDs/statuses are read back separately. The local source map
+and summary do not publish detailed receipts or original input assets. Merge
+still requires resolution of the remaining static and full-hosted findings,
+eight original-input gates and the separately deferred scientific/lifecycle
+requirements below. Expected 74 refusals cannot count as weight validation.
+
+## Earlier scientific source and unchanged environment identities
 
 | Identity | Exact value |
 | --- | --- |
 | Integration | `integrate/offshore-dl-consolidation-20261003` in `/home/samarone/Documents/offshore-dl-consolidation-20261003` |
-| Final source tested in this pass | `215b10886f990c08a8361df859c001c35af83d83` |
+| Earlier scientific test checkpoint | `215b10886f990c08a8361df859c001c35af83d83` |
 | Tested tree | `f10704656f9a15ee8b50c5a47c17cc6b58382b45` |
 | Direct source parent | `16130f4bae11384adf10322aa13933103197718d` |
 | Parent tree | `cf2d7f677b51440129deb645285582b2048594cb` |
-| Authoritative baseline | `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, tree `8deb9a7b840be332b0018d73df988d7f6b6e21e7`, existing `/tmp/offshore-dl-consolidation-20261003/base` |
+| Authoritative baseline | `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`, tree `8deb9a7b840be332b0018d73df988d7f6b6e21e7`. Historical `/tmp/offshore-dl-consolidation-20261003/base` is physically absent; the permitted new exact-base checkout is `/home/samarone/Documents/offshore-dl-ci-readiness-base-20261004`. |
 | Selected interpreter | `/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`, CPython 3.11.14 |
 | Interpreter SHA256 | `6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944` |
 | Original CPU lock SHA256 | `31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea` |
@@ -51,11 +114,13 @@ It changes the six files listed below. The final review-record descendant
 preserves that safety source; the exact publication HEAD/tree are read back
 at publication. The `215b1088`/`16130f4b` scientific identities stay distinct.
 
-The source map covers the final 46 forecasting/shared paths: six reconciled
+The source map freezes the earlier 46 forecasting/shared paths: six reconciled
 source/tests and forty audited port paths, of which 37 are byte-exact and three
 have the previously approved fixture adaptations. It also pins four reused
 infrastructure files. Earlier capability mappings remain in the record; this
-map does not pretend to cover every one of the 252 main-relative changed paths.
+map does not pretend to cover every one of the earlier 252 main-relative changed
+paths. Later bounded transforms have their explicit source blob map in the
+latest record entry; the frozen map and historical receipts are not rewritten.
 
 The prior referenced map,
 `.omo/evidence/consolidation-environment-execution/final-preservation/integration.json`,
@@ -293,7 +358,12 @@ to the finite examined locations. See
 [original-input-recovery/report.md](../.omo/evidence/consolidation-finalization-20261003/original-input-recovery/report.md)
 for its immutable allowlist, identities, member receipt and exact execution.
 
-## Main-relative static and CI blockers
+## Earlier finalization static and CI evidence
+
+This section retains the `215b1088` finalization measurement. Its 408 additions
+and missing-jsonschema disposition are superseded by the bounded CI-readiness
+results above; broader type counts and historical object requirements keep
+their original scope and limits.
 
 The actual changed-Python scope is 224 paths (57 present in main, 167 added).
 The existing `ruff_delta.py` policy uses exact relative path/rule/message
@@ -324,10 +394,11 @@ measurement. The basedpyright versions/scope also differ from informational
 hosted checking. Full file/line/rule/message/source attribution and raw checker
 outputs are in [static-review/report.md](../.omo/evidence/consolidation-finalization-20261003/static-review/report.md).
 
-The unchanged hosted CPU installer uses the historical CPU lock and editable
+At that checkpoint, the hosted CPU installer used the historical CPU lock and editable
 project with `--no-deps`; neither declares the mandatory jsonschema chain.
-`test_fhpo_manifest_and_receipt.py` therefore lacks a hosted collection
-prerequisite. The current hosted partition also includes original-input cases
+`test_fhpo_manifest_and_receipt.py` therefore lacked a hosted collection
+prerequisite. The later approved extension addresses that prerequisite through
+the same installer. The hosted partition still includes original-input cases
 and is broader than these bounded measurements. Collection errors remain hard
 failures, and no inherited-node baseline or partition was altered.
 
@@ -338,8 +409,9 @@ Four required pins are its ancestors; the fifth is retained through main.
 This supports all-branches historical distribution including that carrier and
 main. It is not a fresh-clone execution certificate; a shallow or integration-
 only checkout is not equivalent. Missing originals must fail rather than fall
-back to current source. The proposal records the exact object and environment
-requirements without applying a dependency or CI change.
+back to current source. The frozen proposal/map records the exact historical
+object requirements. Applying the approved verification extension does not
+supply missing objects or original inputs and does not certify a fresh clone.
 
 ## Preserved unresolved scopes and publication decision
 
@@ -362,15 +434,13 @@ reported failing checks belong to that PR revision. It neither contains this
 integration nor inherits these test receipts. Its old four-commit/no-HPO body
 is not a description of the integrated source.
 
-The proposed publication action is an ordinary, non-force push of this
-integration branch and a **new draft PR against main**, after separate remote
-authorization, titled “Consolidate classification and forecasting workflows
-with preserved provenance.” Use the final documentation descendant as the
-publication tip and state `215b1088` / `16130f4b` as the tested source identities.
-Attach this tracked review package and disclose the CI and historical gates.
-It may be reviewed as a draft; merge is held pending the stated acceptance
-requirements. Keep PR #35 and its divergent commits unchanged. No remote write,
-PR operation, CI rerun, experiment or cleanup was performed in this pass.
+Publication already created existing draft PR #36, titled “Consolidate
+classification and forecasting workflows with preserved provenance.” The
+current authorization permits one ordinary non-force update of its existing
+branch with this bounded patch set, after final checks, while retaining the
+original scientific source identities and explicit CI/historical blockers.
+Keep both the draft state and PR #35 unchanged. No new PR, ready/merge action,
+manual CI rerun, experiment or cleanup is part of this repair.
 
 Detailed receipts remain local and ignored, and the owned verification inputs
 remain outside protected input paths. The compact tracked package makes the

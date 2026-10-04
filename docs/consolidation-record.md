@@ -1,14 +1,15 @@
 # Bounded local consolidation record
 
-**Latest status — 2026-10-04:** The bounded automatic-CI execution-safety amendment
-is verified at `754e515f02bc830aa06e11b104b24320e907f9a9`: selected real-weight
-cases are refused before loading, without weakening acceptance. Publication of
-its review-record descendant as one new draft PR is authorized after the final
-remote/effective-route checks. The accepted environment/forecasting checkpoint,
-fresh regressions and twelve recovered cases retain their original identities;
-eight original-input cases and merge/full acceptance remain held. Start with the
-[tracked review package](consolidation-review.md) and
-[latest entry](#automatic-ci-execution-safety-amendment-2026-10-04).
+**Latest status — 2026-10-04:** Existing [PR #36](https://github.com/samaronejr/offshore-dl/pull/36)
+remains draft. The bounded CI-readiness source checkpoint is
+`71d031984f2fc92f2f74d308c7161ae53734b2b4`: the seven-node shard correction,
+approved four-wheel hosted verification extension and 132 behavior-preserving
+Ruff repairs are verified locally. Ruff 0.16.3 still reports 276 main-relative
+additions; merge/hosted/full historical acceptance remains held. The first
+hosted run's completed evidence is retained before the authorized single update.
+Its replacement CI results must be read from GitHub after publication, not
+inferred from local passes. Start with the [tracked review package](consolidation-review.md)
+and [latest entry](#bounded-ci-readiness-repair-2026-10-04).
 Earlier environment/source blockers below are retained checkpoint history;
 their current dispositions are stated in these latest records.
 
@@ -1658,3 +1659,346 @@ No manual dispatch/rerun, auto-merge/merge/ready operation, dependency/lock
 change, real weight execution/download, scheduler/GPU/container publication,
 deployment, experiment, evidence change, history rewrite or cleanup is part
 of this checkpoint.
+
+## Bounded CI-readiness repair: 2026-10-04
+
+### Authority, source identity and completed commits
+
+This pass starts from the published draft PR #36 revision
+`b903fb7e3b01bb7e89e77f6862285370f8bd784e`, tree
+`3f26a082cd6cad4c1c10c6382dcce028c90a071b`. It implements only the approved
+shard oracle, verification-only CPU extension and bounded Ruff repairs. The
+source checkpoint is `71d031984f2fc92f2f74d308c7161ae53734b2b4`, tree
+`00641d6a5728362b453fd0c97453e59938531884`, a descendant of that starting tip.
+The final record commit changes only this record and the tracked review.
+The CI-readiness source is not a documentation-only successor of the earlier
+scientific checkpoint; the earlier source/test receipt identities are retained.
+
+| Local commit | Exact scope and purpose |
+| --- | --- |
+| `23eedb078a4e8109c8c43d335f7e22cf8cf54581` | `tests/test_artifact_schema_shards.py`: maintained literal 678 to 685 after the independent seven-node proof below. |
+| `6ee941a89bd7b61983916ac2fbe9afd54361a474` | Common verification extension: `.github/workflows/ci.yml`, `.github/workflows/hosted-cpu-baseline.yml`, `requirements/verification-jsonschema.lock.txt`, `scripts/ci/{install_locked_cpu_environment.sh,verification_environment.py,verify_locked_cpu_jobs.py,hosted_baseline_policy.py,compare_hosted_baseline.py}`, `tests/{test_ci_locked_environment.py,test_ci_verification_environment.py,test_hosted_baseline_policy.py,test_compare_hosted_baseline.py,test_ci_execution_policy.py}`, `docs/{ci.md,consolidation-verification-proposal.md}`. The safety test change supplies the new explicit lock argument only. |
+| `1854ffa1696534c6c7d8766dfd976665f599f9ec` | Mechanical repairs in `scripts/forecasting_hpo_sd2_launch/{advance_campaign.py,campaign_check.py,fhpo_tools.py,generate_manifest.py}` and `tests/{test_fhpo_campaign_check.py,test_fhpo_cell_script.py,test_fhpo_independent.py,test_fhpo_manifest.py,test_fhpo_manifest_and_receipt.py,test_fhpo_stage_time.py,test_fhpo_staging.py,test_fhpo_submitter.py,test_fhpo_tools.py}`. Executable mode only on `scripts/forecasting_hpo_sd2_launch/amend_campaign.py` and `tests/fixtures/fhpo_submitter_cell.py`. |
+| `02ef0da00ce548b5a7dec34244a2842609f7527a` | Seventeen primitive-proven formatting replacements in `scripts/forecasting_hpo_sd2_launch/{advance_campaign.py,amend_campaign.py,closure_report.py,fhpo_tools.py}`; twelve focused contracts in new `tests/test_fhpo_lint_contracts.py`. |
+| `71d031984f2fc92f2f74d308c7161ae53734b2b4` | Three unnecessary generator parentheses and the unreachable fallback after a fixed nonempty cell-outcome prefix, in `advance_campaign.py`, `amend_campaign.py`, `closure_report.py`. Exact produced strings and inner polymorphic formatting are retained. |
+
+The unchanged [source map](consolidation-source-map.json) remains the frozen
+mapping for the earlier scientific checkpoint. These later transformations
+have the following explicit starting-tip-to-source-checkpoint Git blob map;
+it supplements that map without relabeling the earlier scientific receipts.
+
+| Path under `scripts/forecasting_hpo_sd2_launch/` | Blob at `b903fb7` | Blob at `71d0319` |
+| --- | --- | --- |
+| `advance_campaign.py` | `69612d2ec1dff676a8844e1b4648ea9926781fd9` | `8699a9a1987ca193fa382c5e555fedc74ab818a9` |
+| `amend_campaign.py` | `dd27c7ef26b2b65d8d503863a86e0e6b6b1c7b19` | `0dd27c1dec8d97737c8bab3ba372864c6f79efc2` |
+| `campaign_check.py` | `5811bdd9bdd94480eef7b76756304928fc8f6001` | `d7de0246c98e345e7ab2b7c4508800590e3ec843` |
+| `closure_report.py` | `6826c3a62e68f394172da6887248813e94d798e1` | `8cdb7ffbe90fcbe8b4b319875ac3a0bca865b5f2` |
+| `fhpo_tools.py` | `2d02f43f55fe1750c5377dde57e940dbaee53292` | `a5f883d80fae012023b7831406cb0dfa33421e63` |
+| `generate_manifest.py` | `2f33e83e36c63ffec00e8b69836f399205ff367f` | `a605647ae0892696107d7f4da7e3cf43fa7c9008` |
+
+Only amendment mode changes from 100644 to 100755 in this table; all other
+modes remain the same. No partition, scientific parameter, existing assertion,
+exception class/message or failure baseline was changed. All 723 assertion
+ASTs and test parameter/marker decorators in the nine affected existing FHPO
+test files compare identically with `b903fb7`.
+
+### Independent seven-node shard proof
+
+The exact introducing commit is
+`dbef96f5803ad1282a97a86954c623495ca61540`, parent
+`18f87fe11b31b8eeb58c4ee4b67e9011e9559817`.
+The HPO test blob changes from `306b8f5b099d55cc76982282ecc2fa6986a83bf8`
+to `6627dc29261ee4d1b3b5922e4c667140be09eb60`. Existing HPO test functions
+are unchanged; three added parametrized/function tests expand to 1 + 5 + 1.
+The other four original-set modules, shard verifier and shard test are
+byte-identical across parent, introducer and `b903fb7`.
+
+Independent collections in the exact-base comparison checkout and integration
+give 678 and 685 unique nodes, respectively, with no removals. Per-module
+counts are HPO 19 to 26, prediction 31, preprocessing 21, forecasting 460,
+campaign 147. The seven added identities, all under
+`tests/test_hpo_result_schema.py::`, are:
+
+```text
+test_hpo_assessment_refuses_malformed_segmented_lineage[checkpoints-value2-segmentation_type]
+test_hpo_assessment_refuses_malformed_segmented_lineage[execution_kind-single-shot-segmentation_execution_kind]
+test_hpo_assessment_refuses_malformed_segmented_lineage[final_checkpoint_sequence-1-segmentation_final_checkpoint]
+test_hpo_assessment_refuses_malformed_segmented_lineage[segments-value3-segmentation_type]
+test_hpo_assessment_refuses_malformed_segmented_lineage[terminal_trial_count-29-segmentation_terminal_trials]
+test_segmented_publication_accepts_complete_operational_lineage
+test_segmented_publication_refuses_unauthenticated_repair_metadata
+```
+
+The safe initial reproduction fails on `685 == 678`; the corrected whole
+shard module passes all thirteen cases. Union equality, pairwise disjointness,
+unique assignment, missing-node detection and all partial-collection,
+collection-error, timeout and execution-error rejections remain unchanged.
+The expected literal is maintained independently of the implementation.
+
+### One explicitly identified hosted verification environment
+
+The common CPU installer preserves the historical base lock and original
+editable-install procedure, then applies only the new
+[verification extension](../requirements/verification-jsonschema.lock.txt),
+SHA256 `54d7d966a65ae19a72babc0765d6dfcfc6dd646d0402d73d7c1ef7b9d7301c6c`.
+
+| Addition | Sole approved wheel SHA256 |
+| --- | --- |
+| `jsonschema==4.26.0` | `d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce` |
+| `jsonschema-specifications==2025.9.1` | `98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe` |
+| `referencing==0.37.0` | `381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231` |
+| `rpds-py==0.30.0` | `33f559f3104504506a44bb666b93a33f5d33133765b0c216a5bf2f1e1503af89` |
+
+The exact URLs and CPython 3.11/Linux x86_64 native-wheel restriction remain in
+the [approved proposal](consolidation-verification-proposal.md). The installer
+verifies both lock identities, original pins/VCS origin and package snapshot,
+retrieves only those URLs into a fresh retained directory, rehashes the four
+wheels, and invokes one offline pip command with `--no-index --no-cache-dir
+--no-deps --only-binary=:all: --require-hashes`. It refuses an already installed
+extension, missing/incompatible original pin, unexpected package identity
+change or unsupported platform. There is no resolution, source build or
+fallback installation. A partial/failed attempt is retained, not retried.
+
+All eight required test/compile CPU job templates and the separately manual
+hosted measurement reuse this installer and cache both lock files. Ruff-only
+and informational static lanes retain their distinct tool environments.
+Original `cpu_lock_sha256` and `lockfile_sha256` retain their meaning; additive
+`verification_lock_sha256` / `cpu_verification_lockset` fields identify the
+base-plus-extension measurement. Historical execution locks and baselines
+are not reinterpreted as measurements of the extended environment.
+
+The existing local environment was reused without installation or rebinding:
+`/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`,
+CPython 3.11.14, executable SHA256
+`6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`.
+Fresh preflight passes every original pin, including TiRex VCS
+`2226da4c9fa298ff34ad5af05369851674d622e5`, and all four additions.
+Parent and fresh child actually import the four physical modules from this
+environment, accept one positive and reject four negative inputs with real
+`Draft202012Validator`, and load native
+`rpds/rpds.cpython-311-x86_64-linux-gnu.so`.
+This proves the reused local runtime; actual hosted installation is left to
+the authorized automatic run and is not claimed as executed locally.
+
+Original CPU lock SHA256 remains
+`31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea`;
+GPU lock remains
+`7c7447533063168134bf99316c219ad43ec82cccf40ea160e6f2797e717c294e`;
+`pyproject.toml` remains
+`aece4da9b62ded897a33310f24c3badd2386798a8360df260bfacfe9415d3800`.
+No production dependency or original pin changes.
+
+### Ruff result and bounded unresolved contracts
+
+The completed hosted Ruff 0.16.3 artifact measured 408 main-relative
+additions, 136 inherited diagnostics and 31 resolutions. An isolated official
+0.16.3 binary reproduces its exact introduced identity multiset. Its wheel
+SHA256 is `294b95c4ae0cda9388525c2047778aa758d6b8d4bb876fd4e9eaa3ebc92343eb`;
+the extracted binary is
+`88abf248be39383e05419e50811467b9c25ef3f3bc1b8a0874962941c0190ffa`.
+It was not installed into any borrowed or approved environment.
+
+The unchanged `ruff_delta.py` changed-path/key/multiset algorithm, using the
+permanent exact-base checkout, measures **276 additions / 136 inherited /
+31 resolved** at `71d0319`: 132 repaired additions and zero new diagnostic
+identities relative to the starting branch. The base still has 167 findings;
+the head now has 412. The gate remains **fail**, without netting resolutions
+against additions or changing a rule, configuration or lint baseline.
+Of the original 408 additions, 396 came from FHPO donor paths and twelve from
+earlier donor-preserved Stage-1/forecasting paths. The remainder is 264 FHPO
+and the same twelve earlier findings; donor provenance is not a waiver.
+
+| Rule | Before | Remaining | Capability / disposition |
+| --- | ---: | ---: | --- |
+| UP031 | 264 | 247 | FHPO diagnostics/paths/closure and their tests. Seventeen proven primitive substitutions repaired; generic `str/repr`, tuple-sensitive formatting, float coercion and Python-version evaluation/protocol behavior held. |
+| UP045 | 63 | 3 | FHPO annotations. Sixty syntax repairs; three real `Optional` uses retain an existing imported binding. |
+| UP006 | 11 | 1 | FHPO tuple annotations. Ten syntax repairs; one real `Tuple` use retains its imported binding. |
+| UP035 | 1 | 1 | FHPO `typing.Optional/Tuple` import identity held. |
+| I001 | 11 | 0 | FHPO imports reordered without changing their bindings. |
+| PLW1510 | 18 | 0 | FHPO test subprocesses: explicit `check=False` preserves the old default and return-code assertions. |
+| RUF046 | 3 | 0 | FHPO rounded integers: redundant `int(math.floor/ceil(...))` removed. |
+| EXE001 | 2 | 0 | Amendment CLI and synthetic cell fixture executable modes. |
+| FURB167 | 2 | 0 | FHPO fixture regex flag alias retains the same singleton. |
+| SIM905 | 2 | 0 | FHPO literal field tokens unchanged. |
+| F401 | 2 | 0 | Unused private test imports removed; public fixture reexport retained below. |
+| RUF100 | 1 | 0 | Unused test suppression removed, no new suppression. |
+| PIE808 | 1 | 0 | Redundant range start removed. |
+| SIM102 | 1 | 0 | Same-order short-circuit condition retained. |
+| RUF059 | 1 | 0 | Unused unpack binding renamed, evaluation retained. |
+| F841 | 1 | 0 | Unused fixture result binding removed, the fixture call retained. |
+| TRY004 | 11 | 11 | Stage-1 segment evidence (ten), forecasting aggregation (one): externally observed `ValueError` classes/messages held. |
+| UP017 | 4 | 4 | FHPO datetime aliases: `datetime.UTC` would break Python 3.9 host scripts. |
+| RUF007 | 4 | 4 | FHPO pair iteration: `itertools.pairwise` unavailable on Python 3.9. |
+| FURB162 | 2 | 2 | Advance datetime parsing retains malformed-input exception strings. |
+| PLC0414 | 1 | 1 | `test_fhpo_array_override.py` intentional public pytest fixture reexport. |
+| S102 | 1 | 1 | `test_fhpo_cell_script.py` executes the actual embedded planner; replacement would change coverage. |
+| B010 | 1 | 1 | `test_stage1_segment_contract.py` retains frozen-dataclass refusal; no bypass through `object.__setattr__`. |
+
+Remaining FHPO path counts: tools 138, advance 55, closure 33, amendment 15;
+tests tools ten, advance eight, cell-script two, and one each in array-override,
+closure-report and independent. The other twelve remain the Stage-1 evidence
+ten, aggregation one and frozen-dataclass test one. Exact messages and locations
+are retained in the local delta receipts.
+
+A broader formatting attempt was rejected before commit: tuple prebinding
+changed evaluation order, and returned string-subclass behavior differs
+between Python 3.9 and 3.11. All 59 attempted substitutions were explicitly
+reverted; the original failed review and unsuccessful probe receipts remain.
+The committed narrowed forms compare seventeen actual function outcomes and
+45 primitive expressions per interpreter, including adversarial refusal
+cases, on both reused interpreters. The final syntax correction passes the
+same probes. No bulk formatter, unsafe blanket fix or compatibility shim
+was introduced. The later first delta measurement exposed three UP034 and
+one SIM222 additions; those are repaired, not suppressed or accepted.
+
+### Fresh bounded verification and source bindings
+
+| Selection | Result / binding |
+| --- | --- |
+| Shard module | 13 passed at `23eedb0`; prior exact failing reproduction retained. |
+| CPU installer/identity, workflow, selector and baseline-policy regression group | 91 passed at the `6ee941a` source; earlier 90-pass/one-failure and review 34-pass/two-failure caller omissions retained and corrected. |
+| Execution-policy / concrete loader-boundary safety group | 14 passed; guard, offline controls and transitive/dynamic/child protection retained. Nested 74 refusals remain non-successful, not model validation. |
+| Mechanical Ruff repair synthetic selections | Schema 49 and synthetic-main 467 passed for `1854ffa`; these overlap the later group and are not added to it. |
+| Narrow formatting contracts | 12 passed for `02ef0da`; earlier ten-pass attempt did not prove the subsequently discovered contracts and is retained as such. |
+| Prepared six-group synthetic selection | 49 / 467 / 16 / 24 / 19 / 1 = 576 passed, zero failures/errors/skips/timeouts/guard hits or surviving workers, on the source frozen by `02ef0da`. |
+| Final syntax corrections | 94 passed: existing advance, amendment, available synthetic closure nodes and twelve focused contracts, with file hashes equal to `71d0319`. Unaffected successful groups are reused, not rerun for record edits. |
+| Bounded shared cross-track selection | Exact baseline 30 passed (two available modules); candidate 155 passed (nine modules), no failures/errors/skips/timeouts. Seven candidate-only modules are explicitly absent on main, not counted as baseline skips. |
+| Parent/fresh-child and actual worker imports | Each cross-track arm uses its explicit roots and the approved absolute interpreter. Nine real runtime sidecars (six admission workers, three spawned evidence workers) confirm executable, source origins and offline/empty-CUDA controls. |
+| Scoped static checks on the three new Python files | Ruff 0.16.3 clean; basedpyright 1.39.10: zero errors, 94 visible warnings (dynamic/Any data, test fixtures/private imports, unused-call results and overrides). No repository-wide type cleanup. |
+| Shell/required-job structure | Installer `bash -n` passes; all eight required CPU test/compile templates use the common installer and both cache locks; Ruff-only job remains explicitly distinct. |
+
+The cross-track candidate modules are forecasting subset, HPO forecasting,
+Optuna trial-number sampler, metric provenance, Stage-1 accounting/segments/RNG,
+3W RAM and forecasting batch admission. Main has only HPO forecasting and
+metric provenance in this bounded selection. The earlier 860/8/6 versus
+2,210/8/6 and separate 63 storage subtests retain their original
+`215b1088`/`16130f4b` bindings; they are not new results for this patch.
+The 24 historical-validator, twelve recovered-input and eight held original
+cases likewise retain their earlier identities. No historical case was
+rerun, reconstructed or reclassified in this pass.
+
+The former registered baseline paths at
+`/tmp/offshore-dl-consolidation-20261003/base` and
+`/tmp/opencode/offshore-dl-90c5d83275ca1db57fc56f6cd1d87e4fca59fc67`
+are physically absent. One new owned detached exact-base comparison checkout
+was created at `/home/samarone/Documents/offshore-dl-ci-readiness-base-20261004`,
+HEAD `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`.
+Missing registrations and paths were not overwritten or pruned.
+The primary checkout resolved through the common Git directory remains
+`/home/samarone/Documents/final_msc_prh` at
+`ead0b963f1da4c3613abb3372101e36a063a3099`; the older local main ref remains
+`1add9dfab61366e3c4038b460e1fd7b415fc8bb5`. The earlier shorthand primary-path
+postcheck found an absent path; resolving the actual common Git directory
+corrected the assumption without creating or modifying that path.
+All test outputs use fresh owned locations, explicit source roots, CPU/offline
+controls, the existing external-command sentinels and bounded process deadlines.
+No model, scheduler or container was executed. The first worker-origin
+postcheck incorrectly required test modules under `src`; the corrected
+module-specific check verifies `offshore_dl` under `src` and `tests` under
+`tests`. The failed assumption receipt remains; it was not a source failure.
+
+### First hosted run: completed evidence retained before any update
+
+[Blocking run 37182300072](https://github.com/samaronejr/offshore-dl/actions/runs/37182300072)
+at `b903fb7` completed **failure** at 2026-10-04 08:05:24 UTC.
+Twenty-seven jobs succeeded; Ruff-delta and baseline-vs-head failed.
+The first baseline job `111377139681` and its final artifact
+`11298360489` were downloaded after completion. ZIP SHA256
+`f5da86990b8950da33fc61741794b3bf09a1c75671fa23c9058a0c865b97a377`
+matches the independently returned GitHub artifact digest. The Ruff artifact
+`11295601979` has ZIP SHA256
+`ce6e14aad2f16a544de12e51ce8a6ab373a42830a542c8bf4007149c0d1764a3`.
+Original member bytes, final logs and final API statuses are retained.
+
+The hosted partition collected 6,958, deselected its existing nineteen,
+selected 6,939, and measured **6,780 passed / 124 failed / 35 skipped /
+one collection error**, exit one, on hosted CPython 3.11.16.
+The failed execution nodes comprise 74 intentional execution-policy refusals
+and fifty other failures/errors. The separate collection error is missing
+jsonschema in `tests/test_fhpo_manifest_and_receipt.py`.
+The 74 refusals are never skips, baseline exceptions or successful weight
+validation. No test selection or failure baseline is changed by this repair.
+
+The job called baseline-vs-head performs the existing committed three-set
+comparison, not a fresh paired main execution. Its verdict has 27 still
+inherited failed IDs, 97 new failed IDs relative to that committed baseline,
+one resolved ID (`tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context`)
+and no declared resolutions. It fails on collection integrity, exact measured
+failure identity equality, new failures and the undeclared shrink. These
+checks remain authoritative.
+
+Of the fifty other failures, this pass repairs the one stale shard oracle.
+Twelve are observed FHPO missing-original-input failures (seven closure,
+one historical screening, one campaign identity, three staging); publication
+of summaries does not supply those original files. The remaining 37 observed
+starting-tip failures include five real-data feature-cache prerequisites,
+three missing FKMAD configs, confirmatory CLI launch-path failure, two FKMAD
+fixture failures, dataloader target-contract refusal, CUDA expectations in
+writer/missingness tests, profile fixture API mismatch, twelve target-boundary/
+target-contract findings, two packaging config requirements, production
+dataset/manifest fixtures, three historical frozen-source binding failures,
+MLflow fixture state and two fake zero-shot TiRex failures. They are recorded
+starting-tip failures, not automatically attributed to main or repaired by
+the dependency extension. Exact identities/messages are in the retained
+JUnit/verdict/log. No scientific-policy choice or baseline alteration is
+authorized to make this full partition green.
+
+[Informational run 37182300071](https://github.com/samaronejr/offshore-dl/actions/runs/37182300071)
+also completed failure; both its Ruff 0.12.9 and basedpyright 1.31.4 evidence
+jobs failed. Their final raw logs are retained; their tools/scope differ from
+the blocking 0.16.3 delta and scoped local checks.
+
+### Local receipts, publication boundary and remaining gates
+
+Receipts live under
+`../.omo/evidence/consolidation-ci-readiness-20261004/`:
+[shard proof/reproduction](../.omo/evidence/consolidation-ci-readiness-20261004/shard/),
+[extension regressions](../.omo/evidence/consolidation-ci-readiness-20261004/extension-second.xml),
+[runtime preflight](../.omo/evidence/consolidation-ci-readiness-20261004/runtime-preflight-final.json),
+[safety](../.omo/evidence/consolidation-ci-readiness-20261004/safety.xml),
+[synthetic selection](../.omo/evidence/consolidation-ci-readiness-20261004/final-synthetic/summary.json),
+[final correction](../.omo/evidence/consolidation-ci-readiness-20261004/format-tail/summary.json),
+[cross-track comparison](../.omo/evidence/consolidation-ci-readiness-20261004/cross-track/summary.json),
+[Ruff before](../.omo/evidence/consolidation-ci-readiness-20261004/ruff-before.json),
+[Ruff final](../.omo/evidence/consolidation-ci-readiness-20261004/ruff-final-verified.json),
+[assertion proof](../.omo/evidence/consolidation-ci-readiness-20261004/fhpo-assertion-preservation.json),
+[worker imports](../.omo/evidence/consolidation-ci-readiness-20261004/final-worker-import-verification.json),
+[type warnings](../.omo/evidence/consolidation-ci-readiness-20261004/types-new.json),
+[first final hosted artifact members](../.omo/evidence/consolidation-ci-readiness-20261004/first-hosted-final/),
+[installer review](../.omo/evidence/verification-extension-code-review.md) and
+[narrow formatting review](../.omo/evidence/ruff-format-final-code-review.md).
+The [bounded final review](../.omo/evidence/consolidation-ci-readiness-20261004/final-review.md)
+is CLEAR: counts, source bindings, protected files and the final correction
+agree with the retained receipts, with the remaining red gates explicit.
+Final syntax-correction probe receipts retain their own new hashes; the earlier
+review remains bound to its reviewed source hashes. These ignored operational
+receipts and original inputs are not included by publication of the tracked
+summary. None is force-added.
+
+Fresh remote metadata still shows private `samaronejr/offshore-dl`, draft PR #36
+head `b903fb7`, base main `3d2cee59`; PR #35 remains unchanged at
+`fbad29de1f45b169468ae9f7edfbdefbf56abcdb`. Only an ordinary non-force,
+single-branch update of this bounded descendant is authorized after final
+clean-state, identity, credential/bulk and effective-route checks.
+The first cancellable run is already final and preserved. Publication and
+replacement run IDs/statuses are read back into a separate owned receipt;
+no pending check is reported as passing. No extra publication commit is
+needed to rename or replace immutable local receipts.
+
+The automatic push filter remains main-only; the existing PR synchronize
+runs the branch/merge revisions under hosted CPU CI. Main remains an ancestor,
+so the PR merge tree includes this branch's guard and installer. Explicit-head
+baseline/Ruff checkouts and default merge checkouts are inspected separately.
+No new workflow, trigger, self-hosted job, model route, manual dispatch or
+downstream execution is introduced. The manual GPU image publisher and
+hosted measurement remain manual; informational static setup remains distinct.
+Historical Git-object availability is still a fresh-clone prerequisite, not
+proved by the local exact-base checkout.
+
+Merge remains blocked by 276 Ruff additions, expected real-weight policy
+refusals and the separately observed hosted source/fixture/artifact failures.
+Eight original-input cases, task-13 original-helper provenance/distribution,
+checkpoint 9, Stage-2 shared/GPU, full segmented launch, external-data/model,
+backup and retirement retain their recorded unresolved/deferred status.
+This bounded repair does not authorize acceptance-policy changes, another
+historical search, real execution or cleanup.
