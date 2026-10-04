@@ -1,5 +1,14 @@
 # Bounded local consolidation record
 
+**Latest status — 2026-10-04:** The approved CPU environment and forecasting
+source/synthetic checkpoint are complete. Fresh final-source regressions and
+twelve recovered original-input cases are verified; eight original-input cases
+and main-relative/hosted CI acceptance remain held. Start with the
+[tracked review package](consolidation-review.md) and
+[latest entry](#bounded-finalization-and-review-decision-2026-10-04).
+Earlier environment/source blockers below are retained checkpoint history;
+their current dispositions are stated in these latest records.
+
 ## Authority, approval and scope
 
 Specification: `CODEX_OFFSHORE_DL_CONSOLIDATION_PLAN.md` and
@@ -1317,3 +1326,158 @@ wheels belong to this explicitly approved local environment, and hosted/portable
 coverage is unverified. No remote write, PR action, experiment launch, real
 scheduler/container/GPU execution, history rewrite or branch/worktree deletion
 or pruning occurred.
+
+## Bounded finalization and review decision: 2026-10-04
+
+The user accepted the approved local environment and forecasting
+source/synthetic checkpoint, while withholding full historical forecasting
+validation and complete consolidation. This pass reused the integration,
+baseline and existing environment; no discovery restart, installation, code
+port or completed-commit rewrite occurred. The search and verification scope
+is now closed with the precise outstanding requirements below.
+
+### Final source and completed review commit
+
+Resolved tested HEAD `215b10886f990c08a8361df859c001c35af83d83`, tree
+`f10704656f9a15ee8b50c5a47c17cc6b58382b45`. It is the direct docs-only child of
+tested source checkpoint `16130f4bae11384adf10322aa13933103197718d`, tree
+`cf2d7f677b51440129deb645285582b2048594cb`. The three differences are
+`docs/PROJECT_MAP.md`, this record and `scripts/README.md`; all 1,501
+non-document tree entries are equal. Their mode/blob/path manifest SHA256 is
+`fbb7b1ea0ae4ef9cc9c83dc7eaf59fb0557dc42456d2c025cf9584fbf25762e8`.
+The existing baseline remains `3d2cee59ae8a06e1f4630c8508cd36174d55f03e`.
+
+Local commit `9e4d0964c3245bb3c0d286406d11f9dcb0e1ba3a`, tree
+`b14d895f57d0ad18aaf41f741c7e084960a1cff0`, tracks only:
+
+- [consolidation-review.md](consolidation-review.md): status, exact held cases/paths, static debt and publication decision.
+- [consolidation-source-map.json](consolidation-source-map.json): 46 final donor/integration mappings, four reused files, fifteen recovered original-input identities and 25 required M4 object pairs.
+- [consolidation-verification-proposal.md](consolidation-verification-proposal.md): exact four-package extension and future verification-only CI proposal, not applied.
+
+The previous referenced map in ignored `final-preservation/integration.json`
+was confirmed untracked; it and all original receipts remain preserved.
+The three compact files were explicitly staged outside operational directories;
+no `.omo` path, bulk receipt, original input or dirty implementation was added.
+This latest pointer/record update is a subsequent local documentation-only
+commit. Its exact identity is reported by the
+[final local Git receipt](../.omo/evidence/consolidation-finalization-20261003/handoff/integration.json) and
+`git log -1 -- docs/consolidation-record.md`; it does not rename the test source.
+All 38 earlier completed commits remain ancestors of these review descendants.
+
+### Environment, source, synthetic and historical statuses
+
+The unchanged selected interpreter is
+`/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`,
+CPython 3.11.14, binary SHA256
+`6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`.
+The original CPU lock remains
+`31b1896af3fc9ca82629f4aa88936f23829313608fae6cee1abbbaaefd7bd2ea`.
+The four approved wheel versions/hashes are tracked in the new map/proposal.
+The identical read-only preservation verifier passed during this pass: all
+49,922 original files and physical copies match their recorded hashes, both
+borrowed inventories/editable hooks/VCS identities and four CPU locks match,
+and real schema positive/four-negative and native rpds loading succeed.
+No environment was reinstalled or rebound. See the fresh
+[preservation receipt](../.omo/evidence/consolidation-finalization-20261003/preservation/verification.json).
+
+| Separate claim | Final disposition |
+| --- | --- |
+| Approved local environment | Verified and reused; portable/hosted image equivalence is not inferred. |
+| Forecasting source integration | Complete through `16130f4b`, final regressions bind the byte-equivalent `215b1088`. |
+| Audited synthetic launch groups | Existing 49/467/16/24/19/1 groups (576) reused with unchanged source/dependency/worker bindings. |
+| Previously available historical cases | Existing 24-case receipt reused; legacy refusals/support negatives/synthetic positive are not historical numerical acceptance. |
+| Additional original-input cases | Twelve collected/passed, zero failures/errors/skips/timeouts or unexpected external calls. |
+| Fresh bounded cross-track regression | Baseline 860 passed / 8 failed / 6 skipped; candidate 2,210 passed / the same 8 failures / the same 6 skips; zero remaining introduced failures/errors. Additional 63 storage subtests passed separately. |
+| Full historical/original audited family | Eight original-input cases remain unrun; no complete 620-case family or full forecasting acceptance claim. |
+| Required main-relative / hosted CI | Held on the static, dependency, original-input and hosted-fidelity requirements below. |
+
+Fresh results use the unchanged 53-base/124-candidate selector union and 108
+declared external requirements, not prior `9395ac94` totals. Actual pytest
+parents/fresh children, explicit arm roots and CPU/offline/owned-output bounds
+were verified. All 527-base/707-candidate frozen source hashes remained equal.
+The first candidate attempt's 35 additional failures/21 setup errors came from
+temporary symlink interpreter relocation before application import. Its
+complete receipts are retained; dependent arms stopped. Only fresh owned aliases
+were changed to exec the exact selected interpreter. All 61 cases in the three
+affected Stage-2 modules then passed, with 58 before-fixture identity proofs and
+the separately timed native alias proof. The effective node union replaces
+whole-module outcomes once; no overlapping totals, assertions, parameters,
+baseline failures or skips were changed. Default alias portability is not
+claimed. Cumulative candidate execution was 976.166 seconds, under 1,800.
+See [fresh regression report](../.omo/evidence/consolidation-finalization-20261003/regressions/final-report.md)
+for exact inherited identities, initial errors, retry and source freezes.
+
+### Closed local recovery and exact historical requirements
+
+The finite allowlist search examined 695 path records and reused 5,619 verified
+archive headers across its recorded local roots/archives. It stopped after
+2.470692 seconds within the finite bounds. Two original v1/v2 Git bundles and
+thirteen independently campaign-pinned Parquets were recovered: fifteen files,
+103,612,783 bytes, physically copied into the new owned
+`/tmp/offshore-dl-original-inputs-20261003-finalization`. Protected originals,
+copies and selected validators/tests retained their original/frozen hashes.
+
+Eleven unchanged staging cases passed against original producers `a4b8cb87`
+and `e34dd06f`; one unchanged manifest identity case passed against the original
+bundle/config/Git/data bytes. Their validators and maintained test/generator
+bindings are current `215b1088`; no original numerical training is claimed.
+The owned manifest object view uses the real recovered original bundle with
+local-only Git isolation and no producer payload execution. No asset was
+regenerated as original evidence and no database was opened/copied.
+
+Seven closure cases and one screening-receipt case remain held. Present-day
+C1/C2 snapshots, R7/R8 accounting and fsd2 receipt hashes are observed candidates,
+not independent original authorities. They need a separately retained original
+checksum/publication seal; database inputs additionally need a consistent
+sealed snapshot with complete identity/state closure. Thirty-two SQLite
+filenames are inventoried but untouched. No local permission denial occurred.
+The exact eight selectors, paths and current-versus-required identity
+distinction are in the tracked review summary and
+[recovery report](../.omo/evidence/consolidation-finalization-20261003/original-input-recovery/report.md).
+The examined archives supplied none of the remaining targets; no further search
+is pending in this bounded pass.
+
+### Static debt, proposal and publication decision
+
+The actual main-relative 224-Python-path scope fails the existing Ruff delta
+policy: base 167 / head 544, 136 inherited, 31 resolved and **408 introduced**.
+Of those additions, 396 are audited FHPO donor findings and twelve earlier
+donor-preserved findings; donor equivalence does not waive them. The prior
+thirteen contract-sensitive holds were not repaired or suppressed. Local Ruff
+0.16.4 is not the unrun required hosted 0.16.3 measurement.
+
+Type checking reports base 400 / head 560 errors: 347 inherited/contextually
+matched, 213 FHPO donor, zero unmatched adaptation errors. Warnings total
+15,676, including twenty shared-reconciliation additions and 478 unresolved
+shared-context warnings. Typing remains informational; no clean-static claim or
+broad cleanup is introduced. Exact occurrences/provenance are in the
+[static review](../.omo/evidence/consolidation-finalization-20261003/static-review/report.md),
+whose pre-recovery discussion of twenty unavailable cases is superseded by
+this twelve-executed/eight-held disposition.
+
+Current required hosted collection lacks the jsonschema chain and includes
+original-input requirements broader than the bounded passes. The tracked
+proposal contains the four exact hash-pinned extra wheels, zero-conflict/pin-
+change result, future separate manual verification job, existing installer
+reuse, retrieval/cache boundaries and preflight/tests. It was not applied;
+historical execution locks, required CI wiring, baselines and partitions are
+unchanged. A separate job cannot override required CI failure.
+
+The 25 exact M4 original object/path/hash pairs are locally available. The
+currently published carrier `work/resumable-3w-hpo-sdumont2` at `b5800be0`,
+plus main, supports their full all-branches retention association. This is not
+a fresh-clone certificate; required original objects must fail closed if absent.
+Task-13 provenance/distribution remains blocked: the exhausted helper search
+was not repeated, the mutable helper was not executed and no oracle was
+reconstructed. Checkpoint 9, Stage-2 shared/GPU, full segmented lifecycle,
+external-data/model, backup and retirement dispositions are unchanged.
+
+PR #35 remains a different OPEN/DRAFT revision `fbad29de1f45b169468ae9f7edfbdefbf56abcdb`.
+Its fifteen PR-only commits, checks and old body do not describe or certify
+this integration. Proposed publication is an ordinary non-force publication
+of this integration branch and a **new draft PR against main**, after separate
+remote authorization, using the final docs descendant with the tested source
+identities and explicit blockers. Draft review is possible; merge readiness
+remains held. No PR change, remote write, dependency/CI change, experiment,
+real scheduler/container/GPU execution, history rewrite, historical evidence
+change, deletion or pruning was performed.
