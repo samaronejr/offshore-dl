@@ -1,0 +1,884 @@
+{
+  "format_version": 1,
+  "classification": "recorded-observation diagnostic replay; not an objective or historical acceptance oracle",
+  "source_checkpoint": "7671bfadf9664e6247309809e49eb3bda9fb80fd",
+  "fixture_source_sha256": "8218bde040faccf488b2ff241c212916af1d7a5a9367abe1708ec6ae2d195514",
+  "local_reference_trace_sha256": "0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a",
+  "hosted_run_id": 37219697853,
+  "hosted_run_attempt": 1,
+  "hosted_source": "ecf387a8618a2d3f255de72d5208f0ff09918873",
+  "hosted_trace_sha256": "f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4",
+  "suggestion_order": [
+    "lr",
+    "hidden",
+    "dropout"
+  ],
+  "search_space": {
+    "lr": {
+      "type": "float",
+      "low": 0.001,
+      "high": 0.1,
+      "log": true
+    },
+    "hidden": {
+      "type": "int",
+      "low": 4,
+      "high": 16
+    },
+    "dropout": {
+      "type": "float",
+      "low": 0,
+      "high": 0.5
+    }
+  },
+  "direction": "maximize",
+  "sampler": {
+    "name": "TPESampler",
+    "seed": 42,
+    "optuna_version": "4.9.0",
+    "numpy_version": "2.3.5"
+  },
+  "pruner": {
+    "name": "MedianPruner",
+    "parameters": "defaults"
+  },
+  "trials": [
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 0,
+      "params": {
+        "dropout": 0.36599697090570255,
+        "hidden": 16,
+        "lr": 0.005611516415334507
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 0.7833333333333333,
+        "2": 0.8555555555555555,
+        "3": 0.8916666666666666,
+        "4": 0.9133333333333333
+      },
+      "number": 1,
+      "params": {
+        "dropout": 0.07799726016810132,
+        "hidden": 6,
+        "lr": 0.015751320499779727
+      },
+      "state": "COMPLETE",
+      "value": 0.9133333333333333
+    },
+    {
+      "intermediate_values": {
+        "0": 0.698421260833603,
+        "1": 0.8005995193056904,
+        "2": 0.7189181980556454,
+        "3": 0.7811794952236563,
+        "4": 0.734943596178925
+      },
+      "number": 2,
+      "params": {
+        "dropout": 0.3005575058716044,
+        "hidden": 15,
+        "lr": 0.0013066739238053278
+      },
+      "state": "COMPLETE",
+      "value": 0.734943596178925
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 0.890625,
+        "4": 0.9125
+      },
+      "number": 3,
+      "params": {
+        "dropout": 0.48495492608099716,
+        "hidden": 4,
+        "lr": 0.02607024758370768
+      },
+      "state": "COMPLETE",
+      "value": 0.9125
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 4,
+      "params": {
+        "dropout": 0.09091248360355031,
+        "hidden": 6,
+        "lr": 0.04622589001020832
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 0.1728395061728395
+      },
+      "number": 5,
+      "params": {
+        "dropout": 0.2623782158161189,
+        "hidden": 7,
+        "lr": 0.002327067708383781
+      },
+      "state": "PRUNED",
+      "value": 0.1728395061728395
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 0.6728256812243374,
+        "2": 0.7818837874828917,
+        "3": 0.8364128406121687,
+        "4": 0.7018346750054583
+      },
+      "number": 6,
+      "params": {
+        "dropout": 0.30592644736118974,
+        "hidden": 7,
+        "lr": 0.007309539835912915
+      },
+      "state": "COMPLETE",
+      "value": 0.7018346750054583
+    },
+    {
+      "intermediate_values": {
+        "0": 0.5375939849624061
+      },
+      "number": 7,
+      "params": {
+        "dropout": 0.18318092164684585,
+        "hidden": 7,
+        "lr": 0.0019010245319870357
+      },
+      "state": "PRUNED",
+      "value": 0.5375939849624061
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 8,
+      "params": {
+        "dropout": 0.09983689107917987,
+        "hidden": 14,
+        "lr": 0.008168455894760165
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 0.9121951219512195
+      },
+      "number": 9,
+      "params": {
+        "dropout": 0.023225206359998862,
+        "hidden": 11,
+        "lr": 0.01067748270948136
+      },
+      "state": "COMPLETE",
+      "value": 0.9121951219512195
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 10,
+      "params": {
+        "dropout": 0.4847685553939329,
+        "hidden": 11,
+        "lr": 0.07999539861368686
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 11,
+      "params": {
+        "dropout": 0.3951735669692687,
+        "hidden": 11,
+        "lr": 0.07321173243252596
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 12,
+      "params": {
+        "dropout": 0.17645740057178558,
+        "hidden": 16,
+        "lr": 0.03292848205689201
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 0.5555555555555555
+      },
+      "number": 13,
+      "params": {
+        "dropout": 0.3878591856443671,
+        "hidden": 13,
+        "lr": 0.002904047691849972
+      },
+      "state": "PRUNED",
+      "value": 0.5555555555555555
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 0.7719298245614035,
+        "2": 0.839393545592376,
+        "3": 0.6829077322936972,
+        "4": 0.7463261858349578
+      },
+      "number": 14,
+      "params": {
+        "dropout": 0.1919663099593179,
+        "hidden": 9,
+        "lr": 0.004646600110548901
+      },
+      "state": "COMPLETE",
+      "value": 0.7463261858349578
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 0.8924731182795699,
+        "4": 0.9139784946236559
+      },
+      "number": 15,
+      "params": {
+        "dropout": 0.0053328014399816465,
+        "hidden": 4,
+        "lr": 0.03733787021035914
+      },
+      "state": "COMPLETE",
+      "value": 0.9139784946236559
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 16,
+      "params": {
+        "dropout": 0.3957346661249761,
+        "hidden": 9,
+        "lr": 0.018891004279026558
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 17,
+      "params": {
+        "dropout": 0.23742906691509508,
+        "hidden": 13,
+        "lr": 0.05017252716824918
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 0.44656084656084655
+      },
+      "number": 18,
+      "params": {
+        "dropout": 0.10404805619729238,
+        "hidden": 9,
+        "lr": 0.004336217999905133
+      },
+      "state": "PRUNED",
+      "value": 0.44656084656084655
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 19,
+      "params": {
+        "dropout": 0.3336228052393175,
+        "hidden": 16,
+        "lr": 0.09818226878189118
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 0.5555555555555555
+      },
+      "number": 20,
+      "params": {
+        "dropout": 0.15337320300512391,
+        "hidden": 5,
+        "lr": 0.0010973049225197452
+      },
+      "state": "PRUNED",
+      "value": 0.5555555555555555
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 21,
+      "params": {
+        "dropout": 0.0797654491534234,
+        "hidden": 14,
+        "lr": 0.008448916204240814
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 0.99
+      },
+      "number": 22,
+      "params": {
+        "dropout": 0.09987303395258834,
+        "hidden": 14,
+        "lr": 0.005303445457436022
+      },
+      "state": "COMPLETE",
+      "value": 0.99
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 23,
+      "params": {
+        "dropout": 0.13796541900172785,
+        "hidden": 15,
+        "lr": 0.013472895874409424
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 0.894949494949495
+      },
+      "number": 24,
+      "params": {
+        "dropout": 0.05703120463033185,
+        "hidden": 12,
+        "lr": 0.003456453114310328
+      },
+      "state": "PRUNED",
+      "value": 0.894949494949495
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 25,
+      "params": {
+        "dropout": 0.2284236036482083,
+        "hidden": 16,
+        "lr": 0.006754322730837404
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 26,
+      "params": {
+        "dropout": 0.1334518760377763,
+        "hidden": 14,
+        "lr": 0.019948247966333602
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 27,
+      "params": {
+        "dropout": 0.04954731680876181,
+        "hidden": 15,
+        "lr": 0.01085930672261093
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1
+      },
+      "number": 28,
+      "params": {
+        "dropout": 0.35109973151032436,
+        "hidden": 10,
+        "lr": 0.05334649804498266
+      },
+      "state": "COMPLETE",
+      "value": 1
+    },
+    {
+      "intermediate_values": {
+        "0": 0.8668714797747056
+      },
+      "number": 29,
+      "params": {
+        "dropout": 0.4438872354180711,
+        "hidden": 6,
+        "lr": 0.0016143833737287737
+      },
+      "state": "PRUNED",
+      "value": 0.8668714797747056
+    }
+  ],
+  "hosted_parameter_sequence": [
+    {
+      "number": 0,
+      "params": {
+        "dropout": 0.36599697090570255,
+        "hidden": 16,
+        "lr": 0.005611516415334507
+      }
+    },
+    {
+      "number": 1,
+      "params": {
+        "dropout": 0.07799726016810132,
+        "hidden": 6,
+        "lr": 0.015751320499779727
+      }
+    },
+    {
+      "number": 2,
+      "params": {
+        "dropout": 0.3005575058716044,
+        "hidden": 15,
+        "lr": 0.0013066739238053278
+      }
+    },
+    {
+      "number": 3,
+      "params": {
+        "dropout": 0.48495492608099716,
+        "hidden": 4,
+        "lr": 0.02607024758370768
+      }
+    },
+    {
+      "number": 4,
+      "params": {
+        "dropout": 0.09091248360355031,
+        "hidden": 6,
+        "lr": 0.04622589001020832
+      }
+    },
+    {
+      "number": 5,
+      "params": {
+        "dropout": 0.2623782158161189,
+        "hidden": 7,
+        "lr": 0.002327067708383781
+      }
+    },
+    {
+      "number": 6,
+      "params": {
+        "dropout": 0.30592644736118974,
+        "hidden": 7,
+        "lr": 0.007309539835912915
+      }
+    },
+    {
+      "number": 7,
+      "params": {
+        "dropout": 0.18318092164684585,
+        "hidden": 7,
+        "lr": 0.0019010245319870357
+      }
+    },
+    {
+      "number": 8,
+      "params": {
+        "dropout": 0.09983689107917987,
+        "hidden": 14,
+        "lr": 0.008168455894760165
+      }
+    },
+    {
+      "number": 9,
+      "params": {
+        "dropout": 0.023225206359998862,
+        "hidden": 11,
+        "lr": 0.01067748270948136
+      }
+    },
+    {
+      "number": 10,
+      "params": {
+        "dropout": 0.4847685553939329,
+        "hidden": 11,
+        "lr": 0.07999539861368686
+      }
+    },
+    {
+      "number": 11,
+      "params": {
+        "dropout": 0.3951735669692687,
+        "hidden": 11,
+        "lr": 0.07321173243252597
+      }
+    },
+    {
+      "number": 12,
+      "params": {
+        "dropout": 0.17645740057178558,
+        "hidden": 16,
+        "lr": 0.03292848205689201
+      }
+    },
+    {
+      "number": 13,
+      "params": {
+        "dropout": 0.3878591856443671,
+        "hidden": 13,
+        "lr": 0.002904047691849972
+      }
+    },
+    {
+      "number": 14,
+      "params": {
+        "dropout": 0.1919663099593179,
+        "hidden": 9,
+        "lr": 0.004646600110548901
+      }
+    },
+    {
+      "number": 15,
+      "params": {
+        "dropout": 0.005332801439981619,
+        "hidden": 4,
+        "lr": 0.03733787021035914
+      }
+    },
+    {
+      "number": 16,
+      "params": {
+        "dropout": 0.3957346661249761,
+        "hidden": 9,
+        "lr": 0.018891004279026558
+      }
+    },
+    {
+      "number": 17,
+      "params": {
+        "dropout": 0.23742906691509508,
+        "hidden": 13,
+        "lr": 0.05017252716824918
+      }
+    },
+    {
+      "number": 18,
+      "params": {
+        "dropout": 0.10404805619729238,
+        "hidden": 9,
+        "lr": 0.004336217999905133
+      }
+    },
+    {
+      "number": 19,
+      "params": {
+        "dropout": 0.3336228052393175,
+        "hidden": 16,
+        "lr": 0.0981822687818913
+      }
+    },
+    {
+      "number": 20,
+      "params": {
+        "dropout": 0.1533732030051239,
+        "hidden": 5,
+        "lr": 0.0010973049225197452
+      }
+    },
+    {
+      "number": 21,
+      "params": {
+        "dropout": 0.0797654491534234,
+        "hidden": 14,
+        "lr": 0.008448916204240814
+      }
+    },
+    {
+      "number": 22,
+      "params": {
+        "dropout": 0.09987303395258834,
+        "hidden": 14,
+        "lr": 0.005303445457436022
+      }
+    },
+    {
+      "number": 23,
+      "params": {
+        "dropout": 0.13796541900172785,
+        "hidden": 15,
+        "lr": 0.013472895874409424
+      }
+    },
+    {
+      "number": 24,
+      "params": {
+        "dropout": 0.05703120463033185,
+        "hidden": 12,
+        "lr": 0.003456453114310328
+      }
+    },
+    {
+      "number": 25,
+      "params": {
+        "dropout": 0.2284236036482083,
+        "hidden": 16,
+        "lr": 0.006754322730837404
+      }
+    },
+    {
+      "number": 26,
+      "params": {
+        "dropout": 0.1334518760377763,
+        "hidden": 14,
+        "lr": 0.019948247966333602
+      }
+    },
+    {
+      "number": 27,
+      "params": {
+        "dropout": 0.04954731680876181,
+        "hidden": 15,
+        "lr": 0.01085930672261093
+      }
+    },
+    {
+      "number": 28,
+      "params": {
+        "dropout": 0.35109973151032436,
+        "hidden": 10,
+        "lr": 0.05334649804498267
+      }
+    },
+    {
+      "number": 29,
+      "params": {
+        "dropout": 0.44388723541807107,
+        "hidden": 6,
+        "lr": 0.0016143833737287737
+      }
+    }
+  ],
+  "six_differences": [
+    {
+      "trial": 11,
+      "parameter": "lr",
+      "local_decimal": "0.07321173243252596",
+      "hosted_decimal": "0.07321173243252597",
+      "local_binary64_hex": "0x1.2be010c7b3006p-4",
+      "hosted_binary64_hex": "0x1.2be010c7b3007p-4",
+      "absolute_binary64_difference": 1.3877787807814457e-17,
+      "relative_difference_to_local": 1.895568831212214e-16,
+      "ulp_distance": 1,
+      "distribution": {
+        "type": "float",
+        "low": 0.001,
+        "high": 0.1,
+        "log": true
+      },
+      "suggestion_position": 1,
+      "before_persistence_status": "original artifacts alone do not observe pre-persistence; pending fresh probe"
+    },
+    {
+      "trial": 15,
+      "parameter": "dropout",
+      "local_decimal": "0.0053328014399816465",
+      "hosted_decimal": "0.005332801439981619",
+      "local_binary64_hex": "0x1.5d7d8fc7e1630p-8",
+      "hosted_binary64_hex": "0x1.5d7d8fc7e1610p-8",
+      "absolute_binary64_difference": 2.7755575615628914e-17,
+      "relative_difference_to_local": 5.204689491631333e-15,
+      "ulp_distance": 32,
+      "distribution": {
+        "type": "float",
+        "low": 0,
+        "high": 0.5
+      },
+      "suggestion_position": 3,
+      "before_persistence_status": "original artifacts alone do not observe pre-persistence; pending fresh probe"
+    },
+    {
+      "trial": 19,
+      "parameter": "lr",
+      "local_decimal": "0.09818226878189118",
+      "hosted_decimal": "0.0981822687818913",
+      "local_binary64_hex": "0x1.9227921771e30p-4",
+      "hosted_binary64_hex": "0x1.9227921771e39p-4",
+      "absolute_binary64_difference": 1.249000902703301e-16,
+      "relative_difference_to_local": 1.2721247107030265e-15,
+      "ulp_distance": 9,
+      "distribution": {
+        "type": "float",
+        "low": 0.001,
+        "high": 0.1,
+        "log": true
+      },
+      "suggestion_position": 1,
+      "before_persistence_status": "original artifacts alone do not observe pre-persistence; pending fresh probe"
+    },
+    {
+      "trial": 20,
+      "parameter": "dropout",
+      "local_decimal": "0.15337320300512391",
+      "hosted_decimal": "0.1533732030051239",
+      "local_binary64_hex": "0x1.3a1bbad7eb0fcp-3",
+      "hosted_binary64_hex": "0x1.3a1bbad7eb0fbp-3",
+      "absolute_binary64_difference": 2.7755575615628914e-17,
+      "relative_difference_to_local": 1.809675684656703e-16,
+      "ulp_distance": 1,
+      "distribution": {
+        "type": "float",
+        "low": 0,
+        "high": 0.5
+      },
+      "suggestion_position": 3,
+      "before_persistence_status": "original artifacts alone do not observe pre-persistence; pending fresh probe"
+    },
+    {
+      "trial": 28,
+      "parameter": "lr",
+      "local_decimal": "0.05334649804498266",
+      "hosted_decimal": "0.05334649804498267",
+      "local_binary64_hex": "0x1.b503b70eb2d1ap-5",
+      "hosted_binary64_hex": "0x1.b503b70eb2d1bp-5",
+      "absolute_binary64_difference": 6.938893903907228e-18,
+      "relative_difference_to_local": 1.3007215390326534e-16,
+      "ulp_distance": 1,
+      "distribution": {
+        "type": "float",
+        "low": 0.001,
+        "high": 0.1,
+        "log": true
+      },
+      "suggestion_position": 1,
+      "before_persistence_status": "original artifacts alone do not observe pre-persistence; pending fresh probe"
+    },
+    {
+      "trial": 29,
+      "parameter": "dropout",
+      "local_decimal": "0.4438872354180711",
+      "hosted_decimal": "0.44388723541807107",
+      "local_binary64_hex": "0x1.c68a601cee0c3p-2",
+      "hosted_binary64_hex": "0x1.c68a601cee0c2p-2",
+      "absolute_binary64_difference": 5.551115123125783e-17,
+      "relative_difference_to_local": 1.2505687661636668e-16,
+      "ulp_distance": 1,
+      "distribution": {
+        "type": "float",
+        "low": 0,
+        "high": 0.5
+      },
+      "suggestion_position": 3,
+      "before_persistence_status": "original artifacts alone do not observe pre-persistence; pending fresh probe"
+    }
+  ]
+}
