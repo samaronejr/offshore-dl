@@ -249,7 +249,8 @@ def test_committed_hosted_baseline_is_readable_and_nonempty() -> None:
     )
 
     assert errors == []
-    assert len(nodes) == 28
+    assert len(nodes) == 27
+    assert "tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context" not in nodes
 
 
 @pytest.mark.parametrize("value", [None, True, "3"])
