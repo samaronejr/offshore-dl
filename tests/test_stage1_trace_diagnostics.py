@@ -28,8 +28,10 @@ def test_frozen_trace_refusal_keeps_exact_diagnostic_bytes(
         return 0, 'controlled synthetic output'
 
     monkeypatch.setattr(fixture_tests, 'fixture_process', completed_synthetic_process)
+    uninterrupted = unwrap(fixture_tests.uninterrupted_plain)(RootFactory())
+    assert uninterrupted.trace_bytes == trace
     with pytest.raises(AssertionError) as caught:
-        unwrap(fixture_tests.plain)(RootFactory())
+        fixture_tests.test_frozen_reference_trace_agreement(uninterrupted)
     diagnostic, _end = json.JSONDecoder().raw_decode(str(caught.value))
     assert diagnostic['kind'] == 'stage1_frozen_trace_mismatch'
     assert diagnostic['trace_utf8'].encode('utf-8') == trace

@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import version
 from pathlib import Path
@@ -38,6 +38,13 @@ from tests.stage1_fixture.fixture import make_cfg
 REPO = Path(__file__).resolve().parents[1]
 COMMAND = [sys.executable, 'tests/stage1_fixture/run_fixture.py']
 RECEIPTS: list[dict[str, object]] = []
+FROZEN_REFERENCE_SHA256 = '0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a'
+
+
+@dataclass(frozen=True)
+class PlainRun:
+    root: Path
+    trace_bytes: bytes
 
 
 def fixture_process(root, *, stop=None, env=None, kill_trial=None, mode='segmented',
@@ -131,14 +138,25 @@ def _plain_trace_failure_detail(root: Path, trace_bytes: bytes) -> str:
 
 
 @pytest.fixture(scope='module')
-def plain(tmp_path_factory):
+def uninterrupted_plain(tmp_path_factory: pytest.TempPathFactory) -> PlainRun:
     root = tmp_path_factory.mktemp('segments-plain')
     code, output = fixture_process(root, mode='plain')
     assert code == 0, output
-    trace_bytes = (root / 'trace.json').read_bytes()
-    assert hashlib.sha256(trace_bytes).hexdigest() == (
-        '0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a'), _plain_trace_failure_detail(root, trace_bytes)
-    return trial_section(root)
+    return PlainRun(root, (root / 'trace.json').read_bytes())
+
+
+@pytest.fixture
+def plain(uninterrupted_plain: PlainRun) -> dict[str, object]:
+    # Parse immutable bytes separately for each replay case; resumed runs own
+    # their output roots and cannot modify another case's reference objects.
+    trace = json.loads(uninterrupted_plain.trace_bytes)
+    return {'trials': trace['trials'], 'best_trial': trace['best_trial']}
+
+
+def test_frozen_reference_trace_agreement(uninterrupted_plain: PlainRun) -> None:
+    assert hashlib.sha256(uninterrupted_plain.trace_bytes).hexdigest() == (
+        FROZEN_REFERENCE_SHA256), _plain_trace_failure_detail(
+            uninterrupted_plain.root, uninterrupted_plain.trace_bytes)
 
 
 def test_a_b_multisegment_and_sigkill(tmp_path, plain):
