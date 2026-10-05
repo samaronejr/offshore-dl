@@ -1,6 +1,102 @@
 # Bounded local consolidation record
 
-**Latest checkpoint — Stage-1 test-contract amendment, 2026-10-05 UTC:**
+**Latest checkpoint — CI ownership migration, 2026-10-05 UTC:**
+Accepted hosted Stage-1 obligation B at `195611c4a42b5bde12092418e75c0db3fd013070`
+is retained; obligation A failed. The approved migration derives three separate
+verdicts from the same full measurement. Executable checkpoint
+`b323e06e36256ea47391dd089cbd53e0bb691e01`, tree
+`a7378eec07e1f8047476df63d16ff1483f049207`, is locally verified. New hosted
+derived results remain pending publication at this cutoff. The full comparator,
+selection, 27 baseline entries, sweep resolution, guards, scientific assertions,
+locks, environment and inputs remain unchanged. Start with the
+[current review](consolidation-review.md) and
+[exact proposed protected-check transition](ci-partitions.md#proposed-protected-check-transition-after-review).
+The administrative transition is not applied; PR #36 remains draft/private.
+
+## CI ownership decision and verification — 2026-10-05
+
+Engineering verification means no new current-code/self-contained regressions
+under the existing baseline/resolution rules, including three real replay nodes
+and checkpoint/RNG negatives. It does not mean zero debt or complete coverage.
+Frozen-reference agreement retains the exact historical full-byte assertion in
+its current node and proves byte agreement only. Scientific acceptance retains
+original/model inputs, exact assertions, authenticated identities/runtime and
+authorized resources. Unavailable/unauthorized requirements are unmet. Full
+acceptance requires all applicable obligations; engineering green cannot promote it.
+
+Authenticated run `37257268554`, attempt 1, artifact `11326042116`, ZIP SHA256
+`bc1534d3cef84f780b14f1f67f2bea269aab829b689c795aac0f437029a6e466`,
+belongs to source `195611c4` / tree `f6f19cde`. Original ZIP and all 19 member
+bytes remain under `.omo/evidence/consolidation-stage1-hosted-contract-verification-20261005/`.
+It has 7,108 collected, 7,089 selected, 19 deselected, 6,935 passed, 45 failures,
+74 errors, 35 skips and zero collection errors. All three actual replay bodies,
+both repaired TiRex shape nodes and the exact sweep resolution passed. The
+reference node failed with expected `0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`
+and actual `f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4`.
+No nested synthetic sentinel replaces these outcomes. Replay subprocess/checkpoint
+files beyond exported diagnostics were not exported, and original execution
+runtime metadata remains unrecovered.
+
+| Ownership | Exact retained-run evaluation |
+| --- | --- |
+| Engineering | 6,997 identities = 6,935 executed passes + 27 maintained failures + 35 skips; pass with debt/coverage gaps |
+| Reference | One identity; failed obligation A |
+| Scientific | 91 identities = 74 policy refusals + 17 data/artifact failures; unmet acceptance/prerequisites |
+| Full comparator | Original failure with 92 unbaselined requirements; pure recomputation produces byte-identical verdict JSON |
+| Proof | Exact union of 7,089 selected identities, empty pairwise intersections, unique assignment, no missing nodes |
+| Other coverage | Same 19 deselections, derived from existing local source collection, not recovered hosted output; 63 additional passing storage subtests accounted separately from JUnit and unchanged source, not invented per-subtest hosted observations |
+
+The manifest specifies every fixed non-engineering node's prerequisites, reason,
+specification basis and satisfying evidence. The 74+17 set is not a complete
+prerequisite census. All 35 skips remain engineering coverage facts: five
+environment gaps and 30 data-backed/fake-model or mixed M4 contracts. New tests
+default to engineering; unknown model capabilities, ambiguous/broad ownership,
+missing/malformed evidence and unreviewed skips reject a passing verdict.
+Baseline skips/missing executions never resolve debt or count as repairs.
+
+The same-process collection observer, inherited child PID and separate hash index
+preserve raw measurement bytes. Three report-only contexts evaluate that artifact,
+even after its expected full-verdict failure. Source/attempt, manifest, environment,
+counts, identities and required producer outcomes must agree. Unexpected setup/
+upload failure or cancellation cannot yield green. The report-only jobs install
+no packages and execute no tests; the locked-job verifier limits this exact
+exception to bounded commands and pinned actions. Existing dependency-bearing
+lanes retain their common locked installer. Partition facts and three-set
+comparison are extracted from existing utilities, not replacement frameworks.
+
+Verification: **258 focused passes**, including policy/observer/producer negatives,
+baseline/resolution, shard partial-collection/error/timeout rejection, workflow
+and model-loading boundary checks. The first command selected a nonexistent
+test path; the next attempt retained 249 passes and three wiring failures before
+their correction. No replay training or numerical probe was repeated. Scope Ruff
+0.16.3 is clean; main-relative result is zero introduced / 136 inherited / 31
+resolved. Same-environment typing has six inherited errors, 503 warnings and zero
+introduced errors; its exit remains 1. The shard family remains 685.
+
+Collection-only proof at `b323e06e` / `a7378eec` contains 7,165 selected and
+7,184 collected, the same 19 deselections, zero collection errors and 76 added
+engineering policy/observer/installer-contract instances. All prior nodes remain;
+74 actual model requirements exactly match reviewed assignments. This prospective
+source coverage is not another hosted test execution receipt.
+
+Receipts are under `.omo/evidence/consolidation-ci-ownership-20261005/`:
+`retained-run-policy-final`, `candidate-selection-proof.json`, `verification-final-2`,
+`preservation-and-policy-final` and `collection-observer`. Independent review is
+`.omo/evidence/consolidation-ci-ownership-gate-review.md`. Seventeen protected
+tracked files are byte-checked against `195611c4`, including both baselines,
+selection, all five locks, guards, Stage-1 tests and sampler sources. Approved
+CPython binary identity and actual parent/fresh-child native imports are verified.
+Detailed originals/inputs are not staged or included by this tracked summary.
+
+The separate administrative proposal replaces only `baseline-vs-head` with
+`engineering-verification` as main's required context (app 15368), preserving
+the other 28 checks, strict freshness and every other setting. Full/reference/
+scientific results remain necessary for their claims; the full job keeps running.
+No protection is changed. Eight original-input gates, task-13, asset distribution/
+authorization, checkpoint 9 and deferred scientific/lifecycle/retirement work
+remain open.
+
+**Earlier checkpoint — Stage-1 test-contract amendment, 2026-10-05 UTC:**
 Continue the existing draft PR #36 from published
 `c67ce99e84c8fb2d047988eb811bb52d89a83cdc`, tree
 `ec9c61bf10968f33c43f5cc269b2a3cf7f71e466`, recorded base

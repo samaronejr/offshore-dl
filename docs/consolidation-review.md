@@ -1,6 +1,79 @@
 # Local consolidation review package
 
-**Current checkpoint: limited Stage-1 test-contract amendment, locally verified.** Starting
+**Current checkpoint: CI ownership migration, 2026-10-05.** Executable
+revision `b323e06e36256ea47391dd089cbd53e0bb691e01`, tree
+`a7378eec07e1f8047476df63d16ff1483f049207`, descends from published
+`195611c4a42b5bde12092418e75c0db3fd013070`. The same full hosted measurement
+and `baseline-vs-head` verdict remain intact. Three independently named checks
+derive engineering, reference and scientific outcomes from that one measurement.
+Engineering success establishes source-integration evidence, not full scientific
+acceptance. PR #36 remains draft/private; branch protection is unchanged.
+
+Authenticated [run 37257268554, attempt 1](https://github.com/samaronejr/offshore-dl/actions/runs/37257268554)
+at `195611c4` has **7,089 selected / 6,935 passed / 119 non-successful /
+35 skipped / zero collection errors**, and 19 deselections. Artifact
+`11326042116` has ZIP SHA256
+`bc1534d3cef84f780b14f1f67f2bea269aab829b689c795aac0f437029a6e466`.
+Original ZIP and all 19 member bytes remain unchanged. All three actual Stage-1
+replay bodies, both repaired TiRex nodes and the declared sweep resolution passed.
+**Same-runtime replay passed in this hosted execution; frozen-reference agreement
+failed.** Expected trace digest remains
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`;
+actual is `f0ad8f82d3366ff2136b7b0979fd37821cbf0e11b40d59a9042fa1f859e86cb4`.
+Obligation B is closed only for that revision/runtime; no numerical mechanism
+or missing original runtime metadata is recovered.
+
+| Retained measurement ownership | Exact derived result |
+| --- | --- |
+| Engineering | 6,997 nodes: 6,935 executed passes, all 27 maintained failures and all 35 skips. Pass under no-new-regression rules, with debt visible and coverage incomplete. |
+| Reference | One exact node; failed obligation A. |
+| Scientific | 91 exact nodes: 74 real-weight policy refusals and 17 inspected original-data/artifact failures. Prerequisites and acceptance remain unmet. |
+| Original full comparator | Still fails with 92 unbaselined requirements. Pure recomputation gives byte-identical verdict JSON. |
+
+The manifest records every non-engineering assignment's prerequisites, reason,
+specification basis and satisfying evidence. The 74+17 set is bounded, not a
+repository-wide prerequisite census. All 7,089 identities have exactly one owner;
+the reused partition utility proves union equality and disjointness with no
+missing/duplicate assignment. All 35 skips stay engineering coverage facts,
+not exemptions or passes: five environment gaps and 30 data-backed/fake-model
+or mixed M4 contracts. The exact 19 deselections are derived from the prior
+source-bound local collection, not relabelled as recovered hosted output.
+New tests default to engineering; unknown model requirements, broad/ambiguous
+ownership, invalid evidence and unreviewed engineering skips fail validation.
+Baseline skips/missing executions never count as resolution.
+
+Fresh **collection only** at `b323e06e` contains 7,165 selected identities,
+all prior 7,089 plus 76 engineering policy/observer/installer-contract instances,
+with the same 19 deselections, zero collection errors and 74 model requirements.
+No second full execution, replay training or numerical probe produced the policy
+results. **258 focused checks pass**, including malformed/truncated/wrong-source
+inputs, false ownership/resolution/acceptance, upstream cancellation or failed
+setup/upload, child isolation and existing unauthorized model-loading boundaries.
+An initial command used a nonexistent test path; the next attempt retained
+249 passes and three wiring failures before their correction. All attempts remain.
+
+Scope Ruff 0.16.3 is clean; unchanged main-relative accounting is **zero introduced /
+136 inherited / 31 resolved**. Typing exits 1 with **six inherited errors /
+503 warnings / zero introduced errors**, verified against starting utility bytes
+under the same interpreter. No baseline or typing debt is repaired. Both baseline
+files, original selection/locks/guards/Stage-1 tests/sampler sources remain unchanged.
+New report-only jobs use no package installation or test execution. Required
+producer outcomes and input/source/manifest/hash bindings must agree even after
+the expected full-verdict failure; absent or inconsistent evidence cannot go green.
+
+Detailed local receipts are under `.omo/evidence/consolidation-ci-ownership-20261005/`;
+this tracked summary does not publish originals or inputs. New hosted derived
+results remain pending publication at this record's cutoff. See
+[implemented ownership and the exact administrative proposal](ci-partitions.md#ownership-verdicts-from-one-full-measurement).
+Only the proposed substitution of `engineering-verification` for
+`baseline-vs-head`'s required merge-gate role remains subject to separate approval;
+all 28 other checks/protections stay unchanged. Full/reference/scientific results
+and applicable coverage/resource obligations remain necessary for their claims.
+Eight original-input gates, task-13, asset/model authorization, checkpoint 9 and
+deferred lifecycle/scientific/retirement requirements remain open. No merge
+acceptance follows from this migration.
+
+**Dated local checkpoint: limited Stage-1 test-contract amendment.** Starting
 publication is `c67ce99e84c8fb2d047988eb811bb52d89a83cdc`, tree
 `ec9c61bf10968f33c43f5cc269b2a3cf7f71e466`, on the existing private draft
 PR #36. The approved split retains two separately observable requirements
@@ -84,8 +157,9 @@ No production arithmetic is repaired or forced to workstation bytes.
 The original local execution metadata was not recovered; exact fresh
 observation-payload reproduction is a separate provenance claim. Local
 same-runtime agreement does not establish hosted replay or scientific
-correctness. Full selection still requires both obligations; broader
-engineering/scientific CI separation remains proposal-only. The 74 policy
+correctness. Full selection still requires both obligations. The ownership
+proposal was subsequently approved and implemented above; its administrative
+protected-check transition remains proposal-only. The 74 policy
 refusals, external assets, eight original-input gates, task-13 distribution,
 checkpoint 9 and deferred lifecycle/scientific acceptance remain open.
 
@@ -273,6 +347,10 @@ source remain unchanged. No Stage-1 repair or numerical-contract migration is
 implemented here.
 
 ### Proposal only: engineering CI and scientific acceptance ownership
+
+This is the retained pre-approval proposal. Its bounded ownership migration is
+implemented in the current checkpoint; it changes neither test selection nor
+branch protection. The separate protected-check transition still requires review.
 
 Keep two explicit outcomes, **engineering verification** and **asset-backed
 scientific acceptance**, with node ownership that prevents engineering green
