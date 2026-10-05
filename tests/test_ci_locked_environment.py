@@ -209,3 +209,23 @@ def test_checked_in_ruff_delta_job_is_declared_lint_only() -> None:
 
     assert "ruff-delta" in report["lint_only_jobs"]
     assert report["status"] == "pass", report["errors"]
+
+
+def test_ownership_job_only_retrieves_and_evaluates_evidence() -> None:
+    report = verifier.build_report(CI_WORKFLOW)
+    assert report["status"] == "pass", report["errors"]
+    assert report["report_only_jobs"] == ["ownership-verdicts"]
+
+
+@pytest.mark.parametrize("command", [
+    "python -m pytest -q tests", "python -m pip install torch",
+    "python -c 'import offshore_dl'", "bash scripts/train.sh",
+    "python -m scripts.ci.hosted_ci_ownership evaluate; python -m pytest tests",
+])
+def test_report_only_identity_cannot_hide_an_unlocked_execution(tmp_path: Path, command: str) -> None:
+    document = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    job = document["jobs"]["ownership-verdicts"]
+    job["steps"].append({"name": "unapproved execution", "run": command})
+    report = verifier.build_report(write_workflow(tmp_path, {"ownership-verdicts": job}))
+    assert report["status"] == "fail"
+    assert any("report-only" in error for error in report["errors"])

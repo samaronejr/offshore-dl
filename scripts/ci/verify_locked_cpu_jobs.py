@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Prove every blocking CPU job installs the one locked CPU environment.
+"""Verify locked test environments and narrowly bounded report-only jobs.
 
 A lane that resolves its own dependencies can pass against an environment the
 hosted baseline was never measured in, so this check is structural rather than
-advisory: it reads the workflow and fails when any blocking job deviates.
+advisory: it reads the workflow and fails when a test job deviates. The named
+ownership reporter only retrieves evidence and invokes the stdlib evaluator.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from pathlib import Path
 from typing import Any, Final
 
@@ -38,6 +40,33 @@ FORBIDDEN_SUBSTRINGS: Final = (
 # Exempt from the locked install because they never import the project. Kept safe
 # by forbidding pytest here, so such a job cannot become an unlocked test lane.
 LINT_ONLY_JOBS: Final = ("ruff-delta",)
+REPORT_ONLY_JOBS: Final = ("ownership-verdicts",)
+
+
+def _report_commands_are_bounded(steps: list[dict[str, Any]]) -> bool:
+    allowed = (("mkdir", "-p"), ("gh", "api"), ("gh", "run", "download"),
+               ("python", "-m", "scripts.ci.hosted_ci_ownership", "evaluate"))
+    commands = [command for step in steps
+                for command in str(step.get("run", "")).replace("\\\n", " ").splitlines()
+                if command.strip()]
+    if not commands:
+        return False
+    allowed_actions = {
+        PINNED_CHECKOUT, PINNED_SETUP_PYTHON,
+        "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+    }
+    if any(step.get("uses") and step["uses"] not in allowed_actions for step in steps):
+        return False
+    for command in commands:
+        if any(token in command for token in (";", "&&", "|", "$(", "`")):
+            return False
+        try:
+            tokens = tuple(shlex.split(command))
+        except ValueError:
+            return False
+        if not any(tokens[:len(prefix)] == prefix for prefix in allowed):
+            return False
+    return any("python -m scripts.ci.hosted_ci_ownership evaluate" in command for command in commands)
 
 
 def _load_workflow(path: Path) -> dict[str, Any]:
@@ -72,15 +101,19 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
         steps = _steps(job)
         text = _job_text(job)
         lint_only = name in LINT_ONLY_JOBS
+        report_only = name in REPORT_ONLY_JOBS
 
         uses_installer = any(INSTALLER in str(step.get("run", "")) for step in steps)
         installs_locked[name] = uses_installer
-        if not uses_installer and not lint_only:
+        if not uses_installer and not lint_only and not report_only:
             errors.append(f"job {name} does not install through {INSTALLER}")
         if lint_only and "pytest" in text:
             errors.append(
                 f"lint-only job {name} runs pytest and must install the locked environment"
             )
+        if report_only and ("pytest" in text or "pip install" in text
+                            or not _report_commands_are_bounded(steps)):
+            errors.append(f"report-only job {name} must only retrieve and evaluate retained evidence")
 
         for forbidden in FORBIDDEN_SUBSTRINGS:
             if forbidden in text:
@@ -96,7 +129,7 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
                         f"job {name} does not pin actions/setup-python to the reviewed SHA"
                     )
                 cache_path = str((step.get("with") or {}).get("cache-dependency-path", ""))
-                if cache_path.strip() != REQUIRED_CACHE_PATH and not lint_only:
+                if cache_path.strip() != REQUIRED_CACHE_PATH and not lint_only and not report_only:
                     errors.append(
                         f"job {name} caches on {cache_path!r} instead of {REQUIRED_CACHE_PATH!r}"
                     )
@@ -113,9 +146,10 @@ def build_report(workflow_path: Path | None = None) -> dict[str, object]:
         "jobs_not_installing_locked_environment": sorted(
             name
             for name, ok in installs_locked.items()
-            if not ok and name not in LINT_ONLY_JOBS
+            if not ok and name not in LINT_ONLY_JOBS and name not in REPORT_ONLY_JOBS
         ),
         "lint_only_jobs": sorted(set(LINT_ONLY_JOBS) & set(jobs)),
+        "report_only_jobs": sorted(set(REPORT_ONLY_JOBS) & set(jobs)),
         "forbidden_substrings": list(FORBIDDEN_SUBSTRINGS),
         "errors": errors,
     }

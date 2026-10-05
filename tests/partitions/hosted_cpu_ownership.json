@@ -1,0 +1,400 @@
+{
+  "schema_version": 1,
+  "default_owner": "engineering",
+  "reviewed_measurement": {
+    "source_sha": "195611c4a42b5bde12092418e75c0db3fd013070",
+    "tree": "f6f19cde5a620187f7dcc19c4a835122e84611c0",
+    "run_id": 37257268554,
+    "attempt": 1,
+    "artifact_id": 11326042116,
+    "zip_sha256": "bc1534d3cef84f780b14f1f67f2bea269aab829b689c795aac0f437029a6e466",
+    "selected": 7089
+  },
+  "engineering_required_node_ids": [
+    "tests/test_stage1_trial_segments.py::test_a_b_multisegment_and_sigkill",
+    "tests/test_stage1_trial_segments.py::test_c_tell_checkpoint_crash",
+    "tests/test_stage1_trial_segments.py::test_d_pruned_resume_and_l_last_fold"
+  ],
+  "reviewed_skip_node_ids": [
+    "tests/test_convtimenet.py::TestConvTimeNetCUDA::test_forward_features_cuda",
+    "tests/test_convtimenet.py::TestConvTimeNetCUDA::test_forward_raw_cuda",
+    "tests/test_m4_smoke_manifest_binding.py::test_all_slice_fingerprints_reconstruct_from_frozen_datasets",
+    "tests/test_m4_smoke_manifest_binding.py::test_twenty_non_vacuous_negative_probes",
+    "tests/test_zero_shot.py::TestChronosWrapper::test_cuda_input_passes_cpu_context_and_returns_cuda_output",
+    "tests/test_zero_shot.py::TestFMAvailability::test_timesfm_unavailable_raises",
+    "tests/test_zero_shot.py::TestFMAvailability::test_tirex_unavailable_raises",
+    "tests/test_zero_shot_evaluator.py::test_a_volve_h7_exact_completed_dl_sample_set",
+    "tests/test_zero_shot_evaluator.py::test_b_bounded_fill_and_context_are_strictly_causal",
+    "tests/test_zero_shot_evaluator.py::test_b_future_raw_changes_cannot_change_forecast[past_covariates-512]",
+    "tests/test_zero_shot_evaluator.py::test_b_future_raw_changes_cannot_change_forecast[past_covariates-90]",
+    "tests/test_zero_shot_evaluator.py::test_b_future_raw_changes_cannot_change_forecast[univariate-512]",
+    "tests/test_zero_shot_evaluator.py::test_b_future_raw_changes_cannot_change_forecast[univariate-90]",
+    "tests/test_zero_shot_evaluator.py::test_c_metrics_and_mase_are_the_dl_final_path",
+    "tests/test_zero_shot_evaluator.py::test_covariates_use_stored_contract_columns_without_target",
+    "tests/test_zero_shot_evaluator.py::test_d_identical_runs_and_persistence_identity",
+    "tests/test_zero_shot_evaluator.py::test_e_matrix_and_json_contract",
+    "tests/test_zero_shot_review.py::test_m1_stored_fill_is_not_claimed_bounded",
+    "tests/test_zero_shot_review.py::test_m2_numeric_target_unit_family_audit[ganymede]",
+    "tests/test_zero_shot_review.py::test_m2_numeric_target_unit_family_audit[volve]",
+    "tests/test_zero_shot_review.py::test_m3_compact_metrics_and_compressed_arrays",
+    "tests/test_zero_shot_scales.py::test_both_metric_scales_use_same_windows_and_scale_correct_train_mase",
+    "tests/test_zero_shot_scales.py::test_covariates_are_parquet_dynamic_columns_without_target[ganymede-7]",
+    "tests/test_zero_shot_scales.py::test_covariates_are_parquet_dynamic_columns_without_target[volve-11]",
+    "tests/test_zero_shot_scales.py::test_fm_receives_physical_history_not_stored_log",
+    "tests/test_zero_shot_scales.py::test_ganymede_has_physical_metrics_only",
+    "tests/test_zero_shot_scales.py::test_inverse_matches_original_workbook_all_six_wells[0]",
+    "tests/test_zero_shot_scales.py::test_inverse_matches_original_workbook_all_six_wells[1]",
+    "tests/test_zero_shot_scales.py::test_inverse_matches_original_workbook_all_six_wells[2]",
+    "tests/test_zero_shot_scales.py::test_inverse_matches_original_workbook_all_six_wells[3]",
+    "tests/test_zero_shot_scales.py::test_inverse_matches_original_workbook_all_six_wells[4]",
+    "tests/test_zero_shot_scales.py::test_inverse_matches_original_workbook_all_six_wells[5]",
+    "tests/test_zero_shot_scales.py::test_rescore_log_roundtrip_is_exact_and_source_is_unchanged",
+    "tests/test_zero_shot_scales.py::test_rescore_physical_uses_converted_predictions_targets_and_training",
+    "tests/test_zero_shot_scales.py::test_rescore_rejects_overwrite_or_mismatched_targets"
+  ],
+  "skip_coverage_policy": "Retain all 35 as unmet engineering coverage facts, not passes or non-engineering exemptions. Five are environment gaps; 28 fake-model/data regressions and the mixed M4 negative-probe node retain engineering semantics. New engineering skips require review; baseline skips never count as resolution.",
+  "groups": [
+    {
+      "id": "stage1-frozen-reference",
+      "owner": "reference",
+      "kind": "historical_bytes",
+      "node_ids": [
+        "tests/test_stage1_trial_segments.py::test_frozen_reference_trace_agreement"
+      ],
+      "capabilities": [
+        "cpu"
+      ],
+      "prerequisites": [
+        "Real uninterrupted tiny classification fixture; unchanged SHA256 0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a. Original runtime metadata remains unavailable."
+      ],
+      "basis": [
+        "tests/test_stage1_trial_segments.py:140",
+        "tests/stage1_fixture/fixture.py:36",
+        "docs/consolidation-record.md#stage-1-required-reference-and-replay-obligations"
+      ],
+      "satisfying_evidence": "Actual full-trace exact assertion passes under a source-bound runtime. Byte agreement is not historical execution metadata recovery."
+    },
+    {
+      "id": "nonconstant-models",
+      "owner": "scientific",
+      "kind": "model",
+      "node_ids": [
+        "tests/test_zero_shot_adapters.py::test_a_real_nonconstant_raw_scale_and_nan_history[chronos]",
+        "tests/test_zero_shot_adapters.py::test_a_real_nonconstant_raw_scale_and_nan_history[timesfm]",
+        "tests/test_zero_shot_adapters.py::test_a_real_nonconstant_raw_scale_and_nan_history[tirex]"
+      ],
+      "capabilities": [
+        "cpu",
+        "real_weights"
+      ],
+      "prerequisites": [
+        "Synthetic nonconstant/NaN histories; pinned pretrained backends and explicitly authorized CPU resources.",
+        "amazon/chronos-2@29ec3766d36d6f73f0696f85560a422f50e8498c",
+        "google/timesfm-2.5-200m-pytorch@1d952420fba87f3c6dee4f240de0f1a0fbc790e3",
+        "NX-AI/TiRex@63c740922493f5fbe60b277609ec62babfba2762",
+        "Compatible recorded backend environment and resource authorization; cached weights are not authorization."
+      ],
+      "basis": [
+        "tests/test_zero_shot_adapters.py:25",
+        "tests/test_zero_shot_adapters.py:279",
+        "tests/test_zero_shot_evaluator.py:183",
+        "docs/consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership"
+      ],
+      "satisfying_evidence": "All exact real-model assertions execute and pass with immutable weight/data identities, backend/runtime binding and independent resource authorization. A policy refusal or absent evidence is unmet."
+    },
+    {
+      "id": "constant-models",
+      "owner": "scientific",
+      "kind": "model",
+      "node_ids": [
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[chronos-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[timesfm-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_d_real_constant_within_one_percent_and_horizon_shape[tirex-90-512]"
+      ],
+      "capabilities": [
+        "cpu",
+        "real_weights"
+      ],
+      "prerequisites": [
+        "Exact listed horizon/context instances; pinned pretrained backends and explicitly authorized CPU resources.",
+        "amazon/chronos-2@29ec3766d36d6f73f0696f85560a422f50e8498c",
+        "google/timesfm-2.5-200m-pytorch@1d952420fba87f3c6dee4f240de0f1a0fbc790e3",
+        "NX-AI/TiRex@63c740922493f5fbe60b277609ec62babfba2762",
+        "Compatible recorded backend environment and resource authorization; cached weights are not authorization."
+      ],
+      "basis": [
+        "tests/test_zero_shot_adapters.py:25",
+        "tests/test_zero_shot_adapters.py:279",
+        "tests/test_zero_shot_evaluator.py:183",
+        "docs/consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership"
+      ],
+      "satisfying_evidence": "All exact real-model assertions execute and pass with immutable weight/data identities, backend/runtime binding and independent resource authorization. A policy refusal or absent evidence is unmet."
+    },
+    {
+      "id": "upstream-fidelity",
+      "owner": "scientific",
+      "kind": "model",
+      "node_ids": [
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cpu-90-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[chronos-cuda-90-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cpu-90-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[timesfm-cuda-90-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cpu-90-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-14-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-14-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-30-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-30-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-7-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-7-90]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-90-512]",
+        "tests/test_zero_shot_adapters.py::test_c_real_upstream_median_fidelity[tirex-cuda-90-90]"
+      ],
+      "capabilities": [
+        "cpu",
+        "cuda",
+        "real_weights"
+      ],
+      "prerequisites": [
+        "Exact CPU and CUDA device instances and same-device upstream median. The 24 CUDA instances require separately authorized GPU resources.",
+        "amazon/chronos-2@29ec3766d36d6f73f0696f85560a422f50e8498c",
+        "google/timesfm-2.5-200m-pytorch@1d952420fba87f3c6dee4f240de0f1a0fbc790e3",
+        "NX-AI/TiRex@63c740922493f5fbe60b277609ec62babfba2762",
+        "Compatible recorded backend environment and resource authorization; cached weights are not authorization."
+      ],
+      "basis": [
+        "tests/test_zero_shot_adapters.py:25",
+        "tests/test_zero_shot_adapters.py:279",
+        "tests/test_zero_shot_evaluator.py:183",
+        "docs/consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership"
+      ],
+      "satisfying_evidence": "All exact real-model assertions execute and pass with immutable weight/data identities, backend/runtime binding and independent resource authorization. A policy refusal or absent evidence is unmet."
+    },
+    {
+      "id": "chronos-covariates",
+      "owner": "scientific",
+      "kind": "model",
+      "node_ids": [
+        "tests/test_zero_shot_adapters.py::test_real_chronos_past_only_covariates"
+      ],
+      "capabilities": [
+        "cpu",
+        "real_weights"
+      ],
+      "prerequisites": [
+        "Pinned Chronos real weights, synthetic past covariates and explicitly authorized CPU resources.",
+        "amazon/chronos-2@29ec3766d36d6f73f0696f85560a422f50e8498c",
+        "Compatible recorded backend environment and resource authorization; cached weights are not authorization."
+      ],
+      "basis": [
+        "tests/test_zero_shot_adapters.py:25",
+        "tests/test_zero_shot_adapters.py:279",
+        "tests/test_zero_shot_evaluator.py:183",
+        "docs/consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership"
+      ],
+      "satisfying_evidence": "All exact real-model assertions execute and pass with immutable weight/data identities, backend/runtime binding and independent resource authorization. A policy refusal or absent evidence is unmet."
+    },
+    {
+      "id": "chronos-volve-evaluation",
+      "owner": "scientific",
+      "kind": "model",
+      "node_ids": [
+        "tests/test_zero_shot_evaluator.py::test_b_d_real_chronos_future_invariance_and_determinism"
+      ],
+      "capabilities": [
+        "cpu",
+        "real_weights"
+      ],
+      "prerequisites": [
+        "Pinned Chronos real weights plus all six processed Volve wells and grouped h7 protocol; independently authenticated data and authorized resources.",
+        "amazon/chronos-2@29ec3766d36d6f73f0696f85560a422f50e8498c",
+        "Compatible recorded backend environment and resource authorization; cached weights are not authorization."
+      ],
+      "basis": [
+        "tests/test_zero_shot_adapters.py:25",
+        "tests/test_zero_shot_adapters.py:279",
+        "tests/test_zero_shot_evaluator.py:183",
+        "docs/consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership"
+      ],
+      "satisfying_evidence": "All exact real-model assertions execute and pass with immutable weight/data identities, backend/runtime binding and independent resource authorization. A policy refusal or absent evidence is unmet."
+    },
+    {
+      "id": "real-feature-cache",
+      "owner": "scientific",
+      "kind": "data",
+      "node_ids": [
+        "tests/test_feature_cache.py::TestRealDataBitIdentity::test_cached_features_bit_identical_to_fresh[physics]",
+        "tests/test_feature_cache.py::TestRealDataBitIdentity::test_cached_features_bit_identical_to_fresh[standard]",
+        "tests/test_feature_cache.py::TestRealDataBitIdentity::test_cached_features_bit_identical_to_fresh[wavelet]",
+        "tests/test_feature_cache.py::TestRealDataBitIdentity::test_cached_features_bit_identical_to_fresh[window1440]",
+        "tests/test_feature_cache.py::TestRealDataBitIdentity::test_cached_features_bit_identical_to_fresh[window360]"
+      ],
+      "capabilities": [
+        "cpu",
+        "original_data"
+      ],
+      "prerequisites": [
+        "Original nonempty bounded 3W subset and exact standard/wavelet/physics/window360/window1440 configurations. Keep cached/fresh features and labels bit-identical; empty arrays are not acceptance."
+      ],
+      "basis": [
+        "tests/test_feature_cache.py:749",
+        "src/offshore_dl/data/feature_cache.py:172",
+        "configs/data/3w.yaml",
+        "docs/consolidation-review.md#proposal-only-engineering-ci-and-scientific-acceptance-ownership"
+      ],
+      "satisfying_evidence": "Authenticate original input/selection and run exact nonempty cache identities; provide source/runtime/input-bound evidence."
+    },
+    {
+      "id": "original-closure-accounting",
+      "owner": "scientific",
+      "kind": "artifact",
+      "node_ids": [
+        "tests/test_fhpo_closure_report.py::test_close_cumulative_budget_reporting",
+        "tests/test_fhpo_closure_report.py::test_close_cumulative_sacct_source",
+        "tests/test_fhpo_closure_report.py::test_close_cumulative_two_canonical_sources",
+        "tests/test_fhpo_closure_report.py::test_close_prior_source_duplicate_rejected",
+        "tests/test_fhpo_closure_report.py::test_close_prior_source_rejects_noncanonical_sacct",
+        "tests/test_fhpo_closure_report.py::test_matrix_real_c1_sealed_bundle",
+        "tests/test_fhpo_closure_report.py::test_matrix_real_c2_preflight_receipts"
+      ],
+      "capabilities": [
+        "cpu",
+        "original_artifacts"
+      ],
+      "prerequisites": [
+        "Independent original R8 budget, canonical C1 accounting, R7 malformed source and consistently sealed C1/C2 receipt/SQLite bundles; never copy a changing DB as sealed evidence."
+      ],
+      "basis": [
+        "tests/test_fhpo_closure_report.py:42",
+        "tests/test_fhpo_closure_report.py:170",
+        "tests/test_fhpo_closure_report.py:573",
+        "docs/consolidation-source-map.json"
+      ],
+      "satisfying_evidence": "Use independently sealed original accounting/snapshot inputs and pass the unchanged cumulative-accounting, rejection and matrix assertions."
+    },
+    {
+      "id": "original-screening-receipt",
+      "owner": "scientific",
+      "kind": "artifact",
+      "node_ids": [
+        "tests/test_fhpo_historical_artifacts.py::test_reference_screening_receipt_is_not_hpo"
+      ],
+      "capabilities": [
+        "cpu",
+        "original_artifacts"
+      ],
+      "prerequisites": [
+        "Original results/fsd2-20260914T120704Z/receipts/cell-00.attempt-1.json with authenticated screening_only/claim_grade provenance."
+      ],
+      "basis": [
+        "tests/test_fhpo_historical_artifacts.py:22",
+        "tests/test_fhpo_historical_artifacts.py:158",
+        "docs/consolidation-source-map.json"
+      ],
+      "satisfying_evidence": "Authenticate the original receipt and retain the historical validator's exact refusal."
+    },
+    {
+      "id": "original-campaign-identities",
+      "owner": "scientific",
+      "kind": "artifact",
+      "node_ids": [
+        "tests/test_fhpo_manifest.py::test_campaign_contract_and_input_identities"
+      ],
+      "capabilities": [
+        "cpu",
+        "original_data",
+        "original_artifacts",
+        "git_objects"
+      ],
+      "prerequisites": [
+        "Original thirteen Parquets, v2 Git bundle and producer Git/config objects pinned by scripts/forecasting_hpo_sd2_launch/campaign.json and the source map."
+      ],
+      "basis": [
+        "tests/test_fhpo_manifest.py:36",
+        "scripts/forecasting_hpo_sd2_launch/campaign.json",
+        "docs/consolidation-source-map.json"
+      ],
+      "satisfying_evidence": "Verify independent original data/bundle/producer identities and pass the unchanged campaign assertions."
+    },
+    {
+      "id": "original-staging-bundles",
+      "owner": "scientific",
+      "kind": "artifact",
+      "node_ids": [
+        "tests/test_fhpo_staging.py::test_sif_hash_mismatch_refuses_copy",
+        "tests/test_fhpo_staging.py::test_staging_happy_and_completed_root_is_not_overwritten",
+        "tests/test_fhpo_staging.py::test_staging_resolves_compute_source_from_campaign"
+      ],
+      "capabilities": [
+        "cpu",
+        "original_artifacts",
+        "git_objects",
+        "owned_fake_boundary"
+      ],
+      "prerequisites": [
+        "v1 bundle SHA256 4fbc073ba38d8dc158b720de820a9e511a37e978283e1b7d016da5d07c9d157e; producer a4b8cb87e31f959c5d612ca31d0917f3dbd1bb97/tree 6708f73410ff65c95ca055d4fe29eb021802f8c7.",
+        "v2 bundle SHA256 9d11e70dc51082e388be40f71f571d839c33693e6967ac8775abd43ae9b8c1c8; producer e34dd06ff609bf883f0095c8f5964adeb356b8c3/tree ecfb8a2199fcd0e3f2acfab9df589b31882d4139.",
+        "Existing synthetic Parquets/fake SIF and owned staging boundary; no real container/GPU execution."
+      ],
+      "basis": [
+        "tests/test_fhpo_staging.py:17",
+        "tests/test_fhpo_staging.py:33",
+        "tests/test_fhpo_staging.py:106",
+        "docs/consolidation-source-map.json"
+      ],
+      "satisfying_evidence": "Authenticate original bundles/producer objects and pass exact staging refusal/no-overwrite/source-resolution checks through the existing fake boundary."
+    }
+  ]
+}

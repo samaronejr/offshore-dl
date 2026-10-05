@@ -237,8 +237,13 @@ jobs:
       - name: Measure the manifest-defined hosted partition
         id: pytest-measurement
         if: steps.install.outcome == 'success' && steps.preflight.outcome == 'success'
+        env:
+          PYTEST_PLUGINS: scripts.ci.pytest_execution_policy,scripts.ci.hosted_ci_collection
+          OFFSHORE_DL_OWNERSHIP_COLLECTION: ${{ env.EVIDENCE_DIR }}/ownership-collection.json
+          OWNERSHIP_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
+          export OWNERSHIP_SOURCE_TREE="$(git rev-parse HEAD^{tree})"
           set +e
           python scripts/ci/select_hosted_cpu_partition.py run \
             --manifest "$PARTITION_MANIFEST" \
@@ -307,12 +312,87 @@ jobs:
           PY
           exit "$verdict_status"
 
+      - name: Seal the ownership evidence sidecar
+        if: always()
+        run: |
+          python -m scripts.ci.hosted_ci_ownership seal \
+            --bundle "$EVIDENCE_DIR" \
+            --collection "$EVIDENCE_DIR/ownership-collection.json" \
+            --manifest tests/partitions/hosted_cpu_ownership.json \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --output "$EVIDENCE_DIR/ownership-input-index.json"
+
       - name: Upload hosted baseline evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: hosted-baseline-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.EVIDENCE_DIR }}/
+          if-no-files-found: error
+          retention-days: 30
+
+  ownership-verdicts:
+    name: ${{ matrix.scope }}
+    needs: baseline-vs-head
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        scope:
+          - engineering-verification
+          - frozen-reference-agreement
+          - asset-backed-scientific-acceptance
+    env:
+      INPUT_DIR: ${{ github.workspace }}/ownership-input
+      OUTPUT_DIR: ${{ github.workspace }}/ownership-derived
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Python 3.11
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Retrieve the single full measurement and producer status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            > "$OUTPUT_DIR/producer-jobs.json"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "hosted-baseline-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --dir "$INPUT_DIR"
+      - name: Derive the independently named ownership verdict
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          OWNERSHIP_SCOPE: ${{ matrix.scope }}
+        run: |
+          python -m scripts.ci.hosted_ci_ownership evaluate \
+            --bundle "$INPUT_DIR" \
+            --collection "$INPUT_DIR/ownership-collection.json" \
+            --index "$INPUT_DIR/ownership-input-index.json" \
+            --manifest tests/partitions/hosted_cpu_ownership.json \
+            --producer "$OUTPUT_DIR/producer-jobs.json" \
+            --source-sha "$SOURCE_SHA" --base-sha "$BASE_SHA" \
+            --event-json "$GITHUB_EVENT_PATH" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --scope "$OWNERSHIP_SCOPE" --output "$OUTPUT_DIR/ownership-verdicts.json"
+      - name: Upload separate derived ownership reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ownership-${{ matrix.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.OUTPUT_DIR }}/
           if-no-files-found: error
           retention-days: 30
 
