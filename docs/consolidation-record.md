@@ -1,6 +1,31 @@
 # Bounded local consolidation record
 
-**Latest status — 2026-10-04:** Existing [PR #36](https://github.com/samaronejr/offshore-dl/pull/36)
+**Latest checkpoint — Stage-1 test-contract amendment, 2026-10-05 UTC:**
+Continue the existing draft PR #36 from published
+`c67ce99e84c8fb2d047988eb811bb52d89a83cdc`, tree
+`ec9c61bf10968f33c43f5cc269b2a3cf7f71e466`, recorded base
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`. The user approved separating
+the shared real uninterrupted tiny-fixture execution from its frozen digest
+assertion. Both obligations remain required: **A**, newly produced full trace
+bytes agree with unchanged SHA256
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`;
+**B**, independently executed uninterrupted and resumed runs agree exactly
+within one identified runtime while retaining existing lifecycle and negative
+checks. A proves byte agreement, not authenticated recovery of the original
+execution/runtime metadata; B alone proves neither historical reproduction
+nor scientific correctness. No earlier setup error is relabelled as a pass.
+The amendment is bounded to tests and existing review/record documentation;
+production arithmetic, inputs, locks, environments, selectors, partitions,
+failure baselines, execution guards and CI policy remain unchanged.
+Executable checkpoint `3654d5c0d03fc71e402479751073a510844e40e5`, tree
+`37d8cd911d1c38306ef25eaf26b037a70717edc9`, passes local obligation A
+and all three real obligation-B scenarios. The existing full selection
+contains all four required nodes. New hosted execution remains unverified
+at this record's cutoff. Exact scope, source bindings, negative proofs,
+the retained failed local attempt and acceptance limits are in the
+[amendment checkpoint](#stage-1-required-reference-and-replay-obligations).
+
+**Earlier local checkpoint — 2026-10-04:** Existing [PR #36](https://github.com/samaronejr/offshore-dl/pull/36)
 remains draft; its last verified publication is
 `7671bfadf9664e6247309809e49eb3bda9fb80fd`. New local executable checkpoint
 `f47213f55e1997478c717683a5511b7ce6c5fc05`, tree
@@ -2828,3 +2853,188 @@ snapshot. Actual probe/replay databases, diagnostic output bytes and original
 archives remain in their owned locations. Only the compact diagnostic input
 and scoped source/tests/records are tracked; no `.omo` file or bulk evidence
 is force-added.
+
+## Stage-1 required reference and replay obligations
+
+### Decision and exact semantic change
+
+The user explicitly approved this limited amendment after accepting paired
+sampler diagnosis. The first returned-parameter discrepancy is localized to
+an equal-input NumPy `exp` boundary; its environmental mechanism remains
+unknown. This checkpoint performs no further numerical experiment and
+changes no production arithmetic to reproduce workstation bytes.
+
+Starting authority is `c67ce99e84c8fb2d047988eb811bb52d89a83cdc`, tree
+`ec9c61bf10968f33c43f5cc269b2a3cf7f71e466`, with base
+`3d2cee59ae8a06e1f4630c8508cd36174d55f03e`. Test-only executable commit
+`3654d5c0d03fc71e402479751073a510844e40e5`, tree
+`37d8cd911d1c38306ef25eaf26b037a70717edc9`, is its direct descendant.
+The accompanying review/record commit changes only documentation. Earlier
+receipts retain their original source bindings.
+
+**A — frozen-reference agreement:** Newly produced full uninterrupted trace
+bytes must equal unchanged SHA256
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`.
+This establishes byte agreement, not independently authenticated recovery
+of the original execution or its missing runtime metadata.
+
+**B — same-runtime interruption/resumption correctness:** Fresh real
+uninterrupted and independently resumed tiny-fixture executions must agree
+exactly in the identified runtime. Existing lifecycle, scientific invariants
+and negative assertions remain required; agreement alone does not establish
+scientific correctness or cross-runtime historical reproduction.
+
+| Before | After | Retained obligation |
+| --- | --- | --- |
+| Module-scoped `plain` ran the real fixture and checked the frozen digest during setup of all three replay cases | Module-scoped `uninterrupted_plain` still requires a successful real uninterrupted subprocess and retains its actual immutable full-trace bytes; function-scoped `plain` parses independent reference objects | Real fixture execution remains a prerequisite for A and B; mutable replay references and output roots are separate |
+| Shared fixture assertion of full-trace SHA256 | `tests/test_stage1_trial_segments.py::test_frozen_reference_trace_agreement` | A; unchanged digest, exact equality and diagnostic helper |
+| `tests/test_stage1_trial_segments.py::test_a_b_multisegment_and_sigkill` | Same exact node and body | B; segmented continuation, SIGKILL and completed rerun |
+| `tests/test_stage1_trial_segments.py::test_c_tell_checkpoint_crash` | Same exact node and body | B; tell/checkpoint crash and resumed exact trial section |
+| `tests/test_stage1_trial_segments.py::test_d_pruned_resume_and_l_last_fold` | Same exact node and body | B; pruning, last-fold continuation and no extra allocation |
+
+Historical mismatch is now independently observable as an A-test failure;
+it must not prevent the three B bodies from executing. It is not a maintained
+baseline failure. No earlier setup error is relabelled as passing, no hosted
+digest is accepted as an alternative, and no tolerance or projection change
+is introduced. AST comparison preserves all three replay bodies,
+`fixture_process`, `trial_section`, `canonical_section`, the diagnostics and
+the malformed/foreign checkpoint and RNG-guard test bodies.
+
+### Local execution and independent result accounting
+
+The unchanged approved interpreter is
+`/home/samarone/Documents/offshore-dl-verification-jsonschema-20261003/bin/python`,
+CPython 3.11.14, binary SHA256
+`6ff97f602038740073dca96714310a30e303332326268e0f1bb2767edc820944`.
+Recorded parent and fresh-child runtime probes agree; all original package
+identities and the four approved verification additions match. No installation,
+environment rebinding or original lock/package-pin change occurs.
+
+Commands use explicit integration `src` and root paths, CPU-only visibility,
+`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`, the
+existing `synthetic-cpu` execution-policy plugin, no pytest cache, no bytecode
+writes, single-thread OMP/OpenBLAS/MKL and `PIP_NO_INDEX=1`. Original subprocess
+timeouts and interruption helpers are retained. Actual tiny-model CPU
+training is used for the required real cases, with newly owned retained
+outputs rather than ephemeral `/tmp` destinations.
+
+| Separately recorded local selection | Passes / failures / errors / skips | Scope |
+| --- | --- | --- |
+| `focused-contracts` | 42 / 0 / 0 / 0 | New contract tests, existing trace diagnostics and supplemental-path tests |
+| `real-stage1-obligations` | 16 / 0 / 0 / 0 | Complete actual Stage-1 module; A passed and all three B scenarios passed independently |
+| `existing-rng-checkpoint-negatives` | 81 / 0 / 0 / 0 | Existing RNG state and checkpoint-store modules |
+| `selection-policy-regressions`, original attempt | 72 / 2 / 0 / 0 | Failed owned-output placement attempt retained unchanged |
+| `selection-policy-external`, justified rerun | 74 / 0 / 0 / 0 | Same selector/policy cases with owned outputs outside the integration project root |
+
+These are separate selections, not a new full-suite total. The real
+uninterrupted trace matches A's exact full-trace digest. Its canonical trial
+section and all three independently produced resumed sections have SHA256
+`c44b511fb9d64f635a328b8078ea3e42c96fe56eef6df11fe090713156653498`:
+30 trials ordered 0 through 29, 23 COMPLETE, seven PRUNED, winner 0 and
+no unfinished or extra allocation. The uninterrupted and three resumed
+roots are distinct. Actual interruption receipts retain SIGKILL exit -9,
+tell/checkpoint exit 86 and successful resumptions. These real results do
+not rely on the sampler-only transcript, mock objective or copied outputs.
+
+The two retained selector failures are
+`tests/test_artifact_schema_shards.py::test_healthy_surface_collects_node_ids`
+and
+`tests/test_artifact_schema_shards.py::test_healthy_module_still_emits_nodes_during_partial_collection`.
+The initial basetemp under the integration's `.omo` inherited its project
+root, so synthetic child node IDs had an unwanted `.omo/evidence/...` prefix.
+With unchanged source/parser/assertions and timeouts, the same selection
+passes using the new owned output root
+`/home/samarone/Documents/offshore-dl-stage1-contract-verification-20261005`.
+The unsuccessful receipts/logs/JUnit are retained; no failure is accepted
+or hidden. A read-only result-extraction attempt also initially assumed
+`best_trial` was an object; the actual fixture stores integer 0. The corrected
+derived summary reads that existing field without changing any result bytes.
+
+### Failure sensitivity, coverage and static proof
+
+The new contract module contains 29 selected cases. Twenty-four exercise
+the original three replay comparison bodies against independently copied
+sentinels with changes to a parameter, one representable binary64 step,
+trial identity, state, order, winner, missing trial or extra trial. Each
+must fail at the exact canonical comparison. Other cases prove the fixed
+digest rejects altered full-trace bytes, reference immutability and
+independent parsed objects. A separate child pytest runs the four actual
+node identities with controlled fixture-dependency sentinels: its JUnit
+honestly reports one intentional A failure and three B passes, with 14
+fixture calls and four distinct roots. This is dependency-isolation proof,
+not scientific execution or a substitute for the real 16-case selection.
+Existing malformed/foreign checkpoint and wrong/reinitialized RNG refusals
+continue passing in the real and 81-case negative selections.
+
+Collection-only execution uses the existing hosted manifest and controls,
+including unchanged partial-collection behavior. Exact selected identities
+change from 7,059 to 7,089: one new A node and 29 contract cases; **zero
+removed**. All three original B nodes and the new A node are selected.
+There are 7,108 collected, 19 existing deselections and zero collection
+errors. The separately maintained artifact-schema partition remains 685;
+union equality, disjointness, unique assignment and partial/timeout/error
+rejection tests pass. No selector, partition, required-job condition,
+maintained failure entry or repository protection is changed. The 27
+entries and exact single resolved sweep-utils declaration remain intact.
+
+Ruff 0.16.3 is the existing verified tool. The unchanged main-relative delta
+algorithm reuses the physically present exact-base checkout
+`/home/samarone/Documents/offshore-dl-ci-readiness-base-20261004`: **zero
+introduced, 136 inherited, 31 resolved** diagnostics; scoped checks including
+unused suppressions report zero findings. The prior cumulative 135 repaired
+and 273 accepted exceptions are not reopened. Scoped typing with the approved
+interpreter reports **zero errors / 358 warnings**, exit 1; this is not a
+clean typing result. No suppression or broad typing repair is made.
+Independent bounded code review found no introduced correctness blocker and
+verified actual receipt/source/JUnit and real trace identities.
+
+### Source bindings, retained evidence and remaining acceptance
+
+| Amended executable file at `3654d5c0d03fc71e402479751073a510844e40e5` | SHA256 |
+| --- | --- |
+| `tests/test_stage1_trial_segments.py` | `30c9596901a5c66ae50fb7129b246bd90e73131ca0a2e9462903b714aabba6c7` |
+| `tests/test_stage1_trace_diagnostics.py` | `9b2a281468547ab1ff026fe74532964038e7d025de41ce5becb849942f5b92f6` |
+| `tests/test_stage1_replay_contract.py` | `0bd49d9ab1ee4b8baab8dcb1f8be5ea45bd61b77a2e58e6ed42b9d848cec99f0` |
+
+Receipt-bound execution used these exact bytes before their commit; a new
+binding record verifies the immutable committed files rather than renaming
+the old receipts. Documentation does not change executable source identities.
+Owned detailed evidence is under
+`.omo/evidence/consolidation-stage1-contract-amendment-20261005/`:
+the five original local-selection receipts/JUnit/log pairs,
+`real-obligation-results.json`, `required-selection-proof.json`,
+`unchanged-assertions-and-helper-ast.json`, runtime preflight, scoped typing/
+Ruff outputs and `main-relative-ruff-current-tree.json`. Independent review
+is `.omo/evidence/stage1-contract-amendment-code-review.md`. These operational
+files and new outputs are retained locally, not force-added or included
+merely by publishing this tracked review/record.
+
+The accepted earlier hosted artifact remains run `37242694545`, attempt 1,
+source `c67ce99`, artifact `11320138492`, original ZIP SHA256
+`3eef3a4a787775e598c7f215811f974241067e6693f3eef2d55deb7e76e5c48f`.
+Its independent JUnit is **6,903 passes / 121 non-successful nodes / 35 skips /
+zero collection errors**, comprising 44 failures and 77 errors. The exact
+121 remain 74 execution-policy refusals, 27 maintained failures, 17 asset
+requirements and three Stage-1 setup errors. The TiRex pair and declared
+sweep resolution passed. Those historical outcomes retain that revision
+and meaning; no amended hosted replay pass is claimed before new JUnit.
+
+The paired diagnostic retention/recovery checkpoint is separately owned at
+`.omo/evidence/consolidation-stage1-local-recovery-20261005/`. Its fresh local
+observation payload exactly reproduced the recorded original uncompressed
+hash/count, while the original report/container and execution metadata were
+not recovered. It localizes equal-input `exp` output divergence and reproduces
+the old six-parameter pattern; it does not establish the CPU mechanism or
+recover authenticated historical sampler/runtime state. Earlier originals
+and derived reports remain unchanged.
+
+Local A and B passes do not complete scientific acceptance. New hosted A
+may remain honestly red, and new hosted B requires actual executed JUnit
+results. Full selection still requires both. Real-weight refusals, external
+assets, eight original-input gates, task-13 provenance/distribution,
+checkpoint 9, original evidence seals, deferred Stage-2/shared/GPU and full
+segmented launch/lifecycle/retirement requirements remain open. The existing
+engineering/scientific CI separation is proposal-only. Publication remains
+one ordinary non-force branch update plus factual PR #36 body update after
+remote authority, completed evidence retention and effective-route checks;
+PR #36 stays private/draft and PR #35 remains unchanged.

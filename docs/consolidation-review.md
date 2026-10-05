@@ -1,5 +1,94 @@
 # Local consolidation review package
 
+**Current checkpoint: limited Stage-1 test-contract amendment, locally verified.** Starting
+publication is `c67ce99e84c8fb2d047988eb811bb52d89a83cdc`, tree
+`ec9c61bf10968f33c43f5cc269b2a3cf7f71e466`, on the existing private draft
+PR #36. The approved split retains two separately observable requirements
+in the existing full selection: **frozen-reference agreement** of newly
+produced full trace bytes with unchanged historical digest
+`0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`,
+and **same-runtime interruption/resumption correctness** from independently
+executed real tiny-fixture runs. Byte agreement does not recover the original
+execution or missing runtime metadata; same-runtime agreement alone does
+not establish scientific correctness. A reference mismatch must remain a
+failing required test while permitting the three replay bodies to execute.
+Existing assertions, scientific/lifecycle invariants and checkpoint/RNG
+negatives stay required. No broader CI partition or failure-baseline change
+is included. Executable checkpoint
+`3654d5c0d03fc71e402479751073a510844e40e5`, tree
+`37d8cd911d1c38306ef25eaf26b037a70717edc9`, implements this test-only
+amendment. Local frozen-reference agreement and all three real replay
+scenarios pass separately. New hosted outcomes remain unverified at this
+record's cutoff. See the [amendment checkpoint](consolidation-record.md#stage-1-required-reference-and-replay-obligations).
+
+## Required Stage-1 obligations after the amendment
+
+The former module-scoped `plain` fixture performed a real uninterrupted
+run and asserted its full-trace digest before any replay body could run.
+It now shares only a successful real execution and immutable retained trace
+bytes through `uninterrupted_plain`. Each replay case parses its own reference
+object; each resumed execution retains a separate output root.
+
+| Obligation | Required node after the amendment | Local actual result |
+| --- | --- | --- |
+| A: unchanged frozen full-trace digest | `tests/test_stage1_trial_segments.py::test_frozen_reference_trace_agreement` | Passed; full-trace SHA256 equals `0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a` |
+| B: segmented/SIGKILL exact replay | `tests/test_stage1_trial_segments.py::test_a_b_multisegment_and_sigkill` | Passed with the original body and interruption boundaries |
+| B: tell/checkpoint crash exact replay | `tests/test_stage1_trial_segments.py::test_c_tell_checkpoint_crash` | Passed with the original body and exit-86 boundary |
+| B: pruning/last-fold/completed-rerun exact replay | `tests/test_stage1_trial_segments.py::test_d_pruned_resume_and_l_last_fold` | Passed with the original body and lifecycle assertions |
+
+The three replay bodies, canonical comparison, diagnostic helper and existing
+lifecycle/negative bodies are AST-identical to `c67ce99`. The new required
+historical test keeps exact equality and the old diagnostic bytes. A digest
+mismatch fails that test rather than preventing the replay bodies from
+executing; it is not an inherited failure and has no baseline entry.
+
+Local selections are reported separately: **42 focused contracts**, **16
+actual Stage-1 cases**, **81 checkpoint/RNG cases**, and **74 selector/policy
+cases** pass. The 16 include the new historical node and the three original
+real replay nodes. The contract selection includes 24 mutations through
+the original replay assertion bodies, including one binary64 representable
+step, and a synthetic child JUnit with one deliberate historical failure
+and three replay passes. Synthetic dependency sentinels do not substitute
+for the actual tiny-model CPU execution.
+
+The first selector/policy attempt retained 72 passes and two failures caused
+by nested owned pytest output roots inheriting the integration's project
+root. Its unchanged 74 cases pass with outputs in the newly owned
+`/home/samarone/Documents/offshore-dl-stage1-contract-verification-20261005`.
+No parser, assertion, timeout or selection was changed. Local collection
+under the existing hosted rules is 7,059 to 7,089 selected, with exactly one
+historical node and 29 contract instances added, no node removed, 19 existing
+deselections and zero collection errors. The independently maintained
+artifact-schema shard family remains 685. Original 27 failure-baseline
+entries and the one sweep-utils resolved-node declaration remain unchanged.
+
+Ruff 0.16.3 reports zero introduced diagnostics under the unchanged
+main-relative algorithm against `3d2cee59`: 136 inherited, 31 resolved.
+Scoped Ruff including unused-suppression checks is clean; scoped typing
+reports zero errors and 358 warnings with exit 1. No new suppression or
+typing cleanup is included. Receipts and source hashes are retained under
+`.omo/evidence/consolidation-stage1-contract-amendment-20261005/`; publication
+of this tracked summary does not include that operational evidence.
+
+Completed hosted run `37242694545`, attempt 1, at `c67ce99` remains a separate
+receipt: **6,903 passes / 121 non-successful nodes / 35 skips / zero collection
+errors** (44 JUnit failures, 77 errors). Its three original Stage-1 nodes
+remain setup errors in that receipt; the two repaired TiRex nodes and the
+declared sweep resolution passed. Those old errors are not relabelled by
+this amendment. Its original artifact `11320138492` has GitHub-matching ZIP
+SHA256 `3eef3a4a787775e598c7f215811f974241067e6693f3eef2d55deb7e76e5c48f`.
+
+Accepted paired diagnosis localizes the first returned-parameter discrepancy
+to equal-input NumPy `exp`. The environmental mechanism remains unknown.
+No production arithmetic is repaired or forced to workstation bytes.
+The original local execution metadata was not recovered; exact fresh
+observation-payload reproduction is a separate provenance claim. Local
+same-runtime agreement does not establish hosted replay or scientific
+correctness. Full selection still requires both obligations; broader
+engineering/scientific CI separation remains proposal-only. The 74 policy
+refusals, external assets, eight original-input gates, task-13 distribution,
+checkpoint 9 and deferred lifecycle/scientific acceptance remain open.
+
 The accepted local environment and forecasting source/synthetic checkpoint are
 preserved. This finalization recovered and verified twelve additional
 original-input cases and measured the final integrated sources against the
@@ -11,7 +100,7 @@ is verified separately. It preserves automatic test selection and refuses
 unauthorized real weights before loading. The publication descendant includes
 executable CI/test changes; its earlier scientific receipts are not renamed.
 
-**Current local checkpoint: sampler diagnosis and supplemental replay.**
+**Earlier local checkpoint: sampler diagnosis and supplemental replay.**
 Executable source `f47213f55e1997478c717683a5511b7ce6c5fc05`, tree
 `a5c567c1c79db857bb11901211e60b5c5b1e366e`, descends from the accepted
 published `7671bfadf9664e6247309809e49eb3bda9fb80fd` without rewriting it.
@@ -22,7 +111,7 @@ the original three frozen-oracle cases remain unresolved.** The full
 [six-difference table and receipts](consolidation-record.md#stage-1-sampler-diagnosis-and-supplemental-replay-2026-10-04)
 separate direct observations, reconstructed state and acceptance claims.
 
-**Publication remains held:** protected run `37229738932`, attempt 1, at
+**Earlier publication hold:** protected run `37229738932`, attempt 1, at
 `7671bfad` was `in_progress` at the one status read, `2026-10-04T20:18:34Z`.
 Its completed originals have not been retained in this checkpoint. These
 commits and the bounded hosted diagnostic step remain local; there is no
@@ -52,7 +141,7 @@ is now implemented using its exact four wheel identities. Original CPU/GPU
 execution locks and production pins remain unchanged. The proposal's earlier
 separate-job design and commands are explicitly retained as superseded history.
 
-## Sampler-only diagnosis and supplemental replay
+## Earlier sampler-only diagnosis and supplemental replay checkpoint
 
 The preserved completed hosted artifact is run `37219697853`, attempt 1,
 source `ecf387a8618a2d3f255de72d5208f0ff09918873`, tree
