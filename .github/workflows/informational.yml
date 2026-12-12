@@ -23,6 +23,7 @@ jobs:
   typing-evidence:
     name: typing-evidence (non-blocking)
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 20
     steps:
       - name: Check out the tested revision
@@ -49,6 +50,7 @@ jobs:
   ruff-evidence:
     name: ruff-evidence (non-blocking)
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 10
     steps:
       - name: Check out the tested revision

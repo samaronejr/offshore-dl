@@ -4,15 +4,32 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "offshore-dl"
-version = "0.1.0"
-description = "Benchmarking framework for deep learning in offshore production monitoring"
+version = "2.0.0"
+description = "Analysis of experimental protocols for time series using machine learning in oil well monitoring (MSc dissertation, COPPE/UFRJ)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
 authors = [
-    {name = "Samarone Lima Santos Júnior"},
+    {name = "Samarone Fialho Lima"},
 ]
-
+keywords = [
+    "machine-learning",
+    "deep-learning",
+    "time-series",
+    "oil-and-gas",
+    "fault-classification",
+    "production-forecasting",
+    "3w-dataset",
+    "pytorch",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "torch>=2.3,<2.6",
     "numpy>=1.26",
@@ -31,6 +48,12 @@ dependencies = [
     "scipy>=1.12",
     "google-auth>=2.56,<3",
 ]
+
+[project.urls]
+Repository = "https://github.com/samaronejr/offshore-dl"
+Dissertation = "https://github.com/samaronejr/msc-thesis"
+Documentation = "https://github.com/samaronejr/offshore-dl/blob/main/docs/README.md"
+Issues = "https://github.com/samaronejr/offshore-dl/issues"
 
 [project.optional-dependencies]
 fm = [

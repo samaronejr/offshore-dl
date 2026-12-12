@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+title: "offshore-dl"
+message: "If you use this codebase or reference its experimental protocols, please cite the accompanying MSc dissertation."
+type: software
+authors:
+  - family-names: "Fialho Lima"
+    given-names: "Samarone"
+    affiliation: "PEE/COPPE, Universidade Federal do Rio de Janeiro (UFRJ)"
+repository-code: "https://github.com/samaronejr/offshore-dl"
+url: "https://github.com/samaronejr/msc-thesis"
+abstract: >-
+  Training, evaluation, hyperparameter optimization, validation, and CI
+  infrastructure for offline undesirable-event classification (Petrobras 3W
+  v2.0.0) and exploratory daily production forecasting (Ganymede and Volve),
+  developed for an MSc dissertation at COPPE/UFRJ.
+keywords:
+  - machine-learning
+  - deep-learning
+  - time-series
+  - oil-and-gas
+  - fault-classification
+  - production-forecasting
+  - 3w-dataset
+  - volve
+  - pytorch
+  - reproducibility
+license: Apache-2.0
+version: "2.0.0"
+date-released: "2026-12-12"
+preferred-citation:
+  type: thesis
+  thesis-type: "MSc dissertation"
+  title: "Análise de Protocolos Experimentais em Séries Temporais com o Uso de Aprendizado de Máquina no Monitoramento de Poços de Petróleo"
+  authors:
+    - family-names: "Fialho Lima"
+      given-names: "Samarone"
+      affiliation: "PEE/COPPE, Universidade Federal do Rio de Janeiro (UFRJ)"
+  institution:
+    name: "Universidade Federal do Rio de Janeiro (UFRJ), COPPE"
+  department: "Programa de Engenharia Elétrica (PEE)"
+  year: 2026
+  month: 11
+  url: "https://github.com/samaronejr/msc-thesis"
