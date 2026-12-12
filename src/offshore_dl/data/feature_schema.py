@@ -200,6 +200,51 @@ def build_feature_schema(spec: FeatureSchemaSpec) -> FeatureSchema:
     return replace(schema, feature_schema_hash=_digest(_identity_payload(schema)))
 
 
+def append_feature_schema_channels(
+    schema: FeatureSchema,
+    *,
+    appended_feature_names: tuple[str, ...],
+    model_input_shape: tuple[int, ...],
+) -> FeatureSchema:
+    """Append transformed input channels while preserving schema provenance."""
+    appended = _canonical_names(appended_feature_names, "appended_feature_names")
+    ordered = schema.ordered_feature_names + appended
+    if len(set(ordered)) != len(ordered):
+        _fail(
+            "feature_collision",
+            "appended_feature_names",
+            "appended names must be distinct from existing features",
+        )
+    shape = tuple(
+        _positive_integer(value, "model_input_shape") for value in model_input_shape
+    )
+    if (
+        len(shape) != len(schema.model_input_shape)
+        or shape[:-1] != schema.model_input_shape[:-1]
+    ):
+        _fail(
+            "shape_mismatch",
+            "model_input_shape",
+            "appending channels may only change the final input dimension",
+        )
+    if shape[-1] != len(ordered):
+        _fail(
+            "shape_mismatch",
+            "model_input_shape",
+            "last dimension must equal feature count",
+        )
+    transformed = replace(
+        schema,
+        ordered_feature_names=ordered,
+        model_input_shape=shape,
+        feature_schema_hash="",
+    )
+    return replace(
+        transformed,
+        feature_schema_hash=_digest(_identity_payload(transformed)),
+    )
+
+
 def _integer_value(value: CheckpointValue, field: str) -> int:
     if type(value) is not int:
         _fail("invalid_type", field, "expected integer")

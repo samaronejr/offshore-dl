@@ -70,4 +70,5 @@ jobs:
 
 # No GPU job belongs in this hosted workflow. GitHub-hosted CPU runners cannot
 # satisfy the mandatory CUDA/Mamba capability gate. The separately reviewed
-# external GPU/Mamba record remains required and is documented in docs/ci.md.
+# external GPU/Mamba record remains required and is documented in docs/CI.md
+# (with archived baseline details in docs/archive/ci-policy.md).

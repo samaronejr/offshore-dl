@@ -112,6 +112,20 @@ def _metric_comparisons(
     return comparisons
 
 
+def _valid_evidence(row: pd.Series) -> bool:
+    document = row.to_json()
+    if not isinstance(document, str):
+        return False
+    payload = parse_metric_json_object(document)
+    return (
+        payload.get("status") == "ok"
+        and (payload.get("claim_grade") is None or payload.get("claim_grade") is True)
+        and payload.get("validation_status") in (None, "unreported", "complete")
+        and payload.get("consumer_validation_status", "validated") == "validated"
+        and payload.get("purpose_validation_status", "validated") == "validated"
+    )
+
+
 def _single_track_row(group: pd.DataFrame, track: str) -> tuple[pd.Series | None, bool]:
     subset = group[group["evaluation_track"] == validate_evaluation_track(track)]
     if subset.empty:
@@ -134,7 +148,9 @@ def pareto_campaign_summary(
     Promotion requires an ``all_period`` candidate row that preserves/improves
     all finite required all-period metrics against the matching baseline row.
     Productive-filtered-only gains are marked ``diagnostic_only`` and never
-    promoted.
+    promoted. Explicitly non-claim-grade, invalid, incomplete, waiting, or
+    consumer-invalid evidence cannot participate. Historical unreported claim
+    metadata is retained without relabeling it as validated or claim-grade.
     """
     if rows.empty:
         return pd.DataFrame()
@@ -192,6 +208,15 @@ def pareto_campaign_summary(
             if duplicate
         ]
 
+        evidence_rows = (
+            ("baseline_all_period", baseline),
+            ("candidate_all_period", candidate_all),
+            ("candidate_productive_filtered", candidate_prod),
+        )
+        invalid_tracks = [
+            name for name, row in evidence_rows
+            if row is not None and not _valid_evidence(row)
+        ]
         status = "incomplete"
         reason = "missing all_period baseline or candidate"
         all_period_regressions: list[str] = []
@@ -202,6 +227,8 @@ def pareto_campaign_summary(
                 "duplicate artifacts for exact campaign/scenario/profile/track; "
                 "deduplicate before Pareto classification"
             )
+        elif invalid_tracks:
+            reason = "invalid or unavailable evidence for campaign/scenario/profile/track"
         elif baseline is not None and candidate_all is not None:
             comparisons = _metric_comparisons(
                 baseline,
@@ -227,7 +254,10 @@ def pareto_campaign_summary(
                 status = "reject"
                 reason = "all_period metrics regress or are incomplete"
 
-        if baseline is not None and candidate_prod is not None:
+        if (
+            not duplicate_tracks and not invalid_tracks
+            and baseline is not None and candidate_prod is not None
+        ):
             prod_comparisons = _metric_comparisons(
                 baseline,
                 candidate_prod,
@@ -253,6 +283,12 @@ def pareto_campaign_summary(
                 "all_period_regressions": ",".join(all_period_regressions),
                 "productive_regressions": ",".join(productive_regressions),
                 "duplicate_tracks": ",".join(duplicate_tracks),
+                "invalid_tracks": ",".join(invalid_tracks),
+                "baseline_profile": baseline_profile,
+                **{
+                    f"{name}_source_sha256": row.get("source_sha256", "") if row is not None else ""
+                    for name, row in evidence_rows
+                },
                 "preserve_rtol": float(rtol),
                 "preserve_atol": float(atol),
                 "has_all_period": candidate_all is not None,
@@ -293,8 +329,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     rows = pd.read_csv(args.input)
-    if args.campaign_id is not None and "campaign_id" in rows:
+    if args.campaign_id is not None:
+        if "campaign_id" not in rows:
+            parser.error("--campaign-id requires a campaign_id column in the input")
         rows = rows[rows["campaign_id"].fillna("").astype(str).eq(args.campaign_id)]
+        if rows.empty:
+            parser.error("--campaign-id matched no input rows")
     summary = pareto_campaign_summary(rows, baseline_profile=args.baseline_profile)
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)

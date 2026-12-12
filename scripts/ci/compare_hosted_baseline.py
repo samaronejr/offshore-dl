@@ -154,6 +154,11 @@ def build_comparison(args: argparse.Namespace) -> dict[str, object]:
         "python_version": platform.python_version(),
         "python_full_version": sys.version,
         "cpu_lock_sha256": _sha256(args.cpu_lock),
+        "verification_lock_sha256": _sha256(args.verification_lock),
+        "cpu_verification_lockset": {
+            "base": _sha256(args.cpu_lock),
+            "verification": _sha256(args.verification_lock),
+        },
         "partition_manifest_sha256": _sha256(args.partition_manifest),
         **result,
     }
@@ -169,6 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("tests/baselines/inherited_failures_hosted_cpu_py311.txt"),
     )
     parser.add_argument("--cpu-lock", type=Path, required=True)
+    parser.add_argument("--verification-lock", type=Path, required=True)
     parser.add_argument("--partition-manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     return parser

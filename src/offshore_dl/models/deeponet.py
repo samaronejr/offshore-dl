@@ -20,6 +20,7 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
@@ -191,7 +192,8 @@ class SensorAttentionBranch(nn.Module):
         x = x.transpose(1, 2)
         x = self.input_proj(x)  # → (batch, 27, d_model)
         x = x + self.pos_enc  # add positional encoding
-        x = self.encoder(x)  # → (batch, 27, d_model)
+        with sdpa_kernel(SDPBackend.MATH):
+            x = self.encoder(x)  # → (batch, 27, d_model)
         x = x.mean(dim=1)  # mean pool over 27 tokens → (batch, d_model)
         return self.proj(x)  # → (batch, rank)
 
@@ -282,6 +284,7 @@ class DeepONetModel(BaseModel):
     """
 
     _VALID_BRANCH_TYPES = {"mlp", "conv1d", "attention"}
+    fail_closed_numeric_health = True
 
     def __init__(
         self,

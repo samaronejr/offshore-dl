@@ -1,12 +1,4 @@
-
-# ── GSD baseline (auto-generated) ──
-.gsd/activity/
-.gsd/runtime/
-.gsd/worktrees/
-.gsd/auto.lock
-.gsd/metrics.json
-.gsd/completed-units.json
-.gsd/STATE.md
+# Workstation and editor state
 .DS_Store
 Thumbs.db
 *.swp
@@ -18,81 +10,63 @@ Thumbs.db
 .env
 .env.*
 !.env.example
-node_modules/
-.next/
-dist/
-build/
-__pycache__/
-*.pyc
+!.env.template
+
+# Build products and interpreter caches
 .venv/
 venv/
-target/
-vendor/
-*.log
-coverage/
-.cache/
-tmp/
-
-# ── Project-specific ──
-IMPLEMENTATION_PLAN.md
-docs/ganymede_investigation_plan.md
-results/tirex/3w_embeddings.dat
-results/tirex/.3w_embeddings.dat.*
-results/tirex/3w_groups.npy
-results/tirex/3w_labels.npy
-data/raw/
-data/processed/
-data/splits/
-mlruns/
-optuna.db
+__pycache__/
+*.py[cod]
 *.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage/
+htmlcov/
+.cache/
+build/
+dist/
+node_modules/
+.next/
+target/
+vendor/
+tmp/
+
+# Local datasets only. Do not hide package data, YAML or test fixtures.
+/data/*
+!/data/README.md
+mlruns/
+optuna.db*
+*.sif
+/logs/
+*.log
+!/reports/forecasting_repair/sd2/repaired-v1/**/raw/*.log
+
+# Large run payloads; the tracked summaries and historical evidence stay visible.
+/results/post_fix/*/
+/results/post_fix/summary_production_cdf.json
+/results/tirex/3w_embeddings.dat
+/results/tirex/.3w_embeddings.dat.*
+/results/tirex/3w_groups.npy
+/results/tirex/3w_labels.npy
+# Sealed local copy, including data and tracking databases. Published at fbad29de.
+/reports/forecasting_hpo/fhpo-20260925T071101Z/
+
+# Local tooling, plans and transient output
 .bg-shell/
-
-# ── GSD baseline (auto-generated) ──
-.gsd/gsd.db
-.gsd/DISCUSSION-MANIFEST.json
-.gsd/milestones/**/*-CONTINUE.md
-.gsd/milestones/**/continue.md
-data/
-# Keep the package data submodule trackable while root runtime data stays ignored.
-!src/offshore_dl/data/
-!src/offshore_dl/data/*.py
-# Keep dataset config sources trackable while runtime data directories stay ignored.
-!configs/data/
-!configs/data/spe_berg.yaml
-!configs/data/volve.yaml
-!configs/data/inner_mongolia.yaml
-
-# ── GSD baseline (auto-generated) ──
-.gsd
-
-# ── GSD baseline (auto-generated) ──
-.gsd-id
-.omx/
-.omc/
 .claude/
+.codegraph
+.gsd/
+.gsd-id
+.omc/
+.omo/
+.omx/
 .sisyphus/
-AGENTS.md
-**/AGENTS.md
-scripts/
-!scripts/
-!scripts/sweep_utils.py
-!scripts/ci/
-!scripts/ci/select_hosted_cpu_partition.py
 session-*.md
-# Keep the rrv1 campaign-evidence deliverables trackable while scratch docs stay ignored.
-docs/*
-!docs/rrv1_discovery.md
-!docs/rrv1_worktrees.md
-!docs/ci.md
-!docs/ci-partitions.md
-!docs/environment.md
-!docs/campaigns.md
-!docs/rrv1_image_publication.md
-!docs/rrv1_discovery/
-docs/rrv1_discovery/*
-!docs/rrv1_discovery/*.md
 error_log_runtime/
-.dockerignore
-.gitignore
+offline_logs/
+IMPLEMENTATION_PLAN.md
+docs/ganymede_investigation_plan.md

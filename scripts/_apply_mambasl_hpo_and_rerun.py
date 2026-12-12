@@ -22,6 +22,10 @@ from offshore_dl.evaluation.scalar_metric import (
     JsonObject,
     parse_json_value,
 )
+from offshore_dl.training.hpo_apply_input import (
+    prepare_exact_model_overrides,
+    validate_exact_apply_result,
+)
 from offshore_dl.training.hpo_artifact_writer import existing_claim_grade_path
 from offshore_dl.training.hpo_result_schema import (
     ClaimGradeHpoResult,
@@ -30,14 +34,22 @@ from offshore_dl.training.hpo_result_schema import (
 )
 
 
-def _load_claim_grade_result(path: Path) -> ClaimGradeHpoResult | None:
+def _load_claim_grade_result(path: Path, *, exact: bool = False) -> ClaimGradeHpoResult | None:
     try:
-        raw = parse_json_value(path.read_text())
-    except (OSError, json.JSONDecodeError) as error:
+        raw = parse_json_value(
+            path.read_bytes().decode("utf-8") if exact else path.read_text()
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
         print(f"ERROR: invalid HPO JSON: {path}: {error}", file=sys.stderr)
         return None
     assessment = assess_hpo_model_result(raw, dataset="3w")
     if isinstance(assessment, ClaimGradeHpoResult):
+        if exact:
+            try:
+                validate_exact_apply_result(assessment, "mambasl", path)
+            except ResultContractError as error:
+                print(f"ERROR: invalid exact HPO artifact: {path}: {error}", file=sys.stderr)
+                return None
         return assessment
     detail = ",".join(
         f"{issue.code}:{issue.field}" for issue in assessment.issues
@@ -55,10 +67,23 @@ def _numeric_param(params: JsonObject, name: str) -> int | float:
     return value
 
 
+def _yaml_param_pattern(section: str, param: str) -> str:
+    # Model configs use two-space indentation. Retain the ancestor prefix
+    # so only the scalar under model.<section> changes.
+    return (
+        r"(^model:[^\n]*\n"
+        r"(?:(?: +[^\n]*)?\n)*?"
+        rf"  {section}:[^\n]*\n"
+        r"(?:(?: {4,}[^\n]*)?\n)*?"
+        rf"    {param}:[ \t]*)[^\n]*$"
+    )
+
+
 class _Args(argparse.Namespace):
     dry_run: bool = False
     device: str = "cuda"
     skip_rerun: bool = False
+    hpo_artifact: Path | None = None
 
 
 def main() -> int:
@@ -66,6 +91,10 @@ def main() -> int:
     _ = parser.add_argument("--dry-run", action="store_true", help="Print changes without applying")
     _ = parser.add_argument("--device", default="cuda", help="Device for production run")
     _ = parser.add_argument("--skip-rerun", action="store_true", help="Only apply config, skip production run")
+    _ = parser.add_argument(
+        "--hpo-artifact", type=Path,
+        help="Validate and apply exactly this artifact, without discovery or authority repair",
+    )
     args = _Args()
     _ = parser.parse_args(namespace=args)
 
@@ -74,12 +103,16 @@ def main() -> int:
     script_path = Path("scripts/run_production_3w_features.py")
 
     # ── 1. Read HPO results ──
-    claim_path = existing_claim_grade_path(hpo_path, "3w")
+    claim_path = (
+        args.hpo_artifact
+        if args.hpo_artifact is not None
+        else existing_claim_grade_path(hpo_path, "3w")
+    )
     if claim_path is None:
         print(f"ERROR: no claim-grade HPO artifact for {hpo_path}", file=sys.stderr)
         return 1
 
-    assessment = _load_claim_grade_result(claim_path)
+    assessment = _load_claim_grade_result(claim_path, exact=args.hpo_artifact is not None)
     if assessment is None:
         return 1
     bp = assessment.best_params
@@ -89,21 +122,26 @@ def main() -> int:
 
     # ── 2. Update YAML config ──
     yaml_text = yaml_path.read_text()
+    if args.hpo_artifact is not None:
+        for param in bp:
+            section = "training" if param == "lr" else "architecture"
+            if re.search(_yaml_param_pattern(section, param), yaml_text, re.MULTILINE) is None:
+                print(f"ERROR: exact HPO parameter has no target: model.{section}.{param}", file=sys.stderr)
+                return 1
 
     # Architecture params to update in YAML (MambaSL search space per D018)
     new_yaml = yaml_text
     for param in ("d_model", "d_state", "d_ff", "d_conv", "expand", "n_heads"):
         if param in bp:
             val = int(_numeric_param(bp, param))
-            # Match "    param: value" pattern in YAML
-            pattern = rf"^(\s+{param}:\s*).*$"
+            pattern = _yaml_param_pattern("architecture", param)
             replacement = rf"\g<1>{val}"
             new_yaml = re.sub(pattern, replacement, new_yaml, flags=re.MULTILINE)
             print(f"  YAML {param}: {val}")
     if "dropout" in bp:
         dropout = float(_numeric_param(bp, "dropout"))
         new_yaml = re.sub(
-            r"^(\s+dropout:\s*).*$",
+            _yaml_param_pattern("architecture", "dropout"),
             rf"\g<1>{dropout}",
             new_yaml,
             flags=re.MULTILINE,
@@ -113,7 +151,7 @@ def main() -> int:
     # Training lr — MUST be in YAML per K015
     if "lr" in bp:
         lr_val = float(_numeric_param(bp, "lr"))
-        pattern = r"^(\s+lr:\s*).*$"
+        pattern = _yaml_param_pattern("training", "lr")
         # Use scientific notation for small values
         if lr_val < 0.001:
             lr_str = f"{lr_val:.10e}"
@@ -125,7 +163,7 @@ def main() -> int:
     if args.dry_run:
         print("\n--- YAML (dry-run) ---")
         print(new_yaml)
-    else:
+    elif args.hpo_artifact is None:
         _ = yaml_path.write_text(new_yaml)
         print(f"\n✓ Updated {yaml_path}")
 
@@ -155,13 +193,23 @@ def main() -> int:
         script_text,
         re.DOTALL,
     )
-    if mambasl_section:
+    if args.hpo_artifact is not None:
+        try:
+            new_script = prepare_exact_model_overrides(script_text, "mambasl", overrides_block)
+        except ResultContractError as error:
+            print(f"ERROR: invalid exact production target: {error}", file=sys.stderr)
+            return 1
+    elif mambasl_section:
         new_script = (
             script_text[:mambasl_section.start(1)]
             + mambasl_section.group(1)
             + overrides_block
             + script_text[mambasl_section.end():]
         )
+    else:
+        new_script = None
+
+    if new_script is not None:
         if args.dry_run:
             # Show just the changed region
             new_section = re.search(
@@ -173,6 +221,9 @@ def main() -> int:
                 print("\n--- Script overrides (dry-run) ---")
                 print(new_section.group(0))
         else:
+            if args.hpo_artifact is not None:
+                _ = yaml_path.write_text(new_yaml)
+                print(f"\n✓ Updated {yaml_path}")
             _ = script_path.write_text(new_script)
             print(f"✓ Updated {script_path} MODELS['mambasl']['overrides']")
     else:

@@ -2,9 +2,8 @@
 #
 # Stages: preprocess → train models → compare → report
 #
-# Usage:
-#   dvc repro           # run full pipeline
-#   dvc repro compare   # just re-run comparison
+# Historical graph only. Six baseline launchers moved to scripts/archive/.
+# Do not reproduce against preserved reports. See docs/REPRODUCIBILITY.md.
 
 stages:
   # ─── Data Preprocessing ───

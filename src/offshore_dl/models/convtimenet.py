@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
@@ -24,6 +25,61 @@ import torch.nn.functional as F
 from offshore_dl.models.base import BaseModel, normalize_raw_sequence_or_keep_features
 
 logger = logging.getLogger(__name__)
+
+
+class PatchGeometryError(ValueError):
+    """Raised when patch geometry cannot be constructed safely."""
+
+
+@dataclass(frozen=True, slots=True)
+class PatchGeometry:
+    """Resolved patch coverage for one input sequence."""
+
+    input_seq_len: int
+    patch_size: int
+    patch_stride: int
+    pad_len: int
+    padded_len: int
+    patch_count: int
+
+
+def compute_patch_geometry(
+    seq_len: int,
+    patch_size: int,
+    stride: int,
+) -> PatchGeometry:
+    """Resolve total patch coverage, including inputs shorter than one patch."""
+    dimensions = {
+        "seq_len": seq_len,
+        "patch_size": patch_size,
+        "stride": stride,
+    }
+    invalid = [name for name, value in dimensions.items() if value <= 0]
+    if invalid:
+        raise PatchGeometryError(f"{', '.join(invalid)} must be positive")
+
+    patch_count = (
+        1
+        if seq_len <= patch_size
+        else (seq_len - patch_size + stride - 1) // stride + 1
+    )
+    padded_len = (patch_count - 1) * stride + patch_size
+    pad_len = padded_len - seq_len
+    if (
+        padded_len < patch_size
+        or (padded_len - patch_size) % stride != 0
+        or patch_count < 1
+        or pad_len < 0
+    ):
+        raise PatchGeometryError("resolved patch geometry violates coverage invariants")
+    return PatchGeometry(
+        input_seq_len=seq_len,
+        patch_size=patch_size,
+        patch_stride=stride,
+        pad_len=pad_len,
+        padded_len=padded_len,
+        patch_count=patch_count,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -253,21 +309,11 @@ class DeformablePatch(nn.Module):
         self.patch_size = patch_size
         self.stride = stride
 
-        # Compute padding to ensure full coverage
-        # Pad so that (padded_len - patch_size) / stride + 1 = desired patch_count
-        self.pad_len = 0
-        if padding_tp is not None:
-            # Compute how much padding needed
-            remainder = (seq_len - patch_size) % stride
-            if remainder != 0:
-                self.pad_len = stride - remainder
-        else:
-            remainder = (seq_len - patch_size) % stride
-            if remainder != 0:
-                self.pad_len = stride - remainder
-
-        self.padded_len = seq_len + self.pad_len
-        self.patch_count = (self.padded_len - patch_size) // stride + 1
+        del padding_tp
+        self.patch_geometry = compute_patch_geometry(seq_len, patch_size, stride)
+        self.pad_len = self.patch_geometry.pad_len
+        self.padded_len = self.patch_geometry.padded_len
+        self.patch_count = self.patch_geometry.patch_count
         self.new_len = self.patch_count  # exposed for backbone
 
         # Offset predictor
@@ -438,6 +484,12 @@ class _ConvEncoderLayer(nn.Module):
         left_pad = (self.large_ks - self.small_ks) // 2
         right_pad = (self.large_ks - self.small_ks) - left_pad
         merged = copy.deepcopy(self.DW_conv_large)
+        if (
+            merged.bias is None
+            or self.DW_conv_small.bias is None
+            or self.DW_infer.bias is None
+        ):
+            raise RuntimeError("ConvTimeNet re-parameterization requires convolution biases")
         merged.weight.data += F.pad(self.DW_conv_small.weight.data, (left_pad, right_pad), value=0)
         merged.bias.data += self.DW_conv_small.bias.data
         # Copy to DW_infer
@@ -743,6 +795,7 @@ class ConvTimeNetModel(BaseModel):
             patch_size=patch_size,
             stride=patch_stride,
         )
+        self.patch_geometry = self.depatch_embedding.patch_geometry
 
         # ── ConvTimeNet backbone ──
         n_layers = len(dw_ks)

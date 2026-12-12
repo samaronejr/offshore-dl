@@ -14,7 +14,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 
@@ -184,6 +184,26 @@ def assign(node_id: str) -> str:
     raise ShardError(f"untagged node ID is claimed by no shard: {node_id}")
 
 
+def partition_facts(original: list[str], membership: dict[str, list[str]]) -> dict[str, Any]:
+    sets = {name: set(nodes) for name, nodes in membership.items()}
+    union: set[str] = set().union(*sets.values()) if sets else set()
+    original_nodes = set(original)
+    pairwise = {f"{left}|{right}": sorted(sets[left] & sets[right])
+                for left, right in itertools.combinations(membership, 2)}
+    duplicates = sorted(node for nodes in membership.values()
+                        for node in {node for node in nodes if nodes.count(node) > 1})
+    return {
+        "original_node_count": len(original_nodes),
+        "shard_node_counts": {name: len(sets[name]) for name in membership},
+        "shard_sets": {name: sorted(sets[name]) for name in membership},
+        "pairwise_intersections": pairwise, "union_node_count": len(union),
+        "dropped": sorted(original_nodes - union), "unexpected": sorted(union - original_nodes),
+        "duplicates": duplicates, "union_equals_original": bool(original) and union == original_nodes,
+        "all_pairwise_intersections_empty": not any(pairwise.values()),
+        "no_duplicate_assignment": not duplicates, "no_test_missing": not original_nodes - union,
+    }
+
+
 def build_proof() -> dict[str, object]:
     errors: list[str] = []
     missing_paths = sorted(path for path in ORIGINAL_SET if not (ROOT / path).is_file())
@@ -199,51 +219,24 @@ def build_proof() -> dict[str, object]:
     except ShardError as error:
         errors.append(str(error))
 
-    sets = {name: set(nodes) for name, nodes in membership.items()}
-    union: set[str] = set().union(*sets.values()) if sets else set()
-    original_nodes = set(original)
-
-    pairwise: dict[str, list[str]] = {}
-    for left, right in itertools.combinations(SHARD_NAMES, 2):
-        overlap = sorted(sets[left] & sets[right])
-        pairwise[f"{left}|{right}"] = overlap
+    facts = partition_facts(original, membership)
+    for pair, overlap in facts["pairwise_intersections"].items():
         if overlap:
+            left, right = pair.split("|")
             errors.append(f"shards {left} and {right} are not disjoint")
-
-    duplicates = sorted(
-        node
-        for name, nodes in membership.items()
-        for node in {n for n in nodes if nodes.count(n) > 1}
-    )
-    dropped = sorted(original_nodes - union)
-    unexpected = sorted(union - original_nodes)
-
-    if original and union != original_nodes:
+    if original and not facts["union_equals_original"]:
         errors.append("shard union does not equal the original artifact-schema set")
-    if duplicates:
+    if facts["duplicates"]:
         errors.append("one or more node IDs are assigned more than once")
-    if dropped:
+    if facts["dropped"]:
         errors.append("one or more original node IDs are missing from every shard")
 
     return {
         "status": "fail" if errors else "pass",
         "original_files": sorted(ORIGINAL_SET),
-        "original_node_count": len(original_nodes),
         "shard_names": list(SHARD_NAMES),
-        "shard_node_counts": {name: len(sets[name]) for name in SHARD_NAMES},
-        "shard_sets": {name: sorted(sets[name]) for name in SHARD_NAMES},
-        "pairwise_intersections": pairwise,
-        "union_node_count": len(union),
-        "dropped": dropped,
-        "unexpected": unexpected,
-        "duplicates": duplicates,
+        **facts,
         "missing_paths": missing_paths,
-        "union_equals_original": bool(original) and union == original_nodes,
-        "all_pairwise_intersections_empty": all(
-            not overlap for overlap in pairwise.values()
-        ),
-        "no_duplicate_assignment": not duplicates,
-        "no_test_missing": not dropped,
         "errors": errors,
     }
 

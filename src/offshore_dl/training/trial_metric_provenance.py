@@ -18,7 +18,7 @@ MaseProvenanceKey: TypeAlias = Literal[
     "mase_aggregation", "mase_denominator_source", "mase_valid", "mase_warning",
     "mase_seasonal_period", "mase_uses_y_train",
     "mase_denominator_sample_size", "mase_scale_n",
-    "mase_definition_schema_version",
+    "mase_definition_schema_version", "mase_unavailable_reason",
 ]
 ProvenanceValue: TypeAlias = str | int | bool
 CvMetricProvenance: TypeAlias = dict[str, JsonValue]
@@ -27,7 +27,7 @@ MASE_PROVENANCE_KEYS: Final[tuple[MaseProvenanceKey, ...]] = (
     "mase_aggregation", "mase_denominator_source", "mase_valid", "mase_warning",
     "mase_seasonal_period", "mase_uses_y_train",
     "mase_denominator_sample_size", "mase_scale_n",
-    "mase_definition_schema_version",
+    "mase_definition_schema_version", "mase_unavailable_reason",
 )
 MASE_SCORE_KEYS: Final = frozenset(
     {"mase", "mase_flat", "mase_group_macro", "mase_group_weighted"}
@@ -59,6 +59,9 @@ _MASE_DENOMINATOR_SOURCES: Final = frozenset(
 _MASE_WARNINGS: Final = frozenset(
     {"", "mase_nonfinite_or_unavailable", "using_evaluation_denominator"}
 )
+# metrics.py emits None or this reason. "" is the canonical no-reason sentinel,
+# also accepted on provenance reload; a missing field remains distinct (no values).
+_MASE_UNAVAILABLE_REASONS: Final = frozenset({"", "mase_nonfinite_or_unavailable"})
 
 
 @final
@@ -126,6 +129,10 @@ def mase_provenance_value(
             return _allowed_string(value, field, _MASE_DENOMINATOR_SOURCES)
         case "mase_warning":
             return _allowed_string(value, field, _MASE_WARNINGS)
+        case "mase_unavailable_reason":
+            return _allowed_string(
+                "" if value is None else value, field, _MASE_UNAVAILABLE_REASONS
+            )
         case "mase_valid" | "mase_uses_y_train":
             match value:
                 case bool():

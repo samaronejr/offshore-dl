@@ -1015,8 +1015,10 @@ def test_feature_dataset_prediction_only_delays_and_caches_targets(
         def __len__(self) -> int:
             return 2
 
-        def prediction_item(self, index: int) -> tuple[torch.Tensor, dict[str, int]]:
-            return torch.ones((2, 2)) * index, {"index": index}
+        def descriptor_item(
+            self, index: int
+        ) -> tuple[NDArray[np.float32], dict[str, int]]:
+            return np.full((2, 2), index, dtype=np.float32), {"index": index}
 
         def target_item(self, index: int) -> int:
             type(self).target_reads.append(index)

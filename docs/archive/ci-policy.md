@@ -52,6 +52,27 @@ not mean failures are converted to success. No workflow uses
 
 ## First hosted-baseline bootstrap
 
+All CPU test lanes use `scripts/ci/install_locked_cpu_environment.sh` with the
+unchanged `requirements/cpu.lock.txt` and the verification-only
+`requirements/verification-jsonschema.lock.txt`. The latter pins jsonschema
+4.26.0, jsonschema-specifications 2025.9.1, referencing 0.37.0 and rpds-py 0.30.0
+to the four wheels recorded in `docs/consolidation-source-map.json`. Both locks
+are included in each CPU lane's cache key. The extension is retrieved into a
+fresh retained wheel directory and installed without an index, dependency
+resolution or source builds, with mandatory hashes. Original package versions
+and VCS identities must remain unchanged. `scripts/ci/verification_environment.py`
+then verifies the original pins, extension dependency compatibility, actual
+Draft202012Validator behavior and native rpds imports in the parent and a fresh
+child. The same installer serves the manual measurement lane; this does not
+authorize dispatching it.
+
+The historical CPU digest remains `cpu_lock_sha256` / `lockfile_sha256`.
+`verification_lock_sha256` records the new layer separately, and baseline policy
+receipts contain the explicit pair as `cpu_verification_lockset`. The extension
+does not change production dependencies, historical execution locks or failure
+baselines. Offline controls and the real-weight execution refusal remain active;
+a selected unauthorized weight case still fails before its loading fixtures.
+
 The first hosted baseline is an explicit one-time PR mode. It is legal only
 when every condition below is true:
 

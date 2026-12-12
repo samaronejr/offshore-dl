@@ -1,9 +1,112 @@
 # CI test partitions and lane-local baselines
 
-**Status:** Hosted selection and measurement workflow are wired; the first reviewed hosted baseline is still pending.
+**Status, 2026-10-05:** The reviewed hosted baseline pair is committed (27 maintained entries at the integration; one declared resolution from the 28-entry base). The full selection and comparator remain unchanged. Separate ownership verdicts derive from that measurement; their protected-check transition is proposed only.
 **Campaign posture:** PAUSED; M4 outputs remain `exploratory_pre_gate`; full HPC is no-go; `promotion_allowed=false`.
 
-This document defines which tests belong on a GitHub-hosted CPU runner and which require the measured CUDA/Mamba environment. It is written for the engineer who will later wire the lanes without turning an environment mismatch into an inherited failure.
+This document defines execution partitions and independently observable ownership outcomes. Capability, inherited debt, reference agreement and scientific acceptance remain distinct.
+
+## Ownership verdicts from one full measurement
+
+`baseline-vs-head` executes the full existing hosted selection once, retains raw
+JUnit/logs/failures/summary/receipt and enforces its unchanged full verdict. An
+observational plugin adds a collection sidecar without selecting, marking,
+skipping or executing tests. Its inherited PID claim prevents child pytest from
+overwriting the parent's output. A separate hash index seals raw files and the
+sidecar without altering them.
+
+Three distinct hosted checks download that artifact and derive results without
+running pytest or installing packages:
+
+| Check | Obligation and passing meaning |
+| --- | --- |
+| `engineering-verification` | Current-code/self-contained contracts, including all three real Stage-1 replay identities and checkpoint/RNG negatives. The existing baseline/resolution rules remain authoritative; all 27 maintained failures stay engineering. Reviewed skips remain unmet coverage, and new engineering skips require review. Pass means no new engineering regression, not zero debt or complete coverage. |
+| `frozen-reference-agreement` | The unchanged `test_frozen_reference_trace_agreement` assertion against SHA256 `0d1312c2ecbe927580ebf6e76196c3aa0a645e2e89329de755f1c02d0bdf311a`. Mismatch fails this obligation. Pass proves byte agreement, not recovery of original execution/runtime metadata. |
+| `asset-backed-scientific-acceptance` | Exact model/data/artifact requirements and scientific assertions, with authenticated identities/runtime/resources. This CPU artifact supplies no independently authenticated acceptance seals or authorization; the derived check reports unmet even if ordinary test results alone pass. Providing such evidence remains a separate scope. |
+
+The tracked [ownership manifest](../tests/partitions/hosted_cpu_ownership.json)
+materializes 92 exact assignments with prerequisites, specification basis and
+satisfying evidence. Default ownership is engineering. New tests cannot inherit
+scientific exemptions through filenames or family prefixes. Non-engineering
+ownership requires explicit review. Unknown model markers/fixture requirements
+conflict with ownership and fail validation; no mixed module is exempted wholesale.
+The 74 guarded cases and 17 observed asset cases are not a complete prerequisite
+census of the repository.
+
+The authenticated 7,089-node run partitions into 6,997 engineering, one reference
+and 91 scientific identities. The reused proof utility establishes union equality,
+empty pairwise intersections, unique assignment and no missing node. All 35 skips
+and 19 deselections remain coverage facts, never passes. Retained-artifact exact
+deselections come from the already recorded local source collection, explicitly
+labelled derived. Future measurements capture identities in the same pytest
+process. Passing unittest subtests are accounted separately from selected nodes.
+
+Malformed, missing, truncated or mismatched evidence fails closed. Validation
+binds source/tree, ownership/selection hashes, original environment locks, raw
+hashes, JUnit identities/counts, failed sets, baseline declarations and completed
+producer steps. The expected full-comparator failure is compatible with engineering
+pass only after those checks. Unexpected setup/upload failure or cancellation
+is not. Derived jobs use `if: always()` after the producer so upstream failure
+cannot silently yield a skipped green result. The raw full verdict is preserved.
+The locked-job verifier's exception is limited to this exact report-only job,
+bounded retrieval/evaluator commands and reviewed action pins; dependency-bearing
+test lanes still use the common locked installer.
+
+### Proposed protected-check transition after review
+
+Current main protection requires 29 contexts, app ID 15368, with strict base
+freshness. Read-only repository/parent ruleset and effective-rule inventories
+were empty on 2026-10-05. **No setting is changed by this patch.**
+
+The exact proposed administrative change replaces the required context
+`baseline-vs-head` (app 15368) with `engineering-verification` (same app).
+Preserve the other 28 contexts, strict freshness, administrator enforcement,
+conversation resolution, review policy, private visibility and every other
+protection. `baseline-vs-head` keeps running but would cease blocking source-only
+integration after this separately approved transition. This is a gate-role
+decision, not a repaired production defect.
+
+The 28 required contexts retained exactly are:
+
+```text
+artifact-schemas-forecasting-ganymede
+artifact-schemas-forecasting-inner-mongolia
+artifact-schemas-forecasting-spe-berg
+artifact-schemas-forecasting-volve
+artifact-schemas-hpo-prediction-campaign
+artifact-schemas-preprocessing
+audit-suites / A1
+audit-suites / A2
+audit-suites / A3
+audit-suites / A4
+audit-suites / A5
+audit-suites / A6
+audit-suites / A7
+audit-suites / B1
+audit-suites / B2
+audit-suites / B3
+audit-suites / B4
+audit-suites / B5
+audit-suites / B6
+audit-suites / B7
+audit-suites / B8
+audit-suites / B9
+compile-import
+contract-scientific
+fail-closed-boundaries
+hash-determinism
+ruff-delta
+strict-json
+```
+
+Reference claims require passing `frozen-reference-agreement`; scientific claims
+require satisfied `asset-backed-scientific-acceptance` with independently
+authenticated inputs/runtime/resources. Full acceptance also requires the full
+comparator and all applicable skipped/deselected/external obligations to be
+satisfied. Existing `contract-scientific` and every other check keep their roles;
+that context's name does not establish full asset-backed acceptance. The new
+reference/scientific results remain visible and mandatory for their claims while
+not blocking source-only integration under the proposed policy. PR #36 remains
+draft; activating the transition and merging need separate authorization.
 
 ## Non-negotiable boundary
 
@@ -11,7 +114,7 @@ The two partitions are different execution environments and must use different t
 
 | Partition | Required capability | Included scope | Excluded scope | Merge-gate status now |
 | --- | --- | --- | --- | --- |
-| `hosted-cpu` | GitHub-hosted Linux CPU runner, Python 3.11, no external datasets, no CUDA/Mamba toolchain | Synthetic/unit/contract tests that execute without repository-external data and without `mamba_ssm`/`causal_conv1d` | The Mamba module suites and every test scope listed under “Dataset exclusions” | Bootstrap path is wired; it is not eligible to pass normally until the actual hosted baseline pair is reviewed and committed |
+| `hosted-cpu` | GitHub-hosted Linux CPU runner, Python 3.11, no external datasets, no CUDA/Mamba toolchain | Unchanged full selection, including guarded real-weight refusals and unresolved original-input cases; ownership reports distinguish obligations | The Mamba module suites and every test scope listed under “Dataset exclusions” | Committed baseline/resolution rules govern the full comparison; ownership reports do not yet alter its required merge-gate role |
 | `gpu-mamba` | NVIDIA GPU, working CUDA runtime, `mamba_ssm==2.3.1`, `causal_conv1d==1.6.2.post1`, and the complete measured GPU lock | The complete FK-MAD and MambaSL module suites | Dataset-backed campaign/integration tests unless data are separately provided and fingerprinted | Self-hosted or local only; not a standard GitHub-hosted runner |
 
 `requirements/gpu.lock.txt` is the exact measured GPU-environment freeze. `requirements/cpu.lock.txt` is only the measured CPU-capable shared subset of that environment; it is **not** a GitHub runner image measurement and cannot serve as item 9 evidence.
@@ -52,7 +155,7 @@ The selection must be captured as an explicit, reviewed manifest or equivalent e
 
 ### Hosted CPU preflight
 
-Before pytest, the later lane must prove and record:
+Before pytest, the hosted lane proves and records:
 
 - Python and pip versions;
 - runner OS, architecture, image label, and image version;
@@ -103,9 +206,16 @@ The enforcement rule is:
 3. Baseline files never grow to absorb a capability error.
 4. The GPU lane uses its own selection and baseline; no baseline crosses lanes.
 
-## Item 9: first hosted measurement and bootstrap remain pending
+## Item 9: retained original hosted-bootstrap procedure
 
-No hosted-image-specific baseline is committed yet. This workstation cannot reproduce a GitHub-hosted runner image, and a local run must not be labelled as one. The manual hosted measurement workflow now produces JUnit, logs, exact failed-node IDs, collection totals, environment receipt, source/tree identity, runner image/version, Python version, CPU lock hash, and the exact pytest command.
+The following original pre-bootstrap procedure is retained as history. A reviewed
+pair now exists at the comparison base; the integration preserves 27 remaining
+entries and the exact declared sweep-utils resolution. Current measurements use
+normal three-set comparison, not another bootstrap. A local run still cannot be
+labelled as a GitHub-hosted image measurement. The manual hosted measurement
+workflow produces JUnit, logs, exact failed-node IDs, collection totals,
+environment receipt, source/tree identity, runner image/version, Python version,
+CPU lock hash and the exact pytest command.
 
 After a valid manual measurement is reviewed, store exactly these two files:
 

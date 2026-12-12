@@ -1,2 +1,13 @@
+# Keep shell entry points runnable across platforms.
+*.sh text eol=lf
+*.slurm text eol=lf
+Makefile text eol=lf
+*.pdf binary
+*.parquet binary
+*.npy binary
+*.pt binary
+*.sif binary
+
+# Historical review whitespace is part of the original record.
 reports/rrv1/reviews/AI_engineer_Governance_Review_Issue_17_Final_Binding.md whitespace=-trailing-space
 reports/rrv1/reviews/AI_Scientist_Governance_Review_Issue_17_Final_Binding.md whitespace=-trailing-space

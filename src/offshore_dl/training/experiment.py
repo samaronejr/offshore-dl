@@ -10,6 +10,8 @@ import logging
 import numbers
 import os
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -17,8 +19,8 @@ from typing import (
     NotRequired,
     Protocol,
     TypeAlias,
-    TypeVar,
     TypedDict,
+    TypeVar,
     final,
 )
 
@@ -34,30 +36,37 @@ from offshore_dl.data.classification_transforms import (
     fit_classification_window_transform,
     normalize_classification_profile,
 )
+from offshore_dl.data.feature_schema import (
+    FeatureSchema,
+    FeatureSchemaContractError,
+    append_feature_schema_channels,
+)
 from offshore_dl.data.forecasting_transforms import (
     FittedForecastingWindowTransform,
     fit_forecasting_window_transform,
     normalize_window_profile,
 )
-from offshore_dl.data.feature_schema import FeatureSchema, FeatureSchemaContractError
-from offshore_dl.evaluation.aggregation import CvAggregate, aggregate_scalar_fold_metrics
+from offshore_dl.evaluation._classification_score_math import (
+    macro_average_precision_statistics,
+)
+from offshore_dl.evaluation.aggregation import (
+    CvAggregate,
+    aggregate_scalar_fold_metrics,
+)
 from offshore_dl.evaluation.classification_evaluation import (
     batch_instance_id_values,
     instance_id_array,
-)
-from offshore_dl.evaluation.event_detection import (
-    EventDetectionInputError,
-    canonical_class_label_array,
-    require_canonical_instance_id_values,
-)
-from offshore_dl.evaluation._classification_score_math import (
-    macro_average_precision_statistics,
 )
 from offshore_dl.evaluation.classification_scores import (
     AucPrInputError,
     ClassificationScoreArtifact,
     ClassificationScoreKind,
     validated_score_matrix,
+)
+from offshore_dl.evaluation.event_detection import (
+    EventDetectionInputError,
+    canonical_class_label_array,
+    require_canonical_instance_id_values,
 )
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import (
@@ -73,23 +82,33 @@ from offshore_dl.evaluation.three_w_prediction_builder import (
 )
 from offshore_dl.evaluation.three_w_prediction_contract import (
     ProbabilityRows,
-    ThreeWPredictionMetadata,
     ThreeWPredictionMaterial,
+    ThreeWPredictionMetadata,
 )
 from offshore_dl.models.base import BaseModel, FixedFitBatch, model_summary
+from offshore_dl.models.zero_shot_forecasting import RawTargetSubset, RawZeroShotModel
+from offshore_dl.training.numeric_health import NumericBoundary, NumericHealthError
+from offshore_dl.training.stage1_rng_state import capture_rng_state, restore_rng_state
 from offshore_dl.training.trainer import (
     CostResults,
+    FixedEpochHistory,
     FixedFitDataLoader,
+    ObservedTargetValues,
     Trainer,
     TrainingHistory,
-    ObservedTargetValues,
     observed_target_values,
     zero_cost_results,
 )
 from offshore_dl.utils.serialization import make_serializable_mapping
 
-_NormalizationTarget = TypeVar("_NormalizationTarget")
-_NormalizationMetadata = TypeVar("_NormalizationMetadata")
+_NormalizationTarget_co = TypeVar("_NormalizationTarget_co", covariant=True)
+_NormalizationMetadata_co = TypeVar("_NormalizationMetadata_co", covariant=True)
+
+
+class NormalizationSamples(Protocol[_NormalizationTarget_co, _NormalizationMetadata_co]):
+    def __getitem__(
+        self, index: int, /
+    ) -> tuple[torch.Tensor, _NormalizationTarget_co, _NormalizationMetadata_co]: ...
 
 if TYPE_CHECKING:
     from offshore_dl.evaluation.three_w_split_authority import ThreeWProducerPlan
@@ -135,6 +154,10 @@ class RunFoldHistory(TypedDict):
     final_val_loss: float | None
 
 
+class PredictionGovernance(TypedDict):
+    negative_before_policy_count: int
+
+
 class RunFoldResult(TypedDict):
     fold_idx: int
     metrics: MetricPayload
@@ -157,6 +180,7 @@ class RunFoldResult(TypedDict):
     target_observation_count: NotRequired[int]
     target_exclusion_count: NotRequired[int]
     forecasting_metric_evidence: NotRequired[MetricPayload]
+    prediction_governance: NotRequired[PredictionGovernance]
 
 
 class FinalFitMetadata(TypedDict):
@@ -171,6 +195,25 @@ class FinalFitMetadata(TypedDict):
     validation_used: bool
     epochs_run: int
     final_train_loss: float | None
+
+
+# The resume seam retains the complete prediction-bearing fold, not only metrics.
+FoldResult: TypeAlias = RunFoldResult
+
+
+@dataclass(frozen=True)
+class FinalFitState:
+    """Trusted checkpoint payload captured after fitting, before held-out iteration."""
+
+    model_state_dict: Mapping[str, torch.Tensor]
+    retrain_history: FixedEpochHistory | None
+    retrain_metadata: FinalFitMetadata
+    retrain_feature_transform: FeatureTransform | None
+    mean: torch.Tensor | None
+    std: torch.Tensor | None
+    input_imputer_state: dict[str, object]
+    class_weights: torch.Tensor | None
+    rng_state: bytes
 
 
 class MetricFold(TypedDict):
@@ -212,6 +255,7 @@ class NestedRunResult(TypedDict):
     status: NotRequired[str]
     prediction_material: NotRequired[ThreeWPredictionMaterial]
     forecasting_metric_evidence: NotRequired[MetricPayload]
+    prediction_governance: NotRequired[PredictionGovernance]
 
 
 class NormalizedSubset(Dataset):
@@ -246,7 +290,17 @@ class NormalizedSubset(Dataset):
     def __getitem__(self, idx: int):
         features, target, metadata = self.dataset[self.indices[idx]]
         if self.feature_transform is not None:
-            features = self.feature_transform.transform_tensor(features)
+            if isinstance(
+                self.feature_transform, FittedForecastingWindowTransform
+            ):
+                features = self.feature_transform.transform_tensor(features, metadata)
+            else:
+                features = self.feature_transform.transform_tensor(features)
+            if (
+                isinstance(self.feature_transform, FittedForecastingWindowTransform)
+                and self.feature_transform.target_transform is not None
+            ):
+                target = self.feature_transform.target_transform.forward_tensor(target)
         # z-score normalize features: (x - mean) / std
         # For near-constant features (std was ~0), mean and std are set to
         # 0 and 1 respectively, so the raw value passes through unchanged.
@@ -300,9 +354,7 @@ class NormalizedSubset(Dataset):
 
     @staticmethod
     def compute_stats(
-        dataset: Dataset[
-            tuple[torch.Tensor, _NormalizationTarget, _NormalizationMetadata]
-        ],
+        dataset: NormalizationSamples[_NormalizationTarget_co, _NormalizationMetadata_co],
         indices: list[int],
         max_samples: int = 10000,
         feature_transform: Any | None = None,
@@ -329,9 +381,19 @@ class NormalizedSubset(Dataset):
 
         all_features = []
         for i in sample_idx:
-            feat, _, _ = dataset[indices[i]]
+            feat, _, metadata = dataset[indices[i]]
             if feature_transform is not None:
-                feat = feature_transform.transform_tensor(feat)
+                if isinstance(feature_transform, FittedForecastingWindowTransform):
+                    transform_metadata = None
+                    if isinstance(metadata, Mapping):
+                        well_name = metadata.get("well_name")
+                        if isinstance(well_name, str):
+                            transform_metadata = {"well_name": well_name}
+                    feat = feature_transform.transform_tensor(
+                        feat, transform_metadata
+                    )
+                else:
+                    feat = feature_transform.transform_tensor(feat)
             all_features.append(feat)
 
         stacked = torch.stack(all_features)  # [N, window, n_vars]
@@ -517,6 +579,23 @@ class ExperimentRunner:
     ) -> dict[str, str | bool | None] | None:
         if task != "forecasting":
             return None
+        if self.forecasting_preprocessing_profile == "A3_log_target":
+            return {
+                "policy": "log1p_nonnegative_training_target",
+                "evaluation_policy": "raw_physical_target",
+                "target_column": OmegaConf.select(self.cfg, "data.target_column"),
+                "target_identity": OmegaConf.select(
+                    self.cfg,
+                    "data.preprocessing_contract.target.identity",
+                ),
+                "target_unit": OmegaConf.select(
+                    self.cfg,
+                    "data.preprocessing_contract.target.unit",
+                ),
+                "target_normalization_enabled": True,
+                "inverse_transform": True,
+                "val_loss_space": "log1p_nonnegative",
+            }
         return {
             "policy": "raw_physical_target",
             "target_column": OmegaConf.select(self.cfg, "data.target_column"),
@@ -638,6 +717,16 @@ class ExperimentRunner:
         profile_name = getattr(feature_transform, "profile_name", None)
         if profile_name is not None:
             kwargs["profile_name"] = str(profile_name)
+        if (
+            isinstance(feature_transform, FittedForecastingWindowTransform)
+            and feature_transform.profile == "A2_per_well_robust"
+            and self.model_class.__module__ == "offshore_dl.models.patchtst"
+            and self.model_class.__name__ == "PatchTSTModel"
+        ):
+            # Channel independence and per-channel scaling make constant one-hot
+            # identity inert unless PatchTST mixes channels without scaling them.
+            kwargs["channel_attention"] = True
+            kwargs["scaling"] = False
         return kwargs
 
     def _raw_zero_shot_model_for_task(self, task: str) -> BaseModel | None:
@@ -659,8 +748,13 @@ class ExperimentRunner:
         if feature_transform is not None and getattr(
             feature_transform, "handles_feature_scaling", False
         ):
-            sample_features, _target, _metadata = self.dataset[indices[0]]
-            sample_features = feature_transform.transform_tensor(sample_features)
+            sample_features, _target, sample_metadata = self.dataset[indices[0]]
+            if isinstance(feature_transform, FittedForecastingWindowTransform):
+                sample_features = feature_transform.transform_tensor(
+                    sample_features, sample_metadata
+                )
+            else:
+                sample_features = feature_transform.transform_tensor(sample_features)
             if sample_features.ndim >= 2 and sample_features.shape[0] <= 30:
                 mean = torch.zeros_like(sample_features)
                 std = torch.ones_like(sample_features)
@@ -682,11 +776,16 @@ class ExperimentRunner:
     ) -> dict[str, ModelKwarg]:
         """Return shape-sensitive model metadata for result JSONs."""
         if hasattr(self.dataset, "prediction_item"):
-            sample_features, _metadata = self.dataset.prediction_item(0)
+            sample_features, sample_metadata = self.dataset.prediction_item(0)
         else:
-            sample_features, _target, _metadata = self.dataset[0]
+            sample_features, _target, sample_metadata = self.dataset[0]
         if feature_transform is not None:
-            sample_features = feature_transform.transform_tensor(sample_features)
+            if isinstance(feature_transform, FittedForecastingWindowTransform):
+                sample_features = feature_transform.transform_tensor(
+                    sample_features, sample_metadata
+                )
+            else:
+                sample_features = feature_transform.transform_tensor(sample_features)
         effective_kwargs = self._model_kwargs_for_feature_transform(feature_transform)
         metadata: dict[str, ModelKwarg] = {
             "n_vars": int(effective_kwargs.get("n_vars", sample_features.shape[-1])),
@@ -700,7 +799,14 @@ class ExperimentRunner:
             "horizon": int(effective_kwargs.get("horizon", 0) or 0),
             "target_channel": effective_kwargs.get("target_channel"),
         }
-        for key in ("raw_n_vars", "profile_n_vars", "profile_name", "branch_mode"):
+        for key in (
+            "raw_n_vars",
+            "profile_n_vars",
+            "profile_name",
+            "branch_mode",
+            "channel_attention",
+            "scaling",
+        ):
             value = effective_kwargs.get(key)
             if value is not None:
                 metadata[key] = value
@@ -721,6 +827,9 @@ class ExperimentRunner:
         experiment_name: str | None = None,
         use_mlflow: bool = True,
         fold_callback: Callable[[int, list[RunFoldResult]], None] | None = None,
+        *,
+        completed_fold_results: Sequence[RunFoldResult] | None = None,
+        fold_checkpoint: Callable[[int, list[RunFoldResult]], None] | None = None,
     ) -> RunResult:
         """Run the full experiment across CV folds.
 
@@ -730,6 +839,10 @@ class ExperimentRunner:
             fold_callback: Optional callback invoked after each completed fold
                 with ``(fold_idx, cumulative_fold_results)``. HPO uses this to
                 report intermediate values and prune weak trials.
+            completed_fold_results: Saved contiguous prefix of completed folds.
+                These folds are aggregated but never rerun or reported again.
+            fold_checkpoint: Called with cumulative results after the callback
+                accepts each new fold. Hook exceptions propagate to the caller.
 
         Returns:
             Dict with 'fold_results' (list of per-fold dicts),
@@ -740,6 +853,15 @@ class ExperimentRunner:
             mlflow_available = _setup_mlflow(self.cfg)
 
         splits = self.cv_strategy.get_splits(len(self.dataset))
+        if completed_fold_results is not None or fold_checkpoint is not None:
+            planned_fold_count = getattr(
+                self.cv_strategy, "n_folds",
+                getattr(self.cv_strategy, "n_splits", len(splits)),
+            )
+            if planned_fold_count != len(splits):
+                raise ValueError("Planned fold count does not match CV splits")
+            if completed_fold_results is not None and len(completed_fold_results) > len(splits):
+                raise ValueError("Completed fold count exceeds CV splits")
 
         if len(splits) == 0:
             logger.error(
@@ -772,8 +894,11 @@ class ExperimentRunner:
             ds_name = type(self.dataset).__name__
             experiment_name = f"{prefix}/{model_name}/{ds_name}"
 
-        fold_results: list[RunFoldResult] = []
-        all_costs: list[CostResults] = []
+        fold_results: list[RunFoldResult] = list(completed_fold_results or ())
+        all_costs: list[CostResults] = [
+            fold["cost"] for fold in fold_results if "cost" in fold
+        ]
+        next_fold = len(fold_results)
 
         parent_run = None
         mlflow = None
@@ -792,6 +917,8 @@ class ExperimentRunner:
 
         try:
             for fold_idx, (train_idx, val_idx) in enumerate(splits):
+                if fold_idx < next_fold:
+                    continue
                 logger.info("═══ Fold %d/%d ═══", fold_idx + 1, len(splits))
 
                 fold_result = self._run_fold(
@@ -807,6 +934,8 @@ class ExperimentRunner:
                     all_costs.append(fold_result["cost"])
                 if fold_callback is not None:
                     fold_callback(fold_idx, fold_results)
+                if fold_checkpoint is not None:
+                    fold_checkpoint(fold_idx, fold_results)
 
         finally:
             if parent_run and mlflow:
@@ -833,6 +962,12 @@ class ExperimentRunner:
         experiment_name: str | None = None,
         use_mlflow: bool = False,
         prediction_plan: ThreeWProducerPlan | None = None,
+        *,
+        completed_final_fold_results: Sequence[FoldResult] | None = None,
+        final_fold_checkpoint: Callable[[int, list[FoldResult], list[int]], None] | None = None,
+        after_final_fit: Callable[[FinalFitState], None] | None = None,
+        restore_final_fit: FinalFitState | None = None,
+        after_prediction: Callable[[JsonObject], None] | None = None,
     ) -> NestedRunResult:
         """Nested evaluation: inner CV on training pool → retrain → test.
 
@@ -908,8 +1043,16 @@ class ExperimentRunner:
             len(test_indices),
         )
 
-        cv_fold_results: list[RunFoldResult] = []
-        best_epochs: list[int | float | None] = []
+        cv_fold_results = list(completed_final_fold_results or ())
+        if len(cv_fold_results) > len(inner_splits) or any(
+            fold["fold_idx"] != index for index, fold in enumerate(cv_fold_results)
+        ):
+            raise ValueError("completed final folds must be a contiguous prefix")
+        if restore_final_fit is not None and len(cv_fold_results) != len(inner_splits):
+            raise ValueError("restored final fit requires every completed final fold")
+        best_epochs: list[int | float | None] = [
+            fold["history"]["best_epoch"] for fold in cv_fold_results
+        ]
         parent_run_ctx = None
         parent_run = None
 
@@ -929,6 +1072,8 @@ class ExperimentRunner:
             mlflow.log_param("n_cv_folds", len(inner_splits))
 
         for fold_idx, (local_train, local_val) in enumerate(inner_splits):
+            if fold_idx < len(cv_fold_results):
+                continue
             logger.info("── Inner fold %d/%d ──", fold_idx + 1, len(inner_splits))
             if prediction_plan is not None:
                 global_train = local_train
@@ -947,6 +1092,11 @@ class ExperimentRunner:
             )
             cv_fold_results.append(fold_result)
             best_epochs.append(fold_result["history"]["best_epoch"])
+            if final_fold_checkpoint is not None:
+                final_fold_checkpoint(
+                    fold_idx, list(cv_fold_results),
+                    [int(epoch) for epoch in best_epochs if epoch is not None],
+                )
 
         cv_aggregate = self._aggregate_folds(
             cv_fold_results,
@@ -975,11 +1125,33 @@ class ExperimentRunner:
             "fit_input_imputer_for_samples",
             None,
         )
-        if callable(fit_input_imputer):
+        if callable(fit_input_imputer) and restore_final_fit is None:
             fit_input_imputer(train_pool_list)
 
+        class_weights: torch.Tensor | None = None
         retrain_metadata: FinalFitMetadata
-        if model is not None:
+        if restore_final_fit is not None:
+            state = restore_final_fit
+            if any(not torch.isfinite(value).all() for value in state.model_state_dict.values()):
+                raise ValueError("restored final state dict contains nonfinite tensors")
+            retrain_feature_transform = deepcopy(state.retrain_feature_transform)
+            mean, std = state.mean, state.std
+            retrain_history = deepcopy(state.retrain_history)
+            retrain_metadata = deepcopy(state.retrain_metadata)
+            is_zero_shot = retrain_metadata["fit_mode"] == "zero_shot_no_fit"
+            if retrain_metadata["train_pool_size"] != len(train_pool_list):
+                raise ValueError("restored final fit training pool differs")
+            for name, value in state.input_imputer_state.items():
+                setattr(self.dataset, name, deepcopy(value))
+            model = self._construct_model(
+                self._model_kwargs_for_feature_transform(retrain_feature_transform)
+            )
+            class_weights = state.class_weights
+            if class_weights is not None:
+                model.set_class_weights(class_weights)
+            _ = model.load_state_dict(state.model_state_dict, strict=True)
+            _ = model.to(trainer.device)
+        elif model is not None:
             retrain_feature_transform = None
             mean, std = None, None
             _ = model.to(trainer.device)
@@ -1068,6 +1240,26 @@ class ExperimentRunner:
                 ),
             }
 
+        if after_final_fit is not None and restore_final_fit is None:
+            # ThreeWFeatureDataset keeps a fitted imputer; forecasting datasets
+            # materialize its output in _arrays. Preserve either without refitting.
+            imputer_attributes = ("_input_imputer", "imputation_metadata")
+            if callable(fit_input_imputer) and not hasattr(self.dataset, "_input_imputer"):
+                imputer_attributes += ("_arrays",)
+            after_final_fit(FinalFitState(
+                model_state_dict=deepcopy(model.state_dict()),
+                retrain_history=deepcopy(retrain_history),
+                retrain_metadata=deepcopy(retrain_metadata),
+                retrain_feature_transform=deepcopy(retrain_feature_transform),
+                mean=deepcopy(mean), std=deepcopy(std),
+                input_imputer_state={
+                    name: deepcopy(getattr(self.dataset, name))
+                    for name in imputer_attributes if hasattr(self.dataset, name)
+                },
+                class_weights=deepcopy(class_weights),
+                rng_state=capture_rng_state(),
+            ))
+
         if mlflow is not None and retrain_history is not None:
             for epoch, train_loss in enumerate(retrain_history["train_loss"]):
                 mlflow.log_metric("retrain_train_loss", train_loss, step=epoch)
@@ -1078,7 +1270,8 @@ class ExperimentRunner:
 
         prediction_only = prediction_plan is not None and task == "classification"
         if is_zero_shot and task == "forecasting":
-            test_subset = Subset(self.dataset, test_index_list)
+            subset_type = RawTargetSubset if isinstance(model, RawZeroShotModel) else Subset
+            test_subset = subset_type(self.dataset, test_index_list)
         elif prediction_only:
             assert mean is not None and std is not None
             test_subset = PredictionNormalizedSubset(
@@ -1126,6 +1319,19 @@ class ExperimentRunner:
         all_instance_ids: list[str | None] = []
         all_groups: list[np.ndarray] = []
         all_orders: list[np.ndarray] = []
+        target_transform = (
+            retrain_feature_transform.target_transform
+            if isinstance(
+                retrain_feature_transform, FittedForecastingWindowTransform
+            )
+            else None
+        )
+        prediction_negative_count = 0
+        evaluation_offset = 0
+        # Construct model and loader objects first. The iterator itself consumes
+        # Torch RNG even with shuffle=False, and must be created AFTER restore.
+        if restore_final_fit is not None:
+            restore_rng_state(restore_final_fit.rng_state)
         for batch_idx, batch in enumerate(test_loader, start=1):
             batch = tuple(
                 t.to(eval_device) if isinstance(t, torch.Tensor) else t for t in batch
@@ -1135,9 +1341,21 @@ class ExperimentRunner:
                 targets = None
             else:
                 features, targets, metadata = batch
+            if model.fail_closed_numeric_health and not torch.isfinite(features).all():
+                raise NumericHealthError(
+                    NumericBoundary.NORMALIZED_INPUT,
+                    "features",
+                )
             if task == "classification":
                 with torch.no_grad():
                     outputs = model.forward(features)
+                if model.fail_closed_numeric_health and not torch.isfinite(
+                    outputs
+                ).all():
+                    raise NumericHealthError(
+                        NumericBoundary.HELDOUT_LOGITS,
+                        "model_outputs",
+                    )
                 raw_score_values: NDArray[np.generic] = (
                     outputs.detach().cpu().numpy()
                 )
@@ -1166,9 +1384,24 @@ class ExperimentRunner:
             if task == "forecasting":
                 if not isinstance(targets, torch.Tensor):
                     raise TypeError("forecasting evaluation requires tensor targets")
-                observed = observed_target_values(preds, targets, metadata)
+                batch_size_actual = int(targets.shape[0])
+                if target_transform is not None:
+                    raw_targets = self._raw_forecasting_target_batch(
+                        test_index_list[
+                            evaluation_offset : evaluation_offset + batch_size_actual
+                        ]
+                    ).to(eval_device)
+                    inverse = target_transform.inverse_tensor(preds)
+                    preds = inverse.values
+                    prediction_negative_count += (
+                        inverse.negative_before_policy_count
+                    )
+                else:
+                    raw_targets = targets
+                evaluation_offset += batch_size_actual
+                observed = observed_target_values(preds, raw_targets, metadata)
                 all_raw_forecasting_preds.append(preds.cpu())
-                all_raw_forecasting_targets.append(targets.cpu())
+                all_raw_forecasting_targets.append(raw_targets.cpu())
                 all_preds.append(observed.predictions.cpu())
                 all_targets.append(observed.targets.cpu())
             else:
@@ -1377,7 +1610,11 @@ class ExperimentRunner:
             "test_instance_ids": (
                 instance_ids.copy() if instance_ids is not None else None
             ),
-            "test_predictions": predictions,
+            "test_predictions": (
+                raw_forecasting_predictions
+                if raw_forecasting_predictions is not None
+                else predictions
+            ),
             "test_probabilities": (
                 prediction_scores.values if prediction_scores is not None else None
             ),
@@ -1386,7 +1623,9 @@ class ExperimentRunner:
                 if prediction_scores is not None
                 else None
             ),
-            "test_targets": targets,
+            "test_targets": (
+                raw_forecasting_targets if raw_forecasting_targets is not None else targets
+            ),
             "cv_aggregate": cv_aggregate,
             "cv_fold_results": cv_fold_results,
             "retrain_history": retrain_metadata,
@@ -1411,9 +1650,18 @@ class ExperimentRunner:
             ),
         }
         if task == "forecasting":
+            if target_transform is not None:
+                result["prediction_governance"] = {
+                    "negative_before_policy_count": prediction_negative_count,
+                }
             evidence = test_metrics.get("forecasting_metric_evidence")
             if isinstance(evidence, dict):
                 result["forecasting_metric_evidence"] = evidence
+        if after_prediction is not None:
+            # Fold checkpoints retain their typed score artifacts separately.
+            after_prediction(make_serializable_mapping({
+                key: value for key, value in result.items() if key != "cv_fold_results"
+            }))
         if prediction_plan is not None:
             result["prediction_material"] = self.three_w_prediction_material(
                 prediction_plan,
@@ -1473,8 +1721,9 @@ class ExperimentRunner:
             )
 
         if is_zero_shot and task == "forecasting":
-            train_subset = Subset(self.dataset, train_indices)
-            val_subset = Subset(self.dataset, val_indices)
+            subset_type = RawTargetSubset if isinstance(model, RawZeroShotModel) else Subset
+            train_subset = subset_type(self.dataset, train_indices)
+            val_subset = subset_type(self.dataset, val_indices)
         else:
             train_subset = NormalizedSubset(
                 self.dataset,
@@ -1557,6 +1806,26 @@ class ExperimentRunner:
             if getattr(model, "is_zero_shot", False):
                 history = self._zero_epoch_history()
             else:
+                checkpoint_feature_schema = self.feature_schema
+                if (
+                    checkpoint_feature_schema is not None
+                    and isinstance(
+                        feature_transform, FittedForecastingWindowTransform
+                    )
+                    and feature_transform.profile == "A2_per_well_robust"
+                    and feature_transform.append_well_identity
+                ):
+                    checkpoint_feature_schema = append_feature_schema_channels(
+                        checkpoint_feature_schema,
+                        appended_feature_names=tuple(
+                            f"well_identity::{well}"
+                            for well in feature_transform.well_order
+                        ),
+                        model_input_shape=(
+                            *checkpoint_feature_schema.model_input_shape[:-1],
+                            feature_transform.output_n_vars,
+                        ),
+                    )
                 history = trainer.fit(
                     model,
                     train_loader,
@@ -1568,8 +1837,8 @@ class ExperimentRunner:
                         task
                     ),
                     feature_schema_metadata=(
-                        self.feature_schema.checkpoint_metadata()
-                        if self.feature_schema is not None
+                        checkpoint_feature_schema.checkpoint_metadata()
+                        if checkpoint_feature_schema is not None
                         else None
                     ),
                 )
@@ -1599,6 +1868,13 @@ class ExperimentRunner:
             explicit_target_mask: bool | None = None
             target_observation_count = 0
             target_exclusion_count = 0
+            target_transform = (
+                feature_transform.target_transform
+                if isinstance(feature_transform, FittedForecastingWindowTransform)
+                else None
+            )
+            prediction_negative_count = 0
+            evaluation_offset = 0
             for batch in val_loader:
                 batch = tuple(
                     t.to(trainer.device) if isinstance(t, torch.Tensor) else t
@@ -1640,9 +1916,24 @@ class ExperimentRunner:
                     )
                     all_targets.append(targets.cpu())
                 if task == "forecasting":
+                    batch_size_actual = int(targets.shape[0])
+                    if target_transform is not None:
+                        raw_targets = self._raw_forecasting_target_batch(
+                            val_indices[
+                                evaluation_offset : evaluation_offset + batch_size_actual
+                            ]
+                        ).to(trainer.device)
+                        inverse = target_transform.inverse_tensor(preds)
+                        preds = inverse.values
+                        prediction_negative_count += (
+                            inverse.negative_before_policy_count
+                        )
+                    else:
+                        raw_targets = targets
+                    evaluation_offset += batch_size_actual
                     all_raw_forecasting_preds.append(preds.cpu())
-                    all_raw_forecasting_targets.append(targets.cpu())
-                    observed = observed_target_values(preds, targets, metadata)
+                    all_raw_forecasting_targets.append(raw_targets.cpu())
+                    observed = observed_target_values(preds, raw_targets, metadata)
                     if explicit_target_mask is None:
                         explicit_target_mask = observed.explicit_mask
                     elif explicit_target_mask != observed.explicit_mask:
@@ -1824,8 +2115,14 @@ class ExperimentRunner:
                     if instance_ids is not None
                     else None
                 ),
-                "predictions": predictions,
-                "targets": targets,
+                "predictions": (
+                    raw_forecasting_predictions
+                    if raw_forecasting_predictions is not None
+                    else predictions
+                ),
+                "targets": (
+                    raw_forecasting_targets if raw_forecasting_targets is not None else targets
+                ),
                 "history": {
                     "epochs_run": history["epochs_run"],
                     "best_epoch": history["best_epoch"],
@@ -1852,18 +2149,24 @@ class ExperimentRunner:
                 "model_shape_metadata": self._model_shape_metadata(feature_transform),
             }
             if combined_target_mask is not None:
-                row_counts = combined_target_mask.reshape(
-                    combined_target_mask.shape[0],
-                    -1,
-                ).sum(axis=1)
-                fold_result["instance_ids"] = np.repeat(
-                    val_idx.astype(np.int64, copy=True),
-                    row_counts.astype(np.int64, copy=False),
-                )
+                if not combined_target_mask.all():
+                    fold_result["predictions"] = predictions
+                    fold_result["targets"] = targets
+                    row_counts = combined_target_mask.reshape(
+                        combined_target_mask.shape[0], -1
+                    ).sum(axis=1)
+                    fold_result["instance_ids"] = np.repeat(
+                        val_idx.astype(np.int64, copy=True),
+                        row_counts.astype(np.int64, copy=False),
+                    )
                 fold_result["observed_target_mask"] = combined_target_mask
                 fold_result["target_observation_count"] = target_observation_count
                 fold_result["target_exclusion_count"] = target_exclusion_count
             if task == "forecasting":
+                if target_transform is not None:
+                    fold_result["prediction_governance"] = {
+                        "negative_before_policy_count": prediction_negative_count,
+                    }
                 evidence = metrics.get("forecasting_metric_evidence")
                 if isinstance(evidence, dict):
                     fold_result["forecasting_metric_evidence"] = evidence
@@ -2126,6 +2429,22 @@ class ExperimentRunner:
             return model
         msg = "model_class must construct a BaseModel instance"
         raise TypeError(msg)
+
+    def _raw_forecasting_target_batch(
+        self,
+        indices: Sequence[int],
+    ) -> torch.Tensor:
+        """Read immutable raw targets for exact evaluation sample indices."""
+        rows: list[NDArray[np.float32]] = []
+        for index in indices:
+            well_index, start = self.dataset._samples[index]
+            target_start = start + self.dataset.input_window + self.dataset.gap
+            rows.append(
+                self.dataset._raw_targets[well_index][
+                    target_start : target_start + self.dataset.horizon
+                ]
+            )
+        return torch.from_numpy(np.stack(rows).copy())
 
     def _collect_forecasting_mase_context(
         self,

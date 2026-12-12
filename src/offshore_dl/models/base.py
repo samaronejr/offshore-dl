@@ -31,6 +31,8 @@ if TYPE_CHECKING:
         ClassificationObservations,
     )
 
+from offshore_dl.training.numeric_health import NumericBoundary, NumericHealthError
+
 logger = logging.getLogger(__name__)
 FEATURE_MATRIX_LENGTH_THRESHOLD: Final = 30
 INSTANCE_NORM_CLAMP_VALUE: Final = 10.0
@@ -109,7 +111,14 @@ class FocalLoss(nn.Module):
         unweighted_ce = F.cross_entropy(logits, targets, reduction="none")
         ce_loss = F.cross_entropy(logits, targets, weight=self.weight, reduction="none")
         p_t = torch.exp(-unweighted_ce)
-        focal_weight = (1.0 - p_t).pow(self.gamma)
+        # (1 - p_t) is exactly 0 whenever CE underflows on a confidently correct
+        # sample. pow's backward is gamma * base ** (gamma - 1), so for gamma < 1
+        # that evaluates 0 ** (negative) = inf and produces NaN gradients while
+        # the forward loss still reads 0. Clamping the base to the smallest
+        # positive normal keeps the derivative finite; for gamma >= 1 the
+        # clamped forward value underflows to the same result.
+        focal_base = (1.0 - p_t).clamp_min(torch.finfo(p_t.dtype).tiny)
+        focal_weight = focal_base.pow(self.gamma)
         loss = focal_weight * ce_loss
 
         if self.reduction == "mean":
@@ -131,6 +140,8 @@ class BaseModel(nn.Module, ABC):
             ``loss_type="focal"``.  Default ``2.0``.
         **kwargs: Passed to nn.Module.
     """
+
+    fail_closed_numeric_health: bool = False
 
     def __init__(
         self,
@@ -223,8 +234,24 @@ class BaseModel(nn.Module, ABC):
             Scalar loss tensor (differentiable).
         """
         features, targets, _metadata = batch
+        if self.fail_closed_numeric_health and not torch.isfinite(features).all():
+            raise NumericHealthError(
+                NumericBoundary.NORMALIZED_INPUT,
+                "features",
+            )
         outputs = self.forward(features)
-        return self._compute_loss(outputs, targets)
+        if self.fail_closed_numeric_health and not torch.isfinite(outputs).all():
+            raise NumericHealthError(
+                NumericBoundary.INITIALIZED_LOGITS,
+                "model_outputs",
+            )
+        loss = self._compute_loss(outputs, targets)
+        if self.fail_closed_numeric_health and not torch.isfinite(loss).all():
+            raise NumericHealthError(
+                NumericBoundary.INITIALIZED_LOSS,
+                "loss",
+            )
+        return loss
 
     def validation_step(
         self,

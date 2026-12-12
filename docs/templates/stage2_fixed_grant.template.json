@@ -1,0 +1,60 @@
+{
+  "schema": "offshore_dl.stage2_fixed_grant",
+  "schema_version": 1,
+  "issued_utc": "<ISSUED_UTC>",
+  "expires_utc": "<EXPIRES_UTC>",
+  "owner_statement_verbatim": "<OWNER_STATEMENT_VERBATIM>",
+  "owner_session_id": "<OWNER_SESSION_ID>",
+  "variants": ["wavelet_rf", "physics_rf", "window360_rf", "window1440_rf"],
+  "campaign_ids": {
+    "wavelet_rf": "<WAVELET_RF_CAMPAIGN_ID>",
+    "physics_rf": "<PHYSICS_RF_CAMPAIGN_ID>",
+    "window360_rf": "<WINDOW360_RF_CAMPAIGN_ID>",
+    "window1440_rf": "<WINDOW1440_RF_CAMPAIGN_ID>"
+  },
+  "results_root": {
+    "wavelet_rf": "<WAVELET_RF_RESULTS_ROOT>",
+    "physics_rf": "<PHYSICS_RF_RESULTS_ROOT>",
+    "window360_rf": "<WINDOW360_RF_RESULTS_ROOT>",
+    "window1440_rf": "<WINDOW1440_RF_RESULTS_ROOT>"
+  },
+  "source": {
+    "commit": "<SOURCE_COMMIT>",
+    "tree": "<SOURCE_TREE>"
+  },
+  "sif_sha256": "<SIF_SHA256>",
+  "dataset_fingerprint": "<DATASET_FINGERPRINT>",
+  "dataset_manifest_sha256": "<DATASET_MANIFEST_SHA256>",
+  "config_sha256": {
+    "base": "<BASE_CONFIG_SHA256>",
+    "data": {
+      "wavelet_rf": "<WAVELET_RF_DATA_CONFIG_SHA256>",
+      "physics_rf": "<PHYSICS_RF_DATA_CONFIG_SHA256>",
+      "window360_rf": "<WINDOW360_RF_DATA_CONFIG_SHA256>",
+      "window1440_rf": "<WINDOW1440_RF_DATA_CONFIG_SHA256>"
+    },
+    "model": {
+      "wavelet_rf": "<MODEL_CONFIG_SHA256>",
+      "physics_rf": "<MODEL_CONFIG_SHA256>",
+      "window360_rf": "<MODEL_CONFIG_SHA256>",
+      "window1440_rf": "<MODEL_CONFIG_SHA256>"
+    }
+  },
+  "feature_cache_keys": {
+    "wavelet_rf": "<WAVELET_RF_FEATURE_CACHE_KEY>",
+    "physics_rf": "<PHYSICS_RF_FEATURE_CACHE_KEY>",
+    "window360_rf": "<WINDOW360_RF_FEATURE_CACHE_KEY>",
+    "window1440_rf": "<WINDOW1440_RF_FEATURE_CACHE_KEY>"
+  },
+  "max_concurrent_jobs": 4,
+  "max_hours_per_variant": "<MAX_HOURS_PER_VARIANT>",
+  "max_hours_total": "<MAX_HOURS_TOTAL>",
+  "storage_cap_bytes_per_root": "<STORAGE_CAP_BYTES_PER_ROOT>",
+  "sbatch_lines": {
+    "wavelet_rf": ["<WAVELET_RF_SBATCH_LINE>"],
+    "physics_rf": ["<PHYSICS_RF_SBATCH_LINE>"],
+    "window360_rf": ["<WINDOW360_RF_SBATCH_LINE>"],
+    "window1440_rf": ["<WINDOW1440_RF_SBATCH_LINE>"]
+  },
+  "sbatch_lines_sha256": "<SBATCH_LINES_SHA256>"
+}

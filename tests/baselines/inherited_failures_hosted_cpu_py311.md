@@ -2,6 +2,16 @@
 
 ## Status and scope
 
+The maintained comparator set now contains 27 nodes. The one authorized
+resolution is `tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context`:
+it executed and passed in completed run `37191215380`, artifact `11300798512`,
+at source `99c603294e5b645d9859ecf5d5894991e2cb4ee6`, with zero collection
+errors. The original 28-node measurement and node-by-node rationale below
+remain historical evidence; only that obsolete comparator entry is removed.
+The PR must declare exactly `baseline-change: yes` and that single
+`resolved-nodes:` entry under the existing procedure. No failure is added,
+no unresolved entry removed, and neither comparator nor partition changes.
+
 This is the authoritative rationale ledger for the first successful `hosted-cpu-py311` measurement, GitHub Actions workflow run `31823076349`, source SHA `b0a9b23b8abb3d6b740f081ded09deaef597e9e1`, and repository tree `9388aac3017f36cbf662a3246d0e9e9f797e7542`. The comparator input is [`inherited_failures_hosted_cpu_py311.txt`](./inherited_failures_hosted_cpu_py311.txt).
 
 This baseline is a **capability/environment record, not a quality claim**. It records exactly what the hosted CPU image could execute and what remained red under that measured partition. The measurement artifact's `status=pass` means the measurement completed with valid evidence; it does not mean the selected tests passed. The campaign decision remains `promotion_allowed=false`; M4 is paused and M5-M10 remain no-go.
@@ -64,4 +74,4 @@ Class (d) is zero for this measured partition: preflight found no external datas
 
 The hosted 28-node set is **not comparable** to the provisional local 44-node measurement. The measurements used a different runner image, a different test partition (Mamba modules ignored and dataset-backed scopes deselected), and a different installed package set. Node-count or set deltas between them therefore do not establish resolutions or regressions.
 
-The existing [`inherited_failures.txt`](./inherited_failures.txt) and [`inherited_failures.md`](./inherited_failures.md) remain **provisional local evidence only**. They must not drive the hosted blocking comparison. The hosted comparator must use the exact 28-node set in `inherited_failures_hosted_cpu_py311.txt`, with per-node movement reviewed against the hosted environment and partition.
+The existing [`inherited_failures.txt`](./inherited_failures.txt) and [`inherited_failures.md`](./inherited_failures.md) remain **provisional local evidence only**. They must not drive the hosted blocking comparison. The original hosted measurement recorded 28 nodes; the hosted comparator uses the maintained set with only the reviewed single-node resolution described above, with per-node movement reviewed against the hosted environment and partition.

@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum, unique
 from typing import Final, Never, TypeAlias, assert_never, final
 
 from offshore_dl.evaluation.aggregation import (
-    AggregationContractError,
     CV_AGGREGATE_SCHEMA_VERSION as _CV_AGGREGATE_SCHEMA_VERSION,
+)
+from offshore_dl.evaluation.aggregation import (
+    AggregationContractError,
     CvAggregate,
     JsonValue,
     parse_cv_aggregate,
@@ -267,6 +272,12 @@ def assess_hpo_model_result(
             _fail("noncomplete_validation_status", "validation_status", parsed.validation_status.value)
         if not parsed.claim_grade:
             _fail("not_claim_grade", "claim_grade", "expected true")
+        execution = value.get("effective_execution")
+        if is_json_object(execution) and "segmentation" in execution:
+            _ = parse_segmentation(
+                execution["segmentation"],
+                finalization_repair=execution.get("finalization_repair"),
+            )
         fields = parse_hpo_claim_fields(value, dataset)
     except (ResultContractError, HpoClaimContractError) as error:
         return IncompleteHpoResult(
@@ -281,6 +292,132 @@ def assess_hpo_model_result(
         best_value=fields.best_value,
         trial_count=fields.trial_count,
     )
+
+
+def parse_segmentation(
+    value: JsonValue, *, finalization_repair: JsonValue | None = None
+) -> JsonObject:
+    """Strict operational lineage, as of publication (not scientific identity).
+
+    The current segment has no end time yet. Its checkpoint_after and the final
+    sequence identify PREDICTED; the disk validator reconciles PUBLISHED later.
+    The containing effective_execution object is intentionally not whitelisted.
+    """
+    def obj(raw: JsonValue, fields: set[str], field: str) -> JsonObject:
+        if not is_json_object(raw):
+            _fail("segmentation_type", field, "expected object")
+        if raw.keys() != fields:
+            _fail("segmentation_fields", field, "missing or unknown keys")
+        return raw
+
+    def integer(raw: JsonValue, field: str) -> int:
+        if not isinstance(raw, int) or isinstance(raw, bool) or raw < 0:
+            _fail("segmentation_type", field, "expected nonnegative integer")
+        return raw
+
+    def text(raw: JsonValue, field: str) -> str:
+        if not isinstance(raw, str) or not raw:
+            _fail("segmentation_type", field, "expected nonempty string")
+        return raw
+
+    def timestamp(raw: JsonValue, field: str) -> datetime:
+        try:
+            parsed = datetime.fromisoformat(text(raw, field))
+        except ValueError:
+            _fail("segmentation_time", field, "invalid timestamp")
+        offset = parsed.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
+            _fail("segmentation_time", field, "expected UTC timestamp")
+        return parsed
+
+    block = obj(value, {"execution_kind", "campaign_id", "segments", "checkpoints",
+                        "final_checkpoint_sequence", "terminal_trial_count"}, "segmentation")
+    if block["execution_kind"] != "segmented":
+        _fail("segmentation_execution_kind", "segmentation", "expected segmented")
+    _ = text(block["campaign_id"], "segmentation.campaign_id")
+    repaired_segments: set[str] = set()
+    if finalization_repair is not None:
+        from offshore_dl.finalization_repair import (
+            FinalizationRepairError,
+            authenticate_repair_provenance,
+        )
+
+        if not is_json_object(finalization_repair):
+            _fail("segmentation_repair", "finalization_repair", "expected authenticated repair metadata")
+        try:
+            authorization = authenticate_repair_provenance(
+                finalization_repair, text(block["campaign_id"], "segmentation.campaign_id")
+            )
+        except FinalizationRepairError as error:
+            _fail("segmentation_repair", "finalization_repair", str(error))
+        repaired_segments = {authorization["failed_receipt"]["segment_id"]} | {
+            prior["receipt"]["segment_id"] for prior in authorization.get("prior_failures", [])}
+    if integer(block["terminal_trial_count"], "segmentation.terminal_trial_count") != 30:
+        _fail("segmentation_terminal_trials", "segmentation", "expected 30 terminal trials")
+    checkpoint_fields = {"sequence", "kind", "manifest_sha256"}
+    segment_fields = {"sequence", "segment_id", "scheduler_job_id", "disposition",
+                      "checkpoint_before", "checkpoint_after", "start_utc", "end_utc", "elapsed_seconds"}
+    groups: dict[str, list[JsonObject]] = {}
+    for name, fields in (("checkpoints", checkpoint_fields), ("segments", segment_fields)):
+        raw = block[name]
+        if not isinstance(raw, list) or not raw:
+            _fail("segmentation_type", name, "expected nonempty array")
+        rows = [obj(item, fields, name) for item in raw]
+        previous = -1
+        for index, row in enumerate(rows):
+            sequence = integer(row["sequence"], name)
+            if name == "segments" and sequence != index:
+                _fail("segmentation_sequence", name, "segment sequences must be contiguous from 0")
+            if name == "checkpoints" and sequence <= previous:
+                _fail("segmentation_checkpoint_sequence", name, "checkpoint sequences must be strictly increasing (gaps permitted)")
+            previous = sequence
+        groups[name] = rows
+    checkpoints, segments = groups["checkpoints"], groups["segments"]
+    for row in checkpoints:
+        if text(row["kind"], "kind") not in {"FOLD_DONE", "TRIAL_DONE", "HPO_DONE", "FINAL_CV_FOLD_DONE",
+                               "FINAL_FIT_DONE", "PREDICTED", "PUBLISHED"}:
+            _fail("segmentation_checkpoint_kind", "checkpoints", "unknown kind")
+        if re.fullmatch(r"[0-9a-f]{64}", text(row["manifest_sha256"], "manifest_sha256")) is None:
+            _fail("segmentation_manifest_sha", "checkpoints", "invalid SHA-256")
+    final = integer(block["final_checkpoint_sequence"], "final_checkpoint_sequence")
+    checkpoint_sequences = {integer(row["sequence"], "sequence") for row in checkpoints}
+    if final != checkpoints[-1]["sequence"] or checkpoints[-1]["kind"] != "PREDICTED":
+        _fail("segmentation_final_checkpoint", "segmentation", "expected final publication-input checkpoint PREDICTED")
+    ids: set[str] = set()
+    for index, row in enumerate(segments):
+        segment_id = text(row["segment_id"], "segment_id")
+        if segment_id in ids:
+            _fail("segmentation_segment_id", "segments", "duplicate segment id")
+        ids.add(segment_id)
+        _ = text(row["scheduler_job_id"], "scheduler_job_id")
+        disposition = text(row["disposition"], "disposition")
+        repaired_failure = (
+            disposition == "FAILED" and segment_id in repaired_segments
+            and index < len(segments) - 1
+        )
+        if disposition not in {"PAUSED", "COMPLETE", "LOST", "KILLED_WALLTIME", "KILLED_EXTERNAL"} and not repaired_failure:
+            _fail("segmentation_disposition", "segments", "invalid disposition")
+        if index == len(segments) - 1 and row["disposition"] != "COMPLETE":
+            _fail("segmentation_final_disposition", "segments", "last disposition must be COMPLETE")
+        if index < len(segments) - 1 and row["disposition"] == "COMPLETE":
+            _fail("segmentation_final_disposition", "segments", "only last segment can complete")
+        for key in ("checkpoint_before", "checkpoint_after"):
+            if row[key] is not None and integer(row[key], key) not in checkpoint_sequences:
+                _fail("segmentation_checkpoint_reference", key, "unlisted checkpoint")
+        start = timestamp(row["start_utc"], "start_utc")
+        end, elapsed = row["end_utc"], row["elapsed_seconds"]
+        if index == len(segments) - 1:
+            if end is not None or elapsed is not None or row["checkpoint_after"] != final:
+                _fail("segmentation_publication_time", "segments", "current segment must have null end fields and final checkpoint")
+        elif disposition in {"LOST", "KILLED_WALLTIME", "KILLED_EXTERNAL"} and end is None and elapsed is None:
+            # An abrupt death has no measured end; do not invent one at recovery.
+            pass
+        else:
+            if timestamp(end, "end_utc") < start:
+                _fail("segmentation_time", "segments", "end precedes start")
+            if not isinstance(elapsed, (float, int)) or isinstance(elapsed, bool) or not math.isfinite(elapsed) or elapsed < 0:
+                _fail("segmentation_time", "elapsed_seconds", "expected finite nonnegative duration")
+    return block
 
 
 def is_claim_grade_hpo_result(value: JsonValue, dataset: str = "3w") -> bool:

@@ -286,3 +286,69 @@ def test_hpo_result_contract_revalidates_mutated_payload_without_cached_pass() -
             stale_payload,
             expected_kind=contract.ArtifactKind.HPO_MODEL_RESULT,
         )
+
+
+def _valid_segmentation() -> dict[str, Jsonish]:
+    return {
+        "execution_kind": "segmented", "campaign_id": "synthetic-campaign",
+        "terminal_trial_count": 30, "final_checkpoint_sequence": 0,
+        "checkpoints": [{"sequence": 0, "kind": "PREDICTED", "manifest_sha256": "a" * 64}],
+        "segments": [{
+            "sequence": 0, "segment_id": "final", "scheduler_job_id": "synthetic-job",
+            "disposition": "COMPLETE", "checkpoint_before": None, "checkpoint_after": 0,
+            "start_utc": "2026-09-09T00:00:00+00:00", "end_utc": None,
+            "elapsed_seconds": None,
+        }],
+    }
+
+
+def test_segmented_publication_accepts_complete_operational_lineage() -> None:
+    # Given: a completed synthetic campaign at the publication checkpoint.
+    from offshore_dl.training.hpo_result_schema import parse_segmentation
+
+    lineage = _valid_segmentation()
+    # When / Then: the strict parser preserves the accepted lineage.
+    assert parse_segmentation(lineage) == lineage
+
+
+@pytest.mark.parametrize(("field", "value", "code"), [
+    ("terminal_trial_count", 29, "segmentation_terminal_trials"),
+    ("final_checkpoint_sequence", 1, "segmentation_final_checkpoint"),
+    ("checkpoints", [], "segmentation_type"),
+    ("segments", [], "segmentation_type"),
+    ("execution_kind", "single-shot", "segmentation_execution_kind"),
+])
+def test_hpo_assessment_refuses_malformed_segmented_lineage(
+    field: str, value: Jsonish, code: str,
+) -> None:
+    # Given: a valid envelope whose operational lineage has one invalid field.
+    from offshore_dl.training.hpo_result_schema import (
+        IncompleteHpoResult,
+        assess_hpo_model_result,
+    )
+
+    lineage = _valid_segmentation()
+    lineage[field] = value
+    payload = _valid_hpo_payload()
+    payload["effective_execution"] = {"segmentation": lineage}
+    # When: the normal claim boundary assesses the complete payload.
+    assessment = assess_hpo_model_result(payload, dataset="3w")
+    # Then: it refuses on the lineage defect before missing scientific fields.
+    assert isinstance(assessment, IncompleteHpoResult)
+    assert assessment.issues[0].code == code
+
+
+def test_segmented_publication_refuses_unauthenticated_repair_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given: embedded approval without externally authenticated authority.
+    from offshore_dl.training.hpo_result_schema import (
+        ResultContractError,
+        parse_segmentation,
+    )
+
+    monkeypatch.delenv("FINALIZATION_REPAIR_PATH", raising=False)
+    monkeypatch.delenv("FINALIZATION_REPAIR_SHA256", raising=False)
+    # When / Then: an approval-shaped object cannot authorize lineage repair.
+    with pytest.raises(ResultContractError, match="segmentation_repair"):
+        parse_segmentation(_valid_segmentation(), finalization_repair={"approved": True})

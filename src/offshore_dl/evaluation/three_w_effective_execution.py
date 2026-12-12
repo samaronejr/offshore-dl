@@ -209,6 +209,24 @@ def effective_execution_payload(
 def parse_effective_execution(
     value: JsonValue | None,
 ) -> ExecutedConfigIdentity:
+    # Operational lineage is additive and never enters the scientific digest.
+    if is_json_object(value) and "segmentation" in value:
+        from offshore_dl.training.hpo_result_schema import parse_segmentation
+
+        # An authenticated finalization repair travels as a sibling of
+        # segmentation. Both must be consumed here: dropping the repair rejects
+        # the one authorized FAILED segment, and leaving it behind breaks the
+        # exact-key snapshot whitelist below. A repair without segmentation is
+        # malformed and still fails that whitelist.
+        _ = parse_segmentation(
+            value["segmentation"],
+            finalization_repair=value.get("finalization_repair"),
+        )
+        value = {
+            key: item
+            for key, item in value.items()
+            if key not in ("segmentation", "finalization_repair")
+        }
     payload = _object(value, "effective_execution", _SNAPSHOT_FIELDS)
     raw_sources = payload.get("source_files")
     if not isinstance(raw_sources, list) or not raw_sources:

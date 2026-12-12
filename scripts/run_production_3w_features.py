@@ -159,6 +159,7 @@ class ProductionArgs(argparse.Namespace):
     max_epochs: int = 100
     batch_size: int = 256
     no_mlflow: bool = False
+    stage2_fixed: bool = False
     models: list[str] | None = None
     results_dir: str = str(resolve_results_dir(for_write=True))
 
@@ -630,6 +631,7 @@ def _run_rf_model(
     train_pool: NDArray[np.int64],
     test_indices: NDArray[np.int64],
     use_mlflow: bool = True,
+    n_jobs: int | None = None,
 ) -> dict[str, MetricContainerInput]:
     """Run Random Forest with nested CV: inner stratified-group CV → retrain → test.
 
@@ -643,6 +645,8 @@ def _run_rf_model(
             "random_forest config must be a mapping"
         )
     arch = _configured_architecture(model_cfg)
+    if n_jobs is not None:
+        arch["n_jobs"] = n_jobs
 
     n = len(dataset)
     sample_shape = dataset[0][0].numpy().reshape(-1).shape[0]
@@ -964,6 +968,8 @@ def main() -> None:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     _ = parser.add_argument("--device", type=str, default="cuda", help="Compute device")
+    _ = parser.add_argument("--stage2-fixed", action="store_true",
+                            help="Granted CPU single-shot cache/publication envelope")
     _ = parser.add_argument(
         "--max-epochs", type=int, default=100, help="Max training epochs"
     )
@@ -984,6 +990,13 @@ def main() -> None:
     )
 
     args = parser.parse_args(namespace=ProductionArgs())
+    if args.stage2_fixed:
+        if args.device != "cpu" or not args.models or len(args.models) != 1:
+            parser.error("--stage2-fixed requires --device cpu and one granted model")
+        from scripts.lib.stage2_cpu import run_fixed
+
+        run_fixed(args.models[0], Path(args.results_dir), _run_rf_model)
+        return
     results_dir = resolve_results_dir(args.results_dir, for_write=True)
 
     # Validate --models filter

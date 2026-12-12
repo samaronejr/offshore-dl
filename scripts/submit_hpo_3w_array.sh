@@ -78,6 +78,53 @@ write_manifest() {
     done
 }
 
+run_runtime_shape_preflight() {
+    local command=(
+        python scripts/run_optuna_hpo.py
+        --dataset 3w
+        --device cpu
+        --runtime-shape-preflight
+    )
+    local output
+    if [[ "${USE_CONTAINER:-1}" == "1" ]]; then
+        local default_sif="${PROJECT}/offshore-dl_train.sif"
+        if [[ ! -f "${default_sif}" && -f "${PROJECT}/offshore-dl-train.sif" ]]; then
+            default_sif="${PROJECT}/offshore-dl-train.sif"
+        fi
+        export SIF_IMAGE="${SIF:-${SIF_IMAGE:-${default_sif}}}"
+        output=$(cd "${PROJECT}" && bash scripts/singularity_run.sh "${command[@]}")
+    else
+        output=$(cd "${PROJECT}" && PYTHONPATH="${PROJECT}/src" "${command[@]}")
+    fi
+    printf '%s\n' "${output}"
+    PREFLIGHT_OUTPUT="${output}" python -c '
+import json
+import os
+import sys
+
+expected_order = ["lstm", "deeponet", "patchtst", "convtimenet", "mambasl", "fkmad"]
+receipt = None
+for line in reversed(os.environ["PREFLIGHT_OUTPUT"].splitlines()):
+    try:
+        candidate = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if isinstance(candidate, dict):
+        receipt = candidate
+        break
+if receipt is None:
+    sys.exit("ERROR: runtime shape preflight did not emit a JSON receipt")
+models = receipt.get("models")
+if not isinstance(models, dict):
+    sys.exit("ERROR: runtime shape preflight receipt has no model map")
+if len(models) != len(expected_order) or set(models) != set(expected_order):
+    sys.exit("ERROR: runtime shape preflight model map is not the exact six-model set")
+model_order = receipt.get("model_order")
+if model_order is not None and model_order != expected_order:
+    sys.exit("ERROR: runtime shape preflight model_order is invalid")
+'
+}
+
 submit_one() {
     local manifest_path="$1"
     local partition="$2"
@@ -158,6 +205,10 @@ GPU_MANIFEST="${MANIFEST_DIR}/hpo_3w_${CAMPAIGN_ID}${MANIFEST_TAG}_gpu.txt"
 CPU_MANIFEST="${MANIFEST_DIR}/hpo_3w_${CAMPAIGN_ID}${MANIFEST_TAG}_cpu.txt"
 write_manifest "${GPU_MANIFEST}" "${GPU_MODELS[@]}"
 write_manifest "${CPU_MANIFEST}" "${CPU_MODELS[@]}"
+
+if [[ "${DRY_RUN:-0}" != "1" ]]; then
+    run_runtime_shape_preflight
+fi
 
 cat <<EOF
 =================================================================

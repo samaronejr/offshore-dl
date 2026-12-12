@@ -10,6 +10,7 @@ from offshore_dl.evaluation.three_w_prediction_contract import (
     DelayedTargets,
     EnsembleEvaluation,
     EnsembleInputs,
+    LoadedEnsembleClaim,
     ThreeWEnsembleProtocol,
     fail_contract,
 )
@@ -41,13 +42,11 @@ def _load_canonical_three_w_authority(
     )
 
 
-def run_claim_pipeline(
+def run_loaded_claim_pipeline(
+    loaded: LoadedEnsembleClaim,
     manifest_path: Path,
-    result_root: Path,
-    witness_path: Path,
     output_path: Path,
 ) -> EnsembleEvaluation:
-    loaded = load_claim_ensemble(manifest_path, result_root, witness_path)
     prediction_run = ensemble_runtime.compute_ensemble_probabilities(loaded.inputs)
     targets = three_w_delayed_targets.decode_delayed_targets(loaded.delayed_targets)
     protocol = load_three_w_protocol(manifest_path)
@@ -68,6 +67,16 @@ def run_claim_pipeline(
     )
     _ = write_ensemble_evaluation(output_path, evaluation)
     return evaluation
+
+
+def run_claim_pipeline(
+    manifest_path: Path,
+    result_root: Path,
+    witness_path: Path,
+    output_path: Path,
+) -> EnsembleEvaluation:
+    loaded = load_claim_ensemble(manifest_path, result_root, witness_path)
+    return run_loaded_claim_pipeline(loaded, manifest_path, output_path)
 
 
 def run_nonclaim_pipeline(

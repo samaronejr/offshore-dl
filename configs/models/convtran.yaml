@@ -14,3 +14,30 @@ model:
     patience: 20
     gradient_clip_val: 1.0
     scheduler: cosine
+
+  optuna_search_space:
+    d_model:
+      type: "categorical"
+      choices: [32, 64, 128]
+    n_heads:
+      type: "categorical"
+      choices: [4, 8]
+    n_layers:
+      type: "int"
+      low: 2
+      high: 4
+    dropout:
+      type: "float"
+      low: 0.05
+      high: 0.3
+    dim_feedforward:
+      type: "categorical"
+      choices: [128, 256, 512]
+    lr:
+      type: "float"
+      low: 0.00001
+      high: 0.005
+      log: true
+    batch_size:
+      type: "categorical"
+      choices: [32, 64, 128]

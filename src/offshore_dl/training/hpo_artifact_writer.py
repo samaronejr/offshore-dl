@@ -34,8 +34,11 @@ from offshore_dl.training.hpo_artifact_history import (
 
 logger = logging.getLogger(__name__)
 
+BENCHMARK_EVALUATION_PURPOSE: Final = "benchmark_evaluation"
+
 _RESERVED_CLAIM_ENVELOPE: Final[tuple[tuple[str, str | int | bool], ...]] = (
     ("artifact_kind", "hpo_model_result"),
+    ("artifact_purpose", BENCHMARK_EVALUATION_PURPOSE),
     ("hpo_schema_version", HPO_SCHEMA_VERSION),
     ("trial_metric_schema_version", TRIAL_METRIC_SCHEMA_VERSION),
     ("validation_status", "complete"),

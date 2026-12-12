@@ -265,4 +265,4 @@ def test_real_partition_still_passes() -> None:
     assert proof["all_pairwise_intersections_empty"] is True
     assert proof["no_duplicate_assignment"] is True
     assert proof["no_test_missing"] is True
-    assert proof["original_node_count"] == 678
+    assert proof["original_node_count"] == 685

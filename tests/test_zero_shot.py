@@ -2,23 +2,27 @@
 
 from __future__ import annotations
 
+import os
+
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
 from collections.abc import Sequence
 
 import numpy as np
 import pytest
 import torch
-from omegaconf import OmegaConf
 from numpy.typing import NDArray
+from omegaconf import OmegaConf
 from torch.utils.data import Dataset
 from typing_extensions import override
 
-from offshore_dl.evaluation.cv import TemporalSplitCV
 from offshore_dl.evaluation.classification_evaluation import ClassificationSample
+from offshore_dl.evaluation.cv import TemporalSplitCV
 from offshore_dl.evaluation.metrics import MetricRegistry
 from offshore_dl.evaluation.scalar_metric import MetricPayload
+from offshore_dl.models import mantis_wrapper, tirex_classifier
 from offshore_dl.models.base import BaseModel
 from offshore_dl.models.chronos_wrapper import ChronosWrapper
-from offshore_dl.models import mantis_wrapper, tirex_classifier
 from offshore_dl.models.mantis_wrapper import MantisClassifier
 from offshore_dl.models.timesfm_wrapper import TimesFMWrapper
 from offshore_dl.models.timesfm_wrapper import is_available as timesfm_available
@@ -32,10 +36,12 @@ class _DummyChronosPipeline:
     def __init__(self) -> None:
         self.seen_devices: list[str] = []
 
-    def predict(self, context: torch.Tensor, prediction_length: int) -> torch.Tensor:
-        self.seen_devices.append(context.device.type)
-        base = context[:, -1:].repeat(1, prediction_length).to(dtype=torch.float32)
-        return base.unsqueeze(1).repeat(1, 3, 1)
+    def predict_quantiles(self, inputs, prediction_length, quantile_levels, **kwargs):
+        context = [torch.as_tensor(item["target"]) for item in inputs]
+        self.seen_devices.append(context[0].device.type)
+        assert quantile_levels == [0.5]
+        quantiles = [row[-1].expand(1, prediction_length, 1).clone() for row in context]
+        return quantiles, [torch.zeros(1, prediction_length) for _ in context]
 
 
 def _install_dummy_chronos(model: ChronosWrapper) -> _DummyChronosPipeline:
@@ -59,17 +65,17 @@ class TestChronosWrapper:
     def test_forecasting_forward_shape(self) -> None:
         model = ChronosWrapper(
             task="forecasting", n_vars=10, horizon=14, window_size=48,
-            model_name="amazon/chronos-t5-tiny",
+            model_name="amazon/chronos-2",
         )
         _install_dummy_chronos(model)
-        x = torch.randn(2, 48, 10)
+        x = torch.ones(2, 48)  # raw histories, not feature tensors
         out = model(x)
         assert out.shape == (2, 14)
 
     def test_anomaly_forward_shape(self) -> None:
         model = ChronosWrapper(
             task="anomaly", n_vars=3, window_size=20,
-            model_name="amazon/chronos-t5-tiny",
+            model_name="amazon/chronos-2",
         )
         _install_dummy_chronos(model)
         x = torch.randn(2, 20, 3)
@@ -86,10 +92,10 @@ class TestChronosWrapper:
     def test_predict_returns_tensor(self) -> None:
         model = ChronosWrapper(
             task="forecasting", n_vars=5, horizon=10, window_size=30,
-            model_name="amazon/chronos-t5-tiny",
+            model_name="amazon/chronos-2",
         )
         _install_dummy_chronos(model)
-        batch = (torch.randn(2, 30, 5), torch.randn(2, 10), [{}] * 2)
+        batch = (torch.ones(2, 30), torch.ones(2, 10), [{}] * 2)
         preds = model.predict(batch)
         assert isinstance(preds, torch.Tensor)
         assert preds.shape == (2, 10)
@@ -102,7 +108,7 @@ class TestChronosWrapper:
     def test_is_zero_shot_and_outputs_follow_input_device(self) -> None:
         model = ChronosWrapper(task="forecasting", n_vars=2, horizon=4, window_size=6)
         _install_dummy_chronos(model)
-        x = torch.randn(3, 6, 2)
+        x = torch.ones(3, 6)
         out = model(x)
         assert model.is_zero_shot is True
         assert out.device == x.device
@@ -110,7 +116,7 @@ class TestChronosWrapper:
     def test_forecasting_passes_cpu_context_to_pipeline(self) -> None:
         model = ChronosWrapper(task="forecasting", n_vars=2, horizon=4, window_size=6)
         pipeline = _install_dummy_chronos(model)
-        x = torch.randn(3, 6, 2)
+        x = torch.ones(3, 6)
 
         out = model(x)
 
@@ -131,7 +137,7 @@ class TestChronosWrapper:
     def test_cuda_input_passes_cpu_context_and_returns_cuda_output(self) -> None:
         model = ChronosWrapper(task="forecasting", n_vars=2, horizon=4, window_size=6)
         pipeline = _install_dummy_chronos(model)
-        x = torch.randn(3, 6, 2, device="cuda")
+        x = torch.ones(3, 6, device="cuda")
 
         out = model(x)
 
@@ -154,11 +160,10 @@ class _DummyTimesFMBackend:
     def __init__(self, horizon: int) -> None:
         self.horizon = horizon
 
-    def forecast(self, inputs):
-        rows = []
-        for arr in inputs:
-            rows.append([float(arr[-1]) if len(arr) else 0.0] * self.horizon)
-        return rows, None
+    def forecast(self, horizon, inputs):
+        full = np.zeros((len(inputs), horizon, 10), dtype=np.float32)
+        full[..., 5] = np.asarray([arr[-1] for arr in inputs])[:, None]
+        return np.zeros((len(inputs), horizon), dtype=np.float32), full
 
 
 def _install_dummy_timesfm(model: "TimesFMWrapper") -> None:
@@ -381,7 +386,7 @@ class TestTimesFMWrapper:
             task="forecasting", n_vars=10, horizon=14, window_size=48,
         )
         _install_dummy_timesfm(model)
-        x = torch.randn(2, 48, 10)
+        x = torch.ones(2, 48)
         out = model(x)
         assert out.shape == (2, 14)
 
@@ -417,9 +422,15 @@ class TestTimesFMWrapper:
 # ═══════════════════════════════════════════════════════════════════
 
 class _DummyTiRexBackend:
-    def forecast(self, context: torch.Tensor, prediction_length: int):
-        mean = context[:, -1:].repeat(1, prediction_length).to(dtype=torch.float32)
-        return None, mean
+    class Config:
+        quantiles = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+
+    config = Config()
+
+    def forecast(self, context, prediction_length: int):
+        quantiles = torch.zeros(len(context), prediction_length, 9)
+        quantiles[..., 4] = torch.tensor([row[-1] for row in context])[:, None]
+        return quantiles, torch.zeros(len(context), prediction_length)
 
 
 def _install_dummy_tirex(model: "TiRexWrapper") -> None:
@@ -443,7 +454,7 @@ class TestTiRexWrapper:
             task="forecasting", n_vars=10, horizon=14, window_size=48,
         )
         _install_dummy_tirex(model)
-        x = torch.randn(2, 48, 10)
+        x = torch.ones(2, 48)
         out = model(x)
         assert out.shape == (2, 14)
 
@@ -511,9 +522,14 @@ class TestFMAvailability:
 
 class _TinyDataset(Dataset):
     def __init__(self, task="forecasting", n=20, n_vars=3, window=30, horizon=10):
-        self.X = torch.randn(n, window, n_vars)
+        self.X = torch.zeros(n, window, n_vars)  # scaled feature path must not be used
+        self.input_window = window
+        self._samples = [(0, i) for i in range(n)]
+        self._raw_targets = [np.arange(n + window + horizon, dtype=np.float32) + 1000]
         if task == "forecasting":
-            self.y = torch.randn(n, horizon)
+            self.y = torch.from_numpy(np.stack([
+                self._raw_targets[0][i + window : i + window + horizon] for i in range(n)
+            ]))
         elif task == "anomaly":
             self.y = self.X.clone()
 
@@ -655,8 +671,8 @@ class TestChronosIntegration:
         cv = TemporalSplitCV(train_ratio=0.7)
         cfg = _minimal_training_cfg()
         original_load = ChronosWrapper._load_pipeline
-        def fake_load(self):
-            _install_dummy_chronos(self)
+        def fake_load(self: ChronosWrapper):
+            return _install_dummy_chronos(self)
         ChronosWrapper._load_pipeline = fake_load
         runner = ExperimentRunner(
             model_class=ChronosWrapper,
@@ -665,7 +681,7 @@ class TestChronosIntegration:
             cfg=cfg,
             model_kwargs={
                 "task": "forecasting", "n_vars": 3, "horizon": 10, "window_size": 30,
-                "model_name": "amazon/chronos-t5-tiny",
+                "model_name": "amazon/chronos-2",
             },
         )
         try:
@@ -673,6 +689,7 @@ class TestChronosIntegration:
         finally:
             ChronosWrapper._load_pipeline = original_load
         assert "mae" in results["fold_results"][0]["metrics"]
+        assert (np.asarray(results["fold_results"][0]["predictions"], dtype=np.float32) > 1000).all()
 
 
 def test_generic_zero_shot_forecasting_uses_raw_scale_predictions() -> None:

@@ -167,6 +167,7 @@ def _write_case(tmp_path: Path, measured: list[str], committed: list[str]) -> Pa
         encoding="utf-8",
     )
     (tmp_path / "cpu.lock.txt").write_text("torch==2.5.1+cpu\n", encoding="utf-8")
+    (tmp_path / "verification.lock.txt").write_text("jsonschema==4.26.0\n", encoding="utf-8")
     (tmp_path / "manifest.txt").write_text("tests\n", encoding="utf-8")
     return tmp_path / "comparison.json"
 
@@ -182,6 +183,8 @@ def _run(tmp_path: Path, output: Path) -> int:
             str(tmp_path / "baseline.txt"),
             "--cpu-lock",
             str(tmp_path / "cpu.lock.txt"),
+            "--verification-lock",
+            str(tmp_path / "verification.lock.txt"),
             "--partition-manifest",
             str(tmp_path / "manifest.txt"),
             "--output",
@@ -208,6 +211,8 @@ def test_end_to_end_matching_measurement_emits_full_provenance(tmp_path: Path) -
         "runner_image_version",
         "python_version",
         "cpu_lock_sha256",
+        "verification_lock_sha256",
+        "cpu_verification_lockset",
         "partition_manifest_sha256",
         "measured_failed_node_ids",
         "committed_failed_node_ids",
@@ -218,6 +223,11 @@ def test_end_to_end_matching_measurement_emits_full_provenance(tmp_path: Path) -
     ):
         assert field in payload, f"missing required field {field}"
     assert len(payload["cpu_lock_sha256"]) == 64
+    assert len(payload["verification_lock_sha256"]) == 64
+    assert payload["cpu_verification_lockset"] == {
+        "base": payload["cpu_lock_sha256"],
+        "verification": payload["verification_lock_sha256"],
+    }
     assert len(payload["partition_manifest_sha256"]) == 64
 
 
@@ -239,7 +249,8 @@ def test_committed_hosted_baseline_is_readable_and_nonempty() -> None:
     )
 
     assert errors == []
-    assert len(nodes) == 28
+    assert len(nodes) == 27
+    assert "tests/test_sweep_utils.py::test_zero_shot_evaluate_uses_train_mase_context" not in nodes
 
 
 @pytest.mark.parametrize("value", [None, True, "3"])

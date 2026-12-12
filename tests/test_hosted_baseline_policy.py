@@ -193,6 +193,8 @@ def run_evaluate(
     measured_path.write_text(measured_nodes, encoding="utf-8")
     head_path.write_text(head_baseline, encoding="utf-8")
     cpu_lock.write_text("torch==2.5.1+cpu\n", encoding="utf-8")
+    verification_lock = workdir / "verification.lock.txt"
+    verification_lock.write_text("jsonschema==4.26.0\n", encoding="utf-8")
     manifest.write_text("tests\n", encoding="utf-8")
 
     args = policy.build_parser().parse_args(
@@ -208,6 +210,8 @@ def run_evaluate(
             str(head_path),
             "--cpu-lock",
             str(cpu_lock),
+            "--verification-lock",
+            str(verification_lock),
             "--partition-manifest",
             str(manifest),
             "--verdict",
@@ -902,6 +906,8 @@ def test_evaluate_rejects_missing_measured_and_baseline_files(
             str(workdir / "absent-baseline.txt"),
             "--cpu-lock",
             str(workdir / "cpu.lock.txt"),
+            "--verification-lock",
+            str(REPO_ROOT / "requirements/verification-jsonschema.lock.txt"),
             "--partition-manifest",
             str(workdir / "manifest.txt"),
             "--verdict",
@@ -1040,6 +1046,13 @@ def test_receipt_records_provenance_totals_and_sorted_nodes(
     assert receipt["pytest_exit_code"] == 1
     assert receipt["sorted_failed_node_ids"] == sorted([NODE_A, NODE_B, NODE_C])
     assert len(receipt["cpu_lock_sha256"]) == 64
+    verification_digest = receipt["verification_lock_sha256"]
+    assert isinstance(verification_digest, str)
+    assert len(verification_digest) == 64
+    assert receipt["cpu_verification_lockset"] == {
+        "base": receipt["cpu_lock_sha256"],
+        "verification": receipt["verification_lock_sha256"],
+    }
     assert len(receipt["partition_manifest_sha256"]) == 64
     assert receipt["policy_errors"] == []
 

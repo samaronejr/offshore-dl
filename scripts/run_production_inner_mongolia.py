@@ -35,16 +35,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for sweep_utils
 
+import sweep_utils as _sweep_utils
+
 from offshore_dl.data.datasets import InnerMongoliaDataset
 from offshore_dl.data.feature_schema import FeatureSchemaContractError
 from offshore_dl.data.forecasting_artifact_consumer import (
     direct_evaluation_claim as _direct_evaluation_claim,
-)
-from offshore_dl.data.forecasting_well_selection import (
-    ExperimentDatasetOptions,
-    RequestedWells,
-    build_forecasting_artifact_contract,
-    resolve_forecasting_well_selection,
 )
 from offshore_dl.data.forecasting_launcher_selection import (
     ForecastingLauncherNamespace,
@@ -55,37 +51,46 @@ from offshore_dl.data.forecasting_launcher_selection import (
     validate_existing_forecasting_artifact,
     validate_forecasting_plan_output_paths,
 )
-from offshore_dl.utils.config import load_merged_config
+from offshore_dl.data.forecasting_well_selection import (
+    ExperimentDatasetOptions,
+    RequestedWells,
+    build_forecasting_artifact_contract,
+    resolve_forecasting_well_selection,
+)
 from offshore_dl.evaluation.aggregation import (
     direct_metric_summary,
     format_direct_metrics,
 )
 from offshore_dl.evaluation.scalar_metric import parse_metric_json_object
-from offshore_dl.utils.reproducibility import set_global_seed
+from offshore_dl.training.experiment import NestedRunResult
 from offshore_dl.utils.atomic_output import atomic_write_text
 from offshore_dl.utils.campaign import (
+    CampaignMetadata,
     attach_campaign_metadata,
     build_campaign_metadata,
     campaign_output_root,
+    screening_result_metadata,
     track_filter_shutdowns,
     validate_zero_shot_preprocessing_metadata,
 )
+from offshore_dl.utils.config import load_merged_config
+from offshore_dl.utils.reproducibility import set_global_seed
 from offshore_dl.utils.results import resolve_results_dir
 from offshore_dl.utils.serialization import (
     make_serializable as _make_serializable,
+)
+from offshore_dl.utils.serialization import (
     make_serializable_mapping as _make_serializable_mapping,
 )
-from offshore_dl.training.experiment import NestedRunResult
-from sweep_utils import (
-    make_holdout as _make_holdout,
-    make_inner_cv as _make_inner_cv,
-    split_metadata as _split_metadata,
-    aggregate as _aggregate,
-    zero_shot_evaluate as _zero_shot_evaluate,
-    _unwrap_eval_result,
-    load_fm_class as _load_fm_class,
-    parse_horizons as _parse_horizons,
-)
+
+_make_holdout = _sweep_utils.make_holdout
+_make_inner_cv = _sweep_utils.make_inner_cv
+_split_metadata = _sweep_utils.split_metadata
+_aggregate = _sweep_utils.aggregate
+_zero_shot_evaluate = _sweep_utils.zero_shot_evaluate
+_unwrap_eval_result = _sweep_utils._unwrap_eval_result
+_load_fm_class = _sweep_utils.load_fm_class
+_parse_horizons = _sweep_utils.parse_horizons
 
 logging.basicConfig(
     level=logging.INFO,
@@ -115,7 +120,7 @@ WELLS = list(
 )
 
 RESULTS_DIR = resolve_results_dir(for_write=True)
-CAMPAIGN_METADATA = build_campaign_metadata()
+CAMPAIGN_METADATA: CampaignMetadata = build_campaign_metadata()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -148,7 +153,7 @@ def _run_trained_model(
         "horizon": horizon,
         "mode": mode,
         "filter_shutdowns": track_filter_shutdowns(
-            CAMPAIGN_METADATA.get("evaluation_track")
+            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
         ),
     }
     if well:
@@ -160,7 +165,7 @@ def _run_trained_model(
         max_epochs=max_epochs,
         device=device,
         dataset_kwargs=ds_kwargs,
-        preprocessing_profile=CAMPAIGN_METADATA.get("preprocessing_profile") or None,
+        preprocessing_profile=str(CAMPAIGN_METADATA.get("preprocessing_profile") or "") or None,
     )
 
     # Temporal holdout: last 20% as test
@@ -195,7 +200,7 @@ def _run_trained_model(
         CAMPAIGN_METADATA,
         output_path=out_path,
         selection_metadata=selection_metadata,
-        model_shape_metadata=runner._model_shape_metadata(),
+        model_shape_metadata=results["model_shape_metadata"],
     )
     complete_results = artifact.complete_result_payload(
         serialized_results, dataset.get_metadata(), out_path
@@ -250,7 +255,7 @@ def _run_fm_multi_well(
         horizon=horizon,
         mode="multi_well",
         filter_shutdowns=track_filter_shutdowns(
-            CAMPAIGN_METADATA.get("evaluation_track")
+            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
         ),
     )
     n_vars = dataset.n_vars
@@ -364,7 +369,7 @@ def _run_fm_per_well(
             mode="per_well",
             well_name=well,
             filter_shutdowns=track_filter_shutdowns(
-                CAMPAIGN_METADATA.get("evaluation_track")
+                str(CAMPAIGN_METADATA.get("evaluation_track") or "")
             ),
         )
 
@@ -646,6 +651,11 @@ def main() -> None:
         help="Optional forecasting preprocessing profile",
     )
     parser.add_argument(
+        "--screening-only",
+        action="store_true",
+        help="Stamp artifacts as non-claim screening evidence",
+    )
+    parser.add_argument(
         "--evaluation-track",
         default=None,
         choices=["all_period", "productive_filtered"],
@@ -672,11 +682,14 @@ def main() -> None:
     )
 
     base_results_dir = resolve_results_dir(args.results_dir, for_write=True)
-    CAMPAIGN_METADATA = build_campaign_metadata(
-        campaign_id=args.campaign_id,
-        preprocessing_profile=args.preprocessing_profile,
-        evaluation_track=args.evaluation_track,
-    )
+    CAMPAIGN_METADATA = {
+        **build_campaign_metadata(
+            campaign_id=args.campaign_id,
+            preprocessing_profile=args.preprocessing_profile,
+            evaluation_track=args.evaluation_track,
+        ),
+        **screening_result_metadata(args.screening_only),
+    }
     RESULTS_DIR = campaign_output_root(base_results_dir, CAMPAIGN_METADATA)
 
     # Sweep plan summary — helps SLURM array tasks confirm their slice.
@@ -756,7 +769,7 @@ def main() -> None:
                         mode=mode,
                         well_name=well,
                         filter_shutdowns=track_filter_shutdowns(
-                            CAMPAIGN_METADATA.get("evaluation_track")
+                            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
                         ),
                     ).split_identity
                 ),
@@ -783,7 +796,7 @@ def main() -> None:
                         mode="per_well",
                         well_name=well,
                         filter_shutdowns=track_filter_shutdowns(
-                            CAMPAIGN_METADATA.get("evaluation_track")
+                            str(CAMPAIGN_METADATA.get("evaluation_track") or "")
                         ),
                     )
                     selection_metadata = artifact.validate(
@@ -917,8 +930,17 @@ def main() -> None:
                     "status": result_status,
                     "elapsed": round(elapsed, 1),
                     "test_metrics": metric_summary,
-                    "claim_grade": result.get("claim_grade", result_status == "ok"),
-                    "nonclaim_reason": result.get("nonclaim_reason"),
+                    **screening_result_metadata(args.screening_only),
+                    "claim_grade": (
+                        False
+                        if args.screening_only
+                        else result.get("claim_grade", result_status == "ok")
+                    ),
+                    "nonclaim_reason": (
+                        "screening_only"
+                        if args.screening_only
+                        else result.get("nonclaim_reason")
+                    ),
                 }
             )
             logger.info("✓ %s: %s (%.1fs)", run_label, metric_str, elapsed)
@@ -945,7 +967,7 @@ def main() -> None:
                     mode=mode,
                     well_name=well,
                     filter_shutdowns=track_filter_shutdowns(
-                        CAMPAIGN_METADATA.get("evaluation_track")
+                        str(CAMPAIGN_METADATA.get("evaluation_track") or "")
                     ),
                 )
                 serialized_stub = _make_serializable_mapping(stub)

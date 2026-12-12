@@ -357,6 +357,53 @@ def _sha256(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
+def compare_node_sets(
+    measured: set[str], head_baseline: set[str], base_nodes: set[str],
+    declared_resolved: set[str], *, bootstrap_mode: bool = False,
+    base_present: bool = True, head_present: bool = True,
+) -> dict[str, list[str]]:
+    errors: list[str] = []
+    unexpected = measured - head_baseline
+    missing = head_baseline - measured
+    if unexpected or missing:
+        errors.append(
+            "measured hosted failed-node set must exactly equal the committed HEAD baseline"
+        )
+    new_nodes: set[str] = set()
+    resolved_nodes: set[str] = set()
+    still_nodes: set[str] = set()
+    if bootstrap_mode:
+        if base_present:
+            errors.append("bootstrap mode requires base_baseline_present=false")
+        if not head_present:
+            errors.append("bootstrap mode requires head_baseline_present=true")
+        if declared_resolved:
+            errors.append("bootstrap mode cannot declare resolved nodes")
+    else:
+        if not base_present:
+            errors.append("normal comparison requires an existing base baseline")
+        new_nodes = measured - base_nodes
+        resolved_nodes = base_nodes - measured
+        still_nodes = base_nodes & measured
+        if new_nodes:
+            errors.append("normal comparison found new hosted failed-node IDs")
+        if declared_resolved != resolved_nodes:
+            errors.append(
+                "resolved-nodes must exactly equal every measured shrink from the base baseline"
+            )
+    return {
+        "measured_failed_node_ids": sorted(measured),
+        "head_baseline_failed_node_ids": sorted(head_baseline),
+        "unexpected_measured_node_ids": sorted(unexpected),
+        "missing_measured_node_ids": sorted(missing),
+        "new_failure_node_ids": sorted(new_nodes),
+        "resolved_node_ids": sorted(resolved_nodes),
+        "still_inherited_node_ids": sorted(still_nodes),
+        "declared_resolved_node_ids": sorted(declared_resolved),
+        "errors": errors,
+    }
+
+
 def _evaluate(args: argparse.Namespace) -> int:
     errors: list[str] = []
     try:
@@ -419,35 +466,12 @@ def _evaluate(args: argparse.Namespace) -> int:
     if failed_count is None or failed_count != len(measured):
         errors.append("reported failed count does not equal the measured failed-node set")
 
-    unexpected = measured - head_baseline
-    missing = head_baseline - measured
-    if unexpected or missing:
-        errors.append(
-            "measured hosted failed-node set must exactly equal the committed HEAD baseline"
-        )
-
-    new_nodes: set[str] = set()
-    resolved_nodes: set[str] = set()
-    still_nodes: set[str] = set()
-    if bootstrap_mode:
-        if base_present:
-            errors.append("bootstrap mode requires base_baseline_present=false")
-        if not head_present:
-            errors.append("bootstrap mode requires head_baseline_present=true")
-        if declared_resolved:
-            errors.append("bootstrap mode cannot declare resolved nodes")
-    else:
-        if not base_present:
-            errors.append("normal comparison requires an existing base baseline")
-        new_nodes = measured - base_nodes
-        resolved_nodes = base_nodes - measured
-        still_nodes = base_nodes & measured
-        if new_nodes:
-            errors.append("normal comparison found new hosted failed-node IDs")
-        if declared_resolved != resolved_nodes:
-            errors.append(
-                "resolved-nodes must exactly equal every measured shrink from the base baseline"
-            )
+    comparison = compare_node_sets(
+        measured, head_baseline, base_nodes, declared_resolved,
+        bootstrap_mode=bootstrap_mode, base_present=base_present,
+        head_present=head_present,
+    )
+    errors.extend(comparison["errors"])
 
     label = "baseline bootstrap" if bootstrap_mode else "normal three-set comparison"
     verdict = {
@@ -459,14 +483,7 @@ def _evaluate(args: argparse.Namespace) -> int:
         "head_baseline_present": head_present,
         "collection_errors": collection_errors,
         "pytest_exit_code": pytest_exit_code,
-        "measured_failed_node_ids": sorted(measured),
-        "head_baseline_failed_node_ids": sorted(head_baseline),
-        "unexpected_measured_node_ids": sorted(unexpected),
-        "missing_measured_node_ids": sorted(missing),
-        "new_failure_node_ids": sorted(new_nodes),
-        "resolved_node_ids": sorted(resolved_nodes),
-        "still_inherited_node_ids": sorted(still_nodes),
-        "declared_resolved_node_ids": sorted(declared_resolved),
+        **comparison,
         "errors": errors,
     }
     _write_json(args.verdict, verdict)
@@ -491,6 +508,11 @@ def _evaluate(args: argparse.Namespace) -> int:
         "python_version": platform.python_version(),
         "python_full_version": sys.version,
         "cpu_lock_sha256": _sha256(args.cpu_lock),
+        "verification_lock_sha256": _sha256(args.verification_lock),
+        "cpu_verification_lockset": {
+            "base": _sha256(args.cpu_lock),
+            "verification": _sha256(args.verification_lock),
+        },
         "partition_manifest_sha256": _sha256(args.partition_manifest),
         "exact_pytest_command": summary.get("exact_pytest_command"),
         "collected": _optional_int(summary, "collected"),
@@ -535,6 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--failed-nodes", type=Path, required=True)
     evaluate.add_argument("--head-baseline", type=Path, default=BASELINE_TXT)
     evaluate.add_argument("--cpu-lock", type=Path, required=True)
+    evaluate.add_argument("--verification-lock", type=Path, required=True)
     evaluate.add_argument("--partition-manifest", type=Path, required=True)
     evaluate.add_argument("--verdict", type=Path, required=True)
     evaluate.add_argument("--receipt", type=Path, required=True)
