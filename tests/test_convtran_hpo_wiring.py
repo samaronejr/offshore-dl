@@ -182,8 +182,9 @@ def test_unknown_search_parameter_is_rejected(tmp_path, key):
 
 
 def test_existing_model_spaces_and_convtran_defaults_are_unchanged():
-    # Compare machine-consumed config against the task's pinned starting commit.
-    baseline = "c6eeb6cbea0cdce745926a2ad7744159122c5e04"
+    # Compare machine-consumed config against main's pre-consolidation baseline
+    # (byte-identical configs/models/ tree to the original task start commit).
+    baseline = "3d2cee59ae8a06e1f4630c8508cd36174d55f03e"
     paths = subprocess.check_output(
         ["git", "ls-tree", "-r", "--name-only", baseline, "configs/models"],
         cwd=ROOT, text=True,
