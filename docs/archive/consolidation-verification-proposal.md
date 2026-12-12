@@ -92,7 +92,7 @@ original or proposed conflicts and zero original pin changes. Existing
 new pins close `jsonschema`'s specifications/referencing/rpds requirements,
 including specifications' `referencing>=0.31.0`. This is compatibility with
 the recorded original pins, not permission to update them. Exact metadata is
-retained in [compatibility.json](../.omo/evidence/consolidation-continuation/env-proposal/compatibility.json).
+retained in compatibility.json (`.omo/evidence/consolidation-continuation/env-proposal/compatibility.json`, private archive).
 
 ## Installation and retrieval boundary for a future fresh CI job
 
@@ -181,7 +181,7 @@ partition or certify its collection/runtime requirements.
 
 ## Historical Git objects and local assumptions
 
-[consolidation-source-map.json](consolidation-source-map.json) tracks the 25
+[consolidation-source-map.json](../consolidation-source-map.json) tracks the 25
 exact M4 pin/path/blob/SHA256 pairs. The required carrier is currently published
 as `work/resumable-3w-hpo-sdumont2` at
 `b5800be082cb2b1d5e3cf6df53ffa91cc199b219`; four original pins are ancestors of

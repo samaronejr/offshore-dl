@@ -8,7 +8,7 @@ evidence changes, or retirement.
 
 The [consolidation record](consolidation-record.md) remains the primary record
 of source mappings, verification outcomes, preservation risks, and approvals.
-Use [PROJECT_MAP.md](PROJECT_MAP.md) for the maintained classification,
+Use [PROJECT_MAP.md](../PROJECT_MAP.md) for the maintained classification,
 forecasting, and CDF workflows. Future checkpoint results should be added to
 the existing consolidation record rather than creating another audit series.
 
@@ -113,9 +113,9 @@ approval:
    editable bindings unchanged. Reuse the existing integration and baseline
    worktrees.
 2. **Original lock identity.** Record the bytes/hash of
-   [requirements/cpu.lock.txt](../requirements/cpu.lock.txt), the existing
+   [requirements/cpu.lock.txt](../../requirements/cpu.lock.txt), the existing
    package pins, CPU Torch build, and VCS identities. Consult the existing
-   [environment guidance](environment.md).
+   [environment guidance](../environment.md).
 3. **Exact additional dependency closure.** Select and pin a compatible
    `jsonschema` version and every additional transitive dependency. Check
    official package metadata when resolving compatibility. Record distribution

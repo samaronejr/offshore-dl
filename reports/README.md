@@ -1,11 +1,11 @@
-# reports/
+# Reports and evidence
 
-Result tables, statistical tests, and analysis reports. The July 2026 endpoint
-is source-only: `release_status=source_only`; `rerun_required=true`;
-`performance_status=unknown`; `benchmark_rerun_performed=false`;
-`promotion_allowed=false`. Affected generated outputs are historical or
-provenance-only until regenerated validators pass; no performance improvement
-is claimed.
+Start with the [claim ledger](dissertation_claim_ledger_2026-05.md), then check the [dissertation tables](dissertation_final_tables_2026-05.md) and [July source repairs](verified_theory_implementation_errors.md).
+
+[3W studies](fkmad_improvement/) · [Forecasting audit](forecasting_performance_audit/) · [CDF](cdf_post_fix_summary_2026-05.json) · [RRV1](rrv1/) · [Results](../results/README.md)
+
+> [!NOTE]
+> The July repairs did not rerun the benchmark. The ledger controls eligibility even when an older report names a winner.
 
 ## Current report status
 
@@ -52,21 +52,21 @@ performance evidence. Machine statuses in the claim ledger control promotion.
 
 It intentionally does not create one pooled trained-vs-foundation CDF ranking. Stage 2 3W variants also remain separate from Stage 1.
 
-## Regenerating
+## Preparing a new report
 
-```bash
-# CDF rerun on HPC
-sbatch scripts/slurm_rerun_cdf.sh
+1. Match the campaign ID, producing revision, population and target scale.
+2. Verify the [forecasting manifest](forecasting_performance_audit/forecasting_post_fix_sha256_manifest.txt) against its original inputs.
+3. Use a fresh output directory and retain validation receipts. Never regenerate the frozen dissertation files in place.
 
-# Statistical tests from explicit post-fix root
-OFFSHORE_DL_RESULTS_DIR=results/post_fix python scripts/run_statistical_tests.py
+| Analysis | Entry point |
+| --- | --- |
+| Classification metrics | [Academic summaries](readme_academic_metrics_20260615.md) |
+| Forecasting | [Aggregation](../scripts/aggregate_forecasting_results.py) · [comparability](forecasting_performance_audit/forecasting_comparability_ledger.md) |
+| Residual statistics | [Statistical tests](../scripts/run_statistical_tests.py) |
+| Campaign review | [Protocols and provenance](../docs/CAMPAIGNS_AND_PROVENANCE.md) |
 
-# Forecasting aggregate/Borda from explicit post-fix root
-OFFSHORE_DL_RESULTS_DIR=results/post_fix python scripts/aggregate_forecasting_results.py
+Use the [evidence bundle inventory](dissertation_evidence_bundle_manifest_2026-05.md) to distinguish tracked files from [external assets](dissertation_external_archive_manifest_2026-05.md).
 
-# Compile dissertation snapshot
-tectonic reports/dissertation_results_2026-05.tex
-```
 
 ## Caveats for writing dissertation text
 

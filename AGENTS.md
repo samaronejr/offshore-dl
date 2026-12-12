@@ -1,33 +1,32 @@
 # Working on offshore-dl
 
-Use [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md) to choose the classification,
-forecasting, or retained CDF workflow. Shared implementations stay in the
-existing data, models, training, evaluation, campaigns, analysis, and utils
-modules. Keep supported scripts and import paths compatible.
+Start with the [project map](docs/PROJECT_MAP.md) and the relevant directory guide.
+Use one checkout. A Git branch names code; a campaign identifies an experiment.
 
-For consolidation work, read [docs/consolidation-record.md](docs/consolidation-record.md)
-before editing. It records approved scope, source identities, verification,
-pending scientific decisions, and preservation dependencies.
+## Changes
 
-- Work in the authorized integration checkout. Preserve the older local main,
-  the protected primary checkout, other worktree contents/indexes, and active
-  processes. Read port sources from immutable Git commits.
-- Keep original producing commits, evidence bytes, manifests, configuration
-  pins, environment locks, and validity labels. Record integration mappings
-  separately. Verify historical evidence against its original source; exercise
-  maintained behavior against the current checkout.
-- Keep Stage 1 and Stage 2, fixed-config and HPO, feature/window variants,
-  preprocessing profiles, target scales, and evaluation populations distinct.
-  Scientific-policy alternatives require their own explicit decision.
-- Use the existing pinned environment unchanged. Verify parent and subprocess
-  interpreters and import roots. Tests must be bounded, synthetic, CPU-only,
-  offline, and write temporary outputs outside evidence.
-- Inspect launchers and fixtures before execution. Job launches, real training,
-  downloads, dataset regeneration, cloud operations, and DVC reproduction are
-  separate actions requiring authorization.
-- Stage exact paths and commit one verified capability at a time. Commit
-  messages follow the user-specified Lore decision trailers. Keep inherited
-  failures separate; fix introduced regressions before dependent ports.
-- Remote writes, history rewrites, dependency changes, evidence relocation,
-  branch/worktree removal, pruning, and garbage collection are outside the
-  local consolidation approval. Retirement remains a path/ref-specific proposal.
+- Keep package imports under `src/offshore_dl` and run commands from the root.
+- Preserve supported scripts, configuration keys and hash-bound paths.
+- Change data contracts, consumers and synthetic tests together.
+- Use the [architecture guide](docs/ARCHITECTURE.md) to find shared logic.
+- Keep changes focused. Stage explicit paths and review the staged diff.
+
+## Verification
+
+- Use CPython 3.11 and the [documented CPU setup](docs/REPRODUCIBILITY.md).
+- Run `make check-imports` first. The package must resolve inside this checkout.
+- Use `--help` for entry points and temporary directories for test outputs.
+- Run `make test` offline. Report skips and inherited failures separately.
+- Run `make lint` and distinguish existing diagnostics from new ones.
+- Do not weaken tests, change baselines or relax tolerances to obtain a pass.
+- Follow [CI policy](docs/CI.md) for asset, GPU and hosted checks.
+
+## Research integrity
+
+- Keep original evidence, checksums, source identities and locks unchanged.
+- Keep Stage 1 and Stage 2, fixed settings and HPO, and target scales distinct.
+- Match profiles, populations and masks before comparing measurements.
+- Check the [claim ledger](reports/dissertation_claim_ledger_2026-05.md) before citing results.
+- Do not commit data, databases, tracking runs, model weights or credentials.
+- Training, submissions, downloads, image publication and data regeneration
+  require separate authorization. The legacy DVC graph is not a quickstart.

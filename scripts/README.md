@@ -1,129 +1,31 @@
-# scripts/
+# Scripts
 
-Use [the project map](../docs/PROJECT_MAP.md) to select classification,
-forecasting or retained CDF entrypoints. Integration status and safe verification
-boundaries are recorded in [the consolidation record](../docs/consolidation-record.md).
+Run from the repository root. Start with `python scripts/<name>.py --help` for the public Python launchers below. Shell scripts can submit jobs, publish images or replace outputs: **inspect them before execution**, even when exploring an old campaign.
 
-Production scripts, HPO launchers, Slurm job definitions, and analysis utilities. Run scripts from the project root; they add `src/` to `sys.path` internally.
+## By task
 
-New production benchmark writers default to `results/post_fix/` unless `--results-dir` or `OFFSHORE_DL_RESULTS_DIR` is set. HPO stays under `results/hpo/` unless `--output-dir` is set.
+| Goal | Entry points | Scope |
+| --- | --- | --- |
+| 3W classification | [Raw windows](run_production_3w.py) · [feature variants](run_production_3w_features.py) · [stacking](ensemble_3w.py) | Distinguish 720-step Stage 1, follow-up features/windows and out-of-fold ensembles. |
+| 3W specialist evaluation | [Fixed FK-MAD](run_fkmad_fixed_params_eval.py) · [TiRex extraction](extract_tirex_embeddings.py) · [folds](run_tirex_rf_folds.py) · [nested evaluation](run_tirex_rf_nested.py) | Seed confirmation and embedding classifiers have their own data contracts. |
+| Forecasting | [Ganymede](run_production_ganymede.py) · [Volve](run_production_volve.py) · [SPE Berg](run_production_spe_berg.py) · [Inner Mongolia](run_production_inner_mongolia.py) | Check well mode, horizon and preprocessing. `run_ganymede_*` also covers ensemble, LightGBM and Chronos fine-tuning. |
+| Zero-shot forecasting | [Raw-history evaluation](run_zero_shot_evaluation.py) · [physical rescoring](rescore_dl_physical.py) | Real model weights and pinned input identities are separate prerequisites. |
+| Anomaly detection | [CDF](run_production_cdf.py) | Compare trained reconstruction and one-step forecast errors separately. |
+| HPO | [Optuna](run_optuna_hpo.py) · [federated claims](run_federated_3w_claim_pipeline.py) · [forecasting batch workflow](forecasting_hpo_sd2_launch/README.md) | Resume only with matching campaign, grant, budget and storage identity. |
 
-## Production Sweeps
+## Validation and analysis
 
-| Script | Description |
-|--------|-------------|
-| `run_production_ganymede.py` | Full Ganymede sweep: 7 models × 4 horizons × (`multi_well` + 7 `per_well`). Supports `--models` and `--dry-run`. |
-| `run_production_3w_features.py` | 3W classification with statistical, wavelet, multiscale, physics, and window-feature variants. Supports `--models`. |
-| `run_production_3w.py` | 3W classification on raw 720-step windows with stratified `instance_id` group CV. |
-| `run_production_cdf.py` | CDF anomaly-detection sweep. Use for the required post-fix CDF rerun before final anomaly claims. |
-| `run_production_spe_berg.py` | SPE Berg forecasting sweep. |
-| `run_production_volve.py` | Volve forecasting sweep. |
-| `run_production_inner_mongolia.py` | Inner Mongolia forecasting sweep. |
-| `run_all_production.sh` | Runs all production sweeps sequentially. |
+- **3W:** [campaign](validate_hpo_3w_campaign.py), [HPO results](validate_hpo_3w_results.py), [Stage 2](validate_3w_stage2_results.py) and [FK-MAD confirmation](validate_fkmad_confirmatory_results.py) validate different cohorts. A summary is not a fresh experiment.
+- **Forecasting:** [aggregate](aggregate_forecasting_results.py), [MASE manifest](build_forecasting_mase_manifest.py), [SPE Berg validation](validate_spe_berg_results.py) and [table production](populate_spe_berg_tables.py). [Profile map](forecasting_repair_map.py) and [multi-well diagnostics](forecasting_repair_multiwell.py) describe bounded diagnostic questions.
+- **Across tasks:** [statistics](run_statistical_tests.py), [campaign control](campaign_ctl.py), [M4 smoke](run_m4_smoke.py) and [RRV1 tooling](rrv1/). Check [eligibility](../docs/CAMPAIGNS_AND_PROVENANCE.md) first.
 
-Example:
+## Operations and CI
 
-```bash
-python scripts/run_production_ganymede.py --device cuda --models lstm tcn
-python scripts/run_production_3w_features.py --device cuda --models random_forest wavelet_rf
-```
-
-## 3W HPO workflow
-
-Stage 1 is the validated apples-to-apples 720-window HPO campaign. It uses macro-F1 as the objective and requires final held-out evaluation before a result is accepted.
-
-| Script/file | Description |
-|-------------|-------------|
-| `run_optuna_hpo.py` | Resumable Optuna HPO. Supports `--dataset 3w`, `--models`, `--n-trials`, `--campaign-id`, `--resume`, `--summary-only`, and final-eval gating. |
-| `hpo_3w_models.txt` | Manifest of Stage 1 3W models for array launch/validation. |
-| `submit_hpo_3w_array.sh` | Convenience launcher for the 3W HPO Slurm array. |
-| `slurm_hpo_3w_array.sh` | Slurm array worker for 3W HPO. |
-| `validate_hpo_3w_results.py` | Validates per-model HPO JSONs and writes `summary.json` only when final benchmark evidence is present. |
-
-Typical local smoke/summary commands:
-
-```bash
-python scripts/run_optuna_hpo.py --dataset 3w --models lstm --n-trials 2 --device cpu --no-final-eval
-python scripts/run_optuna_hpo.py --dataset 3w --campaign-id <campaign-id> --summary-only
-python scripts/validate_hpo_3w_results.py --campaign-id <campaign-id> --write-summary
-```
-
-Typical HPC launch:
-
-```bash
-sbatch scripts/slurm_hpo_3w_array.sh
-```
-
-If a Slurm/Optuna campaign is interrupted, rerun with the same `--campaign-id --resume` and then validate with `validate_hpo_3w_results.py`; incomplete or partial outputs should not be promoted into `summary.json`.
-
-## 3W Stage 2 variants
-
-Stage 2 follow-ups are launched through `run_production_3w_features.py` and related Slurm wrappers. Report these separately from Stage 1 because feature sets and window lengths may differ.
-
-Current result interpretation:
-
-- `window360_rf` and `window1440_rf` are valid RF window-length experiments, not direct replacements for the 720-window Stage 1 leaderboard.
-- `wavelet_*`, `multiscale_*`, and `physics_*` are feature-family variants.
-- `hydra_rocket` exceeded practical RAM limits in the latest retry campaign.
-- raw deep variants that collapsed to macro-F1 0.027287 should be treated as failed baselines.
-
-## Forecasting and analysis utilities
-
-| Script | Description |
-|--------|-------------|
-| `run_optuna_hpo.py` | Forecasting HPO uses the declared train pool, MASE metric provenance and its explicit trial-number sampler. Classification keeps its separate ordinary or governed Stage-1 sampler route. |
-| [forecasting_hpo_sd2_launch/](forecasting_hpo_sd2_launch/README.md) | Audited manifest/campaign validators, cell planners, receipt/closure oracles, submitter and batch-worker infrastructure. Existing historical configuration pins remain intact; local synthetic verification and original-artifact acceptance are recorded separately. |
-| `aggregate_forecasting_results.py` | Aggregates forecasting JSON outputs into summary tables. |
-| `build_forecasting_mase_manifest.py` | Builds/validates forecasting MASE rerun manifests. |
-| `populate_spe_berg_tables.py` | SPE Berg table population utility. |
-| `validate_spe_berg_results.py` | Result validation for SPE Berg. |
-| `run_statistical_tests.py` | Friedman/Nemenyi/Wilcoxon significance tests across model result matrices. |
-
-Do not pool 3W Stage 2 variants with Stage 1 models in statistical tests unless the report explicitly groups them as a separate experimental family.
-
-The audited launch directory's original campaign records and authorization text
-are preserved inputs. Live scheduler/container/GPU execution requires its own
-authorization. See the consolidation record for the separate verification
-environment, exact synthetic checks and twenty missing-original-input gates.
-
-## TiRex-specific scripts
-
-| Script | Description |
-|--------|-------------|
-| `extract_tirex_embeddings.py` | Extract TiRex xLSTM embeddings to a memmap file. |
-| `run_tirex_rf_nested.py` | TiRex embeddings + Random Forest nested holdout evaluation. |
-| `run_tirex_rf_folds.py` | TiRex RF per-fold evaluation. |
-
-## Infrastructure
-
-| Script | Description |
-|--------|-------------|
-| `docker_run.sh` | Docker convenience wrapper with GPU passthrough and volume mounts. |
-| `singularity_run.sh` | Singularity/Apptainer runner for HPC clusters. |
-| `push_to_registry.sh` | Push Docker image to GHCR plus air-gapped tarball fallback. |
-| `deploy_lps.sh` | Deploy to the LPS cluster. |
-| `deploy_and_rerun.sh` / `deploy_mase_rerun.sh` | Deployment helpers for rerun campaigns. |
-| `run_mlflow_tracked.sh` | Launch MLflow-tracked training run. |
-| `verify_gpu.sh` | CUDA/GPU availability check. |
-
-## Slurm jobs (HPC)
-
-| Script | Target |
-|--------|--------|
-| `hpc_job.slurm` | Ganymede sweep |
-| `hpc_job_3w.slurm` | 3W full training |
-| `slurm_ganymede.sh` | Ganymede production |
-| `slurm_3w.sh` | 3W production |
-| `slurm_cdf.sh` | CDF production |
-| `slurm_hpo_3w_array.sh` | 3W HPO array |
-| `slurm_hpo_lstm.sh` | Legacy/single-model LSTM HPO |
-| `slurm_hpo_deeponet.sh` | Legacy/single-model DeepONet HPO |
-| `slurm_hpo_patchtst.sh` | Legacy/single-model PatchTST HPO |
-| `slurm_forecasting_mase_rerun_array.sh` | Forecasting MASE rerun array |
-| `slurm_forecasting_mase_postprocess.sh` | Forecasting MASE postprocess |
-| `slurm_tirex.sh` | TiRex embedding extraction |
-| `slurm_tirex_rf.sh` | TiRex RF classification |
-
-## archive/
-
-Superseded single-model baseline scripts from early development. Kept for historical reference only.
+| Paths | Role |
+| --- | --- |
+| `submit_*`, `slurm_*`, `hpc_job*.slurm` | Slurm submission wrappers and workers. See the [3W array](submit_hpo_3w_array.sh), [Stage 2 fixed CPU route](submit_3w_stage2.sh) and [MASE rerun planner](submit_forecasting_mase_reruns.sh). |
+| [lib/](lib/), [sweep_utils.py](sweep_utils.py), `hpo_3w_models.txt` | Shared admission, allocation, evidence, sweep and model-list contracts. |
+| `run_*_hpo_all.sh`, `run_all_production.sh`, `run_mlflow_tracked.sh` | Multi-run orchestration, not smoke checks. |
+| [Docker](docker_run.sh), [Singularity](singularity_run.sh), `verify_gpu.sh`, `deploy_*`, `push_to_registry.sh` | Runtime, deployment and publishing tools. No deployment is needed for CPU verification. |
+| [ci/](ci/) | Locked installation, partition selection, execution policy, baseline comparison, ownership reports, Ruff delta and artifact checks. See [CI](../docs/CI.md). |
+| [archive/](archive/), `_apply_*`, `_run_*` | Earlier baselines and campaign-specific reruns. Keep historical paths stable; use the [project map](../docs/PROJECT_MAP.md) for new work. |
