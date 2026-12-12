@@ -1,3 +1,3 @@
-"""Offshore DL — Benchmarking framework for deep learning in offshore production monitoring."""
+"""offshore-dl: experimental protocols and models for oil well monitoring time series."""
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"

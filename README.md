@@ -51,11 +51,21 @@ The dissertation examines how empirical model rankings shift when fixed predicti
 | Well weighting | Volve 7-day MASE (90-step univariate) | Window-weighted: **Chronos-2 0.5051** < Persistence 0.5139 | Equal-well mean: **Persistence 0.7849** < Chronos-2 1.0092 |
 | Per-well scaling | Volve 7-day (90-step univariate) | Physical MAE: **TimesFM 2.5 28.69** < Persistence 29.75 | Window-weighted MASE: **Persistence 0.5139** < TimesFM 2.5 0.5283 |
 
+<p align="center">
+  <img src="docs/assets/3w_mixed_vs_real_f1.svg" alt="3W macro-F1 drop from mixed test to real-only windows and RF vs FK-MAD ranking inversion" width="88%" />
+</p>
+<p align="center"><em>3W paired comparison: macro-F1 drops across all four models when moving from the mixed test set (41,687 windows) to real-only windows (18,583 windows), reversing the order between Random Forest and FK-MAD.</em></p>
+
+<p align="center">
+  <img src="docs/assets/ganymede_trajectory_a1.svg" alt="Annotated Ganymede gas production trajectory under preprocessing profile A1" width="88%" />
+</p>
+<p align="center"><em>Ganymede exploratory forecasting (profile A1): frequent shut-in/zero-production intervals explain why persistence outperforms local neural networks on global physical MAE while neural models improve transition intervals.</em></p>
+
 Additional takeaways from the final manuscript:
 
 - **3W rare-class concentration:** Classes 1, 2, 5, and 6—each represented by only 1 to 3 real files—account for **86% to 97%** of the macro-F1 drop between the mixed test and real-only windows. Paired grouped bootstrap 95% intervals for RF minus FK-MAD span both signs (`-0.0068` to `0.0225` on mixed windows), so the data support neither superiority nor equivalence.
 - **Persistence baseline in forecasting:** Across the evaluated local networks, persistence achieved lower global physical MAE than all 16 multi-well screening configs on Ganymede and all 12 back-transformed screening configs plus the 3 final HPO networks on Volve. On Volve at 7 days (90-step univariate history), pretrained zero-shot models lowered physical MAE by **3.03% to 4.43%** (Chronos-2 `-4.43%`, TimesFM 2.5 `-3.57%`, TiRex `-3.03%`), though equal-well MASE did not preserve that margin.
-- **Scope and historical reports:** Forecasting comparisons are exploratory because only 3W classification included an uncertainty analysis, and retrospective split/imputation records preclude claims of operational validity. Earlier pre-revision May 2026 snapshots remain preserved under `reports/dissertation_*` (`dissertation-evidence-2026-05`) alongside the July 2026 source repairs in [verified_theory_implementation_errors.md](reports/verified_theory_implementation_errors.md); see [docs/CAMPAIGNS_AND_PROVENANCE.md](docs/CAMPAIGNS_AND_PROVENANCE.md) for the full provenance map and thesis-to-code naming table.
+- **Scope and historical reports:** Forecasting comparisons are exploratory because only 3W classification included an uncertainty analysis, and retrospective split/imputation records preclude claims of operational validity. To recalculate the published manuscript metrics directly from fixed outputs, use the computational verification package under `revisao_dissertacao/computacional` in [samaronejr/msc-thesis](https://github.com/samaronejr/msc-thesis). Earlier pre-revision May 2026 snapshots remain preserved under `reports/dissertation_*` (`dissertation-evidence-2026-05`) alongside the July 2026 source repairs in [verified_theory_implementation_errors.md](reports/verified_theory_implementation_errors.md); see [docs/CAMPAIGNS_AND_PROVENANCE.md](docs/CAMPAIGNS_AND_PROVENANCE.md) for the full provenance map and thesis-to-code naming table.
 
 ## Model zoo
 
@@ -134,9 +144,11 @@ offshore-dl/
 └── docs/              project guides and archived consolidation records
 ```
 
-Documentation: [Project map](docs/PROJECT_MAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Reproducibility](docs/REPRODUCIBILITY.md) · [Campaigns and provenance](docs/CAMPAIGNS_AND_PROVENANCE.md) · [CI](docs/CI.md) · [All docs](docs/README.md)
+Documentation: [Project map](docs/PROJECT_MAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Reproducibility](docs/REPRODUCIBILITY.md) · [Campaigns and provenance](docs/CAMPAIGNS_AND_PROVENANCE.md) · [CI](docs/CI.md) · [Contributing](CONTRIBUTING.md) · [All docs](docs/README.md)
 
 ## Citation
+
+GitHub also reads [CITATION.cff](CITATION.cff) directly for one-click BibTeX and APA citations.
 
 ```bibtex
 @mastersthesis{lima2026protocolos,
