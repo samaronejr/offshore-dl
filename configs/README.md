@@ -1,6 +1,6 @@
 # Configuration
 
-Start with [base.yaml](base.yaml), then supply one data contract and one model definition. Later layers override earlier ones. The [Python loader](../src/offshore_dl/utils/config.py) accepts a final dotlist; the CLI accepts only its declared flags.
+Configurations layer in order: [base.yaml](base.yaml), one dataset file under `configs/data/`, and one model file under `configs/models/`, with later layers overriding earlier ones. The Python loader ([config.py](../src/offshore_dl/utils/config.py)) also accepts a final dotlist override list, while the CLI exposes only its declared flags.
 
 ```python
 from offshore_dl.utils.config import load_merged_config
@@ -13,13 +13,14 @@ cfg = load_merged_config(
 )
 ```
 
-| Layer | Where to look |
+| Layer | Files and notes |
 | --- | --- |
-| Standard 3W | [720-step classification](data/3w.yaml). Keep grouped splits and the held-out population fixed. |
-| 3W follow-ups | [360](data/3w_window_360.yaml), [1440](data/3w_window_1440.yaml), [physics](data/3w_physics.yaml) and [wavelet](data/3w_wavelet.yaml). Historical multiscale results do not supply a maintained multiscale YAML. |
-| Forecasting | [Ganymede](data/ganymede.yaml), [Volve](data/volve.yaml), [SPE Berg](data/spe_berg.yaml), [Inner Mongolia](data/inner_mongolia.yaml). Check units, horizons, masks and eligible wells. |
-| Anomaly detection | [CDF](data/cdf.yaml). Preserve the temporal gap and residual definition. |
-| Models and ensembles | [Model parameters and search spaces](models/) · [3W stacking](ensembles/3w_stacking.yaml). A search space is not a fixed, validated model. |
-| Trust | [Identity roots](trust/). Do not substitute local credentials or change pins to make admission succeed. |
+| Standard 3W | [3w.yaml](data/3w.yaml) (720-step classification with file-grouped splits). |
+| 3W Stage 2 variants | [3w_window_360.yaml](data/3w_window_360.yaml), [3w_window_1440.yaml](data/3w_window_1440.yaml), [3w_physics.yaml](data/3w_physics.yaml) (process features), and [3w_wavelet.yaml](data/3w_wavelet.yaml). Historical multiscale runs have no maintained YAML here. |
+| Forecasting (dissertation) | [ganymede.yaml](data/ganymede.yaml) and [volve.yaml](data/volve.yaml). Check units, horizons, masks, and well lists (note Volve stores `BORE_OIL_VOL` on log scale `ln(y + 1e-8)`). |
+| Forecasting (retained fields) | [spe_berg.yaml](data/spe_berg.yaml) and [inner_mongolia.yaml](data/inner_mongolia.yaml) (retained in codebase outside the final dissertation chapters). |
+| CDF (abandoned) | [cdf.yaml](data/cdf.yaml) — legacy config from the abandoned CDF anomaly-detection track, retained for reference only. |
+| Models and ensembles | [configs/models/](models/) (default hyperparameters and HPO search spaces) and [3w_stacking.yaml](ensembles/3w_stacking.yaml). |
+| Trust roots | [configs/trust/](trust/) — pinned identity roots used by admission checks; leave unmodified. |
 
-[Input layout](../data/README.md) · [Launchers](../scripts/README.md) · [Campaign protocols](../docs/CAMPAIGNS_AND_PROVENANCE.md)
+Related guides: [data/README.md](../data/README.md) · [scripts/README.md](../scripts/README.md) · [docs/CAMPAIGNS_AND_PROVENANCE.md](../docs/CAMPAIGNS_AND_PROVENANCE.md)

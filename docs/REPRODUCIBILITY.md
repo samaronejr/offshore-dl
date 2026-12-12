@@ -1,10 +1,10 @@
 # Reproducibility
 
-Choose an execution class before installing anything. A working CPU import cannot validate CUDA kernels or a benchmark whose original assets are missing.
+Pick the target execution environment before installing packages. The CPU verification environment covers synthetic unit and contract tests; CUDA/Mamba models and full dataset runs require the GPU stack.
 
-## CPU verification
+## CPU verification environment
 
-Start in a fresh checkout with CPython 3.11. The measured interpreter was 3.11.14. Setup requires access to the pinned distributions and VCS source; the subsequent local checks are offline.
+Start from a fresh checkout using **CPython 3.11** (the reference environment was built on 3.11.14). Package installation requires network access or a local wheel cache; once installed, all verification commands run offline.
 
 ```bash
 python3.11 -m venv .venv
@@ -14,19 +14,19 @@ make check-imports
 make test
 ```
 
-The [installer](../scripts/ci/install_locked_cpu_environment.sh) uses the [CPU lock](../requirements/cpu.lock.txt), installs the local package without re-resolving dependencies, and verifies the [JSON Schema extension](../requirements/verification-jsonschema.lock.txt). The [source map](consolidation-source-map.json) supplies its wheel identities. Keep the two locks intact. A general editable install from [project metadata](../pyproject.toml) is useful for development but is not this measured stack.
+The installer script ([install_locked_cpu_environment.sh](../scripts/ci/install_locked_cpu_environment.sh)) installs [requirements/cpu.lock.txt](../requirements/cpu.lock.txt), binds the local package without re-resolving versions, and adds the pinned JSON Schema verification layer in [requirements/verification-jsonschema.lock.txt](../requirements/verification-jsonschema.lock.txt) using wheel hashes from [consolidation-source-map.json](consolidation-source-map.json). Leave both lockfiles untouched; if you want optional development extras from [pyproject.toml](../pyproject.toml), create a separate virtual environment.
 
-`make check-imports` must print this checkout’s `src/offshore_dl/__init__.py`. If it points elsewhere, stop and recreate the environment. The [CI guide](CI.md) explains which tests can run without external assets and why an inherited failure is still visible.
+Confirm that `make check-imports` prints this checkout's `src/offshore_dl/__init__.py`. If it resolves elsewhere, recreate the virtual environment before running tests. See [docs/CI.md](CI.md) for what `make test` covers offline and how inherited failures are tracked.
 
-## Inputs and outputs
+## Data and experiment outputs
 
-1. Match the [raw and processed directories](../data/README.md) to the [dataset contract](../configs/data/). Check original fingerprints, split definitions and masks. The [RRV1 identity record](../reports/rrv1/dataset-equivalence-c14939b5.md) concerns four particular immutable roots; a local directory with the same name is insufficient.
-2. Record the Git revision, interpreter, lock hashes, configuration, model revision, seed, well or instance population, horizon, profile, target units and evaluation track. Fit only on the training partition. Keep final evaluation outside model selection.
-3. Use a new campaign ID and output directory. Production writers may default to `results/post_fix/`; pass a dedicated path where supported. Never direct a new run into historical evidence. Check the [results index](../results/README.md) and the appropriate [validator](../scripts/README.md) before citing anything.
+1. Place raw and processed files according to [data/README.md](../data/README.md) and the corresponding [configs/data/](../configs/data/) files. Check dataset fingerprints, split files, and masks against the campaign spec; [dataset-equivalence-c14939b5.md](../reports/rrv1/dataset-equivalence-c14939b5.md) records the four immutable roots audited under RRV1.
+2. Log the Git commit, Python version, lock hashes, YAML layers, pretrained model revision, seed, well/instance population, horizon, preprocessing profile, target scale, and evaluation track. Fit scalers and imputers on training partitions only, and keep held-out evaluation isolated from model selection.
+3. Write new runs to a fresh campaign ID and output directory rather than overwriting existing artifacts under `results/post_fix/`. Check [results/README.md](../results/README.md) and run the relevant validator in [scripts/README.md](../scripts/README.md) before quoting new figures.
 
-## GPU and cluster runs
+## GPU containers and HPC
 
-The [Dockerfile](../docker/Dockerfile) builds CPython, compiles Mamba and causal convolution wheels, then verifies the `train` image against the [GPU lock](../requirements/gpu.lock.txt). [Runtime](../requirements/gpu-runtime.lock.txt) and [build](../requirements/mamba-build.lock.txt) pins serve different stages. Use an appropriate CUDA host, not the CPU verification environment.
+[docker/Dockerfile](../docker/Dockerfile) builds CPython, compiles `mamba-ssm` and `causal-conv1d`, and verifies the `train` target against [requirements/gpu.lock.txt](../requirements/gpu.lock.txt) (with build/runtime subsets in [gpu-runtime.lock.txt](../requirements/gpu-runtime.lock.txt) and [mamba-build.lock.txt](../requirements/mamba-build.lock.txt)). Build and run it on a CUDA-capable host:
 
 ```bash
 docker build --target train -f docker/Dockerfile -t offshore-dl:train .
@@ -34,10 +34,10 @@ apptainer build offshore-dl_train.sif docker-daemon://offshore-dl:train
 SIF_IMAGE="$PWD/offshore-dl_train.sif" scripts/singularity_run.sh python -m offshore_dl --help
 ```
 
-The [wrapper](../scripts/singularity_run.sh) expects GPU passthrough and binds local data read-only. Check writable result, report and tracking mounts before use. Keep gated weights and access credentials outside Git. Model adapters are not proof of access to their weights.
+[scripts/singularity_run.sh](../scripts/singularity_run.sh) expects GPU passthrough and mounts local data read-only. Verify writable mounts for results, reports, and tracking logs before submitting jobs, and keep gated model weights and credentials outside Git.
 
-For Slurm, inspect the [launcher inventory](../scripts/README.md), site account, partition, allocation, image digest, storage and campaign grant first. Use the exact granted feature/window and budget. A dry run or an unfilled [grant template](templates/stage2_fixed_grant.template.json) does not confer authorization. See [environment evidence](environment.md) for runtime-specific constraints.
+Before submitting Slurm jobs on Santos Dumont or another cluster, review the launcher scripts in [scripts/README.md](../scripts/README.md) along with the account, partition, image digest, storage paths, and grant settings (see [templates/stage2_fixed_grant.template.json](templates/stage2_fixed_grant.template.json) and [environment.md](environment.md)).
 
-## Legacy DVC graph
+## Legacy DVC pipeline
 
-`dvc.yaml` is retained because the image build copies it. Its six `train_*` / `infer_*` baseline commands still refer to launchers now under [scripts/archive](../scripts/archive/). Its comparison stage targets the shared reports tree. **Do not run this graph against preserved outputs.** Use the [project map](PROJECT_MAP.md) for current entry points. Moving the commands back would not restore the old protocol.
+`dvc.yaml` stays at the repository root because the container build copies it. Six of its `train_*` and `infer_*` stages still point to archived baseline scripts in [scripts/archive/](../scripts/archive/), and its comparison stage writes into `reports/`. Leave it unexecuted against preserved reports and launch current workflows through [docs/PROJECT_MAP.md](PROJECT_MAP.md).

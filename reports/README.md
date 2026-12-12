@@ -1,94 +1,58 @@
 # Reports and evidence
 
-Start with the [claim ledger](dissertation_claim_ledger_2026-05.md), then check the [dissertation tables](dissertation_final_tables_2026-05.md) and [July source repairs](verified_theory_implementation_errors.md).
+For the final post-defense dissertation tables, manuscript text, and recalculation supplement, see [samaronejr/msc-thesis](https://github.com/samaronejr/msc-thesis). The files in this directory preserve the **earlier May 2026 dissertation freeze** (`dissertation-evidence-2026-05`), the **July 2026 theory and implementation repair guard** ([verified_theory_implementation_errors.md](verified_theory_implementation_errors.md)), and the **RRV1 / forecasting audit records**.
 
-[3W studies](fkmad_improvement/) · [Forecasting audit](forecasting_performance_audit/) · [CDF](cdf_post_fix_summary_2026-05.json) · [RRV1](rrv1/) · [Results](../results/README.md)
+Subdirectories: [fkmad_improvement/](fkmad_improvement/) · [forecasting_performance_audit/](forecasting_performance_audit/) · [rrv1/](rrv1/) · [Results](../results/README.md)
 
 > [!NOTE]
-> The July repairs did not rerun the benchmark. The ledger controls eligibility even when an older report names a winner.
+> The May 2026 dissertation reports below predate both the July 2026 code repairs and the final December 2026 post-defense manuscript in `samaronejr/msc-thesis`. In addition, all CDF anomaly-detection experiments referenced in May 2026 files were subsequently abandoned. Consult [dissertation_claim_ledger_2026-05.md](dissertation_claim_ledger_2026-05.md) and [docs/CAMPAIGNS_AND_PROVENANCE.md](../docs/CAMPAIGNS_AND_PROVENANCE.md) before reusing any file here.
 
-## Current report status
+## Inventory of tracked reports
 
 | File | Status | Notes |
-|------|--------|-------|
-| `dissertation_results_2026-05.tex` / `dissertation_results_2026-05.pdf` | Historical compiled snapshot | Retained without regeneration; affected claims are controlled by the updated ledger and cannot be promoted. |
-| `dissertation_result_manifest_2026-05.md` | Historical May-15 manifest | Superseded by `dissertation_claim_ledger_2026-05.md` and `dissertation_final_tables_2026-05.md`; retained for audit lineage. |
-| `dissertation_claim_ledger_2026-05.md` | Current claim-control ledger | Machine-parseable authority for quarantine/preservation, audit IDs A1-A7/B1-B9, rerun gates, and protected endpoint hashes. |
-| `dissertation_final_tables_2026-05.md` | Historical table pack | Generated/authored snapshot retained unchanged; consult claim statuses before reuse. |
-| `dissertation_results_narrative_2026-05.md` | Historical narrative guide | Retained unchanged; affected winner/performance prose is superseded by claim-control statuses. |
-| `dissertation_prose_audit_2026-05.md` | Current prose-audit ledger | Disposes stale/ambiguous manuscript text against the current claim ledger. |
-| `dissertation_evidence_bundle_manifest_2026-05.md` | Current evidence bundle manifest | SHA256 and contents policy for the compact dissertation evidence bundle under `dist/`. |
-| `dissertation_external_archive_manifest_2026-05.md` | Current external archive manifest | Destination, sizes, and checksums for the compact bundle and full forecasting archive copied outside the working tree. |
-| `cdf_post_fix_summary_2026-05.json` | Preserved artifact; mixed claim status | Foundation held-out point-error evidence and semantic separation are unaffected; trained winner/CV claims are pending rerun. |
-| `statistical_tests_nested.json` | Current for Ganymede and CDF post-fix roots | CDF uses separated trained reconstruction and foundation forecast groups; 3W Stage 2 is not pooled. |
-| `forecasting_borda.json` | Historical diagnostic | Artifact retained unchanged; all MAE/MASE/R2_prod Borda winner claims are pending repaired-protocol rerun/recomputation. |
-| `forecast_mase_repair_smoke_20260610T144402Z/a0_vs_a1_decision.md` | Historical ablation decision; pending rerun | Retained as prior A0/A1 evidence, but not promotable after full-pool fit, missingness, and observed/productive-mask R2 repairs. |
-| `forecasting_performance_audit/forecasting_hpc_sync_summary.md` | Current forecasting provenance summary | Documents jobs `30271`/`30272`, local sync size, coverage, sparse exclusions, and key artifact hashes. |
-| `forecasting_performance_audit/forecasting_post_fix_sha256_manifest.txt` | Current result-tree checksum manifest | SHA256 manifest for the synced `results/post_fix/` tree; the large JSON tree itself is not intended for Git. |
-| `verified_theory_implementation_errors.md` | Current validity guard for July 2026 implementation repairs | Lists completed source fixes, affected and unaffected result families, and the rerun matrix. No generated artifacts were changed and no reruns were launched by that repair pass. |
-| `all_results.tex` / `all_results.pdf` | Historical aggregate | Retained, but not the current CDF-gated dissertation snapshot. |
-| `audit_fix_report.md` | Current audit-history documentation | Describes code fixes, not new benchmark rankings. |
-| `post_merge_audit_log.md` | Historical rerun log | Useful for provenance, not a current leaderboard. |
-| `baseline_results_report.md` | Historical | Pre-HPO/pre-fix baseline snapshot. |
+| --- | --- | --- |
+| `dissertation_results_2026-05.tex` / `.pdf` | Historical May 2026 snapshot | Retained unchanged; superseded by the final dissertation in `samaronejr/msc-thesis` and gated by the claim ledger. |
+| `dissertation_result_manifest_2026-05.md` | Historical May 15 manifest | Earlier manifest superseded by `dissertation_claim_ledger_2026-05.md` and `dissertation_final_tables_2026-05.md`. |
+| `dissertation_claim_ledger_2026-05.md` | May 2026 claim-control ledger | Machine-parseable record of quarantine/preservation states, audit IDs A1-A7/B1-B9, rerun gates, and protected endpoint hashes. |
+| `dissertation_final_tables_2026-05.md` | Historical May 2026 table pack | Preserved snapshot from the May freeze; check claim statuses and `samaronejr/msc-thesis` for final numbers. |
+| `dissertation_results_narrative_2026-05.md` | Historical narrative | Earlier draft notes retained unchanged; superseded by the final manuscript. |
+| `dissertation_prose_audit_2026-05.md` | May 2026 prose-audit ledger | Disposes older draft claims against the May claim ledger. |
+| `dissertation_evidence_bundle_manifest_2026-05.md` | Evidence bundle manifest | SHA-256 inventory for the compact May evidence bundle under `dist/`. |
+| `dissertation_external_archive_manifest_2026-05.md` | External archive manifest | Paths, sizes, and checksums for the compact bundle and full May forecasting archive copied outside the tree. |
+| `cdf_post_fix_summary_2026-05.json` | Historical (abandoned track) | Retained from May 2026 before CDF experiments were abandoned; keeps trained reconstruction and foundation 1-step errors separate. |
+| `statistical_tests_nested.json` | May 2026 post-fix tests | Generated from `OFFSHORE_DL_RESULTS_DIR=results/post_fix` covering Ganymede folds and separated legacy CDF groups (excluding Stage 2 3W). |
+| `forecasting_borda.json` | Historical diagnostic | Preserved unchanged; Borda rankings predate the July 2026 repairs. |
+| `forecast_mase_repair_smoke_20260610T144402Z/a0_vs_a1_decision.md` | Historical June ablation | Retained as earlier A0/A1 provenance pending repaired reruns. |
+| `forecasting_performance_audit/forecasting_hpc_sync_summary.md` | Forecasting sync summary | Documents HPC jobs `30271`/`30272`, local sync size, coverage, sparse exclusions, and artifact hashes. |
+| `forecasting_performance_audit/forecasting_post_fix_sha256_manifest.txt` | Result-tree SHA-256 manifest | Checksums for the synced `results/post_fix/` JSON tree (which stays out of Git). |
+| `verified_theory_implementation_errors.md` | July 2026 repair guard | Lists all 23 July source fixes, affected result families, and rerun requirements (no benchmark reruns were executed in that pass). |
+| `all_results.tex` / `.pdf` | Historical aggregate | Early pre-freeze aggregate retained for lineage. |
+| `audit_fix_report.md` | Audit fix log | Documents code fixes applied during earlier audits. |
+| `post_merge_audit_log.md` | Historical rerun log | Provenance log of earlier post-merge checks. |
+| `baseline_results_report.md` | Historical baseline | Pre-HPO / pre-fix baseline snapshot. |
 
-## Current result sources for regenerated reports
+## Retained result input paths (May-June 2026)
 
-“Source” below means a retained input location, not current claim-grade
-performance evidence. Machine statuses in the claim ledger control promotion.
+These paths identify archived inputs from the May-June 2026 campaigns (check the claim ledger and `samaronejr/msc-thesis` for current status):
 
-- 3W Stage 1 HPO headline: `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json` (available on HPC).
-- 3W Stage 2 follow-ups: `results/stage2_3w/3w-stage2-20260513T192623Z/` (available on HPC; separate family).
-- Forecasting post-fix campaign: `results/post_fix/<model>/{ganymede,spe_berg,volve,inner_mongolia}*.json` plus aggregate CSVs under `results/post_fix/` (available on HPC and synced locally for the 2026-05-27 audit).
-- Forecasting MASE repair ablation: `results/post_fix/forecast_mase_repair_smoke_20260610T144402Z/forecasting_summary.csv` plus the lightweight A0-vs-A1 decision report under `reports/forecast_mase_repair_smoke_20260610T144402Z/`.
-- CDF post-fix anomaly detection: `results/post_fix/<model>/cdf.json` from HPC job `28934`.
+- 3W Stage 1 HPO (May freeze): `results/hpo/3w/3w-hpo-latest-20260510T180941Z/summary.json` (HPC-backed).
+- 3W Stage 2 follow-ups: `results/stage2_3w/3w-stage2-20260513T192623Z/` (HPC-backed, separate window/feature family).
+- Forecasting post-fix campaign: `results/post_fix/<model>/{ganymede,spe_berg,volve,inner_mongolia}*.json` and summary CSVs under `results/post_fix/`.
+- Forecasting MASE repair smoke ablation: `results/post_fix/forecast_mase_repair_smoke_20260610T144402Z/forecasting_summary.csv`.
+- Legacy CDF anomaly detection (abandoned): `results/post_fix/<model>/cdf.json` (HPC job `28934`).
 
-## Statistical tests
+## Generating new reports
 
-`statistical_tests_nested.json` was regenerated from `OFFSHORE_DL_RESULTS_DIR=results/post_fix`. It includes:
+1. Match the campaign ID, producing commit, well/instance population, and target scale.
+2. Verify [forecasting_post_fix_sha256_manifest.txt](forecasting_performance_audit/forecasting_post_fix_sha256_manifest.txt) against original files before aggregating older runs.
+3. Write new reports into a fresh directory and keep validation receipts; leave frozen May 2026 snapshots untouched.
 
-1. Ganymede post-fix forecasting fold tests.
-2. CDF trained reconstruction tests over `error_mean` / `error_p50`.
-3. CDF foundation forecast tests over `forecast_error_mean` / `forecast_error_p50`.
+Analysis entry points: [readme_academic_metrics_20260615.md](readme_academic_metrics_20260615.md) · [aggregate_forecasting_results.py](../scripts/aggregate_forecasting_results.py) · [forecasting_comparability_ledger.md](forecasting_performance_audit/forecasting_comparability_ledger.md) · [run_statistical_tests.py](../scripts/run_statistical_tests.py) · [docs/CAMPAIGNS_AND_PROVENANCE.md](../docs/CAMPAIGNS_AND_PROVENANCE.md)
 
-It intentionally does not create one pooled trained-vs-foundation CDF ranking. Stage 2 3W variants also remain separate from Stage 1.
+## Known historical caveats
 
-## Preparing a new report
-
-1. Match the campaign ID, producing revision, population and target scale.
-2. Verify the [forecasting manifest](forecasting_performance_audit/forecasting_post_fix_sha256_manifest.txt) against its original inputs.
-3. Use a fresh output directory and retain validation receipts. Never regenerate the frozen dissertation files in place.
-
-| Analysis | Entry point |
-| --- | --- |
-| Classification metrics | [Academic summaries](readme_academic_metrics_20260615.md) |
-| Forecasting | [Aggregation](../scripts/aggregate_forecasting_results.py) · [comparability](forecasting_performance_audit/forecasting_comparability_ledger.md) |
-| Residual statistics | [Statistical tests](../scripts/run_statistical_tests.py) |
-| Campaign review | [Protocols and provenance](../docs/CAMPAIGNS_AND_PROVENANCE.md) |
-
-Use the [evidence bundle inventory](dissertation_evidence_bundle_manifest_2026-05.md) to distinguish tracked files from [external assets](dissertation_external_archive_manifest_2026-05.md).
-
-
-## Caveats for writing dissertation text
-
-- Treat `pre_fix/` outputs as audit history, not current benchmark evidence.
-- Apply `verified_theory_implementation_errors.md` before reusing July 2026
-  affected families. Source repairs were made and locally verified, but affected
-  generated benchmark artifacts still need rerun or recomputation before
-  corrected-implementation claims.
-- State that 3W uses macro-F1 as the primary classification metric.
-- Keep Stage 1 and Stage 2 3W results in separate tables.
-- For forecasting, do not name a current winner. Historical Borda and Ganymede
-  orderings are `pending_rerun`; performance is unknown under the repaired
-  protocol.
-- For the historical MASE-repair ablation, promote neither A0 nor
-  `A1_missing_robust`; retain the old mixed/track-specific decision only as
-  provenance pending repaired rerun.
-- Treat sparse h90 per-well exclusions as data-coverage caveats, not failed compute: Inner Mongolia `57-14X`/`57-15X`, SPE Berg `well_11`/`well_2`, and Volve `NO_15_9-F-5_AH`.
-- For CDF, compare trained reconstruction rows separately from foundation forecast rows.
-- Use R² and R²_prod as diagnostics because they remain unstable across wells.
-- Preserve foundation CDF held-out point-error evidence only within its
-  foundation-only semantic group; trained CDF winner/CV claims remain pending.
-- Known F4 provenance gap: the Todo-1 start-of-campaign protected-root receipt
-  was never created and cannot be recovered from Git. Endpoint hashes do not
-  prove the earlier interval; this limitation must not be replaced by a
-  fabricated baseline.
+- `results/pre_fix/` files record pre-repair runs and are excluded from the final forecasting campaign.
+- Apply [verified_theory_implementation_errors.md](verified_theory_implementation_errors.md) before reusing any May/June 2026 result family affected by the July repairs.
+- Sparse 90-day per-well exclusions in the May 2026 multi-field audit reflect data coverage (Inner Mongolia `57-14X`/`57-15X`, SPE Berg `well_11`/`well_2`, Volve `NO_15_9-F-5_AH`).
+- R² and R²_prod are volatile across wells and serve as diagnostics alongside MAE/RMSE/MASE.
+- Known F4 provenance gap: the Todo-1 start-of-campaign protected-root receipt was never generated and cannot be reconstructed from Git; endpoint hashes cover only the post-campaign state.

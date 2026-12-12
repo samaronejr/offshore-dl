@@ -1,27 +1,27 @@
 # Verification and CI
 
-Use `make check-imports` first. It checks the package path against the current checkout. `make test` runs the local synthetic CPU selection with offline model backends and the repository’s [execution guard](../scripts/ci/pytest_execution_policy.py). Use a clean checkout without datasets for the closest comparison to CI.
+Run `make check-imports` first to confirm `offshore_dl` loads from the current checkout. `make test` then runs the local synthetic CPU partition offline under the execution guard in [pytest_execution_policy.py](../scripts/ci/pytest_execution_policy.py). For the closest match to GitHub Actions, run in a checkout without local datasets under `data/processed/`.
 
-| Command | What it checks |
+| Target | Purpose |
 | --- | --- |
-| `make help` | Available local targets |
-| `make check-imports` | Interpreter and source root |
-| `make test` | Local synthetic pytest run, with actual pytest exit status |
-| `make lint` | Full Ruff check on Python sources, scripts and tests. Existing findings remain visible. |
+| `make help` | List available Makefile commands |
+| `make check-imports` | Verify the active Python interpreter and `offshore_dl` source path |
+| `make test` | Run the offline synthetic CPU pytest selection and return pytest's raw exit code |
+| `make lint` | Run Ruff across `src/`, `scripts/`, and `tests/` with all existing diagnostics visible |
 
-The local run follows the [CPU selection](../tests/partitions/hosted_cpu_py311.txt) and leaves out the exact scientific asset cases in the [ownership manifest](../tests/partitions/hosted_cpu_ownership.json). It retains the frozen-reference assertion, replay checks and inherited failures. It is **not** a hosted acceptance measurement. See the [partition specification](ci-partitions.md) for Mamba/CUDA, dataset and weight requirements.
+The local `make test` target uses [hosted_cpu_py311.txt](../tests/partitions/hosted_cpu_py311.txt) and deselects the external-asset scientific nodes listed in [hosted_cpu_ownership.json](../tests/partitions/hosted_cpu_ownership.json). It still runs the frozen-reference check, Stage 1 replay checks, and inherited baseline failures. Local runs supplement hosted CI rather than replacing it; see [ci-partitions.md](ci-partitions.md) for CUDA/Mamba, external dataset, and pretrained-weight boundaries.
 
-## Reading a pull request
+## GitHub Actions checks
 
-The [blocking workflow](../.github/workflows/ci.yml) uses a single hosted CPU measurement. Its full comparison includes guarded refusals for missing prerequisites. The three derived reports reuse that measurement:
+[ci.yml](../.github/workflows/ci.yml) runs one full hosted CPU pytest measurement (`baseline-vs-head`) alongside focused contract, schema, determinism, compile-import, and Ruff-delta suites. Three report-only jobs derive separate verdicts from the single `baseline-vs-head` artifact without reinstalling packages or rerunning pytest:
 
-| Check | Meaning |
+| Check | Scope |
 | --- | --- |
-| `baseline-vs-head` | Full failed-node comparison, including unresolved external requirements. A new failure, collection error or undeclared resolution blocks the comparison. |
-| `engineering-verification` | No new regression under the engineering policy. This does not mean every test passed. |
-| `frozen-reference-agreement` | Byte comparison against the unchanged Stage 1 trace. Same-runtime replay is a different assertion. |
-| `asset-backed-scientific-acceptance` | Requires independent evidence for real assets, runtime and resource assumptions. |
+| `engineering-verification` | Required merge gate covering current-code and self-contained contracts (including Stage 1 replays and checkpoint/RNG tests) under the no-new-regression baseline policy. Inherited baseline failures and reviewed skips remain visible. |
+| `baseline-vs-head` | Full raw comparison including guarded refusals for absent external datasets and model weights. Fails whenever any new failure, collection error, or undeclared resolution appears. |
+| `frozen-reference-agreement` | Byte-for-byte check against the recorded Stage 1 reference trace digest, tracked separately from same-runtime interruption replay. |
+| `asset-backed-scientific-acceptance` | Tracks tests that depend on pinned model weights, real datasets, or GPU runtime evidence; remains unmet on hosted CPU runners. |
 
-Branch protection is administrative state. The [proposed transition](ci-partitions.md#proposed-protected-check-transition-after-review) is not permission to bypass a required check. Preserve [inherited node identities](../tests/baselines/inherited_failures_hosted_cpu_py311.txt), and declare genuine resolutions in the PR. The Ruff delta check compares introduced diagnostics; it does not certify a clean repository-wide lint run.
+Keep [inherited_failures_hosted_cpu_py311.txt](../tests/baselines/inherited_failures_hosted_cpu_py311.txt) intact and declare any genuinely fixed baseline node in the pull request body (`resolved-nodes:`). The `ruff-delta` job blocks newly introduced diagnostics relative to `main` while leaving pre-existing lint debt tracked separately.
 
-[Detailed baseline procedure](archive/ci-policy.md) · [Campaign eligibility](CAMPAIGNS_AND_PROVENANCE.md)
+Further reading: [Archived CI baseline procedure](archive/ci-policy.md) · [Campaigns and provenance](CAMPAIGNS_AND_PROVENANCE.md)
